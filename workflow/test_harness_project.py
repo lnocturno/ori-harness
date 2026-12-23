@@ -72,6 +72,29 @@ class HarnessProject(unittest.TestCase):
             "--base", self.base, "--head", head, status=status,
         )
 
+    def test_installed_ori_reports_the_same_project_in_text_and_json(self):
+        text = self.command("ori", "project", "show", "--require", "dev").stdout
+        data = self.ori("project", "show", "--require", "dev")
+        self.assertIn("Project: ori-harness", text.splitlines())
+        self.assertIn(f"Guide: {data['guide']}", text.splitlines())
+        self.assertIn("Branch prefix: alice", text.splitlines())
+
+        # The fixture replaces ori-check. Surface the same problem outside any clone.
+        text = self.command("ori", "project", "doctor", "--all", cwd=self.home, status=2).stdout
+        data = self.ori("project", "doctor", "--all", cwd=self.home, status=2)
+        row = data["projects"]["ori-harness"]
+        self.assertIn("BLOCKED", text)
+        self.assertIn(str(self.root), text)
+        self.assertIn(row["readiness"]["check"]["errors"][0], text)
+
+    def test_installed_ori_requires_a_group_and_an_explicit_action(self):
+        for args in (("bind",), ("project",), ("project", "show", "--req", "dev"),
+                     ("project", "doctor", "--all", "--repository", str(self.root))):
+            with self.subTest(args=args):
+                result = self.ori(*args, status=1)
+                self.assertEqual(result["status"], "FAIL")
+                self.assertIn("ori", result["errors"][0])
+
     def test_standalone_audit_needs_a_branch_but_no_binding(self):
         repo = self.home / "standalone"
         self.git("init", "-q", "-b", "stable", str(repo))
