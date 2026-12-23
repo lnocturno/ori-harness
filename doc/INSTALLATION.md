@@ -7,16 +7,34 @@ link back to that checkout.
 | Task | What you need |
 | --- | --- |
 | Delegate a single task | Python 3.11+, Git 2.45+, tar and a compatible [executor](CONFIGURATION.md#executors) |
-| Use skills on a local project | Python 3.11+, Git 2.45+ with `--no-lazy-fetch`, a Git identity for commits and a Codex session with access to the checkout |
+| Use `ori-workflow` locally | Python 3.11+, Git 2.45+ with `--no-lazy-fetch` and a Git identity for commits |
+| Use skills on a local project | The prerequisites for `ori-workflow` and a [coding agent](#choose-an-agent) with access to the checkout |
 | Develop ori-harness | The full checkout with both submodules, GNU Make and `uvx` for lint. See [test prerequisites](../CONTRIBUTING.md#check-a-change). |
 | Run `ori-check` | rsync, OpenSSH and a [worker](ORI_CHECK.md#prepare-the-hosts) |
 | Review or publish | [GitHub](#connect-github) or [GitLab](#connect-gitlab) CLI access. Publication also requires passing project checks. |
 | Analyze a supported project | Pinned OSA-K, Python 3.14+ with `compression.zstd` and the [worker analyzers](ORI_CHECK.md#install-the-analyzers) |
 
-The shell commands use Bash. Skill examples beginning with `$ori-` belong
-in chat. Native assignments need a coordinator that can dispatch agents
-and a [resolvable model](CONFIGURATION.md#how-a-new-run-chooses-a-model). You can use the local Git helpers
-directly from the shell.
+## Choose an agent
+
+The shell examples use Bash. You can install the tools and run local Git
+operations without a chat. The skill examples use Codex.
+
+The skills use the Agent Skills format. For local development and series
+preparation, another client can follow the same `SKILL.md` instructions
+if it can read linked guides, run shell commands and edit files in a
+separate Git worktree.
+
+Check how your client discovers skills under `~/.agents/skills` and how
+you invoke one explicitly. Codex reads `allow_implicit_invocation` from
+`agents/openai.yaml`. Other clients may use different rules. Loading a
+skill by itself grants no permission to push or post comments.
+
+- **Delegation and audits** use a [configurable executor](CONFIGURATION.md#executors).
+  The default `native` workflow needs a coordinator that can start a fresh
+  agent with the selected model and reasoning effort and submit its answer.
+  For shell use, configure Kimi for each role you need.
+- **MR and PR review** uses the Codex [read-only reviewer role](../agents/ori_personal_reviewer.toml).
+  The monitor signs findings, replies and completion notes with `— LLM Codex`.
 
 ## Install the commands
 
@@ -33,13 +51,14 @@ ori-workflow --help
 
 For an existing checkout run `git submodule update --init --checkout --recursive`
 before setup. Keep the PATH change in your shell startup file and make
-sure Codex sees the same PATH. Start a new chat after installing skills.
+sure your agent sees the same PATH. Start a new chat after installing skills.
 
-Setup creates links in `~/.local/bin` and `~/.agents/skills`. It installs
-a managed copy of `ori_personal_reviewer.toml` in `$CODEX_HOME/agents`
-(default `~/.codex/agents`). It refuses conflicting files and refreshes
-only intact managed roles. Use `--bin-dir DIR` to select a different
-command directory. Setup alone leaves product clones untouched.
+Full setup creates links in `~/.local/bin` and `~/.agents/skills`.
+It also installs a managed copy of `ori_personal_reviewer.toml` in
+`$CODEX_HOME/agents` (default `~/.codex/agents`), even if you use another
+client. It refuses conflicting files and refreshes only intact managed
+roles. Use `--bin-dir DIR` to select a different command directory.
+Setup alone leaves product clones untouched.
 
 ### Install delegation alone
 

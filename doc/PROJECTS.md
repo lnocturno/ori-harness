@@ -74,7 +74,8 @@ cd "$HOME/src/sample"
 ```
 
 Look for `project` equal to `sample` and `guide` pointing to your `dev.md`.
-Open the product checkout in a new Codex chat and try this request.
+Open the product checkout in your [coding agent](INSTALLATION.md#choose-an-agent)
+and try this request.
 
 ```text
 $ori-dev Document how to run the test with python3 -m unittest.

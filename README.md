@@ -1,6 +1,6 @@
 # ori-harness
 
-Codex skills and command-line tools for taking a change from a local Git
+Agent skills and command-line tools for taking a change from a local Git
 branch through testing, publication and review on GitHub or GitLab.
 
 Give each chat its own task. One can implement a fix in a separate
@@ -19,10 +19,10 @@ exact commits you intend to push and records the result.
 
 ## Quick start
 
-Use Linux, Python 3.11+, Git 2.45+ and a Codex session. Configure your
-Git identity for commits. Start in a
-[full clone](doc/INSTALLATION.md#install-the-commands) of this repository.
-Keep it in place because the installed commands and skills link to it.
+Use Linux, Python 3.11+ and Git 2.45+. Configure your Git identity for
+commits. Start in a [full clone](doc/INSTALLATION.md#install-the-commands)
+of this repository. Keep the clone in place because the installed
+commands and skills link to it.
 
 ```sh
 git submodule update --init --checkout --recursive
@@ -35,10 +35,14 @@ ori-check plan --ref HEAD
 
 Replace `alice` with your preferred branch prefix. The last two commands
 should identify `ori-harness` on `main` and list the `lint` and
-`python` worker stages. This previews the work without contacting
-a worker. No forge account, Kimi setup or external adapter is needed.
+`python` worker stages. This preview needs no agent, worker, forge
+account or external adapter.
 
-Open a new chat in this checkout. For a first local change, try
+Open this checkout in your coding agent. Codex is the primary client
+and the examples use its `$ori-…` syntax. For other clients, check the
+[skill requirements](doc/INSTALLATION.md#choose-an-agent).
+
+For a first local change, try
 
 ```text
 $ori-dev Add an example of checking a tag to the worker guide.
@@ -68,7 +72,7 @@ the project's full lint, build and test plan. You can also
 integrate a checked topic locally. Run reviews on existing requests and
 start audits from any registered project.
 
-| In a Codex chat | Result |
+| Skill | Result |
 | --- | --- |
 | [`$ori-dev`](doc/AGENT_WORKFLOW.md#develop-a-patch) | A new or updated local topic |
 | [`$ori-series`](doc/AGENT_WORKFLOW.md#prepare-an-existing-series) | A prepared commit series with the same final tree |

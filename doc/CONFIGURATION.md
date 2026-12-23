@@ -36,11 +36,14 @@ with `--branch-prefix NEW_PREFIX`.
 
 ## Executors
 
-With no `ori-harness/execution.toml`, all four roles use `native`. The
-coordinating chat gives a new agent the calling model and reasoning effort.
-No Kimi account is needed. This setting covers delegation and the audit
-workflow. The [reviewer role](../agents/ori_personal_reviewer.toml) has
-its own instructions.
+The coordinator is the agent running the skill. The executor does the
+assigned work. `ori-harness/execution.toml` selects an executor for
+delegation, audit, assessment and repair. MR and PR review uses a separate
+[Codex reviewer role](../agents/ori_personal_reviewer.toml).
+
+With no configuration file, all four roles use `native`. The coordinator
+starts a fresh agent with the calling model and reasoning effort. No Kimi
+account is needed.
 
 To run investigation and edits through Kimi while keeping independent
 assessment in the chat, create `~/.config/ori-harness/execution.toml`
