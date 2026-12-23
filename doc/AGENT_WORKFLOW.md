@@ -1,10 +1,10 @@
-# Work on a change with Codex
+# Work on a change with a coding agent
 
 Open a chat in a [bound checkout](INSTALLATION.md#project-binding).
-In the desktop app use the skill picker. The examples below use the
-`$ori-…` spelling for chat. Run commands without the dollar sign in a
-terminal. Check `ori-workflow project` for the base branch, forge and
-available capabilities.
+The chat examples use Codex syntax such as `$ori-dev`. Use the skill
+picker in the desktop app or the equivalent invocation in
+[another client](INSTALLATION.md#choose-an-agent). In a terminal, run
+`ori-workflow project` for the base branch, forge and available capabilities.
 
 | What do you want to leave behind? | Start here |
 | --- | --- |
@@ -275,17 +275,17 @@ workspace. The default is read-only. `--mode edit` allows edits in the
 private repository. Start a separate task at a submodule to edit it.
 Inspect a returned patch against `base` before applying it.
 
-In Desktop the skill passes the current user message content array to
-`run --chat`. Without the turn API, the coordinator passes the full visible
-`$ori-delegate` invocation on literal stdin to the same command.
-The command removes the invocation, optional
-executor and separator. Ambiguous input or an executor mismatch stops
-dispatch. If the shell rejects the encoded argument with `E2BIG`, no job
-starts. Provide the task as a file for a new request.
+In Codex, `ori-delegate run --chat` accepts the current user message
+content array from the desktop app or the complete `$ori-delegate`
+invocation on stdin. It removes the invocation, optional executor and
+separator. Ambiguous input or an executor mismatch stops dispatch. If the
+shell rejects the encoded argument with `E2BIG`, no job starts. Provide
+the task as a file for a new request.
 
 ### Use a CLI executor
 
-With Kimi configured, read the exact UTF-8 prompt from stdin.
+For a plain UTF-8 task, omit `--chat` and pass the exact prompt on stdin.
+With Kimi configured, try either command.
 
 ```sh
 printf '%s\n' 'Explain how the parser handles missing values.' | ori-delegate run --executor kimi --compact
