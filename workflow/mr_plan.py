@@ -11,26 +11,23 @@ def can_review_incrementally(last, item):
             and all(current[key] == previous[key] for key in LINEAGE))
 
 
-def classify(item, last, claim, stop, *, review_existing, include_own, user_id, now):
+def classify(item, last, claim, *, review_existing, include_own, user_id, now):
     version = item["version"]
     plan = claim[1] if claim else None
     same_revision = plan and plan["version"] == version
-    resume_action = plan["action"] if same_revision and not plan.get("finished") else None
+    unfinished = plan and not plan.get("finished")
     # A push invalidates the old owner's writes immediately. Keep its slot
     # until the owner stops its reviewers and releases it, or the lease expires.
-    active = plan and not plan.get("blocked_roles") and not plan.get("finished")
-    leased = claim and claim[0] > now and (same_revision or active)
+    leased = claim and claim[0] > now and (same_revision or unfinished)
     if item["state"] != "open" or item["draft"]:
         reason = "ineligible"
     elif leased:
-        reason = "cyber_policy" if plan and plan.get("blocked_roles") else "in_progress"
+        reason = "in_progress"
     elif not include_own and item["author"]["id"] == user_id:
         reason = "own_mr"
     elif not version:
         reason = "diff_pending"
-    elif stop:
-        reason = "cyber_policy"
-    elif resume_action:
+    elif same_revision and unfinished:
         reason = "unfinished"
     elif not last:
         reason = "new"
@@ -56,7 +53,7 @@ def classify(item, last, claim, stop, *, review_existing, include_own, user_id, 
         reason = last["kind"]
     action = None
     if reason == "unfinished":
-        action = resume_action
+        action = plan["action"]
     elif reason in ("threads_changed", "completion_pending"):
         action = "follow_up"
     elif reason == "changed" and can_review_incrementally(last, item):
@@ -95,7 +92,7 @@ def next_step(plan, *, recording=False):
     completed = list(passes.get("results", {}))
     pending = [role for role in passes.get("required", ()) if role not in completed]
     ready = []
-    if plan.get("blocked_roles") or plan.get("finished"):
+    if plan.get("finished"):
         action = "stop"
     elif plan["action"] != "follow_up" and "passes" not in plan:
         action = "plan_passes"
