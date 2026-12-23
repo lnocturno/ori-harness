@@ -97,7 +97,7 @@ choose the models and machines.
 | Development and commit preparation | Yes | Yes | `dev` and `series` |
 | Project checks | Lint and Python tests | Lint and kit self-tests | Lint and declared commands |
 | Local integration | Yes | Yes | `merge` |
-| Publication and review | No | GitHub | GitHub or GitLab |
+| Publication and review | [GitHub](doc/INSTALLATION.md#develop-the-harness) | [GitHub](doc/INSTALLATION.md#develop-osa-k) | GitHub or GitLab |
 | Standalone source scans | No | No | Adapter with `OSAK` |
 
 The [OSA-K clone](doc/INSTALLATION.md#develop-osa-k) is for developing

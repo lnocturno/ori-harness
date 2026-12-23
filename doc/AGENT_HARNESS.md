@@ -27,7 +27,7 @@ installed links change.
 | --- | --- |
 | [install.py](../install.py) | Command and skill links, role copies and project setup. |
 | [projects/](../projects/__init__.py) | [Clone binding](INSTALLATION.md#project-binding), revision markers and audit registration. |
-| [ori-harness](../projects/ori-harness/project.toml) | Candidate worktree lint, [development](../projects/ori-harness/dev.md) and [series](../projects/ori-harness/series.md). |
+| [ori-harness](../projects/ori-harness/project.toml) | Candidate worktree lint, [development](../projects/ori-harness/dev.md), [series](../projects/ori-harness/series.md), [review](../projects/ori-harness/review.md) and [publication](../projects/ori-harness/publish.md). |
 | [osa-k](../projects/osa-k/project.toml) | Standalone [development](../projects/osa-k/dev.md), [self-test checks](../projects/osa-k/checks/__init__.py), [series](../projects/osa-k/series.md), [review](../projects/osa-k/review.md) and [publication](../projects/osa-k/publish.md). |
 | [tools/ori-check](../tools/ori-check) and [tools/ori-osak](../tools/ori-osak) | Local entry points for project checks and OSA-K analysis. |
 | [Read-only reviewer](../agents/ori_personal_reviewer.toml) | Evidence for [full](../skills/ori-mr-review/references/full-review.md) and [incremental](../skills/ori-mr-review/references/incremental-review.md) reviews. The coordinator handles [publication](../skills/ori-mr-review/references/publication.md). |
