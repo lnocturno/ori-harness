@@ -82,6 +82,30 @@ def summarize(monitor, item, entry, approved):
     )
 
 
+def readiness(row):
+    """Rank the decisions available to the author before unfinished agent work."""
+    if row["draft"]:
+        return 8
+    state = row["agent"]["state"]
+    if state == "passed":
+        human = row["human"]
+        if human["open"]:
+            return 2
+        return 0 if human["approved"] else 1
+    return {"findings": 3, "reviewing": 4, "recheck": 5, "pending": 6}.get(state, 7)
+
+
+def request_order(row):
+    since = row["agent"]["since"]
+    return readiness(row), since is None, since, -row["iid"]
+
+
+def project_order(group):
+    # The first root controls the project rank. Keep registry order for ties.
+    rows = group["merge_requests"]
+    return readiness(rows[0]) if rows else 9
+
+
 def stack(rows):
     """Nest unique branch matches within the visible set, including forks."""
     sources = defaultdict(list)
@@ -128,7 +152,7 @@ def inventory(name, entry, mine):
     api = mr_forge.client(root, project)
     requests = [r for r in api.status_requests()
                 if (entry.maintainer and not mine) or r["author"]["id"] == api.user_id]
-    return project, api, sorted(requests, key=lambda r: (r["draft"], -r["iid"]))
+    return project, api, requests
 
 
 def read_request(api, iid):
@@ -139,6 +163,7 @@ def read_request(api, iid):
         return item, api.approved(item), None
     except ERRORS as error:
         return item, None, f"approvals: {error}"
+
 
 def collect(entries, args):
     """Bound remote concurrency and preserve registry order, including empty projects."""
@@ -187,7 +212,8 @@ def fill(group, entry, monitor, tasks):
                        agent=dict(state="unknown", open=None, since=None, reason="error"),
                        human=dict(approved=None, open=None))
         rows.append(row)
-    group["merge_requests"] = stack(rows)
+    # Ordering before nesting ranks roots and siblings without splitting stacks.
+    group["merge_requests"] = stack(sorted(rows, key=request_order))
 
 
 def status(args):
@@ -205,4 +231,5 @@ def status(args):
     except sqlite3.Error as error:
         raise CheckBlocked(f"cannot read MR state: {error}") from error
     incomplete = any(group["errors"] for group in groups)
+    groups.sort(key=project_order)
     return dict(status="INCOMPLETE" if incomplete else "PASS", projects=groups)

@@ -191,7 +191,8 @@ class PersonalStatusTest(unittest.TestCase):
               patch.object(github, "snapshot", side_effect=ValueError("incomplete page"))):
             result = self.invoke(code=2)
         self.assertEqual(result["status"], "INCOMPLETE")
-        app, driver = result["projects"]
+        driver, app = result["projects"]
+        self.assertEqual([driver["name"], app["name"]], ["driver", "app"])
         self.assertIn("expected", app["errors"][0])
         self.assertIn("incomplete page", driver["errors"][0])
         self.assertEqual(driver["merge_requests"][0]["agent"]["state"], "unknown")
