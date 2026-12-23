@@ -3,9 +3,9 @@
 from html import escape
 
 import mr_passes
+from agents.codex import REVIEW_SIGNATURE
 from mr_contract import model_ids
 
-SIGNATURE = "— LLM Codex"
 PRIORITIES = {
     "high": ("Высокий приоритет", "High priority"),
     "medium": ("Средний приоритет", "Medium priority"),
@@ -28,12 +28,12 @@ LIKELIHOODS = {
 
 
 def signature(models):
-    return SIGNATURE + "".join(f" · `{model}`" for model in model_ids(models))
+    return REVIEW_SIGNATURE + "".join(f" · `{model}`" for model in model_ids(models))
 
 
 def validate_body(body, kind):
     if (not isinstance(body, str) or not body.strip() or "<!-- ori-mr-" in body
-            or SIGNATURE in body):
+            or REVIEW_SIGNATURE in body):
         raise ValueError(f"supply nonempty unsigned {kind} text without journal markers")
 
 

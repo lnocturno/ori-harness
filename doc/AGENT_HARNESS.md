@@ -63,7 +63,7 @@ commit the new submodule revision here.
 | [reports.py](../workflow/reports.py) | Verify local worker evidence for the requested commit and scope, including publication. |
 | [workflow/mr_contract.py](../workflow/mr_contract.py) | Defines the shared revision identity, diff coordinates, CI, discussion and publication interfaces. |
 | [workflow/mr_snapshot.py](../workflow/mr_snapshot.py) | Checks the target ref, diff, discussion inventory and CI evidence for both forges. |
-| [workflow/mr_messages.py](../workflow/mr_messages.py) | Renders headers, findings, signatures and completion notes in the project's public language. |
+| [workflow/mr_messages.py](../workflow/mr_messages.py) | Renders headers, findings and completion notes in the project's public language. Adds verified model IDs to the [Codex signature](../workflow/agents/codex/__init__.py). |
 | [workflow/mr_journal.py](../workflow/mr_journal.py) | Owns the versioned SQLite schema, per-MR locks, checkpoints and saved plans. |
 | [workflow/mr_plan.py](../workflow/mr_plan.py) | Selects review actions and exposes the next dispatchable roles. |
 | [workflow/mr_monitor.py](../workflow/mr_monitor.py) | Parses commands and displays queue status. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
