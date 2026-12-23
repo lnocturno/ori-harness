@@ -48,11 +48,6 @@ def create_tables(db):
         scope TEXT, iid INTEGER, token TEXT, expires INTEGER, plan TEXT NOT NULL,
         PRIMARY KEY (scope, iid)
     );
-    CREATE TABLE policy_stops (
-        scope TEXT, iid INTEGER, revision TEXT, plan TEXT NOT NULL,
-        blocked INTEGER NOT NULL DEFAULT 1, notified INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (scope, iid, revision)
-    );
     CREATE TABLE finding_publications (
         scope TEXT, iid INTEGER, revision TEXT, payload TEXT, marker TEXT,
         discussion TEXT, root_note, discarded INTEGER DEFAULT 0,
@@ -130,16 +125,10 @@ class ReviewJournal:
             "UPDATE claims SET plan=? WHERE scope=? AND iid=? AND token=?",
             (json.dumps(plan), self.scope, iid, token),
         )
-        stopped_roles = plan.get("blocked_roles") or plan.get("previously_blocked_roles")
-        if stopped_roles:
-            self.db.execute(
-                "UPDATE policy_stops SET plan=? WHERE scope=? AND iid=? AND revision=?",
-                (json.dumps(dict(plan, blocked_roles=stopped_roles)), self.scope, iid,
-                 digest(plan["version"])),
-            )
 
     @mr_write
     def release(self, iid, token):
+        """Relinquish ownership but leave the plan and all saved results for the next claim."""
         with self.db:
             result = self.db.execute(
                 "UPDATE claims SET token=NULL, expires=0 WHERE scope=? AND iid=? AND token=?",

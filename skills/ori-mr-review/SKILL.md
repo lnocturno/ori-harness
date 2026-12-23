@@ -73,10 +73,7 @@ use `ori-mr-monitor repeat IID VERSION_ID` instead of `start`. For an active
 claim owned by this chat, pass `--token TOKEN` to `repeat` and stop superseded
 reviewers before dispatching the returned assignment. Use a full review if either repository or branch changed.
 Use `ori-mr-monitor start IID --version VERSION_ID --again` for an explicitly requested full repeat.
-If the user explicitly asks to retry a version stopped by `cyber_policy`, use
-the same command. Use the returned snapshot and saved results. Tell the reviewers
-which roles previously stopped and finish the outstanding assignments under
-the original review scope.
+To continue an unfinished review, use ordinary `start` or the next poll's claim.
 
 After `repeat` and before each subsequent round refresh with `ori-mr-monitor show IID --token TOKEN`.
 Claimed refreshes skip CI. Use unclaimed `show IID` for fresh CI evidence and
@@ -127,18 +124,22 @@ replaces a current reviewer pass.
 Follow-ups and drafts use no journaled pass commands. Keep the same reports
 locally for a drafts-only review.
 
-For drafts only, report any interruption in chat and stop. For a claimed
-review, use the runtime error code. If only a generic interruption is
-visible, check the child turn's terminal error (`codex_error_info`) when available.
-On `cyber_policy` immediately run
-`ori-mr-monitor block-policy IID ROLE [ROLE ...] --token TOKEN`. Stop dispatch
-for this revision. Collect results from siblings already running with
-`pass-result`; add any further blocked roles with `block-policy`. Release the
-claim. Take the notice with `ori-mr-monitor take-policy-notice IID REVISION_KEY`
-using the key from `block-policy`. When `notify` is true, tell the user in this
-chat which version and roles stopped and which results were saved. Leave the
-review incomplete until the user requests another attempt. Ordinary interruptions
-retain the normal retry behavior.
+## Interrupted reviews
+
+For drafts only, report the interruption in chat and stop. When a reviewer
+is interrupted or the review cannot continue, stop dispatch and publication
+for that request. Collect complete reports from reviewers already running
+and save them with `pass-result`. Leave any pass without a valid report pending.
+If the claim, version or target changes, stop all writes immediately.
+Stop outstanding reviewers and run `ori-mr-monitor release IID TOKEN`.
+Report the revision, reason, saved results and remaining work, including any
+failure to save or release. Leave uncertain writes for reconciliation.
+
+For a queue assignment, [continue the poll](../../doc/MR_MONITOR.md#scheduled-monitoring-chat)
+even when a command for this request failed. Skip this MR for the rest of the poll.
+For a manual latest-version request superseded by a push or retarget, claim
+the new ready version and follow its action. Recheck old candidates and
+anchors against the new range. For an explicitly pinned version return drafts.
 
 ## Shared reviewer brief
 
@@ -192,15 +193,6 @@ finding remains outstanding. Draft-only and incomplete reviews stay pending.
 Report the IDs in `complete.newly_missing_agent_threads` as unavailable.
 While the same threads remain missing, `show` and `scan` expose
 `blocked_missing_threads` and their IDs. A later change schedules follow-up.
-
-If the claim, version or target changes, stop writes and outstanding
-reviewers before releasing the old token with
-`ori-mr-monitor release IID TOKEN`. For scheduled work, resume the
-[monitoring poll](../../doc/MR_MONITOR.md#scheduled-monitoring-chat).
-For a manual latest-version request, claim the new ready version and follow
-its action. Recheck old candidates and anchors
-against the new range. For an explicitly pinned version return drafts. Release
-the claim on other unfinished exits after stopping reviewers and report what remains.
 
 Return the version and links in publication order, existing discussions
 for duplicates and any coverage limits. For drafts, return each signed comment

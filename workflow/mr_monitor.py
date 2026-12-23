@@ -94,7 +94,7 @@ def main():
     start.add_argument(
         "--again",
         action="store_true",
-        help="manually resume a stopped review or repeat a completed review",
+        help="start a fresh full review of the specified version",
     )
     repeat = commands.add_parser("repeat", help="review changes since the last completed version")
     repeat.add_argument("iid", type=int)
@@ -122,15 +122,6 @@ def main():
     decide = commands.add_parser("decide", help="save candidate decisions from JSON on stdin")
     decide.add_argument("iid", type=int)
     decide.add_argument("--token", required=True)
-    block = commands.add_parser("block-policy", help="park an incomplete review after cyber_policy")
-    block.add_argument("iid", type=int)
-    block.add_argument("roles", nargs="+", help="assignments stopped with cyber_policy")
-    block.add_argument("--token", required=True)
-    notice = commands.add_parser(
-        "take-policy-notice", help="take a pending notice for chat delivery"
-    )
-    notice.add_argument("iid", type=int)
-    notice.add_argument("revision", help="revision key returned by block-policy or scan")
     release = commands.add_parser("release", help="release an unfinished review")
     release.add_argument("iid", type=int)
     release.add_argument("token")
@@ -257,10 +248,6 @@ def main():
                 )
             elif args.command == "decide":
                 result = monitor.decide(args.iid, args.token, json.load(sys.stdin))
-            elif args.command == "block-policy":
-                result = monitor.block_policy(args.iid, args.token, args.roles)
-            elif args.command == "take-policy-notice":
-                result = monitor.take_policy_notice(args.iid, args.revision)
             elif args.command == "release":
                 result = monitor.release(args.iid, args.token)
             elif args.command == "complete":

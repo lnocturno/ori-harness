@@ -35,7 +35,6 @@ def walk(db, registry, *, status=False, cursor=None, worker=None,
     """Keep decisions and reservations in each project's existing monitor."""
     enabled = [name for name, entry in registry.projects.items() if entry.monitor]
     errors = []
-    notices = []
     projects = []
     rows = []
     visited = [cursor] if cursor else []
@@ -69,14 +68,13 @@ def walk(db, registry, *, status=False, cursor=None, worker=None,
             projects.append(context)
             rows.extend({**context, **row} for row in result["merge_requests"])
             continue
-        notices.extend({**context, **row} for row in result["pending_policy_notices"])
         if not result["claimed"]:
             visited.append(f"{name}:0")
             continue
         visited.append(f"{name}:{result['iid']}")
-        return {**result, **context, **review, "errors": errors, "pending_policy_notices": notices,
+        return {**result, **context, **review, "errors": errors,
                 "cursor": ",".join(visited)}
     if status:
         return dict(projects=projects, merge_requests=rows, errors=errors)
-    return dict(claimed=False, next_action="stop", errors=errors, pending_policy_notices=notices,
+    return dict(claimed=False, next_action="stop", errors=errors,
                 reason="incomplete_scan" if errors else "no_work")
