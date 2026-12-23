@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import branches
 import check
 import mr_publication as publisher
 import mr_publish
@@ -159,7 +160,7 @@ class CheckedPublicationTest(Publication):
                         "-m", "prepared series").stdout.strip()
         worktree = self.home / "series"
         git(self.repo, "worktree", "add", "--detach", str(worktree), self.head)
-        check.deliver_rewrite(self.repo, worktree, SOURCE, self.base, self.head, checked)
+        branches.deliver_rewrite(self.repo, worktree, SOURCE, self.base, self.head, checked)
         self.api.pr["head"]["sha"] = self.head
         self.prepare()
         return checked

@@ -8,9 +8,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-import mr_publication
-from git_ops import CheckBlocked, CheckError
-from mr_forge import open_forge
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
+
+import mr_publication  # noqa: E402
+from git_ops import CheckBlocked, CheckError  # noqa: E402
+from mr_forge import open_forge  # noqa: E402
 
 
 def main():
