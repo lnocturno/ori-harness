@@ -81,9 +81,27 @@ class GitHub(ReviewSnapshots):
     def reference(self, iid):
         return f"#{iid}"
 
+    def open_rows(self):
+        return self.pages("pulls?state=open&sort=created&direction=asc")
+
     def opened(self):
-        rows = self.pages("pulls?state=open&sort=created&direction=asc")
-        return [dict(iid=row["number"], draft=row["draft"]) for row in rows]
+        return [dict(iid=row["number"], draft=row["draft"]) for row in self.open_rows()]
+
+    def status_requests(self):
+        return [dict(iid=row["number"], draft=row["draft"], author=author(row["user"]),
+                     title=row["title"], web_url=row["html_url"]) for row in self.open_rows()]
+
+    def approved(self, item):
+        # Reviews arrive oldest first. A later comment leaves a decision intact.
+        decisions = {}
+        for thread in item["discussions"]:
+            for note in thread["notes"]:
+                state = note.get("review_state")
+                reviewer = note["author"]["id"]
+                if (state in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
+                        and reviewer not in ("deleted", item["author"]["id"])):
+                    decisions[reviewer] = state
+        return "APPROVED" in decisions.values()
 
     @property
     def project_id(self):
