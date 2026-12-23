@@ -35,12 +35,25 @@ ori mr status --mine
 ori mr status --project sample --json
 ```
 
-Each project with review support gets a section, including empty projects
-and drafts. The default scope is the authenticated author's requests.
-Set `maintainer = true` on a project to include other authors there.
-A star marks your requests in those sections. Use `--mine` to narrow all
-sections. Terminal request numbers link to the forge. A child targets its
-parent's source repository and branch. Only a unique visible match nests.
+The table groups requests by project. The default scope is the authenticated
+author's requests. Set `maintainer = true` on a project to include other
+authors there. A star marks your requests in those projects. Use `--mine`
+to narrow the view. The MR column links directly to the request on either
+forge. The footer counts open requests, drafts and successful agent reviews,
+then lists projects with no matching requests. Failed queries appear separately.
+
+Agent-reviewed requests with no remaining agent work come first. Within
+that group, approved changes without open human threads lead, followed by
+changes without human feedback and then those with open human threads.
+Next come agent findings, active reviews, rechecks, pending reviews,
+blocked or unavailable reviews, and finally drafts. Within a tier, older
+known state timestamps lead, then higher request numbers.
+
+A child targets its parent's source repository and branch. Only a unique
+visible match nests. Each stack stays with its root, even if a child would
+otherwise sort earlier. Projects sort by their highest-priority root,
+keeping registry order for ties. JSON preserves the same ordering, empty
+projects and native forge references.
 
 - **AGENT** shows `Pending`, `Reviewing` or `Recheck` while work is outstanding.
   Counts in parentheses include still-open threads from prior revisions.
