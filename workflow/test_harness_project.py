@@ -40,7 +40,7 @@ class HarnessProject(unittest.TestCase):
                           'printf "%s %s" "$3" "$5" > "$HOME/checked-range"\n'
                           'exit "${ORI_CHECK_STATUS:-0}"\n')
         runner.chmod(0o755)
-        self.workflow("bind", "ori-harness", ".", "--branch-prefix", "alice")
+        self.ori("project", "bind", "ori-harness", ".", "--branch-prefix", "alice")
 
     def command(self, *args, cwd=None, status=0):
         result = subprocess.run(
@@ -52,8 +52,8 @@ class HarnessProject(unittest.TestCase):
     def git(self, *args, cwd=None):
         return self.command("git", *args, cwd=cwd).stdout.strip()
 
-    def workflow(self, *args, **kwargs):
-        return json.loads(self.command("ori-workflow", *args, **kwargs).stdout)
+    def ori(self, *args, **kwargs):
+        return json.loads(self.command("ori", *args, "--json", **kwargs).stdout)
 
     def task(self, name):
         task = self.home / name
@@ -67,9 +67,33 @@ class HarnessProject(unittest.TestCase):
 
     def deliver(self, task, head, status=0):
         return self.command(
-            "ori-workflow", "deliver", "--worktree", task, "--branch", f"alice/{task.name}",
+            "ori", "branch", "deliver", "--json", "--worktree", task,
+            "--branch", f"alice/{task.name}",
             "--base", self.base, "--head", head, status=status,
         )
+
+    def test_installed_ori_reports_the_same_project_in_text_and_json(self):
+        text = self.command("ori", "project", "show", "--require", "dev").stdout
+        data = self.ori("project", "show", "--require", "dev")
+        self.assertIn("Project: ori-harness", text.splitlines())
+        self.assertIn(f"Guide: {data['guide']}", text.splitlines())
+        self.assertIn("Branch prefix: alice", text.splitlines())
+
+        # The fixture replaces ori-check. Surface the same problem outside any clone.
+        text = self.command("ori", "project", "doctor", "--all", cwd=self.home, status=2).stdout
+        data = self.ori("project", "doctor", "--all", cwd=self.home, status=2)
+        row = data["projects"]["ori-harness"]
+        self.assertIn("BLOCKED", text)
+        self.assertIn(str(self.root), text)
+        self.assertIn(row["readiness"]["check"]["errors"][0], text)
+
+    def test_installed_ori_requires_a_group_and_an_explicit_action(self):
+        for args in (("bind",), ("project",), ("project", "show", "--req", "dev"),
+                     ("project", "doctor", "--all", "--repository", str(self.root))):
+            with self.subTest(args=args):
+                result = self.ori(*args, status=1)
+                self.assertEqual(result["status"], "FAIL")
+                self.assertIn("ori", result["errors"][0])
 
     def test_standalone_audit_needs_a_branch_but_no_binding(self):
         repo = self.home / "standalone"
@@ -77,26 +101,26 @@ class HarnessProject(unittest.TestCase):
         self.git("-c", "user.name=Test", "-c", "user.email=t@example.org",
                  "commit", "--allow-empty", "-qm", "base", cwd=repo)
         self.command("ori-audit", "register", "sample", repo, "--ref", "stable")
-        self.workflow("unbind", "ori-harness")
-        row = self.workflow("check-setup", "--all")["projects"]["sample"]
+        self.ori("project", "unbind", "ori-harness")
+        row = self.ori("project", "doctor", "--all")["projects"]["sample"]
         self.assertTrue(row["audit_only"])
         self.assertEqual(row["capabilities"], [])
         self.assertEqual(row["revision"], self.git("rev-parse", "HEAD", cwd=repo))
-        self.workflow("check-setup", cwd=repo, status=2)
+        self.ori("project", "doctor", cwd=repo, status=2)
         self.git("branch", "-m", "other", cwd=repo)
-        self.workflow("check-setup", "--all", status=2)
+        self.ori("project", "doctor", "--all", status=2)
         self.git("branch", "-m", "stable", cwd=repo)
         self.git("config", "harness.project", "other", cwd=repo)
-        self.workflow("check-setup", "--all", status=2)
-        result = self.workflow("unbind", "sample", cwd=self.home)
+        self.ori("project", "doctor", "--all", status=2)
+        result = self.ori("project", "unbind", "sample", cwd=self.home)
         self.assertTrue(result["unregistered"])
         self.assertFalse(result["unbound"])
         self.assertEqual(self.git("config", "harness.project", cwd=repo), "other")
-        self.assertEqual(self.workflow("check-setup", "--all")["projects"], {})
+        self.assertEqual(self.ori("project", "doctor", "--all")["projects"], {})
         self.assertTrue((self.home / "state/ori-harness/audit/journal.sqlite3").is_file())
 
     def test_readiness_tracks_live_links_across_checkout_updates(self):
-        report = self.workflow("check-setup", "--all", status=2)
+        report = self.ori("project", "doctor", "--all", status=2)
         self.assertEqual(set(report["projects"]), {"ori-harness"})
         self.assertEqual(report["checkout"]["harness"], self.base)
         harness = report["projects"]["ori-harness"]
@@ -104,19 +128,19 @@ class HarnessProject(unittest.TestCase):
         self.assertFalse(harness["monitor"])
         (self.root / "example").touch()
         updated = self.commit(self.root)
-        current = self.workflow("check-setup", "--all", status=2)
+        current = self.ori("project", "doctor", "--all", status=2)
         self.assertEqual(current["checkout"]["harness"], updated)
         self.assertEqual(current["projects"]["ori-harness"]["readiness"], harness["readiness"])
 
     def test_single_and_all_agree_on_missing_runner(self):
-        row = self.workflow("check-setup", "--all", status=2)["projects"]["ori-harness"]
-        single = self.workflow("check-setup", "--repository", self.root, status=2)
+        row = self.ori("project", "doctor", "--all", status=2)["projects"]["ori-harness"]
+        single = self.ori("project", "doctor", "--repository", self.root, status=2)
         self.assertEqual(row, single)
         self.assertEqual(single["readiness"]["dev"]["status"], "PASS")
 
     def test_missing_series_skill_blocks_merge_without_poisoning_lint(self):
         (self.home / ".agents/skills/ori-series").unlink()
-        report = self.workflow("check-setup", "--all", status=2)
+        report = self.ori("project", "doctor", "--all", status=2)
         harness = report["projects"]["ori-harness"]
         self.assertEqual(harness["revision"], self.base)
         ready = harness["readiness"]
@@ -128,8 +152,8 @@ class HarnessProject(unittest.TestCase):
 
     def test_github_review_and_publication_target_the_harness(self):
         task = self.task("topic")
-        review = self.workflow("project", "--require", "review", cwd=task)
-        publish = self.workflow("project", "--require", "publish", cwd=task)
+        review = self.ori("project", "show", "--require", "review", cwd=task)
+        publish = self.ori("project", "show", "--require", "publish", cwd=task)
         for name, info in (("review", review), ("publish", publish)):
             self.assertEqual(info["forge"], "github")
             self.assertEqual(info["github_repository"], "lnocturno/ori-harness")
@@ -143,18 +167,18 @@ class HarnessProject(unittest.TestCase):
 
     def test_two_tasks_share_the_binding_and_deliver_independent_branches(self):
         code, docs = self.task("code"), self.task("docs")
-        setup = self.workflow("check-setup", cwd=code, status=2)
+        setup = self.ori("project", "doctor", cwd=code, status=2)
         self.assertEqual(setup["capabilities"],
                          ["dev", "series", "lint", "check", "merge", "review", "publish"])
         for task, capability in ((code, "dev"), (docs, "series")):
-            info = self.workflow("project", "--require", capability, cwd=task)
+            info = self.ori("project", "show", "--require", capability, cwd=task)
             self.assertEqual(info["project"], "ori-harness")
             self.assertEqual(info["report_language"], "en")
             self.assertEqual(info["branch_prefix"], "alice")
             self.assertEqual(info["base_branch"], "main")
             self.assertEqual(Path(info["guide"]),
                              self.root / "projects/ori-harness" / f"{capability}.md")
-        self.workflow("project", "--require", "check", cwd=docs)
+        self.ori("project", "show", "--require", "check", cwd=docs)
 
         (code / "workflow/example.py").write_text("EXAMPLE = True\n")
         for entry in ("harness_lint",):
@@ -183,7 +207,7 @@ class HarnessProject(unittest.TestCase):
         head = self.commit(task)
         self.git("branch", "alice/guide", head)
         self.git("branch", "other", head)
-        result = self.workflow("merge", "--worktree", task, "--branch", "alice/guide",
+        result = self.ori("branch", "merge", "--worktree", task, "--branch", "alice/guide",
                                "--base", self.base, "--head", head)
         self.assertEqual(result["head"], head)
         self.assertEqual((self.home / "checked-range").read_text(), f"{self.base} {head}")
@@ -214,17 +238,17 @@ class HarnessProject(unittest.TestCase):
         self.git("commit", "-qm", "update", cwd=task)
         head = self.git("rev-parse", "HEAD", cwd=task)
         self.git("branch", "alice/update", head)
-        args = ("merge", "--worktree", task, "--branch", "alice/update",
+        args = ("branch", "merge", "--worktree", task, "--branch", "alice/update",
                 "--base", self.base, "--head", head)
-        self.workflow(*args, status=1)
+        self.ori(*args, status=1)
         self.assertEqual(self.git("rev-parse", "main"), self.base)
         self.git("checkout", "-q", "--detach", cwd=child)
         (child / "version").write_text("local")
-        self.workflow(*args, status=1)
+        self.ori(*args, status=1)
         self.assertEqual((child / "version").read_text(), "local")
         self.assertEqual(self.git("rev-parse", "main"), self.base)
         (child / "version").write_text("one")
-        self.assertTrue(self.workflow(*args)["deleted"])
+        self.assertTrue(self.ori(*args)["deleted"])
         self.assertEqual(self.git("rev-parse", "HEAD", cwd=child), revision)
         self.assertEqual(self.git("status", "--porcelain"), "")
 

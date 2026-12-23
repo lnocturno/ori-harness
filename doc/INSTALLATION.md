@@ -7,8 +7,8 @@ link back to that checkout.
 | Task | What you need |
 | --- | --- |
 | Delegate a single task | Python 3.11+, Git 2.45+, tar and a compatible [executor](CONFIGURATION.md#executors) |
-| Use `ori-workflow` locally | Python 3.11+, Git 2.45+ with `--no-lazy-fetch` and a Git identity for commits |
-| Use skills on a local project | The prerequisites for `ori-workflow` and a [coding agent](#choose-an-agent) with access to the checkout |
+| Use `ori` locally | Python 3.11+, Git 2.45+ with `--no-lazy-fetch` and a Git identity for commits |
+| Use skills on a local project | The prerequisites for `ori` and a [coding agent](#choose-an-agent) with access to the checkout |
 | Develop ori-harness | The full checkout with both submodules, GNU Make and `uvx` for lint. See [test prerequisites](../CONTRIBUTING.md#check-a-change). |
 | Run `ori-check` | rsync, OpenSSH and a [worker](ORI_CHECK.md#prepare-the-hosts) |
 | Review or publish | [GitHub](#connect-github) or [GitLab](#connect-gitlab) CLI access. Publication also requires passing project checks. |
@@ -46,7 +46,7 @@ git clone --recurse-submodules https://github.com/lnocturno/ori-harness.git
 cd ori-harness
 python3 install.py setup
 export PATH="$HOME/.local/bin:$PATH"
-ori-workflow --help
+ori --help
 ```
 
 For an existing checkout run `git submodule update --init --checkout --recursive`
@@ -90,8 +90,8 @@ definition. Choose **one** of these targets per clone.
 From the harness checkout, the command for a prepared external adapter is
 
 ```sh
-ori-workflow bind "$HOME/adapters/sample" "$HOME/src/sample" --branch-prefix alice
-ori-workflow project --repository "$HOME/src/sample" --require dev
+ori project bind "$HOME/adapters/sample" "$HOME/src/sample" --branch-prefix alice
+ori project show --repository "$HOME/src/sample" --require dev
 ```
 
 Use your own prefix in place of `alice`. Without a prefix, give the chat
@@ -105,8 +105,8 @@ supplies skills, install them with
 From the checkout serving the installed links, run
 
 ```sh
-ori-workflow bind ori-harness . --branch-prefix alice
-ori-workflow project --require dev
+ori project bind ori-harness . --branch-prefix alice
+ori project show --require dev
 ori-check plan --ref HEAD
 ```
 
@@ -130,8 +130,8 @@ is a separate development target. From the harness checkout, with a
 sibling clone at `../osa-k`, run
 
 ```sh
-ori-workflow bind osa-k ../osa-k --branch-prefix alice
-ori-workflow project --repository ../osa-k --require dev
+ori project bind osa-k ../osa-k --branch-prefix alice
+ori project show --repository ../osa-k --require dev
 ori-check plan --repo ../osa-k --ref HEAD
 ```
 
@@ -186,15 +186,15 @@ the actual port. The origin supplies the server and project. See the
 ## Check the local setup
 
 ```sh
-ori-workflow project
-ori-workflow check-setup
-ori-workflow check-setup --all
+ori project show
+ori project doctor
+ori project doctor --all
 ```
 
 The first command identifies the binding. The second reports prerequisites
 for that clone. The third checks all [registered checkouts](CONFIGURATION.md#local-project-registry)
-and reports the harness HEAD and submodule pins under `checkout`.
-Each `readiness` entry has its own status and errors. Any blocked capability
+and reports the harness HEAD and submodule pins. Use `ori project doctor --all --json`
+for the `checkout` revisions and per-project details. Each `readiness` entry has its own status and errors. Any blocked capability
 makes the overall command return nonzero. The checks do not run lint,
 test logins or contact workers.
 
@@ -206,7 +206,7 @@ that support it, `publish`.
 
 | Symptom | What to inspect |
 | --- | --- |
-| Command missing or from another checkout | Run `command -v ori-workflow` and `readlink -f "$(command -v ori-workflow)"`. Put the intended directory first on PATH. |
+| Command missing or from another checkout | Run `command -v ori` and `readlink -f "$(command -v ori)"`. Put the intended directory first on PATH. |
 | Existing personal configuration | Inspect the named link or role. Setup avoids overwriting personal files. Resolve ownership before reinstalling. |
 | Missing binding, guide or required path | Check the clone and [adapter markers](PROJECTS.md#manifest-reference). Use the original adapter directory for an existing binding. |
 | No matching local branch | Check `git branch --list` and the configured branch. A remote-tracking ref alone cannot serve as the registered local branch. |
@@ -228,9 +228,12 @@ Refresh the dependencies and managed resources from that checkout.
 git submodule sync --recursive
 git submodule update --init --checkout --recursive
 python3 install.py setup
-ori-workflow check-setup --all
+ori project doctor --all
 ```
 
+Review the [local commands](AGENT_WORKFLOW.md#local-workflow-commands)
+when updating scripts and adapter skills. Remove obsolete command links
+only after confirming that they point into this checkout.
 Repeat project-specific setup for changed project skill links. Open a new
 chat to load the updated instructions. Commands and symlinked skills use
 the files in the installed checkout. [Updating the kit pin](../CONTRIBUTING.md#update-the-pinned-osa-k)
@@ -243,10 +246,10 @@ the links *before* moving the checkout. The following command lists
 candidates in the default directories without removing anything.
 
 ```sh
-find "$HOME/.local/bin" "$HOME/.agents/skills" -maxdepth 1 -type l -name 'ori-*' -printf '%p -> %l\n'
+find "$HOME/.local/bin" "$HOME/.agents/skills" -maxdepth 1 -type l \( -name ori -o -name 'ori-*' \) -printf '%p -> %l\n'
 ```
 
-1. To drop a project, run [`ori-workflow unbind NAME`](CONFIGURATION.md#move-or-remove-a-project)
+1. To drop a project, run [`ori project unbind NAME`](CONFIGURATION.md#move-or-remove-a-project)
    before unlinking commands. This removes its local registration and the
    matching clone's Git settings across all its worktrees.
 2. Use `unlink` on individual links whose target belongs to this checkout

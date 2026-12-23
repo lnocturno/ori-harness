@@ -39,7 +39,7 @@ git submodule update --init --checkout --recursive
 For agent development follow [AGENTS.md](AGENTS.md) and the
 [development guide](projects/ori-harness/dev.md). `$ori-dev` manages its own
 detached worktree and delivers a local branch. Run candidate scripts by
-path, for example `python3 workflow/check.py --help`. Commands on PATH
+path, for example `python3 workflow/ori --help`. Commands on PATH
 can still point at the installed revision.
 
 ### Try installation in a disposable home
@@ -61,8 +61,8 @@ sandbox=$(mktemp -d)
     git clone --no-local --recurse-submodules . "$sandbox/ori-harness"
     cd "$sandbox/ori-harness"
     python3 install.py setup
-    ori-workflow bind ori-harness . --branch-prefix alice
-    ori-workflow project --require dev
+    ori project bind ori-harness . --branch-prefix alice
+    ori project show --require dev
     ori-check plan --ref HEAD
 )
 printf 'Inspect the disposable clone and home under %s\n' "$sandbox"

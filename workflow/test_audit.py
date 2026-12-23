@@ -822,7 +822,7 @@ class Audit(unittest.TestCase):
         git(harness, "config", "user.email", "test@example.com")
         for p in (
             "script",
-            "workflow/check.py",
+            "workflow/ori",
             "AGENTS.md",
             "README.md",
             "doc/AGENT_HARNESS.md",
@@ -1035,7 +1035,7 @@ class Audit(unittest.TestCase):
         task = self.home / "linked"
         self.git("worktree", "add", "-q", "--detach", str(task))
         subprocess.run(
-            [sys.executable, "-B", COMMAND.with_name("check.py"), "bind", FIXTURES / "driver",
+            [sys.executable, "-B", COMMAND.with_name("ori"), "project", "bind", FIXTURES / "driver",
              "--branch-prefix", "release/alice"],
             cwd=task, check=True, capture_output=True,
             env=dict(os.environ, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / "config")),

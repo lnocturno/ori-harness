@@ -85,8 +85,8 @@ ori-audit register my-project /path/to/checkout --ref stable
 ori-audit plan --project my-project --prompt 'Assess the build scripts.'
 ```
 
-Run `ori-workflow check-setup --all` to verify the standalone entry.
-To remove it, run [`ori-workflow unbind my-project`](CONFIGURATION.md#move-or-remove-a-project).
+Run `ori project doctor --all` to verify the standalone entry.
+To remove it, run [`ori project unbind my-project`](CONFIGURATION.md#move-or-remove-a-project).
 This preserves the journal and saved runs.
 
 Binding a bundled or [external project](PROJECTS.md)

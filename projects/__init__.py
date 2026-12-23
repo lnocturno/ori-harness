@@ -336,7 +336,7 @@ def select(root, requested=None, *, capability=None, revision=None):
         if current := binding(root):
             raise ValueError(f"{root}: unknown harness.project {current!r}")
         raise ValueError(
-            f"{root}: missing local harness.project. Run ori-workflow bind PROJECT PATH"
+            f"{root}: missing local harness.project. Run ori project bind PROJECT PATH"
         )
     name = project.name
     if revision is None:

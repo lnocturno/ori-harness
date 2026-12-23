@@ -489,8 +489,8 @@ class GitDelivery(unittest.TestCase):
         (self.root / "untracked").write_text("new root edits")
         (self.child / "value").write_text("new child edits")
         task = self.tmp / "repair"
-        cli = Path(__file__).resolve().parents[2] / "workflow/check.py"
-        command = [sys.executable, "-B", cli, "repair-worktree", out, "--repository",
+        cli = Path(__file__).resolve().parents[2] / "workflow/ori"
+        command = [sys.executable, "-B", cli, "snapshot", "restore", "--json", out, "--repository",
                    self.root, "--worktree", task]
         # A damaged report must not create a checkout.
         (out / "input.json").write_text(json.dumps({**manifest, "tree": original}))
