@@ -744,6 +744,46 @@ class InventoryTest(unittest.TestCase):
         self.monitor.complete(1, 21, token, snap["threads_at"])
         self.assertFalse(self.summary()["review_needed"])
 
+    def test_previously_stopped_review_resumes_with_saved_passes(self):
+        self.api.add(1)
+        first = self.monitor.take_next(review_existing=True)
+        token = first["token"]
+        self.monitor.review_passes(1, token, scope="kernel")
+        self.monitor.review_passes(1, token, role="code", agent="prod",
+                                   findings=[], coverage={"reviewed": ["replica.c"]})
+
+        # A stopped revision in an existing journal has both a claim and a stop record.
+        plan = self.monitor.show(1, token)["review_plan"]
+        plan["blocked_roles"] = ["kernel"]
+        with self.db:
+            self.db.execute("CREATE TABLE IF NOT EXISTS policy_stops "
+                            "(scope, iid, revision, plan, blocked, notified)")
+            self.db.execute("INSERT INTO policy_stops VALUES (?, 1, ?, ?, 1, 0)",
+                            (self.api.scope, digest(first["version"]), json.dumps(plan)))
+            self.db.execute("UPDATE claims SET plan=? WHERE token=?", (json.dumps(plan), token))
+        self.assertEqual(self.monitor.start(1, 20, again=True)["reason"], "in_progress")
+        self.monitor.release(1, token)
+
+        monitor = ori_monitor(self.api, self.db)
+        resumed = monitor.take_next()
+        self.assertEqual(resumed["prior_reason"], "unfinished")
+        self.assertEqual(resumed["review_plan"]["passes"], plan["passes"])
+        self.assertEqual(resumed["ready_roles"], ["tests", "kernel"])
+        token = resumed["token"]
+        with self.assertRaisesRegex(ValueError, "missing reviewer results"):
+            monitor.complete(1, 20, token, resumed["threads_at"])
+        monitor.review_passes(1, token, role="tests", agent="tests",
+                              findings=[], coverage={"reviewed": ["notes.md"]})
+        monitor.release(1, token)
+
+        manual = monitor.start(1)
+        self.assertEqual(manual["ready_roles"], ["kernel"])
+        for role in ("kernel", "series"):
+            monitor.review_passes(1, manual["token"], role=role, agent=role, findings=[],
+                                  coverage={"reviewed": ["replica.c", "notes.md"]})
+        monitor.complete(1, 20, manual["token"], manual["threads_at"])
+        self.assertEqual(monitor.take_next()["reason"], "no_work")
+
     def test_next_after_expiry_keeps_incremental_scope(self):
         item = self.api.add(1)
         self.finish()
