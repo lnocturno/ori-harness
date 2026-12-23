@@ -1,4 +1,4 @@
-"""Fixed harness resources required by installation and instruction validation."""
+"""Public skills and their implicit invocation policies."""
 
 HARNESS_ENTRY_POINTS = {
     "ori-audit": False,
@@ -12,5 +12,3 @@ HARNESS_ENTRY_POINTS = {
     "ori-series-finish": False,
     "ori-series-osak": False,
 }
-
-HARNESS_ROLES = ("ori_personal_reviewer",)

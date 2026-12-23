@@ -3,7 +3,6 @@
 
 import argparse
 import hashlib
-import os
 import shlex
 import shutil
 import subprocess
@@ -12,7 +11,8 @@ import tempfile
 from pathlib import Path
 
 import projects
-from workflow.entry_points import HARNESS_ENTRY_POINTS, HARNESS_ROLES
+from workflow.agents import codex
+from workflow.entry_points import HARNESS_ENTRY_POINTS
 
 ROOT = Path(__file__).resolve().parent
 
@@ -49,21 +49,15 @@ def project_links(home, project):
         yield source, home / ".agents/skills" / name
 
 
-def personal_roles(codex_home):
-    for name in HARNESS_ROLES:
-        source = ROOT / "agents" / f"{name}.toml"
-        yield source, codex_home / "agents" / source.name
-
-
 def role_copy(body):
     # Only an intact managed copy may be refreshed.
     digest = hashlib.sha256(body).hexdigest()
     return f"# Installed by ori-harness (sha256 {digest})\n".encode() + body
 
 
-def pending_roles(codex_home):
+def pending_roles():
     updates = {}
-    for source, target in personal_roles(codex_home):
+    for source, target in codex.personal_roles(ROOT):
         if not source.is_file():
             raise ValueError(f"missing installation source: {source}")
         expected = role_copy(source.read_bytes())
@@ -99,8 +93,8 @@ def install_links(links):
             target.symlink_to(source, target_is_directory=source.is_dir())
 
 
-def install_personal(home, codex_home, bindir):
-    roles = pending_roles(codex_home)
+def install_personal(home, bindir):
+    roles = pending_roles()
     install_links(personal_links(home, bindir))
 
     for target, contents in roles.items():
@@ -118,10 +112,6 @@ def worktree_root(path):
     if result.returncode:
         raise ValueError(f"expected a Git worktree at {path}")
     return Path(result.stdout.rstrip("\n"))
-
-
-def codex_directory():
-    return Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser()
 
 
 def revisions():
@@ -179,7 +169,7 @@ def local_requirements(root, project, bindir):
         elif target.parent == bindir:
             check_path(target.name, source, notes)
 
-    for source, target in personal_roles(codex_directory()) if review else ():
+    for source, target in codex.personal_roles(ROOT) if review else ():
         if not source.is_file():
             review_notes.append(f"missing installation source: {source}")
         elif (
@@ -273,7 +263,7 @@ def main():
 
             return print_setup(diagnose(root, project, bindir))
         links = list(project_links(home, project))
-        install_personal(home, codex_directory(), bindir)
+        install_personal(home, bindir)
         install_links(links)
         if project is not None:
             projects.bind(root, project, args)
