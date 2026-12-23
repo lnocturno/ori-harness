@@ -28,8 +28,8 @@ commands and skills link to it.
 git submodule update --init --checkout --recursive
 python3 install.py setup
 export PATH="$HOME/.local/bin:$PATH"
-ori-workflow bind ori-harness . --branch-prefix alice
-ori-workflow project --require dev
+ori project bind ori-harness . --branch-prefix alice
+ori project show --require dev
 ori-check plan --ref HEAD
 ```
 
@@ -37,6 +37,9 @@ Replace `alice` with your preferred branch prefix. The last two commands
 should identify `ori-harness` on `main` and list the `lint` and
 `python` worker stages. This preview needs no agent, worker, forge
 account or external adapter.
+
+Use `ori --help` to explore [local commands](doc/AGENT_WORKFLOW.md#local-workflow-commands).
+For structured output, try `ori project show --json`.
 
 Open this checkout in your coding agent. Codex is the primary client
 and the examples use its `$ori-…` syntax. For other clients, check the

@@ -10,7 +10,7 @@ or a checking host may still process source while producing it.
   revision. A project can provide Python extensions, executable lint
   scripts, worker commands and skills. Only bind directories you trust.
   Changing a linked adapter can change the next run.
-- Check the destination with `ori-workflow project`. Use
+- Check the destination with `ori project show`. Use
   `ori-check plan --ref HEAD` to inspect the committed jobs locally.
   Planning can load adapter code. It does not allocate a worker.
 - Choose a model provider and worker authorized to process the repository,
@@ -21,10 +21,10 @@ or a checking host may still process source while producing it.
 
 | Operation | Local effects | External effects |
 | --- | --- | --- |
-| `install.py setup` and `ori-workflow bind` | Install links and a role, or record Git settings and a registration. | No forge write. Fetching submodules is a separate Git operation. |
+| `install.py setup` and `ori project bind` | Install links and a role, or record Git settings and a registration. | No forge write. Fetching submodules is a separate Git operation. |
 | `$ori-dev` and `$ori-series` | Create or advance a topic, or reorganize its commits in a separate worktree. | No push. |
 | `$ori-series-finish` and `$ori-series-osak` | Can commit repairs and reorganize the passing topic. Request a report only to leave the topic unchanged. | Can send source to a worker even for a report. |
-| `ori-workflow merge` | Checks the final series, advances the local base and removes the integrated local topic on success. | Can send source to a worker. Leaves remote refs alone. |
+| `ori branch merge` | Checks the final series, advances the local base and removes the integrated local topic on success. | Can send source to a worker. Leaves remote refs alone. |
 | `$ori-delegate` and `$ori-audit` | Save prompts, results and job state. Audit also records findings. Audit repair can deliver new local branches. | The chosen executor can read the assigned source. |
 | `$ori-publish … text only` | Drafts a title and body in chat. | No push or request creation. |
 | `$ori-publish` with publication requested | Can prepare commits, run checks and save a publication plan. | Pushes a branch and opens or reuses a pull or merge request. |
