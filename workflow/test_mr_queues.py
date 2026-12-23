@@ -215,16 +215,11 @@ review_existing = false
         self.assertEqual(self.cli("next", "--all", *cursor)["reason"], "no_work")
         self.assertEqual(self.cli("next", "--all")["iid"], 1)
 
-    def test_queue_failure_and_notices_stay_with_their_clones(self):
-        self.app.items[1]["draft"] = True
-        self.cli("status", "--all", "--json")
-        with closing(sqlite3.connect(self.db)) as db, db:
-            db.execute("INSERT INTO policy_stops (scope,iid,revision,plan) VALUES (?,?,?,?)",
-                       (self.app.scope, 2, "stopped", "{}"))
-        result = self.cli("next", "--all")
-        self.assertEqual(result["project_name"], "lib")
-        self.assertEqual(result["pending_policy_notices"][0]["repository"], str(self.app.repo))
+    def test_queue_failure_stays_with_its_clone(self):
         with patch.object(self.app, "opened", side_effect=OSError("offline")):
+            result = self.cli("next", "--all")
+            self.assertEqual(result["project_name"], "lib")
+            self.assertEqual(result["errors"][0]["repository"], str(self.app.repo))
             end = self.cli("next", "--all", "--cursor", result["cursor"])
             self.assertEqual(end["reason"], "no_work")
             status = self.cli("status", "--all", "--json")

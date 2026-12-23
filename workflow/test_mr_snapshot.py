@@ -124,7 +124,7 @@ class SnapshotTest(unittest.TestCase):
                     api.pr["base"]["sha"] = "diverged"
                 item = api.snapshot(1, discussions=False)
                 last = dict(kind="reviewed", version=claim["version"])
-                decision = classify(item, last, None, False, review_existing=True,
+                decision = classify(item, last, None, review_existing=True,
                                     include_own=True, user_id=1, now=0)
                 self.assertEqual(item["version"]["base"], "changed")
                 self.assertEqual(decision["action"], "incremental_review")
@@ -159,7 +159,7 @@ class SnapshotTest(unittest.TestCase):
             with db:
                 monitor.save(claim, "reviewed")
             result = classify(api.snapshot(1, discussions=False), monitor.checkpoint(1), None,
-                              False, review_existing=True, include_own=True, user_id=1, now=0)
+                              review_existing=True, include_own=True, user_id=1, now=0)
             self.assertEqual(result["reason"], "reviewed")
             with db:
                 monitor.save(updated, "reviewed")

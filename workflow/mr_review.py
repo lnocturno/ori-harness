@@ -56,17 +56,8 @@ class Monitor(ReviewJournal):
         return self.classify(item, claim, review_existing, include_own)
 
     def classify(self, item, claim, review_existing, include_own):
-        iid = item["iid"]
-        last = self.checkpoint(iid)
-        version = item["version"]
-        stop = self.db.execute(
-            "SELECT plan FROM policy_stops WHERE scope=? AND iid=? AND revision=? AND blocked=1",
-            (self.scope, iid, digest(version)),
-        ).fetchone()
-        if stop:
-            item["policy_stop"] = json.loads(stop[0])
         item.update(mr_plan.classify(
-            item, last, claim, bool(stop), review_existing=review_existing,
+            item, self.checkpoint(item["iid"]), claim, review_existing=review_existing,
             include_own=include_own, user_id=self.api.user_id, now=time.time(),
         ))
         return item
@@ -162,25 +153,13 @@ class Monitor(ReviewJournal):
         if summary:
             for item in items:
                 item.pop("discussions", None)
-                item.pop("policy_stop", None)
                 summarize_checkpoint(item)
         return {
             "project": self.api.project,
             "initial_scan": initial,
             "merge_requests": items,
             "errors": errors,
-            "pending_policy_notices": self.pending_notices(),
         }
-
-    def pending_notices(self):
-        return [
-            {"iid": iid, "revision": revision}
-            for iid, revision in self.db.execute(
-                "SELECT iid, revision FROM policy_stops "
-                "WHERE scope=? AND notified=0 ORDER BY iid, revision",
-                (self.scope,),
-            )
-        ]
 
     def take_next(self, *, review_existing=False, include_own=False, worker=None, skip_iids=()):
         """Claim at most one MR, leaving the rest available to other chats."""
@@ -196,12 +175,11 @@ class Monitor(ReviewJournal):
                                   worker=worker, skip_locked=True)
 
         errors = []
-        notices = self.pending_notices()
         result = next(self.inventory(take, errors), None)
         if result is None:
             result = dict(claimed=False, reason="no_work" if not errors else "incomplete_scan",
                           next_action="stop")
-        return dict(result, project=self.api.project, errors=errors, pending_policy_notices=notices)
+        return dict(result, project=self.api.project, errors=errors)
 
     def require_ready(self, item, version_id):
         if (
@@ -249,23 +227,13 @@ class Monitor(ReviewJournal):
             saved = claim[1] if claim else {}
             if saved and older(item, saved):
                 raise ValueError(f"{self.api.reference(iid)} already has a newer claim")
-            stopped = status.get("policy_stop")
-            manual_retry = again and status["reason"] == "cyber_policy"
             owner = {}
             if token is not None:
                 owner = self.renew(item, token)
-            elif status["claim_expires_at"] is not None and not manual_retry:
+            elif status["claim_expires_at"] is not None:
                 return {"claimed": False, "reason": status["reason"]}
 
-            if manual_retry:
-                action = stopped["action"]
-                if action == "incremental_review" and (
-                    not last or last["version"]["head"] != stopped["reviewed_from"]
-                ):
-                    raise ValueError("the checkpoint for the stopped incremental review changed")
-            elif stopped:
-                return {"claimed": False, "reason": "cyber_policy"}
-            elif repeat:
+            if repeat:
                 if not mr_plan.can_review_incrementally(last, item):
                     raise ValueError(
                         f"{self.api.reference(iid)} needs an earlier completed review "
@@ -299,17 +267,12 @@ class Monitor(ReviewJournal):
             )
             if "order" in item:
                 plan["order"] = item["order"]
-            if manual_retry:
-                plan["previously_blocked_roles"] = stopped["blocked_roles"]
-                plan["passes"] = stopped["passes"]
-                mr_candidates.refresh_duplicates(plan["passes"], discussion_evidence(item))
-            else:
-                mr_candidates.refresh_duplicates(saved.get("passes"), discussion_evidence(item))
-                resume = not again and (status["reason"] == "unfinished" or token)
-                if resume and saved.get("action") == action and "passes" in saved:
-                    plan["passes"] = saved["passes"]
-                elif carried := mr_candidates.carry(saved):
-                    plan["carried_candidates"] = carried
+            mr_candidates.refresh_duplicates(saved.get("passes"), discussion_evidence(item))
+            resume = not again and (status["reason"] == "unfinished" or token)
+            if resume and saved.get("action") == action and "passes" in saved:
+                plan["passes"] = saved["passes"]
+            elif carried := mr_candidates.carry(saved):
+                plan["carried_candidates"] = carried
             # A restored plan may predate the current project configuration.
             self.check_scope(plan.get("passes", {}).get("scope"))
             token = token or uuid.uuid4().hex
@@ -325,13 +288,11 @@ class Monitor(ReviewJournal):
                             claim_expires_at=now + CLAIM_SECONDS)
                 self.context(item, token)
         result = {"claimed": True, "token": token, "action": action}
-        if manual_retry:
-            result["previously_blocked_roles"] = stopped["blocked_roles"]
         if action == "incremental_review":
             result["previous_version"] = last["version"]
         return {**item, **result} if context else result
 
-    def renew(self, item, token, *, allow_stopped=False):
+    def renew(self, item, token):
         version_id = (item["version"] or {}).get("id")
         if version_id is None:
             raise ValueError("the current diff version is unavailable")
@@ -349,8 +310,6 @@ class Monitor(ReviewJournal):
         plan = json.loads(row[0])
         if plan["version"] != item["version"] or older(item, plan):
             raise ValueError("review version changed, release and claim again")
-        if plan.get("blocked_roles") and not allow_stopped:
-            raise ValueError("review stopped by cyber_policy")
         if older(plan, item):
             plan["order"] = item["order"]
             self.save_plan(item["iid"], token, plan)
@@ -383,7 +342,7 @@ class Monitor(ReviewJournal):
         self.check_scope(scope)
         item = self.api.snapshot(iid, discussions=scope is not None or role == "threads",
                                  ci=False)
-        plan, threads = self.observe_claimed_threads(item, token, allow_stopped=True)
+        plan, threads = self.observe_claimed_threads(item, token)
         with self.db:
             if plan.get("finished"):
                 raise ValueError("review already completed")
@@ -427,8 +386,6 @@ class Monitor(ReviewJournal):
             elif passes is None or (scope is not None and scope != passes["scope"]):
                 raise ValueError("select the review scope once with plan-passes")
             if role is not None:
-                if role in plan.get("blocked_roles", ()):
-                    raise ValueError("this reviewer stopped without a result")
                 first_result = role not in passes["results"]
                 mr_passes.record(passes, role, agent, models=models, coverage=coverage,
                                  findings=findings, thread_verdicts=thread_verdicts)
@@ -469,57 +426,10 @@ class Monitor(ReviewJournal):
         return {"pending_candidates": mr_candidates.pending(passes)}
 
     @mr_write
-    def block_policy(self, iid, token, roles):
-        """Stop dispatch immediately while the owner collects results from existing siblings."""
-        item = self.api.snapshot(iid, discussions=False)
-        with self.db:
-            plan = self.renew(item, token, allow_stopped=True)
-            passes = plan.get("passes")
-            if plan.get("finished") or not passes or not roles:
-                raise ValueError("expected an unfinished reviewer assignment")
-            roles = set(roles)
-            pending = set(passes["required"]) - passes["results"].keys()
-            if not roles <= pending:
-                raise ValueError("blocked roles must be pending assignments")
-            first_stop = not plan.get("blocked_roles")
-            plan["blocked_roles"] = sorted(roles.union(plan.get("blocked_roles", ())))
-            revision = digest(plan["version"])
-            self.db.execute(
-                """INSERT INTO policy_stops(scope, iid, revision, plan) VALUES (?, ?, ?, ?)
-                   ON CONFLICT(scope, iid, revision) DO UPDATE SET plan=excluded.plan, blocked=1,
-                       notified=CASE WHEN ? THEN 0 ELSE notified END""",
-                (self.scope, iid, revision, json.dumps(plan), first_stop),
-            )
-            self.db.execute(
-                "UPDATE claims SET plan=? WHERE scope=? AND iid=? AND token=?",
-                (json.dumps(plan), self.scope, iid, token),
-            )
-        return {"reason": "cyber_policy", "iid": iid, "revision": revision}
-
-    def take_policy_notice(self, iid, revision):
-        with self.db:
-            row = self.db.execute(
-                """UPDATE policy_stops SET notified=1
-                   WHERE scope=? AND iid=? AND revision=? AND notified=0 RETURNING plan""",
-                (self.scope, iid, revision),
-            ).fetchone()
-        if not row:
-            return {"notify": False}
-        plan = json.loads(row[0])
-        return {
-            "notify": True,
-            "reason": "cyber_policy",
-            "iid": iid,
-            "version": plan["version"],
-            "blocked_roles": plan["blocked_roles"],
-            "completed_roles": sorted(plan["passes"]["results"]),
-        }
-
-    @mr_write
     def show(self, iid, token=None):
         item = self.api.snapshot(iid, ci=token is None)
         if token is not None:
-            item["review_plan"], _ = self.observe_claimed_threads(item, token, allow_stopped=True)
+            item["review_plan"], _ = self.observe_claimed_threads(item, token)
         else:
             self.observe(item)
         self.describe(item)
@@ -554,11 +464,11 @@ class Monitor(ReviewJournal):
             item.update(mr_passes.coverage_summary(record.get("passes")))
         return item
 
-    def observe_claimed_threads(self, item, token, *, allow_stopped=False):
+    def observe_claimed_threads(self, item, token):
         # The per-MR lock spans both transactions. Keep the new discussion
         # receipts even if the requested operation rejects this snapshot.
         with self.db:
-            plan = self.renew(item, token, allow_stopped=allow_stopped)
+            plan = self.renew(item, token)
             return plan, self.threads.thread_status(item) if "discussions" in item else None
 
     @mr_write
@@ -621,11 +531,6 @@ class Monitor(ReviewJournal):
                 item["completion_note_id"] = None
             if not self.save(item, "reviewed", since, passes):
                 raise ValueError(f"{self.api.reference(iid)} already has a newer checkpoint")
-            self.db.execute(
-                """UPDATE policy_stops SET blocked=0, notified=1
-                   WHERE scope=? AND iid=? AND revision=?""",
-                key,
-            )
             # The code review is durable even if the status-note request is interrupted.
             self.db.execute(
                 "UPDATE claims SET plan=json_set(plan, '$.finished', 1) WHERE scope=? AND iid=?",

@@ -72,7 +72,7 @@ class JournalTest(unittest.TestCase):
         receipt = monitor.threads.update(item, "thread", body, None, "seen")
         self.assertEqual(receipt, {"reply": 4})
 
-    def test_active_plan_notice_and_pending_publication_keep_their_evidence(self):
+    def test_active_plan_and_pending_publication_keep_their_evidence(self):
         plan = dict(version=self.current, order=1, action="full_review", worker="one",
                     started_at=1, passes=dict(required=["code"], paths=["file"], results={}))
         findings = FindingJournal(self.db, self.scope, 1)
@@ -80,8 +80,6 @@ class JournalTest(unittest.TestCase):
         with self.db:
             self.db.execute("INSERT INTO claims VALUES (?,1,'token',?,?)",
                             (self.scope, time.time() + 3600, json.dumps(plan)))
-            self.db.execute("INSERT INTO policy_stops VALUES (?,?,?,?,0,0)",
-                            (*self.key, json.dumps(dict(plan, blocked_roles=["code"]))))
             marker = findings.prepare(1, self.current, payload)
         monitor = self.reopen()
         item = monitor.show(1, "token")
@@ -89,8 +87,6 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(item["pending_publications"][0]["version"], self.current)
         self.assertEqual(monitor.findings.prepare(1, self.current, payload), marker)
         self.assertEqual(monitor.findings.retry(1, self.current, marker), payload)
-        notice = monitor.take_policy_notice(1, digest(self.current))
-        self.assertEqual(notice["version"], self.current)
 
     def test_unsupported_schemas_leave_every_record_untouched(self):
         for version in (SCHEMA - 1, SCHEMA + 1):

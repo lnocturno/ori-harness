@@ -744,133 +744,22 @@ class InventoryTest(unittest.TestCase):
         self.monitor.complete(1, 21, token, snap["threads_at"])
         self.assertFalse(self.summary()["review_needed"])
 
-    def test_cyber_policy_preserves_siblings_and_stops_automatic_dispatch(self):
+    def test_next_after_expiry_keeps_incremental_scope(self):
         item = self.api.add(1)
-        token = self.monitor.claim(1, 20)["token"]
-        self.monitor.review_passes(1, token, scope="kernel")
-        notice = self.monitor.block_policy(1, token, ["kernel"])
-        self.assertEqual(self.summary()["reason"], "cyber_policy")
-        self.assertFalse(self.monitor.claim(1, 20)["claimed"])
-        with self.assertRaisesRegex(ValueError, "without a result"):
-            self.monitor.review_passes(1, token, role="kernel", agent="blocked",)
-        self.monitor.review_passes(1, token, role="code", agent="prod",
-                                   findings=[], coverage={"reviewed": ["replica.c"]})
-        with self.assertRaisesRegex(ValueError, "pending assignments"):
-            self.monitor.block_policy(1, token, ["code"])
-        with self.assertRaisesRegex(ValueError, "cyber_policy"):
-            publish(self.monitor, token, {"finding": {"priority": "high", "body": "x"}})
-        with self.assertRaisesRegex(ValueError, "cyber_policy"):
-            self.monitor.complete(1, 20, token, self.monitor.show(1)["threads_at"])
-        self.monitor.release(1, token)
-        self.monitor = ori_monitor(self.api, self.db)
-        for _ in range(2):
-            scan = self.monitor.scan(summary=True, review_existing=True)
-            row = scan["merge_requests"][0]
-            self.assertFalse(row["review_needed"])
-            self.assertEqual(
-                scan["pending_policy_notices"], [{"iid": 1, "revision": notice["revision"]}]
-            )
-            self.assertEqual(
-                self.monitor.claim(1, 20), {"claimed": False, "reason": "cyber_policy"}
-            )
-        key = notice["revision"]
-        report = self.monitor.take_policy_notice(1, key)
-        self.assertTrue(report["notify"])
-        self.assertEqual(report["completed_roles"], ["code"])
-        self.assertEqual(report["blocked_roles"], ["kernel"])
-        self.assertFalse(self.monitor.take_policy_notice(1, key)["notify"])
-        self.assertFalse(self.monitor.scan()["pending_policy_notices"])
-        item["version"] = version(21, head="new")
-        self.assertEqual(self.summary()["action"], "full_review")
-        second = self.monitor.claim(1, 21)["token"]
-        self.assertNotIn("passes", self.monitor.show(1, second)["review_plan"])
-
-    def test_cyber_policy_is_scoped_to_version_and_target_after_expiry(self):
-        item = self.api.add(1, discussions=[dict(id="open", status="open", notes=[note(1, 1)])])
-        register_thread(self.monitor, 1, "open", 1)
         self.finish()
         item["version"] = version(21, head="amended")
-        token = self.monitor.claim(1, 21)["token"]
+        token = self.monitor.start(1)["token"]
         self.monitor.review_passes(1, token, scope="standard")
-        notice = self.monitor.block_policy(1, token, ["delta"])
-        self.monitor.block_policy(1, token, ["threads", "delta"])
         with patch("mr_review.time.time", return_value=10**10):
-            self.assertFalse(self.summary()["review_needed"])
-            self.assertFalse(self.monitor.claim(1, 21)["claimed"])
-        item["version"]["target_branch"] = "release"
-        self.assertEqual(self.summary()["action"], "full_review")
-        other = self.monitor.claim(1, 21)["token"]
-        self.monitor.release(1, other)
-        item["version"]["target_branch"] = "develop"
-        self.assertEqual(self.summary()["reason"], "cyber_policy")
-        item["version"] = version(22, head="next")
-        self.assertEqual(self.summary()["action"], "incremental_review")
-        self.assertEqual(self.monitor.claim(1, 22)["previous_version"]["id"], 20)
-        report = self.monitor.take_policy_notice(1, notice["revision"])
-        self.assertEqual(report["version"]["id"], 21)
-        self.assertEqual(report["blocked_roles"], ["delta", "threads"])
-
-    def test_manual_retry_takes_over_only_a_stopped_claim_and_clears_stop_on_completion(self):
-        self.api.add(1)
-        old = self.monitor.claim(1, 20)["token"]
-        self.monitor.review_passes(1, old, scope="kernel")
-        self.monitor.review_passes(1, old, role="code", agent="prod",
-                                   findings=[], coverage={"reviewed": ["replica.c"]})
-        notice = self.monitor.block_policy(1, old, ["tests"])
-        report = self.monitor.take_policy_notice(1, notice["revision"])
-        self.assertEqual(report["blocked_roles"], ["tests"])
-        self.assertEqual(report["completed_roles"], ["code"])
-
-        retry = self.monitor.claim(1, 20, again=True)
-        self.assertEqual(retry["previously_blocked_roles"], ["tests"])
-        self.assertEqual(retry["action"], "full_review")
-        token = retry["token"]
-        self.assertNotEqual(token, old)
-        self.assertFalse(self.monitor.release(1, old)["released"])
-        self.assertEqual(self.monitor.claim(1, 20, again=True)["reason"], "in_progress")
-        self.assertFalse(self.summary()["review_needed"])
-        snap = self.monitor.show(1, token)
-        self.assertIn("policy_stop", snap)
-        self.assertEqual(
-            snap["review_plan"]["passes"]["required"], ["code", "tests", "kernel", "series"]
-        )
-        self.assertEqual(snap["review_plan"]["passes"]["results"]["code"]["agent"], "prod")
-        with self.assertRaisesRegex(ValueError, "missing reviewer results"):
-            self.monitor.complete(1, 20, token, snap["threads_at"])
-
-        self.monitor.review_passes(1, token, role="tests", agent="tests",
-                                   findings=[], coverage={"reviewed": ["notes.md"]})
-        self.monitor.release(1, token)
-        self.assertEqual(self.monitor.claim(1, 20)["reason"], "cyber_policy")
-        token = self.monitor.claim(1, 20, again=True)["token"]
-        self.monitor.block_policy(1, token, ["kernel"])
-        self.assertTrue(self.monitor.take_policy_notice(1, notice["revision"])["notify"])
-        self.monitor.block_policy(1, token, ["kernel"])
-        self.assertFalse(self.monitor.take_policy_notice(1, notice["revision"])["notify"])
-        token = self.monitor.claim(1, 20, again=True)["token"]
-        for role in ("kernel", "series"):
-            self.monitor.review_passes(1, token, role=role, agent=role, findings=[],
-                                       coverage={"reviewed": ["replica.c", "notes.md"]})
-        self.monitor.complete(1, 20, token, self.monitor.show(1, token)["threads_at"])
-        self.assertNotIn("policy_stop", self.monitor.show(1))
+            resumed = self.monitor.take_next()
+            self.assertEqual(resumed["prior_reason"], "unfinished")
+            self.assertEqual(resumed["action"], "incremental_review")
+            self.assertEqual(resumed["previous_version"], version(20))
+            self.assertEqual(resumed["ready_roles"], ["delta"])
+            self.assertFalse(self.monitor.release(1, token)["released"])
+            submit_passes(self.monitor, resumed["token"])
+            self.monitor.complete(1, 21, resumed["token"], resumed["threads_at"])
         self.assertEqual(self.summary()["reason"], "reviewed")
-
-    def test_manual_retry_after_expiry_keeps_incremental_scope(self):
-        item = self.api.add(1)
-        self.finish()
-        item["version"] = version(21, head="amended")
-        token = self.monitor.claim(1, 21)["token"]
-        self.monitor.review_passes(1, token, scope="standard")
-        self.monitor.block_policy(1, token, ["delta"])
-        with patch("mr_review.time.time", return_value=10**10):
-            self.assertFalse(self.monitor.claim(1, 21, repeat=True)["claimed"])
-            retry = self.monitor.claim(1, 21, again=True)
-            self.assertEqual(retry["action"], "incremental_review")
-            self.assertEqual(retry["previous_version"], version(20))
-            submit_passes(self.monitor, retry["token"])
-            snap = self.monitor.show(1, retry["token"])
-            self.monitor.complete(1, 21, retry["token"], snap["threads_at"])
-        self.assertFalse(self.monitor.scan(summary=True)["pending_policy_notices"])
 
     def test_unversioned_database_is_left_untouched(self):
         with self.db:
@@ -996,25 +885,16 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(second["iid"], 2)
         self.assertEqual(self.monitor.take_next(include_own=True)["reason"], "no_work")
 
-    def test_next_skips_stale_ownership_and_stopped_reviews_and_retains_notices(self):
+    def test_next_skips_stale_ownership_until_release(self):
         self.monitor.scan()
         item = self.api.add(1)
         self.api.add(2)
-        self.api.add(3)
         old = self.monitor.start(1)
         item["version"] = version(21, head="new")
-        token = self.monitor.start(2)["token"]
-        self.monitor.review_passes(2, token, scope="kernel")
-        notice = self.monitor.block_policy(2, token, ["tests"])
-        result = self.monitor.take_next(worker="third")
-        self.assertEqual(result["iid"], 3)
-        notices = [{"iid": 2, "revision": notice["revision"]}]
-        self.assertEqual(result["pending_policy_notices"], notices)
-        self.assertEqual(self.monitor.take_next()["pending_policy_notices"], notices)
+        self.assertEqual(self.monitor.take_next()["iid"], 2)
+        self.assertFalse(self.monitor.take_next()["claimed"])
         self.monitor.release(1, old["token"])
         self.assertEqual(self.monitor.take_next()["version"]["id"], 21)
-        self.assertTrue(self.monitor.take_policy_notice(2, notice["revision"])["notify"])
-        self.assertFalse(self.monitor.take_next()["pending_policy_notices"])
 
     def test_next_returns_errors_and_continues_to_an_available_mr(self):
         self.api.add(1)
