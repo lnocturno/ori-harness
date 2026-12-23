@@ -2,12 +2,32 @@
 
 import fcntl
 import json
+import os
+import sqlite3
+from contextlib import closing, contextmanager
 from functools import wraps
 from pathlib import Path
 
 from mr_contract import digest, older
 
 SCHEMA = 4
+
+
+def state_file():
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    return state.resolve() / "ori-mr-monitor/reviews.sqlite3"
+
+
+@contextmanager
+def preview():
+    """Reconcile observations on a private snapshot without touching queue state or locks."""
+    path = state_file()
+    with closing(sqlite3.connect(":memory:")) as db:
+        if path.exists():
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as source:
+                source.backup(db)
+        initialize(db)
+        yield db
 
 
 def initialize(db):
@@ -105,6 +125,12 @@ class ReviewJournal:
         if not row:
             return None
         return dict(kind=row[0], **json.loads(row[1]))
+
+    def reviewed_revisions(self, iid):
+        # Completion upserts one receipt per revision, including reviews with findings.
+        return self.db.execute(
+            "SELECT count(*) FROM followups WHERE scope=? AND iid=?", (self.scope, iid)
+        ).fetchone()[0]
 
     def save(self, item, kind, reviewed_from=None, passes=None):
         # The writer owns the transaction. An initial scan may only fill missing rows.

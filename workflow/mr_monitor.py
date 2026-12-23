@@ -3,7 +3,6 @@
 
 import argparse
 import json
-import os
 import sqlite3
 import subprocess
 import sys
@@ -11,6 +10,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+import mr_journal
 import mr_passes
 import mr_queues
 import project_registry
@@ -62,8 +62,7 @@ def print_status(result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, help="bound checkout (default: current directory)")
-    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    parser.add_argument("--database", type=Path, default=state / "ori-mr-monitor/reviews.sqlite3")
+    parser.add_argument("--database", type=Path, default=mr_journal.state_file())
     commands = parser.add_subparsers(dest="command", required=True)
     inventory = commands.add_parser("file-coverage", help="summarize a local pinned diff offline")
     inventory.add_argument("base")
