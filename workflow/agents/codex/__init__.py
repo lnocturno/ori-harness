@@ -5,6 +5,7 @@ from pathlib import Path
 
 REVIEWER = "agents/ori_personal_reviewer.toml"
 ROLES = frozenset({REVIEWER})
+REVIEW_SIGNATURE = "— LLM Codex"
 
 
 def personal_roles(root):
