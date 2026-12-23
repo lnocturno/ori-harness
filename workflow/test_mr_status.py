@@ -236,3 +236,78 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertIn("\033]8;;https://example.org/1\033\\1\033]8;;", rich)
         self.assertIn("\033[32m", rich)
         self.assertNotIn("control\033", rich)
+
+
+class StatusOrderTest(unittest.TestCase):
+    def row(self, iid, state, *, approved=False, opened=0, since=None, target="main"):
+        return dict(iid=iid, reference=f"!{iid}", mine=False, title=f"Change {iid}", parent=None,
+                    version=dict(source_repository="repo", source_branch=str(iid),
+                                 target_repository="repo", target_branch=target),
+                    agent=dict(state=state, since=since, open=int(state == "findings")),
+                    human=dict(approved=approved, open=opened), draft=state == "draft",
+                    rounds=1, web_url=f"https://example.org/{iid}")
+
+    def group(self, name, *rows):
+        return dict(name=name, maintainer=False, errors=[], merge_requests=list(rows))
+
+    def test_passed_before_findings_and_waiting_with_drafts_last(self):
+        rows = [
+            self.row(1, "passed", approved=True),
+            self.row(2, "passed", since=1),
+            self.row(3, "passed", opened=1, approved=True),
+            self.row(4, "findings"),
+            self.row(5, "reviewing"),
+            self.row(6, "recheck"),
+            self.row(7, "pending"),
+            self.row(8, "blocked"),
+            self.row(9, "draft", approved=True),
+        ]
+        self.assertEqual(sorted(reversed(rows), key=mr_status.request_order), rows)
+        rows = [self.row(1, "pending", since=10), self.row(3, "pending", since=20),
+                self.row(2, "pending", since=20), self.row(4, "pending")]
+        self.assertEqual(sorted(reversed(rows), key=mr_status.request_order), rows)
+
+    def test_ready_child_stays_below_parent_and_cannot_promote_the_project(self):
+        rows = [self.row(1, "pending"), self.row(2, "findings", target="1"),
+                self.row(3, "passed", target="1", approved=True), self.row(4, "recheck")]
+        stacked = mr_status.stack(sorted(rows, key=mr_status.request_order))
+        self.assertEqual([(r["iid"], r["parent"]) for r in stacked],
+                         [(4, None), (1, None), (3, 1), (2, 1)])
+        projects = [self.group("empty"), self.group("stack", *stacked),
+                    self.group("ready", self.row(5, "passed"))]
+        self.assertEqual([g["name"] for g in sorted(projects, key=mr_status.project_order)],
+                         ["ready", "stack", "empty"])
+
+    def test_common_columns_numeric_links_and_one_empty_project_summary(self):
+        first = self.group("app", self.row(1, "passed"), self.row(2, "draft"))
+        last = self.group("long-name", dict(self.row(301, "pending"), reference="#301", mine=True))
+        last["maintainer"] = True
+        groups = [first, self.group("unused"), self.group("another"), last]
+        plain = mr_table.table(groups, width=80, now=0, color=False, links=False)
+        header, gap, app, child, second_gap, other, _, total, empty = plain.splitlines()
+        self.assertEqual((gap, second_gap), ("", ""))
+        self.assertEqual(header.split(), ["PROJECT", "MR", "TITLE", "AGENT", "HUMAN", "ROUNDS"])
+        self.assertTrue(app.startswith("app "))
+        self.assertTrue(child.startswith(" "))
+        self.assertTrue(other.startswith("long-name "))
+        for line in (app, child, other):
+            self.assertEqual(line.index("Change"), header.index("TITLE"))
+            self.assertEqual(len(line), 80)
+        self.assertNotIn("!1", plain)
+        self.assertNotIn("#301", plain)
+        self.assertEqual(total, "3 open · 1 draft · 1 passed")
+        self.assertEqual(empty, "No open requests in unused, another")
+        term = mr_table.table(groups, width=80, now=0, color=False, links=True)
+        self.assertIn("\033]8;;https://example.org/301\033\\301\033]8;;\033\\ ★", term)
+        self.assertEqual(last["merge_requests"][0]["reference"], "#301")
+
+    def test_no_header_for_empty_results_and_no_false_empty_on_failure(self):
+        first, second = self.group("app"), self.group("driver")
+        plain = mr_table.table([first, second], width=80, now=0, color=False, links=False)
+        self.assertEqual(plain.splitlines(), ["0 open · 0 drafts · 0 passed",
+                                              "No open requests in app, driver"])
+        second["errors"].append("offline")
+        text = mr_table.table([first, second], width=80, now=0, color=False, links=False)
+        self.assertIn("incomplete", text)
+        self.assertIn("! driver  offline", text)
+        self.assertIn("No open requests in app\n", text)
