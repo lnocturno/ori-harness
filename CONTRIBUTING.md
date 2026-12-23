@@ -97,15 +97,20 @@ targets and keep external writes disabled during a dry run.
 
 ## Submit a change
 
-In the pull request, explain the problem and how a user can observe the
-fix. Identify the tested revision, what ran and any checks you could not
-run. Include a small reproduction for changes to setup or workflow behavior.
-Inspect the diff for machine-specific paths, logs and personal settings.
+Target the `main` branch of [lnocturno/ori-harness](https://github.com/lnocturno/ori-harness).
+Follow the [pull request guide](projects/ori-harness/publish.md)
+and inspect the diff for machine-specific paths, logs and personal settings.
+Report the tested revision, what ran and any checks you could not run.
+
+If you can push to the upstream repository, [connect GitHub](doc/INSTALLATION.md#connect-github)
+and use [`$ori-publish`](doc/AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
+with your topic branch. If you push to a fork, open the PR on GitHub.
+To [review the PR](doc/AGENT_WORKFLOW.md#review-a-change) without posting comments,
+use `$ori-mr-review #123 drafts only` with the actual PR number.
 
 Maintainers run [`ori-check`](doc/ORI_CHECK.md#run-your-first-check)
 during [local integration](doc/AGENT_WORKFLOW.md#merge-a-local-series).
-The built-in harness binding handles local Git operations. Use the hosting
-service for the pull request itself. After integration, refresh the
+After integration, refresh the
 [installed resources](doc/INSTALLATION.md#update-an-existing-installation).
 
 ## Update the pinned OSA-K

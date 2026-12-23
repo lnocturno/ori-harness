@@ -20,11 +20,11 @@ directly from the shell.
 
 ## Install the commands
 
-Set `HARNESS_URL` to the clone URL from the repository page. Choose a directory
-outside your product repositories. Use a full clone for audits and delegation.
+Choose a directory outside your product repositories. Use a full clone for
+audits and delegation.
 
 ```sh
-git clone --recurse-submodules "$HARNESS_URL" ori-harness
+git clone --recurse-submodules https://github.com/lnocturno/ori-harness.git
 cd ori-harness
 python3 install.py setup
 export PATH="$HOME/.local/bin:$PATH"
@@ -97,9 +97,12 @@ without a worker profile. You can now [develop a patch](AGENT_WORKFLOW.md#develo
 on a local topic. Keep the installed checkout on `main` while working
 in separate worktrees. It serves every chat using those links.
 
-The built-in manifest uses `forge = "local"`. It supports local integration
-after the project checks pass. [Contributing](../CONTRIBUTING.md) explains
-how to work on this repository and test changes to installation in isolation.
+Local development and integration work without a GitHub account. For
+[review](../projects/ori-harness/review.md) or
+[publication](../projects/ori-harness/publish.md), [connect GitHub](#connect-github).
+Both workflows target [lnocturno/ori-harness](https://github.com/lnocturno/ori-harness).
+Publication requires both fetch and push on `origin` to point to that repository.
+See [Contributing](../CONTRIBUTING.md) for the development and submission steps.
 
 ## Develop OSA-K
 
