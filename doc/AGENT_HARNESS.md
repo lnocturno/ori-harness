@@ -15,9 +15,10 @@ constraints and link to `references/` for uncommon cases. Put repeatable
 checks in scripts.
 
 Shared setup installs the skills in [HARNESS_ENTRY_POINTS](../workflow/entry_points.py).
-Match each entry's boolean to `allow_implicit_invocation` in `agents/openai.yaml`
-and set `interface.default_prompt` to invoke the skill. Internal skills omit
-the interface and disable implicit invocation.
+Keep the workflow in `SKILL.md` and describe any required client features.
+For Codex, match each entry's boolean to `allow_implicit_invocation` in
+`agents/openai.yaml` and set `interface.default_prompt` to invoke the skill.
+Internal skills omit the interface and disable implicit invocation.
 [Rerun setup](INSTALLATION.md#develop-the-harness) after integration when
 installed links change.
 

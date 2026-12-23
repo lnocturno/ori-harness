@@ -11,8 +11,8 @@ Apply the [shared development principles](doc/HARNESS.md). Use the
 [source map](doc/AGENT_HARNESS.md) to find where a rule belongs.
 
 - Give each workflow one clear responsibility. Keep the common path short.
-  Before adding a command or option, check what existing skills, Codex
-  and Git already provide.
+  Before adding a command or option, check what the agent, existing
+  skills and Git already provide.
 - Explain the goal and constraints in the skill. Put deterministic checks
   in scripts and leave room for the agent to investigate.
 - Preserve the user's intent through delegation and retries. Pass the
