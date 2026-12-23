@@ -57,7 +57,10 @@ commit the new submodule revision here.
 | [git_ops.py](../workflow/git_ops.py) | Shared Git operations. |
 | [project_registry.py](../workflow/project_registry.py) | Read the [workstation registry](CONFIGURATION.md#local-project-registry). Share primary checkout resolution with audits. |
 | [harness_lint](../workflow/harness_lint) and [harness_lint.py](../workflow/harness_lint.py) | [Instruction and link checks](AGENT_WORKFLOW.md#lint-the-harness). |
-| [workflow/check.py](../workflow/check.py) | Implements `ori-workflow` snapshot validation, branch delivery, [local integration](AGENT_WORKFLOW.md#merge-a-local-series) and verification of `ori-check` reports for a specified commit and scope. See the [command reference](AGENT_WORKFLOW.md#local-workflow-commands). |
+| [ori](../workflow/ori), [ori_cli.py](../workflow/ori_cli.py) | Parse [local commands](AGENT_WORKFLOW.md#local-workflow-commands) and print text or JSON. |
+| [branches.py](../workflow/branches.py) | Deliver detached worktrees, replace a same-tree series and [integrate a local branch](AGENT_WORKFLOW.md#merge-a-local-series). |
+| [snapshots.py](../workflow/snapshots.py), [patch_history.py](../workflow/patch_history.py) | Validate and restore snapshots. Check source and submodule history for delivery and publication. |
+| [reports.py](../workflow/reports.py) | Verify local worker evidence for the requested commit and scope, including publication. |
 | [workflow/mr_contract.py](../workflow/mr_contract.py) | Defines the shared revision identity, diff coordinates, CI, discussion and publication interfaces. |
 | [workflow/mr_snapshot.py](../workflow/mr_snapshot.py) | Checks the target ref, diff, discussion inventory and CI evidence for both forges. |
 | [workflow/mr_messages.py](../workflow/mr_messages.py) | Renders headers, findings, signatures and completion notes in the project's public language. |
@@ -93,7 +96,7 @@ report. The following files own those steps.
 | Plan the run | [plan.py](../tools/ori_check/plan.py) maps jobs to components, report stages and the shared build. [controller.py](../tools/ori_check/controller.py) selects one host using [capabilities.py](../tools/ori_check/capabilities.py) and collects evidence. [schedule.py](../tools/ori_check/schedule.py) prioritizes producers and sizes ready jobs. |
 | Run lint | [lint.py](../tools/ori_check/lint.py) executes independent commands in the worker checkout and verifies the range and logs on the worker and workstation. |
 | Run each stage | [worker.py](../tools/ori_check/worker.py) executes the host's jobs. [analyzers.py](../tools/ori_check/analyzers.py) handles native analyzer reports and the shared build context. [resources.py](../tools/ori_check/resources.py) creates the run slice, applies the memory policy and launches stage scopes. |
-| Collect results and clean up | [report.py](../tools/ori_check/report.py) summarizes stage results and guest failures. [timing.py](../tools/ori_check/timing.py) records controller phases and formats the worker timeline. [history.py](../tools/ori_check/history.py) verifies coverage in saved reports for the runner and `ori-workflow report`. [fingerprint.py](../tools/ori_check/fingerprint.py) fingerprints the execution host for reuse. [guardian.py](../tools/ori_check/guardian.py) cleans up the remote workspace after disconnects. [common.py](../tools/ori_check/common.py) supplies shared Git, JSON and output helpers. |
+| Collect results and clean up | [report.py](../tools/ori_check/report.py) summarizes stage results and guest failures. [timing.py](../tools/ori_check/timing.py) records controller phases and formats the worker timeline. [history.py](../tools/ori_check/history.py) verifies coverage in saved reports for the runner and `ori report verify`. [fingerprint.py](../tools/ori_check/fingerprint.py) fingerprints the execution host for reuse. [guardian.py](../tools/ori_check/guardian.py) cleans up the remote workspace after disconnects. [common.py](../tools/ori_check/common.py) supplies shared Git, JSON and output helpers. |
 | Prepare the hosts | The [Fedora host instructions](ORI_CHECK.md#native-fedora-hosts) use [install_analyzers.py](../tools/install_analyzers.py). [build-rootfs.sh](../tools/container/build-rootfs.sh) builds a Fedora image, [wheel_index.py](../tools/container/wheel_index.py) prepares its offline Python index, and [container.sh](../tools/ori_check/container.sh) starts the tmpfs environment on the target. |
 
 ### Adapter boundary
@@ -171,13 +174,13 @@ heading and the supplied test count. Check that the chat report follows
 the project's report language. Verify that neither branch nor forge changed.
 
 For a separate review exercise choose different `review.language` and
-`project.report_language` values. Inspect `ori-workflow project --require review`
+`project.report_language` values. Inspect `ori project show --require review`
 and check that drafts and chat reports follow their respective settings.
 
 ## Adapting the local workflow
 
 Follow the [adapter guide](PROJECTS.md) to
-add a project. Use `ori-workflow project --require CAPABILITY` to inspect
+add a project. Use `ori project show --require CAPABILITY` to inspect
 the binding and guide. Confirm planned jobs with `ori-check plan --ref HEAD`.
 For a new forge, implement the review and publication interfaces separately
 in [mr_forge.py](../workflow/mr_forge.py) and declare support in

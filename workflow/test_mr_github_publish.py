@@ -10,9 +10,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branches
-import check
 import mr_publication as publisher
 import mr_publish
+import ori_cli
 from fixture_projects import bind_fixture, fixture
 from git_ops import git
 from test_mr_github import Fixture
@@ -136,14 +136,20 @@ class CheckedPublicationTest(Publication):
         self.reports = DriverReports(self.repo, self.home / "reports")
         self.prepare()
 
+    def verify_report(self, args):
+        with patch.object(sys, "stdout", io.StringIO()) as out:
+            code = ori_cli.main([*args, "--json"])
+            self.assertEqual(code, 0, out.getvalue())
+            return json.loads(out.getvalue())
+
     def test_default_and_explicit_check_verify_the_same_report(self):
         full = self.reports.save()
-        args = ["report", str(full), "--repository", str(self.repo),
+        args = ["report", "verify", str(full), "--repository", str(self.repo),
                 "--base", self.base, "--head", self.head]
-        result = check.run(args)
+        result = self.verify_report(args)
         self.assertEqual(result["status"], "PASS", result)
         self.assertEqual((result["scope"], result["report_scope"]), ("check", "check"))
-        self.assertEqual(check.run([*args, "--require", "check"]), result)
+        self.assertEqual(self.verify_report([*args, "--require", "check"]), result)
 
     def test_collection_through_publication_and_readback(self):
         full = self.reports.save()
@@ -168,9 +174,9 @@ class CheckedPublicationTest(Publication):
     def test_verified_delivery_preserves_report_but_publishes_final_sha(self):
         full = self.reports.save()
         checked = self.prepare_rewrite()
-        args = ["report", str(full), "--repository", str(self.repo), "--branch", SOURCE,
+        args = ["report", "verify", str(full), "--repository", str(self.repo), "--branch", SOURCE,
                 "--base", self.base, "--head", self.head]
-        result = check.run(args)
+        result = self.verify_report(args)
         self.assertEqual(result["status"], "PASS", result)
         self.assertEqual((result["checked_head"], result["head"]), (checked, self.head))
         published = self.publish(report=full)

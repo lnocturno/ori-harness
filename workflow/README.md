@@ -2,7 +2,7 @@
 
 [ori-series-finish](../skills/ori-series-finish/SKILL.md) checks and repairs the topic before preparing it for publication.
 [harness_lint](harness_lint) checks [instructions and local links](../doc/AGENT_WORKFLOW.md#lint-the-harness).
-[ori-workflow](check.py)
+[ori](ori)
 validates snapshots, delivers commits and checks reports. See the [local
 command reference](../doc/AGENT_WORKFLOW.md#local-workflow-commands) for usage.
 

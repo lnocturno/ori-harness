@@ -5,7 +5,7 @@ description: Run the full project plan and repair all failures until PASS with z
 
 # Finish a local series
 
-Run `ori-workflow project --require check`. For an explicit report-only
+Run `ori project show --require check --json`. For an explicit report-only
 request, run `ori-check --reuse` on the requested input and return the
 result without edits, commits or series preparation. Use `--ref REV` for
 a commit or omit it to include worktree edits. Preview with `ori-check plan`.

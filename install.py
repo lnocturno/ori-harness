@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent
 
 def personal_links(home, bindir):
     links = [
-        (ROOT / "workflow/check.py", bindir / "ori-workflow"),
+        (ROOT / "workflow/ori", bindir / "ori"),
         (ROOT / "tools/ori-check", bindir / "ori-check"),
         (ROOT / "tools/ori-osak", bindir / "ori-osak"),
         (ROOT / "workflow/ori-delegate", bindir / "ori-delegate"),
@@ -152,7 +152,7 @@ def local_requirements(root, project, bindir):
     review = "review" in issues
     review_notes = issues.get("review", [])
     if projects.binding(root) is None:
-        command = shlex.join(["ori-workflow", "bind", str(project.directory or project.name),
+        command = shlex.join(["ori", "project", "bind", str(project.directory or project.name),
                               str(root)])
         common.append(f"missing harness.project. Run {command}")
     for capability in projects.GUIDED_CAPABILITIES:

@@ -15,8 +15,8 @@ from pathlib import Path
 from unittest import mock
 
 import branches
-import check
 import git_ops
+import ori_cli
 from snapshots import check_snapshot, repair_worktree
 
 import projects
@@ -65,7 +65,7 @@ class GitRepositoryTest(unittest.TestCase):
     def run_cli(self, *args: str) -> tuple[int, dict[str, object]]:
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            returncode = check.main(list(args))
+            returncode = ori_cli.main([*args, "--json"])
         return returncode, json.loads(output.getvalue())
 
     def test_unbound_delivery_keeps_worktree_and_target_unchanged(self):
@@ -75,9 +75,10 @@ class GitRepositoryTest(unittest.TestCase):
             run(self.repository, "worktree", "add", "-q", "--detach", str(task), self.head)
             run(self.repository, "branch", "feature", self.head)
             for command, options in (("deliver", []),
-                                     ("deliver-rewrite", ["--original", self.head])):
+                                     ("rewrite", ["--original", self.head])):
                 code, reply = self.run_cli(
-                    command, "--repository", str(self.repository), "--worktree", str(task),
+                    "branch", command, "--repository", str(self.repository),
+                    "--worktree", str(task),
                     "--base", self.base, "--head", self.head, "--branch", "feature", *options
                 )
                 self.assertEqual(code, 2, reply)
@@ -94,7 +95,7 @@ class GitRepositoryTest(unittest.TestCase):
                 self.addCleanup(shutil.rmtree, target, ignore_errors=True)
                 run(self.repository, "worktree", "add", "-q", "--detach", str(task), self.head)
                 args = [
-                    "deliver",
+                    "branch", "deliver",
                     "--repository",
                     str(self.repository),
                     "--worktree",
@@ -162,7 +163,8 @@ class GitRepositoryTest(unittest.TestCase):
             task = Path(temp) / "task"
             run(self.repository, "worktree", "add", "-q", "--detach", str(task), self.head)
             private = task / "notes.private"
-            args = ("deliver", "--repository", str(self.repository), "--worktree", str(task),
+            args = ("branch", "deliver", "--repository", str(self.repository),
+                    "--worktree", str(task),
                     "--base", self.base, "--head", self.head, "--branch", "result")
             for when in ("before", "during"):
                 with self.subTest(when=when), mock.patch.object(
@@ -191,7 +193,8 @@ class GitRepositoryTest(unittest.TestCase):
             run(self.repository, "worktree", "add", "-q", "--detach", str(task), head)
             run(task, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q")
             module = task / "app/lib"
-            args = ("deliver", "--repository", str(self.repository), "--worktree", str(task),
+            args = ("branch", "deliver", "--repository", str(self.repository),
+                    "--worktree", str(task),
                     "--base", self.base, "--head", head, "--branch", "result")
             run(module, "update-index", "--assume-unchanged", "tracked.txt")
             (module / "tracked.txt").write_text("hidden change")
@@ -458,7 +461,8 @@ class GitRepositoryTest(unittest.TestCase):
             with mock.patch.object(branches, "require_patch_history",
                                    side_effect=lambda *a: run(task, "commit", "--allow-empty",
                                                               "-qm", "later change")):
-                code, result = self.run_cli("deliver", "--repository", str(self.repository),
+                code, result = self.run_cli("branch", "deliver",
+                                            "--repository", str(self.repository),
                                             "--worktree", str(task), "--branch", "result",
                                             "--base", self.base, "--head", self.head)
             self.assertEqual(code, 1)
@@ -473,7 +477,7 @@ class GitRepositoryTest(unittest.TestCase):
         run(self.repository, "branch", "feature", self.head)
         for checkout in (self.repository, task):
             result = self.run_cli(
-                "deliver",
+                "branch", "deliver",
                 "--repository",
                 str(self.repository),
                 "--worktree",
@@ -548,7 +552,7 @@ class GitRepositoryTest(unittest.TestCase):
         rewritten = run(self.repository, "rev-parse", "HEAD")
         self.assertNotEqual(rewritten, self.head)
         returncode, result = self.run_cli(
-            "snapshot", "--repository", str(self.repository),
+            "snapshot", "verify", "--repository", str(self.repository),
             "--base", self.base, "--head", rewritten, "--same-tree-as", self.head,
         )
         self.assertEqual(returncode, 0)
@@ -574,7 +578,7 @@ class GitRepositoryTest(unittest.TestCase):
                 run(self.repository, "-c", "commit.gpgsign=false", "commit", "-qm", "changed")
                 changed = run(self.repository, "rev-parse", "HEAD")
                 returncode, result = self.run_cli(
-                    "snapshot", "--repository", str(self.repository),
+                    "snapshot", "verify", "--repository", str(self.repository),
                     "--base", self.base, "--head", changed, "--same-tree-as", self.head,
                 )
                 self.assertEqual(returncode, 1)
@@ -599,7 +603,7 @@ class GitRepositoryTest(unittest.TestCase):
         for reference, expected in (("HEAD", 1), (blob, 1), ("0" * 40, 2)):
             with self.subTest(reference=reference):
                 returncode, result = self.run_cli(
-                    "snapshot", "--repository", str(self.repository),
+                    "snapshot", "verify", "--repository", str(self.repository),
                     "--base", self.base, "--head", self.head, "--same-tree-as", reference,
                 )
                 self.assertEqual(returncode, expected)
@@ -623,7 +627,7 @@ class GitRepositoryTest(unittest.TestCase):
             candidate = run(worktree, "commit-tree", tree, "-p", self.base, "-m", "reorganized")
             run(worktree, "reset", "--hard", candidate)
             code, result = self.run_cli(
-                "deliver-rewrite", "--repository", str(self.repository),
+                "branch", "rewrite", "--repository", str(self.repository),
                 "--worktree", str(worktree),
                 "--branch", target.removeprefix("refs/heads/"), "--base", self.base,
                 "--head", candidate, "--original", self.head,
@@ -662,7 +666,7 @@ class GitRepositoryTest(unittest.TestCase):
             run(self.repository, "worktree", "add", "-q", "--detach", str(task), self.head)
             candidate = run(task, "commit-tree", "HEAD^{tree}", "-p", self.base, "-m", "prepared")
             run(task, "reset", "--hard", candidate)
-            args = ("deliver-rewrite", "--repository", str(self.repository),
+            args = ("branch", "rewrite", "--repository", str(self.repository),
                     "--worktree", str(task),
                     "--base", self.base, "--original", self.head, "--head", candidate,
                     "--branch", branch)
@@ -685,7 +689,7 @@ class GitRepositoryTest(unittest.TestCase):
             task = Path(temp) / "task"
             run(self.repository, "branch", "feature", self.head)
             run(self.repository, "worktree", "add", "-q", "--detach", str(task), self.head)
-            args = ("deliver-rewrite", "--repository", str(self.repository),
+            args = ("branch", "rewrite", "--repository", str(self.repository),
                     "--worktree", str(task),
                     "--branch", "feature", "--base", self.base, "--original", self.head)
             (task / "tracked.txt").write_text("different result")
@@ -732,18 +736,9 @@ class GitRepositoryTest(unittest.TestCase):
                     return real_git(repository, *args, check=check)
 
                 with mock.patch.object(git_ops, "git", side_effect=failing_git):
-                    result = check.run_check(
-                        check.parse_args(
-                            [
-                                "snapshot",
-                                "--repository",
-                                str(self.repository),
-                                "--base",
-                                self.base,
-                                "--head",
-                                self.head,
-                            ]
-                        )
+                    _, result = self.run_cli(
+                        "snapshot", "verify", "--base", self.base, "--head", self.head,
+                        "--repository", str(self.repository),
                     )
 
                 self.assertEqual(result["status"], "BLOCKED")
@@ -751,7 +746,7 @@ class GitRepositoryTest(unittest.TestCase):
 
     def test_snapshot_blocks_when_commit_is_unavailable(self) -> None:
         returncode, result = self.run_cli(
-            "snapshot",
+            "snapshot", "verify",
             "--repository",
             str(self.repository),
             "--base",
@@ -763,18 +758,9 @@ class GitRepositoryTest(unittest.TestCase):
         self.assertEqual(result["status"], "BLOCKED")
 
     def test_snapshot_rejects_invalid_commit_input(self) -> None:
-        result = check.run_check(
-            check.parse_args(
-                [
-                    "snapshot",
-                    "--repository",
-                    str(self.repository),
-                    "--base",
-                    "HEAD",
-                    "--head",
-                    self.head,
-                ]
-            )
+        _, result = self.run_cli(
+            "snapshot", "verify", "--base", "HEAD", "--head", self.head,
+            "--repository", str(self.repository),
         )
         self.assertEqual(result["status"], "FAIL")
 
@@ -786,7 +772,7 @@ class GitRepositoryTest(unittest.TestCase):
             "tracked.txt",
         )
         returncode, result = self.run_cli(
-            "snapshot",
+            "snapshot", "verify",
             "--repository",
             str(self.repository),
             "--base",
@@ -799,7 +785,7 @@ class GitRepositoryTest(unittest.TestCase):
 
     def test_cli_reports_invalid_arguments_as_failure(self) -> None:
         returncode, result = self.run_cli(
-            "snapshot",
+            "snapshot", "verify",
             "--repository",
             str(self.repository),
             "--base",
