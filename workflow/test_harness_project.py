@@ -126,6 +126,21 @@ class HarnessProject(unittest.TestCase):
         for name in ("lint", "dev"):
             self.assertEqual(ready[name]["status"], "PASS")
 
+    def test_github_review_and_publication_target_the_harness(self):
+        task = self.task("topic")
+        review = self.workflow("project", "--require", "review", cwd=task)
+        publish = self.workflow("project", "--require", "publish", cwd=task)
+        for name, info in (("review", review), ("publish", publish)):
+            self.assertEqual(info["forge"], "github")
+            self.assertEqual(info["github_repository"], "lnocturno/ori-harness")
+            self.assertEqual(Path(info["guide"]),
+                             self.root / "projects/ori-harness" / f"{name}.md")
+        self.assertEqual(publish["required_check"], "check")
+        self.assertEqual(review["review_language"], "en")
+        self.assertIs(review["kernel_review"], False)
+        self.assertEqual(review["allowed_attributions"],
+                         ["introduced", "worsened", "preexisting"])
+
     def test_two_tasks_share_the_binding_and_deliver_independent_branches(self):
         code, docs = self.task("code"), self.task("docs")
         setup = self.workflow("check-setup", cwd=code, status=2)
