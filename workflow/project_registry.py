@@ -16,6 +16,7 @@ class LocalProject:
     include_own: bool = False
     review_existing: bool = False
     ref: str | None = None
+    maintainer: bool = False
 
     def checkout(self) -> Path:
         # Resolve lazily so an offline project cannot block unrelated work.
@@ -152,12 +153,13 @@ def configuration():
         if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
             raise ValueError(f"{path}: invalid project name {name!r}")
         table(entry, f"projects.{name}",
-              {"repository", "monitor", "include_own", "review_existing", "ref"})
+              {"repository", "monitor", "maintainer", "include_own", "review_existing", "ref"})
         value = entry.get("repository")
         if not isinstance(value, str) or not value.startswith(("/", "~/")):
             raise ValueError(f"{path}: projects.{name}.repository must be absolute or use ~/")
-        if not isinstance(entry.get("monitor", False), bool):
-            raise ValueError(f"{path}: projects.{name}.monitor must be a boolean")
+        for key in ("monitor", "maintainer"):
+            if not isinstance(entry.get(key, False), bool):
+                raise ValueError(f"{path}: projects.{name}.{key} must be a boolean")
         policy = {key: entry.get(key, options.get(key, False))
                   for key in ("include_own", "review_existing")}
         if not all(isinstance(value, bool) for value in policy.values()):
@@ -166,5 +168,5 @@ def configuration():
         if "ref" in entry and (not isinstance(ref, str) or not re.fullmatch(r"[\w./-]+", ref)):
             raise ValueError(f"{path}: invalid projects.{name}.ref")
         projects[name] = LocalProject(Path(value).expanduser(), entry.get("monitor", False),
-                                      ref=ref, **policy)
+                                      ref=ref, maintainer=entry.get("maintainer", False), **policy)
     return projects

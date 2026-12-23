@@ -5,7 +5,16 @@ from pathlib import Path
 
 REVIEWER = "agents/ori_personal_reviewer.toml"
 ROLES = frozenset({REVIEWER})
-REVIEW_SIGNATURE = "— LLM Codex"
+REVIEW_LABEL = "LLM Codex"
+REVIEW_SIGNATURE = "— " + REVIEW_LABEL
+
+
+def has_review_signature(line):
+    label, separator, models = line.partition(" · ")
+    return line == REVIEW_SIGNATURE or (
+        label.endswith(REVIEW_LABEL) and bool(separator) and models.startswith("`")
+        and models.endswith("`") and not line.startswith(">")
+    )
 
 
 def personal_roles(root):

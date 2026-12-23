@@ -5,7 +5,7 @@ from html import escape
 import mr_passes
 from mr_contract import model_ids
 
-from agents.codex import REVIEW_SIGNATURE
+from agents.codex import REVIEW_SIGNATURE, has_review_signature
 
 PRIORITIES = {
     "high": ("Высокий приоритет", "High priority"),
@@ -30,6 +30,16 @@ LIKELIHOODS = {
 
 def signature(models):
     return REVIEW_SIGNATURE + "".join(f" · `{model}`" for model in model_ids(models))
+
+
+def signed_finding(body):
+    """Recognize a standalone Codex footer, including findings outside the journal."""
+    for line in body.splitlines():
+        if line.startswith("<!-- ori-mr-finding:") and line.endswith(" -->"):
+            return True
+        if has_review_signature(line):
+            return True
+    return False
 
 
 def validate_body(body, kind):
