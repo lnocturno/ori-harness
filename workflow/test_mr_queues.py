@@ -215,6 +215,34 @@ review_existing = false
         self.assertEqual(self.cli("next", "--all", *cursor)["reason"], "no_work")
         self.assertEqual(self.cli("next", "--all")["iid"], 1)
 
+    def test_failed_pass_does_not_repeat_until_the_next_poll(self):
+        first = self.cli("next", "--all")
+        repo = ("--repo", first["repository"])
+        token = first["token"]
+        with patch("mr_passes.changed_files", return_value=[("app.c", "app.c")]):
+            self.cli(*repo, "plan-passes", "1", "standard", "--token", token)
+        # A failed report leaves its role pending. A sibling can still finish.
+        with (patch.object(sys, "stdin", io.StringIO('{"findings":[]}')),
+              self.assertRaises(SystemExit) as failed):
+            self.cli(*repo, "pass-result", "1", "tests", "tester", "--token", token)
+        self.assertEqual(failed.exception.code, 1)
+        report = json.dumps(dict(findings=[], coverage=dict(reviewed=["app.c"])))
+        with patch.object(sys, "stdin", io.StringIO(report)):
+            self.cli(*repo, "pass-result", "1", "code", "prod", "--token", token)
+        self.assertTrue(self.cli(*repo, "release", "1", token)["released"])
+
+        other = self.cli("next", "--all", "--cursor", first["cursor"])
+        self.assertEqual((other["project_name"], other["iid"]), ("lib", 1))
+        self.cli("--repo", other["repository"], "release", "1", other["token"])
+        self.assertEqual(self.cli("next", "--all", "--cursor", other["cursor"])["reason"],
+                         "no_work")
+
+        resumed = self.cli("next", "--all")
+        self.assertEqual((resumed["project_name"], resumed["iid"]), ("app", 1))
+        self.assertEqual(resumed["completed_roles"], ["code"])
+        self.assertEqual(resumed["ready_roles"], ["tests"])
+        self.assertNotEqual(resumed["token"], token)
+
     def test_queue_failure_stays_with_its_clone(self):
         with patch.object(self.app, "opened", side_effect=OSError("offline")):
             result = self.cli("next", "--all")
