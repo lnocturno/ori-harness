@@ -22,52 +22,6 @@ from task_tree import manifest, require, snapshot
 SAVED_PREFIX = 2000
 
 
-def chat_request(data, executor):
-    """Accept a complete CLI invocation or the content array from Desktop."""
-    if data.lstrip(" \t").startswith(("$ori-delegate", "[$ori-delegate]")):
-        text = data
-    else:
-        text = message_text(json.loads(data))
-    # Strip exactly the invocation and its separator. Preserve all task whitespace.
-    prefix = re.match(
-        r"[ \t]*(?:\$ori-delegate|\[\$ori-delegate\]\([^\r\n)]*\))"
-        r"(?:[ \t]+(kimi|native)(?=\s|$))?(?:\r?\n|[ \t]|$)",
-        text,
-    )
-    require(prefix, "expected an explicit $ori-delegate invocation")
-    require(not prefix[1] or prefix[1] == executor, "delegated executor differs from invocation")
-    task = text[prefix.end() :]
-    require(
-        not re.fullmatch(r"(?:status|resume)(?:\s+.*)?", task.strip(), re.S),
-        "use the status or resume command directly",
-    )
-    return task
-
-
-def message_text(parts):
-    if isinstance(parts, list):
-        # Some clients include a skill reference alongside the visible text.
-        parts = [
-            part
-            for part in parts
-            if not (
-                isinstance(part, dict)
-                and part.get("type") == "skill"
-                and part.get("name") == "ori-delegate"
-            )
-        ]
-    require(
-        isinstance(parts, list)
-        and len(parts) == 1
-        and isinstance(parts[0], dict)
-        and parts[0].get("type") == "text"
-        and not parts[0].get("truncated")
-        and isinstance(parts[0].get("text"), str),
-        "expected one complete text message for delegation",
-    )
-    return parts[0]["text"]
-
-
 def options(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -457,6 +411,8 @@ def dispatch(args, stdin):
     if args.action == "run":
         text = stdin.read()
         if args.chat:
+            from agents.codex.chat import chat_request
+
             text = chat_request(text, args.executor)
         require(text.strip(), "provide a task on stdin")
         require("\x00" not in text, "expected a text task without NUL characters")
