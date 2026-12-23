@@ -129,7 +129,8 @@ class HarnessProject(unittest.TestCase):
     def test_two_tasks_share_the_binding_and_deliver_independent_branches(self):
         code, docs = self.task("code"), self.task("docs")
         setup = self.workflow("check-setup", cwd=code, status=2)
-        self.assertEqual(setup["capabilities"], ["dev", "series", "lint", "check", "merge"])
+        self.assertEqual(setup["capabilities"],
+                         ["dev", "series", "lint", "check", "merge", "review", "publish"])
         for task, capability in ((code, "dev"), (docs, "series")):
             info = self.workflow("project", "--require", capability, cwd=task)
             self.assertEqual(info["project"], "ori-harness")
@@ -139,8 +140,6 @@ class HarnessProject(unittest.TestCase):
             self.assertEqual(Path(info["guide"]),
                              self.root / "projects/ori-harness" / f"{capability}.md")
         self.workflow("project", "--require", "check", cwd=docs)
-        for capability in ("review", "publish"):
-            self.workflow("project", "--require", capability, cwd=docs, status=2)
 
         (code / "workflow/example.py").write_text("EXAMPLE = True\n")
         for entry in ("harness_lint",):

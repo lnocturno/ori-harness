@@ -2,8 +2,14 @@
 name = "ori-harness"
 report_language = "en"
 base_branch = "main"
-forge = "local"
-capabilities = ["dev", "series", "lint", "check", "merge"]
+forge = "github"
+github_repository = "lnocturno/ori-harness"
+capabilities = ["dev", "series", "lint", "check", "merge", "review", "publish"]
+
+[review]
+language = "en"
+kernel = false
+allowed_attributions = ["introduced", "worsened", "preexisting"]
 
 [repository]
 required_files = ["install.py", "workflow/check.py", "workflow/ruff.toml", "skills/ori-dev/SKILL.md"]
