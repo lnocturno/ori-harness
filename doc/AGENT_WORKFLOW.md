@@ -4,7 +4,7 @@ Open a chat in a [bound checkout](INSTALLATION.md#project-binding).
 The chat examples use Codex syntax such as `$ori-dev`. Use the skill
 picker in the desktop app or the equivalent invocation in
 [another client](INSTALLATION.md#choose-an-agent). In a terminal, run
-`ori-workflow project` for the base branch, forge and available capabilities.
+`ori project show` for the base branch, forge and available capabilities.
 
 | What do you want to leave behind? | Start here |
 | --- | --- |
@@ -111,7 +111,7 @@ worktrees. Prepare the series and inspect **all** commits unique to the
 topic, including dependencies on earlier topics.
 
 ```sh
-ori-workflow project --require merge
+ori project show --require merge
 branch=alice/empty-config
 base=$(git rev-parse HEAD)
 head=$(git rev-parse "refs/heads/$branch")
@@ -125,7 +125,7 @@ topic on success.
 ```sh
 task=$(mktemp -d)
 git worktree add --detach "$task" "$head"
-ori-workflow merge --worktree "$task" --branch "$branch" --base "$base" --head "$head"
+ori branch merge --worktree "$task" --branch "$branch" --base "$base" --head "$head"
 ```
 
 An up-to-date series keeps its commit IDs. If the target advanced, the
@@ -325,24 +325,35 @@ leave the last two values null. Time between attempts is excluded.
 
 ## Local workflow commands
 
-`ori-workflow bind PROJECT [PATH]` registers a clone.
-[`ori-workflow unbind NAME [PATH]`](CONFIGURATION.md#move-or-remove-a-project)
+Use `ori --help` to list groups and `ori branch --help` to explore a group.
+Commands print text by default. Add `--json` after the action for scripts
+and agents, for example `ori project show --require dev --json`.
+The JSON object includes `status`. Exit codes are 0 for `PASS`, 1 for
+`FAIL` (including invalid arguments) and 2 for `BLOCKED` or `INCOMPLETE`.
+
+`ori project bind PROJECT [PATH]` registers a clone.
+[`ori project unbind NAME [PATH]`](CONFIGURATION.md#move-or-remove-a-project)
 removes a matching binding and registration.
 
-`ori-workflow project --require CAPABILITY` checks the clone binding and
+`ori project show --require CAPABILITY` checks the clone binding and
 the named capability. `dev`, `series` and `publish` return the corresponding
 guide path. `review` can work without a supplementary guide. Use
-`ori-workflow check-setup` for [prerequisite diagnostics](INSTALLATION.md#check-the-local-setup).
+`ori project doctor` for [prerequisite diagnostics](INSTALLATION.md#check-the-local-setup).
 
-`snapshot` checks a candidate. `deliver` advances a local topic without
-rewriting it. `deliver-rewrite` verifies that the final tree is unchanged
-and guards the original tip. `merge` checks the replayed candidate before
-fast-forwarding. Run `ori-workflow COMMAND --help` for required arguments.
+`ori snapshot verify` checks a candidate against its base and expected HEAD.
+Use [`ori snapshot restore`](ORI_CHECK.md#verify-or-recover-a-snapshot)
+to recover a failed worktree check in a new directory.
 
-Use `ori-workflow report DIR --head SHA --base BASE` to verify an
+`ori branch deliver` creates or advances a local topic. `ori branch rewrite`
+requires the original branch tip and preserves its final tree.
+[`ori branch merge`](#merge-a-local-series) checks the replayed candidate
+before fast-forwarding. Use `ori branch deliver --help` for the required
+worktree and revision arguments.
+
+Use `ori report verify DIR --head SHA --base BASE` to verify an
 `ori-check` report. Supply `--branch BRANCH` to check that its local tip
 still matches, or `--require osak` for separate analyzer evidence. Repeat
-the original `--only` list for a named analyzer selection. Compare
+the original `--only` list for a named analyzer selection. In JSON, compare
 `checked_head` with `head` to see whether the series was rewritten.
 
 ## Lint the harness

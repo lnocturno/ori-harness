@@ -23,7 +23,7 @@ workstation settings in place.
 Run these commands in the bound repository.
 
 ```sh
-ori-workflow project
+ori project show
 git config --local --get-regexp '^harness\.'
 ```
 
@@ -147,7 +147,7 @@ monitor = true
   in the monitoring chat separately.
 
 ```sh
-ori-workflow check-setup --all
+ori project doctor --all --json
 ori-audit projects
 ori-mr-monitor status --all
 ```
@@ -165,7 +165,7 @@ binding or missing branch blocks the inventory.
 
 ### Move or remove a project
 
-After moving a bound clone, repeat `ori-workflow bind PROJECT NEW_PATH`.
+After moving a bound clone, repeat `ori project bind PROJECT NEW_PATH`.
 When the old path is gone, the registration follows the move and retains
 its branch. Binding a second clone leaves the first live registration in
 place. Use `ori-audit register NAME NEW_PATH` to choose another primary
@@ -173,8 +173,8 @@ checkout explicitly or to move a standalone audit. Update explicit paths
 in `config.toml` yourself.
 
 ```sh
-ori-workflow unbind sample
-ori-workflow check-setup --all
+ori project unbind sample
+ori project doctor --all
 ```
 
 `unbind NAME` targets the registered checkout, even from outside Git.
@@ -199,7 +199,7 @@ a machine and edit the [example](../tools/profiles/config.example.toml).
 | Profile | `--profile shared` | Select a list of eligible hosts instead of the file's `default`. |
 | Destination | `--target container.example.org` | Restrict that profile to an exact `ssh` value. Repeat to allow several. |
 
-`ori-workflow check-setup` reads the default file and profile for projects
+`ori project doctor` reads the default file and profile for projects
 with `check`. It cannot confirm SSH access, host capacity or installed
 worker tools. A [local plan](ORI_CHECK.md#run-your-first-check) shows the
 jobs before you allocate a worker.

@@ -64,14 +64,14 @@ and `python`. Planning requires local source objects and runs without
 contacting a worker.
 
 ```sh
-ori-workflow project --require check
+ori project show --require check
 ori-check plan --ref HEAD
 ```
 
 Once the host is ready, check local prerequisites and run the plan.
 
 ```sh
-ori-workflow check-setup
+ori project doctor
 ori-check --ref HEAD
 ```
 
@@ -194,7 +194,7 @@ ori-osak plan --ref HEAD --format json
 ori-osak --ref HEAD --profile fast --fresh
 ori-osak --ref HEAD --only csa,clang-tidy
 ori-osak --ref HEAD --only smatch
-ori-workflow report --require osak --head "$(git rev-parse HEAD)"
+ori report verify --require osak --head "$(git rev-parse HEAD)"
 ```
 
 Omit `--ref` to include worktree edits. The default runs all analyzers
@@ -374,7 +374,7 @@ and verified evidence are required. The base must match for `ori-check`.
 The runner also checks the worker fingerprint and applicable probe results.
 
 Project check reports live at `$XDG_STATE_HOME/ori-check/PROJECT/SHA/`.
-After `ori-workflow deliver-rewrite`, the clone records the original tip,
+After `ori branch rewrite`, the clone records the original tip,
 final tip, base and preserved tree. Lookup follows these records only on
 the same series base and verifies both Git trees. It checks native evidence
 against the commit that ran (`checked_head`) and reports the final commit
@@ -397,8 +397,8 @@ Use `--require osak` for an analyzer report and include `--only` only for
 the original named selection.
 
 ```sh
-ori-workflow report DIR --head SHA --base BASE
-ori-workflow report DIR --head SHA --base BASE --require osak --only csa,clang-tidy
+ori report verify DIR --head SHA --base BASE
+ori report verify DIR --head SHA --base BASE --require osak --only csa,clang-tidy
 ```
 
 For a run with local edits, `input.json` identifies the checked snapshot and
@@ -407,7 +407,7 @@ under `repair-packs/`. To recover that exact input, including captured
 submodules, choose an unused worktree path and run
 
 ```sh
-ori-workflow repair-worktree DIR --worktree NEW_PATH
+ori snapshot restore DIR --worktree NEW_PATH --json
 ```
 
 The command verifies the commit, base, tree and submodules and creates a
