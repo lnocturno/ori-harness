@@ -1,6 +1,17 @@
 """Codex settings for local workflows."""
 
 import os
+from pathlib import Path
+
+REVIEWER = "agents/ori_personal_reviewer.toml"
+ROLES = frozenset({REVIEWER})
+
+
+def personal_roles(root):
+    """Pair each role in the checkout with its Codex installation path."""
+    home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser()
+    for role in ROLES:
+        yield root / role, home / role
 
 
 def native_settings(model, effort, *, resolve):
