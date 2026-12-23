@@ -506,6 +506,18 @@ executables = ["run"]
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing installation source", result.stderr)
 
+    def test_reviewer_location_is_independent_of_thread_storage(self):
+        self.env.pop("CODEX_HOME")
+        self.env["CODEX_SQLITE_HOME"] = str(self.home / "threads")
+        self.cli("setup").check_returncode()
+        role = self.home / ".codex/agents/ori_personal_reviewer.toml"
+        self.assertTrue(role.is_file())
+        self.assertFalse((self.home / "threads").exists())
+        role.unlink()
+        report = self.cli("check-setup")
+        self.assertIn(str(role), report.stdout)
+        self.assertIn("review: BLOCKED", report.stdout)
+
     def test_setup_rejects_role_links_and_refreshes_only_unmodified_copies(self):
         self.copy_harness()
 
