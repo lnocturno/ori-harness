@@ -1,0 +1,7 @@
+interface:
+  display_name: "ori-audit"
+  short_description: "Investigate a question about a Git project"
+  default_prompt: "$ori-audit"
+
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,7 @@
+interface:
+  display_name: "ori-audit-triage"
+  short_description: "Assess pending ORI audit findings for repair"
+  default_prompt: "$ori-audit-triage"
+
+policy:
+  allow_implicit_invocation: true

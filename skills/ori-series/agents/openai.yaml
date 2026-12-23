@@ -1,0 +1,7 @@
+interface:
+  display_name: "ori-series"
+  short_description: "Prepare a compact patch series for merge"
+  default_prompt: "Use $ori-series to design reviewable patches from this branch's combined diff and prepare the series with the same base and final Git tree."
+
+policy:
+  allow_implicit_invocation: true

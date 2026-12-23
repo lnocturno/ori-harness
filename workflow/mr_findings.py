@@ -1,0 +1,155 @@
+"""Place reviewer findings and reconcile publication with local ownership."""
+
+import json
+import uuid
+
+from mr_contract import DiffRefs, Finding, Identifier, ReviewForge, ReviewMessages
+
+
+def render_thread(
+    api: ReviewForge, messages: ReviewMessages, iid: int, diff_id: Identifier,
+    payload: dict, *, expected: DiffRefs | None = None, models: list[str] | None = None,
+) -> Finding:
+    if not isinstance(payload, dict) or set(payload) not in ({"finding"}, {"finding", "anchor"}):
+        raise ValueError("expected structured finding and optional quote anchor")
+    finding = payload["finding"]
+    if models is not None:
+        if not isinstance(finding, dict) or "models" in finding:
+            raise ValueError("model IDs for publication come from completed passes")
+        finding = dict(finding, models=models)
+    refs, patches = None, []
+    if "anchor" in payload:
+        if not isinstance(payload["anchor"], dict):
+            raise ValueError("expected a quote anchor")
+        refs, patches = api.diff(iid, diff_id)
+        if expected and expected != refs:
+            raise ValueError("quote anchor does not match the pinned diff version")
+    position, location = api.placement(payload.get("anchor"), refs, patches)
+    draft = Finding(body=messages.format_finding(finding, location=location))
+    if not draft["body"].strip():
+        raise ValueError("expected a nonempty finding")
+    if position:
+        draft["position"] = position
+    return draft
+
+
+def matches(root, sent):
+    return (root["body"].replace("\r\n", "\n") == sent["body"].replace("\r\n", "\n")
+            and root.get("position") == sent.get("position"))
+
+
+class FindingJournal:
+    def __init__(self, db, scope, user_id):
+        self.db = db
+        self.scope = scope
+        self.user_id = user_id
+
+    def prepare(self, iid, version, payload):
+        key = (self.scope, iid, json.dumps(version, sort_keys=True),
+               json.dumps(payload, sort_keys=True))
+        marker = f"<!-- ori-mr-finding:{uuid.uuid4().hex} -->"
+        return self.db.execute(
+            """INSERT INTO finding_publications(scope, iid, revision, payload, marker)
+               VALUES (?, ?, ?, ?, ?) ON CONFLICT(scope, iid, revision, payload)
+               DO UPDATE SET discarded=0 RETURNING marker""",
+            (*key, marker),
+        ).fetchone()[0]
+
+    def retry(self, iid, version, marker):
+        row = self.db.execute(
+            """SELECT payload FROM finding_publications
+               WHERE scope=? AND iid=? AND revision=? AND marker=? AND discarded=0""",
+            (self.scope, iid, json.dumps(version, sort_keys=True), marker),
+        ).fetchone()
+        if not row:
+            raise ValueError("unknown finding marker for this revision")
+        return json.loads(row[0])
+
+    def confirm(self, iid, marker, discussion, *, sent=None):
+        root = next(iter(discussion["notes"]), None)
+        if (
+            not discussion.get("id") or not root or not root.get("id") or root.get("system")
+            or discussion["status"] == "comment" or (sent and not matches(root, sent))
+            or root["author"]["id"] != self.user_id
+            or marker not in root["body"].splitlines()
+        ):
+            raise ValueError("could not confirm the marked finding, refresh discussions")
+        receipt = (discussion["id"], root["id"])
+        self.db.execute(
+            "INSERT INTO agent_threads VALUES (?, ?, ?, ?)", (self.scope, iid, *receipt)
+        )
+        self.db.execute(
+            """UPDATE finding_publications SET discussion=?, root_note=?
+               WHERE scope=? AND iid=? AND marker=?""",
+            (*receipt, self.scope, iid, marker),
+        )
+
+    def receipt(self, iid, marker):
+        row = self.db.execute(
+            """SELECT discussion, root_note FROM finding_publications
+               WHERE scope=? AND iid=? AND marker=? AND discussion IS NOT NULL""",
+            (self.scope, iid, marker),
+        ).fetchone()
+        if row:
+            return {"iid": iid, "discussion": row[0], "root_note": row[1]}
+
+    def original_root(self, iid, tid, note):
+        row = self.db.execute(
+            """SELECT payload, marker FROM finding_publications
+               WHERE scope=? AND iid=? AND discussion=? AND root_note=?""",
+            (self.scope, iid, tid, note["id"]),
+        ).fetchone()
+        if not row:
+            return False
+        expected = json.loads(row[0])
+        expected["body"] += "\n\n" + row[1]
+        return matches(note, expected)
+
+    def published_discussions(self, iid, version):
+        return {row[0] for row in self.db.execute(
+            "SELECT discussion FROM finding_publications WHERE scope=? AND iid=? "
+            "AND revision=? AND discussion IS NOT NULL",
+            (self.scope, iid, json.dumps(version, sort_keys=True)),
+        )}
+
+    def reconcile(self, iid, discussions):
+        rows = self.db.execute(
+            """SELECT marker, revision, payload, discarded FROM finding_publications
+               WHERE scope=? AND iid=? AND discussion IS NULL""",
+            (self.scope, iid),
+        ).fetchall()
+        if not rows:
+            return []
+        markers = {row[0] for row in rows}
+        by_marker = {}
+        for discussion in discussions:
+            root = next(iter(discussion["notes"]), None)
+            if root and not root.get("system") and root["author"]["id"] == self.user_id:
+                for line in root["body"].splitlines():
+                    if line in markers:
+                        if line in by_marker and by_marker[line]["id"] != discussion["id"]:
+                            raise ValueError("ambiguous finding marker, inspect discussions")
+                        by_marker[line] = discussion
+        pending = []
+        for marker, revision, payload, discarded in rows:
+            if marker in by_marker:
+                discussion = by_marker[marker]
+                if discussion["notes"][0].get("position") != json.loads(payload).get("position"):
+                    raise ValueError("marked finding is at a different position")
+                # A root edited after publication still belongs to the agent.
+                # Only the original text can pass without a fresh verdict.
+                self.confirm(iid, marker, discussion)
+            elif not discarded:
+                pending.append(
+                    dict(marker=marker, version=json.loads(revision), payload=json.loads(payload))
+                )
+        return pending
+
+    def discard(self, iid, marker):
+        result = self.db.execute(
+            """UPDATE finding_publications SET discarded=1
+               WHERE scope=? AND iid=? AND marker=? AND discussion IS NULL""",
+            (self.scope, iid, marker),
+        )
+        if not result.rowcount:
+            raise ValueError("no unpublished finding with this marker; refresh discussions")

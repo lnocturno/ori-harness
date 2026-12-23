@@ -1,0 +1,18 @@
+[project]
+name = "sdk"
+base_branch = "main"
+forge = "github"
+capabilities = ["dev", "series", "lint", "check", "review", "publish"]
+github_repository = "example/sdk"
+
+[review]
+language = "en"
+kernel = false
+allowed_attributions = ["introduced", "worsened", "preexisting"]
+
+[repository]
+required_files = ["sdk", "ruff.toml"]
+required_submodules = []
+
+[check.commands.python]
+argv = ["make", "python"]

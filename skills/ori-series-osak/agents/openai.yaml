@@ -1,0 +1,7 @@
+interface:
+  display_name: "ori-series-osak"
+  short_description: "Resolve OSA-K findings, then prepare the series"
+  default_prompt: "Use $ori-series-osak to resolve every active finding, including pre-existing ones. Verify PASS with zero active findings before preparing the local series once."
+
+policy:
+  allow_implicit_invocation: false

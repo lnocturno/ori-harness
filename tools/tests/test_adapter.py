@@ -1,0 +1,122 @@
+"""One immutable adapter per runner, independent of workstation paths and other bindings."""
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from ori_check.bundle import build_runner
+from ori_check.report import runner_digest
+
+import projects
+from tests.check_fixtures import FIXTURES, fixture
+
+
+class AdapterSnapshot(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.policy = shutil.copytree(FIXTURES / "app", self.home / "sample adapter")
+        self.checks = self.policy / "checks"
+
+    def load(self):
+        return projects.Project.load(self.policy / "project.toml", directory=self.policy)
+
+    def test_only_the_selected_policy_travels_and_matches_the_checkout_digest(self):
+        (self.policy / "lint").mkdir()
+        (self.policy / "lint/__init__.py").write_text("raise AssertionError()")
+        (self.checks / "notes.txt").write_text("local notes")
+        (self.checks / "values.py").write_text("VALUE = 1")
+        with (self.checks / "__init__.py").open("a") as stream:
+            stream.write("\nfrom .values import VALUE\n")
+        original = self.load()
+        (self.checks / "values.py").write_text("VALUE = 2")
+        changed = self.load()
+        self.assertEqual(changed.check_adapter.VALUE, 2)
+        self.assertEqual(original.check_adapter.VALUE, 1)
+        self.assertNotEqual(runner_digest(changed), runner_digest(original))
+        self.assertIsNone(original.lint_adapter)
+        shutil.rmtree(self.policy)
+        runner = build_runner(self.home / "worker", original)
+        with zipfile.ZipFile(runner) as archive:
+            self.assertEqual([p for p in archive.namelist() if p.endswith("project.toml")],
+                             ["projects/selected/project.toml"])
+            policy = [p for p in archive.namelist() if p.startswith("projects/selected/")]
+            self.assertEqual(policy, ["projects/selected/project.toml",
+                                      "projects/selected/checks/__init__.py",
+                                      "projects/selected/checks/values.py"])
+        script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from ori_check.project import assigned_project
+from ori_check.report import runner_digest
+for name in ("app", "osak:app"):
+    selected = assigned_project(name)
+    assert selected.directory is None and selected.check_adapter.VALUE == 1
+    print(runner_digest(selected))
+for name in ("lib", "ori-harness", "osak:driver"):
+    try:
+        assigned_project(name)
+    except ValueError:
+        continue
+    raise AssertionError(name)
+"""
+        result = subprocess.check_output([sys.executable, "-I", "-B", "-c", script, runner],
+                                         cwd=self.home, text=True)
+        self.assertEqual(result.splitlines(),
+                         [runner_digest(original), runner_digest(original.for_osak())])
+
+    def test_builtin_worker_uses_the_same_manifest_without_a_harness_checkout(self):
+        script = """
+import json
+import sys
+sys.path.insert(0, sys.argv[1])
+from ori_check.project import assigned_project
+from ori_check.report import runner_digest
+project = assigned_project(sys.argv[2])
+checks = project.checks
+print(json.dumps([runner_digest(project), sorted(checks.commands), checks.worker_tools,
+                  checks.worker_env, checks.kernel_tree_env,
+                  checks.commands["python"].hooks.checkout_probe is not None]))
+"""
+        for name in ("ori-harness", "osa-k"):
+            with self.subTest(project=name):
+                project = fixture(name)
+                worker = build_runner(self.home / name, project)
+                again = build_runner(self.home / (name + "-again"), project)
+                self.assertEqual(worker.read_bytes(), again.read_bytes())
+                result = subprocess.check_output(
+                    [sys.executable, "-I", "-B", "-c", script, worker, name],
+                    cwd=self.home, text=True,
+                )
+                self.assertEqual(json.loads(result), [
+                    runner_digest(project), ["python"], project.checks.worker_tools,
+                    [], None, name == "osa-k",
+                ])
+                self.assertEqual(project.lint.unset_env, ())
+                self.assertFalse(project.supports_osak)
+
+    def test_guides_and_other_adapters_do_not_invalidate_a_report(self):
+        digest = runner_digest(self.load())
+        (self.policy / "review.md").write_text("Updated review instructions")
+        other = shutil.copytree(FIXTURES / "driver", self.home / "other")
+        (other / "checks/__init__.py").write_text("raise AssertionError()")
+        self.assertEqual(digest, runner_digest(self.load()))
+
+    def test_declared_extensions_cannot_disappear_or_follow_outside_links(self):
+        (self.checks / "__init__.py").unlink()
+        with self.assertRaisesRegex(ValueError, "expected extension package"):
+            self.load()
+        (self.checks / "__init__.py").symlink_to(self.policy / "review.md")
+        with self.assertRaisesRegex(ValueError, "unexpected link"):
+            self.load()
+
+    def test_bad_checks_do_not_fall_back_to_the_default_plan(self):
+        for body in ("", "CHECKS = None", "invalid Python"):
+            with self.subTest(body=body):
+                (self.checks / "__init__.py").write_text(body)
+                with self.assertRaisesRegex(ValueError, "checks"):
+                    self.load().checks.plan("app")

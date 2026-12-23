@@ -1,0 +1,78 @@
+"""Check workstation configuration independently of GitLab and the audit journal."""
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import project_registry
+from git_ops import git
+
+
+class LocalRegistryTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.config = self.home / "config/ori-harness/config.toml"
+        self.config.parent.mkdir(parents=True)
+        self.enterContext(patch.dict(os.environ, HOME=str(self.home),
+                                     XDG_CONFIG_HOME=str(self.home / "config"),
+                                     XDG_STATE_HOME=str(self.home / "state")))
+
+    def test_binding_and_monitor_policy_resolve_the_same_project(self):
+        path = self.home / "driver"
+        project_registry.register("sample-kit", path, "main")
+        registered = project_registry.load().projects["sample-kit"]
+        self.assertEqual((registered.repository, registered.ref), (path, "main"))
+        self.assertFalse(registered.monitor)
+        self.config.write_text('[projects.sample-kit]\nrepository = "~/driver"\nmonitor = true\n')
+        configured = project_registry.load().projects["sample-kit"]
+        self.assertEqual(configured.ref, "main")
+        self.assertTrue(configured.monitor)
+        with self.assertRaisesRegex(ValueError, "configured"):
+            project_registry.register("sample-kit", self.home / "other", "other", replace=True)
+
+    def test_binding_supplies_the_branch_after_monitor_configuration(self):
+        self.config.write_text('[projects.app]\nrepository = "~/app"\nmonitor = true\n')
+        project_registry.register("app", self.home / "other", "main")
+        self.assertIsNone(project_registry.load().projects["app"].ref)
+        project_registry.register("app", self.home / "app", "develop")
+        project = project_registry.load().projects["app"]
+        self.assertEqual(project.ref, "develop")
+        self.assertTrue(project.monitor)
+
+    def test_explicit_opt_in_and_lazy_paths(self):
+        self.config.write_text("""
+[projects.unknown]
+repository = "~/not-available"
+[projects.library]
+repository = "/path with spaces"
+monitor = true
+""")
+        registry = project_registry.load()
+        project = registry.projects["library"]
+        self.assertFalse(project.include_own or project.review_existing)
+        self.assertEqual(list(registry.projects), ["unknown", "library"])
+        self.assertFalse(registry.projects["unknown"].monitor)
+        self.assertEqual(registry.projects["unknown"].repository, self.home / "not-available")
+        self.assertTrue(registry.projects["library"].monitor)
+
+    def test_main_checkout_from_linked_worktree(self):
+        main = self.home / "main"
+        git(self.home, "init", "-q", str(main))
+        git(main, "-c", "user.name=Test", "-c", "user.email=t@example.org",
+            "commit", "--allow-empty", "-qm", "base")
+        git(main, "worktree", "add", "--detach", str(self.home / "topic"))
+        self.config.write_text('[projects.example]\nrepository = "~/topic"\n')
+        self.assertEqual(project_registry.load().projects["example"].checkout(), main.resolve())
+
+    def test_invalid_settings_do_not_broaden_monitoring(self):
+        for config in (
+            'projects = []', '[monitor]\ninclude_own = "false"', '[monitor]\nall = true',
+            '[projects.bad_name]\nrepository = "/path"', '[projects.lib]\nrepository = "local"',
+            '[projects.lib]\nrepository = "/path"\nmonitor = 1',
+            '[projects.lib]\nrepository = "/path"\nmonitoring = true',
+        ):
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                self.config.write_text(config)
+                project_registry.load()

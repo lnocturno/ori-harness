@@ -1,0 +1,7 @@
+interface:
+  display_name: "ori-series-finish"
+  short_description: "Fix project checks, then prepare the series"
+  default_prompt: "Use $ori-series-finish to repair all project check failures until PASS with zero outstanding issues, then prepare the local series once."
+
+policy:
+  allow_implicit_invocation: false

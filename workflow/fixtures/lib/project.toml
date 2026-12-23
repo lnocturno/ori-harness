@@ -1,0 +1,21 @@
+[project]
+name = "lib"
+base_branch = "main"
+forge = "gitlab"
+capabilities = ["dev", "series", "lint", "check", "review", "publish"]
+extensions = ["checks"]
+
+[review]
+language = "ru"
+
+[repository]
+required_files = ["Kbuild", "codec/Kbuild", "storage/Kbuild"]
+required_submodules = []
+
+[check.commands.kernel]
+argv = ["make", "kernel"]
+component = "build"
+
+[check.commands.userspace]
+argv = ["make", "userspace"]
+component = "build"

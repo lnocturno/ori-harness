@@ -1,0 +1,26 @@
+# Copy to $XDG_CONFIG_HOME/ori-check/config.toml (default ~/.config/ori-check/).
+# Set ssh to your own SSH destinations. All projects share these profiles.
+default = "fast"
+
+[hosts.native]
+ssh = "worker.example.org"
+cpus = "auto"
+ram_gib = "auto"
+guest_cpus = 8
+guest_mib = 8192
+
+[hosts.container]
+ssh = "container.example.org"
+image = "~/.local/share/ori-check/images/fedora-rootfs.tar.zst"
+cpus = 128
+ram_gib = 96
+guest_cpus = 32
+guest_mib = 8192
+
+[profiles.fast]
+parallel = 8
+hosts = [{host = "native"}]
+
+[profiles.shared]
+parallel = 4
+hosts = [{host = "container", cpus = 16, ram_gib = 16, guest_cpus = 8, guest_mib = 4096}]

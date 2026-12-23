@@ -1,0 +1,239 @@
+# Install ori-harness on Linux
+
+Pick the smallest setup that covers your first task. Use a regular user
+account and a checkout you intend to keep. Installed commands and skills
+link back to that checkout.
+
+| Task | What you need |
+| --- | --- |
+| Delegate a single task | Python 3.11+, Git 2.45+, tar and a compatible [executor](CONFIGURATION.md#executors) |
+| Use skills on a local project | Python 3.11+, Git 2.45+ with `--no-lazy-fetch`, a Git identity for commits and a Codex session with access to the checkout |
+| Develop ori-harness | The full checkout with both submodules, GNU Make and `uvx` for lint. See [test prerequisites](../CONTRIBUTING.md#check-a-change). |
+| Run `ori-check` | rsync, OpenSSH and a [worker](ORI_CHECK.md#prepare-the-hosts) |
+| Review or publish | [GitHub](#connect-github) or [GitLab](#connect-gitlab) CLI access. Publication also requires passing project checks. |
+| Analyze a supported project | Pinned OSA-K, Python 3.14+ with `compression.zstd` and the [worker analyzers](ORI_CHECK.md#install-the-analyzers) |
+
+The shell commands use Bash. Skill examples beginning with `$ori-` belong
+in chat. Native assignments need a coordinator that can dispatch agents
+and a [resolvable model](CONFIGURATION.md#how-a-new-run-chooses-a-model). You can use the local Git helpers
+directly from the shell.
+
+## Install the commands
+
+Set `HARNESS_URL` to the clone URL from the repository page. Choose a directory
+outside your product repositories. Use a full clone for audits and delegation.
+
+```sh
+git clone --recurse-submodules "$HARNESS_URL" ori-harness
+cd ori-harness
+python3 install.py setup
+export PATH="$HOME/.local/bin:$PATH"
+ori-workflow --help
+```
+
+For an existing checkout run `git submodule update --init --checkout --recursive`
+before setup. Keep the PATH change in your shell startup file and make
+sure Codex sees the same PATH. Start a new chat after installing skills.
+
+Setup creates links in `~/.local/bin` and `~/.agents/skills`. It installs
+a managed copy of `ori_personal_reviewer.toml` in `$CODEX_HOME/agents`
+(default `~/.codex/agents`). It refuses conflicting files and refreshes
+only intact managed roles. Use `--bin-dir DIR` to select a different
+command directory. Setup alone leaves product clones untouched.
+
+### Install delegation alone
+
+For one-off [delegation](AGENT_WORKFLOW.md#delegate-a-task), run this
+smaller installation from the harness checkout instead.
+
+```sh
+python3 install.py setup-delegate
+export PATH="$HOME/.local/bin:$PATH"
+ori-delegate status
+```
+
+This installs only the delegation command and skill. The status query
+reads local jobs without starting an executor. Full setup includes both.
+For a persistent [audit journal](AUDIT.md#audit-a-standalone-git-project)
+use the full installation.
+
+## Project binding
+
+A binding connects one Git clone and all its linked worktrees to a project
+definition. Choose **one** of these targets per clone.
+
+| Target | Next step |
+| --- | --- |
+| This checkout | [Develop the harness](#develop-the-harness) |
+| A standalone OSA-K clone | [Develop OSA-K](#develop-osa-k) |
+| Your own repository | [Create a small adapter](PROJECTS.md) and bind its directory |
+
+From the harness checkout, the command for a prepared external adapter is
+
+```sh
+ori-workflow bind "$HOME/adapters/sample" "$HOME/src/sample" --branch-prefix alice
+ori-workflow project --repository "$HOME/src/sample" --require dev
+```
+
+Use your own prefix in place of `alice`. Without a prefix, give the chat
+an explicit result branch. Binding records [local Git settings](CONFIGURATION.md#clone-settings)
+and registers the primary checkout. The adapter stays in place. If it
+supplies skills, install them with
+`python3 install.py setup --project "$HOME/adapters/sample" --repo "$HOME/src/sample"`.
+
+## Develop the harness
+
+From the checkout serving the installed links, run
+
+```sh
+ori-workflow bind ori-harness . --branch-prefix alice
+ori-workflow project --require dev
+ori-check plan --ref HEAD
+```
+
+Expect `project` to be `ori-harness`, `base_branch` to be `main` and
+the plan to contain worker stages `lint` and `python`. Planning runs
+without a worker profile. You can now [develop a patch](AGENT_WORKFLOW.md#develop-a-patch)
+on a local topic. Keep the installed checkout on `main` while working
+in separate worktrees. It serves every chat using those links.
+
+The built-in manifest uses `forge = "local"`. It supports local integration
+after the project checks pass. [Contributing](../CONTRIBUTING.md) explains
+how to work on this repository and test changes to installation in isolation.
+
+## Develop OSA-K
+
+The [standalone OSA-K repository](https://github.com/lnocturno/osa-k)
+is a separate development target. From the harness checkout, with a
+sibling clone at `../osa-k`, run
+
+```sh
+ori-workflow bind osa-k ../osa-k --branch-prefix alice
+ori-workflow project --repository ../osa-k --require dev
+ori-check plan --repo ../osa-k --ref HEAD
+```
+
+Keep the primary clone on `main`. For `ori-check`, install `uvx`, Python 3.14+
+with `compression.zstd` and the
+[self-test dependencies](https://github.com/lnocturno/osa-k/blob/main/CONTRIBUTING.md#check-a-change)
+on the worker. From the standalone clone, `ori-check --ref main` runs
+lint and the selected checkout's `./osa-k self-test`. The adapter probes
+the resources and checks `python/result.json` against the reported status,
+counts and individual problems. A pass requires at least one test and no skips.
+
+For [review](../projects/osa-k/review.md) or
+[publication](../projects/osa-k/publish.md), connect GitHub. Publication
+uses `lnocturno/osa-k` as the target and origin. For analysis of other
+projects the harness uses its own pinned `vendor/osa-k`. Developing the kit
+does not change that pin.
+
+## Connect GitHub
+
+For an adapter with GitHub review or publication, install `gh` and
+authenticate on the workstation. Run these commands in the bound clone.
+
+```sh
+gh auth login --hostname github.com
+gh api --hostname github.com user --jq .login
+git remote get-url origin
+git remote get-url --push origin
+```
+
+Check the account and compare the URLs to `project.github_repository`
+(`OWNER/NAME`). Review can inspect PRs from forks and uses the configured
+target even if the local origin differs. Publication requires one fetch
+and one push URL, both pointing to the target on `github.com`. Git push
+access and API authentication are separate. See [how to preview a review](AGENT_WORKFLOW.md#review-a-change).
+
+## Connect GitLab
+
+Install `glab` with support for `glab api --paginate --output ndjson`.
+Replace `gitlab.example.com` with the host of the bound clone's `origin`.
+
+```sh
+host=gitlab.example.com
+glab auth login --hostname "$host"
+glab api --hostname "$host" user
+```
+
+Confirm the returned `username`. For an HTTPS origin on a custom port,
+use the bare hostname for login and add `--api-host "$host:8443"` with
+the actual port. The origin supplies the server and project. See the
+[monitor guide](MR_MONITOR.md) for queue access.
+
+## Check the local setup
+
+```sh
+ori-workflow project
+ori-workflow check-setup
+ori-workflow check-setup --all
+```
+
+The first command identifies the binding. The second reports prerequisites
+for that clone. The third checks all [registered checkouts](CONFIGURATION.md#local-project-registry)
+and reports the harness HEAD and submodule pins under `checkout`.
+Each `readiness` entry has its own status and errors. Any blocked capability
+makes the overall command return nonzero. The checks do not run lint,
+test logins or contact workers.
+
+**Example.** A new harness clone with no worker file can show `dev: PASS`
+and `check: BLOCKED`. Local development works. Configure the
+[worker profile](ORI_CHECK.md#install-on-the-workstation) before running
+`ori-check`. The same missing prerequisite blocks `merge` and, for projects
+that support it, `publish`.
+
+| Symptom | What to inspect |
+| --- | --- |
+| Command missing or from another checkout | Run `command -v ori-workflow` and `readlink -f "$(command -v ori-workflow)"`. Put the intended directory first on PATH. |
+| Existing personal configuration | Inspect the named link or role. Setup avoids overwriting personal files. Resolve ownership before reinstalling. |
+| Missing binding, guide or required path | Check the clone and [adapter markers](PROJECTS.md#manifest-reference). Use the original adapter directory for an existing binding. |
+| No matching local branch | Check `git branch --list` and the configured branch. A remote-tracking ref alone cannot serve as the registered local branch. |
+| Missing kernel review material | In the harness clone run `git submodule update --init --checkout vendor/review-prompts`. |
+| Native job waiting | Return to the coordinating chat with the job ID. See [native handoff](CONFIGURATION.md#how-a-new-run-chooses-a-model). |
+| Runner cannot select a host | Check the exact `ssh` value, profile and `hosts.json` in the [report](ORI_CHECK.md#read-the-result). |
+
+For a text report from the harness checkout use
+`python3 install.py check-setup --repo PATH`. Supply the same `--bin-dir`
+as at installation if you changed it.
+
+## Update an existing installation
+
+Finish active reviews or reconcile outstanding writes before switching
+the installed code. Update the primary checkout to your chosen revision.
+Refresh the dependencies and managed resources from that checkout.
+
+```sh
+git submodule sync --recursive
+git submodule update --init --checkout --recursive
+python3 install.py setup
+ori-workflow check-setup --all
+```
+
+Repeat project-specific setup for changed project skill links. Open a new
+chat to load the updated instructions. Commands and symlinked skills use
+the files in the installed checkout. [Updating the kit pin](../CONTRIBUTING.md#update-the-pinned-osa-k)
+is a separate maintainer task.
+
+## Remove the installation
+
+Stop scheduled chats and finish or save outstanding work first. Inspect
+the links *before* moving the checkout. The following command lists
+candidates in the default directories without removing anything.
+
+```sh
+find "$HOME/.local/bin" "$HOME/.agents/skills" -maxdepth 1 -type l -name 'ori-*' -printf '%p -> %l\n'
+```
+
+1. To drop a project, run [`ori-workflow unbind NAME`](CONFIGURATION.md#move-or-remove-a-project)
+   before unlinking commands. This removes its local registration and the
+   matching clone's Git settings across all its worktrees.
+2. Use `unlink` on individual links whose target belongs to this checkout
+   or an adapter you are removing. Include any custom bin directory. Leave
+   unrelated links and their targets intact.
+3. Inspect `${CODEX_HOME:-$HOME/.codex}/agents/ori_personal_reviewer.toml`.
+   Remove only the managed copy bearing the `Installed by ori-harness`
+   header, preserving any personal edits.
+4. Decide separately whether to retain [configuration](CONFIGURATION.md)
+   and [local data](DATA.md#local-files). Unlinking commands leaves any
+   remaining registrations, audit journals, pending jobs and reports on
+   disk. Archive needed state before discarding it.

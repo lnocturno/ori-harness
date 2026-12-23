@@ -1,0 +1,34 @@
+[project]
+name = "app"
+base_branch = "develop"
+forge = "gitlab"
+capabilities = ["dev", "series", "lint", "check", "review", "publish"]
+extensions = ["checks"]
+
+[review]
+language = "ru"
+
+[repository]
+required_files = ["app/Makefile"]
+required_submodules = ["app/lib"]
+
+[audit]
+required_files = ["Makefile", "app/Kbuild"]
+
+[lint.scripts]
+style = "scripts/style/run_style.sh"
+format = "scripts/format/run_format.sh"
+
+[lint.ruff]
+
+[check.commands.kernel]
+argv = ["make", "kernel"]
+component = "build"
+
+[check.commands.cli]
+argv = ["make", "cli"]
+component = "build"
+
+[check.commands.plugin]
+argv = ["make", "plugin"]
+component = "build"

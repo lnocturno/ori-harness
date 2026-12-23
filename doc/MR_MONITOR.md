@@ -1,0 +1,483 @@
+# Monitor GitLab merge requests and GitHub pull requests
+
+For one [private review](AGENT_WORKFLOW.md#review-a-change), open a chat
+in a bound clone and ask `$ori-mr-review #123 drafts only` on GitHub or
+`$ori-mr-review !123 drafts only` on GitLab. An explicit skill invocation
+on a ready request without that restriction can publish findings.
+
+The monitor tracks assignments and discussion history across chats.
+Both platforms use the same local journal. In the CLI examples, `IID`
+means the decimal request number in the selected project.
+
+| Task | Command or guide | Effect |
+| --- | --- | --- |
+| Inspect one request | `ori-mr-monitor show 123` | Read the remote state and reconcile local observations. |
+| Inspect monitored projects | `ori-mr-monitor status --all` | See queue status without taking work. |
+| Establish a baseline | [`scan`](#queue-selection) | Record what was already open. |
+| Take one assignment | [`next`](#take-the-next-available-mr) | Acquire a claim if work is available. |
+| Coordinate regular polling | [Scheduled monitoring chat](#scheduled-monitoring-chat) | Set the schedule, scope and permitted actions. |
+
+Run in a [bound clone](INSTALLATION.md#project-binding) or use the
+[registry](CONFIGURATION.md#local-project-registry) for multi-project
+commands. Configure [GitHub](INSTALLATION.md#connect-github) or
+[GitLab](INSTALLATION.md#connect-gitlab) access on the workstation. The
+monitor checks the binding and `review` capability before contacting
+the forge.
+
+## Project context
+
+Claims and `show` expose `review_language` for public feedback and drafts
+and `report_language` for chat reports. The project entries in
+`status --all --json` also expose both settings. See
+[language and attribution policy](PROJECTS.md#choose-the-language-for-each-audience).
+If a supplementary `review.md` exists, the claim and `show` include its
+absolute path in `guide`. The path stays out of the journal.
+
+The coordinator [chooses reviewers](../skills/ori-mr-review/SKILL.md#choose-the-assignment-from-the-claim)
+using `kernel_review` and the pinned changes. With `kernel_review=false`,
+the monitor rejects `plan-passes IID kernel` and refuses to resume a
+saved kernel plan. `format-finding` uses the local binding offline.
+The offline helpers `file-coverage` and `series-brief` require no binding.
+
+## Inspect the queue
+
+Use `status --all` for the monitored projects or select a single checkout.
+The shared journal keeps claims separate by forge, host,
+project and account even when requests share a number.
+
+```sh
+ori-mr-monitor status --all
+ori-mr-monitor --repo ../sample status
+ori-mr-monitor --repo ../library status
+```
+
+Run `ori-mr-monitor status` for a table of all open non-draft MRs, including
+your own and the backlog. Use `status --json` for structured output and
+lease deadlines. This observes current discussions without claiming work,
+renewing leases or establishing the initial baseline. Pending roles include
+later rounds. The counts reflect saved results, not live subagent activity.
+An arrow between versions or `awaiting release` indicates a push or retarget
+while another chat still owns the MR.
+
+Use a different `--worker NAME` in each chat to label its claims. The label
+is optional for `start` and `repeat`. Only the private token grants
+ownership. A dash in the worker column can also mean an unnamed owner.
+
+Run `ori-mr-monitor scan` for JSON covering every opened
+non-draft request in the selected project. Each entry contains its URL,
+author, title, description, review decision and discussion history. It can
+also include labels and a milestone. The shared [review contract](../workflow/mr_contract.py)
+defines the snapshot returned by each adapter.
+
+- `version` identifies the reviewed code by both repositories and branches,
+  the merge base (`base`) and the source commit (`head`). Use `version.id`
+  unchanged for `VERSION_ID`. A target advance that leaves the merge base
+  unchanged preserves the review.
+- `target_tip` is the observed target branch commit in the bound repository
+  for an open request. The monitor waits with `version=null` if the source
+  is missing or the advertised diff disagrees with that branch's merge base.
+  It rechecks the request after collecting discussions.
+- `diff` holds the patch coordinates. Use `diff.id` for `DIFF_ID`.
+  GitLab supplies a numbered diff, its original target commit in `diff.start`
+  and a monotonic `order` for rejecting older observations. A refreshed
+  diff can change these values without changing the code revision.
+- `ci` gives the reported commit, state and URL when available. Only
+  `current=true` ties it to the pinned head. The monitor verifies the
+  ordered parents of a proposed merge against `target_tip` and `version.head`
+  before reporting its results in `synthetic_ci`. Missing or unexpected
+  parents leave that evidence unknown.
+
+Discussions include their forge IDs, open or resolved
+status, standalone comments, replies and diff positions. Use `--repo PATH`
+before the subcommand when running from another directory. GitLab projects
+use the origin host's authenticated `glab api` session. See [GitLab CLI setup](INSTALLATION.md#connect-gitlab).
+
+For a smaller inventory or the full history of one MR, use
+
+```sh
+ori-mr-monitor scan --summary
+ori-mr-monitor show 123
+```
+
+## Take the next available MR
+
+```sh
+ori-mr-monitor next --worker review-1 --include-own --review-existing
+```
+
+This command reserves work. Use `status` for inspection. Each call walks
+open MRs in creation order, skipping drafts, busy MRs (including those
+locked during another remote request) and versions without pending work.
+After the initial baseline, it stops at the first successful claim. Each
+worker reads and reserves one MR under its own MR lock.
+For a single clone, repeat `--skip-iid IID` to omit released, unfinished MRs.
+The filter is local to this invocation and never changes the journal.
+
+- On `claimed=true`, use the returned context exactly like a successful
+  `start`, including `review_plan`, `next_action`, discussions and token.
+  `prior_reason` describes the queue before the claim. `claim_expires_at` is
+  the new lease deadline. Calling `start` again would find the MR already taken.
+- On `claimed=false`, end the poll. `no_work` means nothing was available
+  on this walk. `incomplete_scan` means some MRs could not be read.
+- Inspect `errors` and `pending_policy_notices` even on a successful claim.
+  Another chat may already have taken a notice. Only announce it if
+  `take-policy-notice` returns `notify=true`.
+
+### Registered queues
+
+`next --all` walks monitored projects in registry order until it claims one
+MR or runs out of work. The monitor reads `include_own` and `review_existing`
+from `[monitor]`. Each `[projects.NAME]` entry can override either default,
+including with `false`. Explicit CLI flags enable the corresponding option
+for all projects on that walk.
+The usual per-project queue rules, journal and MR locks apply.
+
+A claim includes the local `project_name`, remote path in `project`, absolute
+`repository` and a `cursor`. Continue the same poll with the last cursor.
+It rotates to the next project, remembers exhausted queues and skips prior
+assignments only within their own project. For example, taking `sample!56`
+leaves `library!56` eligible. The cursor is local to the poll and carries no
+claim credentials. Start each scheduled poll without it.
+
+An unavailable project appears in `errors` and other queues remain eligible.
+Errors and notices name their own projects, which can differ from the claim.
+Inspect them on every call. Use `--repo` and `--skip-iid` only in single-clone mode.
+
+## Queue selection
+
+The first successful `scan` or `next` saves the currently ready MRs as a baseline. To
+keep that baseline complete, an initial inventory error fails the scan. On
+later polls, process the returned MRs and report individual failures from
+`errors`; their checkpoints stay pending for a subsequent poll. To
+review that backlog too, add `--review-existing` to either command. A new eligible MR,
+including one promoted from draft, requests `full_review`. After a completed
+review, a new version requests `incremental_review` when both repositories
+and branches match, including after a rebase. The winning claim returns
+`previous_version`, the last reviewed revision even if several pushes
+arrived. A change to either repository or branch requires a full review.
+The first review after a baseline also covers the full range.
+
+On a reviewed diff, a reply, edit, resolution or reopening in a registered
+agent thread sets `review_needed` with `action: follow_up`. The chat checks
+the changed discussions without repeating the code review. If the monitor
+observes a closure and then a reopening, the reopened thread gets a new
+`seen_at` even when its text is unchanged. System notes alone do not schedule work. A missing completion
+note on a reviewed diff with no outstanding agent findings also requests a
+follow-up. The monitor verifies that the recorded note is still visible
+with its marker, restoring a deleted note without repeating the code passes.
+After a repeat at the same revision, the monitor updates its existing
+completion note when scope, coverage or reviewers change. A lost write
+response leaves a pending follow-up that checks the visible text first.
+Human-owned threads do not schedule work. By default, the user's
+own MRs are visible with reason `own_mr`. To queue them alongside colleagues'
+MRs, enable `include_own` in the registry or pass `--include-own`. Enable
+`review_existing` or pass `--review-existing` to include the backlog.
+A manual `$ori-mr-review !123` works for either author. While the forge
+is preparing a diff, `diff_pending` preserves previous
+thread observations and verdicts. The next consistent snapshot picks up
+replies and other changes made during that interval.
+
+If the forge omits a registered thread, report the IDs in
+`complete.newly_missing_agent_threads`. Later polls show
+`reason: blocked_missing_threads` with `missing_agent_threads` until the
+inventory changes. A different thread or a new push can still schedule work.
+The same absence is reported once, across revisions.
+
+## Claim and resume a review
+
+Use `ori-mr-monitor start IID` for a manual review and `start IID --version VERSION_ID`
+for a queued entry. This returns the current snapshot, eligibility, claim and
+saved review context together. Use `show` for inspection without a claim.
+For an explicit full repeat, use `start IID --version VERSION_ID --again`.
+When `claimed` is false, stop. Otherwise follow `next_action`. Select the scope
+on `plan_passes`, launch only `ready_roles` on `dispatch` and handle findings
+and threads on `reconcile`. `pending_roles` includes later rounds.
+A partial round returns `wait` on receipt. Dispatch from the claimed snapshot
+at a round boundary and never duplicate an in-flight reviewer. A `stop`
+response does not authorize dispatch. Refresh with a claimed `show` before
+the next round and before completion.
+
+With a shared journal, one chat owns an MR at a time. A push or retarget
+immediately invalidates writes for the old revision. The MR stays busy until
+the owner stops its reviewers and releases the claim or the lease expires.
+A stopped or finished review does not delay a different revision.
+On a manual request, the owning chat can report its current
+stage. Other chats can read `in_progress` and the lease deadline
+(`claim_expires_at`, Unix time) from `show IID`.
+The owner uses `show IID --token TOKEN` to read current discussions and saved
+passes. Claimed refreshes and publication skip CI. Use `show IID` for fresh
+CI evidence and match the revision to the claim. During incremental review, the claimed snapshot summarizes the
+previous version's `checkpoint` as in `scan --summary`. The current
+`review_plan` retains all evidence and carried gaps. Use `show IID` without
+a token for the full previous checkpoint.
+
+Claimed `show` extends the claim for two hours. Write commands also validate
+the pinned revision and target and renew the claim themselves. An unfinished
+run can release it immediately with `release IID TOKEN`. After release or expiry,
+the next owner resumes the saved review mode for that version and target,
+including an explicit full repeat or a promotion to full review. A new
+revision is routed from the last completed checkpoint. On a replacement
+assignment the monitor carries only undecided or deferred candidates, with
+their original range and evidence. After planning, read them from
+`review_plan.passes.carried_candidates` and decide them on the new version.
+The new assignment starts with no completed passes.
+
+For an explicit incremental review, use `ori-mr-monitor repeat IID VERSION_ID`.
+Read `version.id` from `show IID`. The command acquires
+the claim and returns `previous_version` and the token for `$ori-mr-review`.
+To switch your own active pass in place, append `--token TOKEN`. Other owners
+keep their claims. Repeat requires an earlier completed version with the same
+source and target repositories and branches.
+
+## Review pull requests on GitHub
+
+Use the bound clone and authenticate `gh` for `github.com`. The configured
+target comes from `project.github_repository`. The local origin and contributor
+forks can differ from the target. To inspect a pull request and its queue, run
+
+```sh
+ori-mr-monitor --repo ../sample show 123
+ori-mr-monitor --repo ../sample status
+```
+
+The adapter reads the target branch in the configured repository.
+The PR's `base.sha` can lag that branch. The monitor checks that both
+comparisons yield the same merge base. A full inventory includes Actions
+runs, checks and statuses for the head. It joins GitHub's
+paginated inline comments to GraphQL review threads and reads issue
+comments and submitted reviews. `outdated` is independent of `status`.
+
+## Publish and update threads
+
+Use the [shared publication procedure](../skills/ori-mr-review/references/publication.md)
+on both platforms. Finish the required passes and review the current
+discussions with `show IID --token TOKEN` before each write. Pipe one
+JSON object per finding to
+`publish-thread IID --token TOKEN --discussion-at DIGEST` using the
+top-level `discussion_at` from that inspection. Refresh after each
+publication. A changed inventory, outstanding rechecks or uncertain
+delivery blocks new findings.
+
+The `finding` object contains priority, unsigned `body`, optional attribution,
+likelihood and boolean `blocker` and `test` flags. The shared formatter writes
+a bold header, the explanation, a fallback location if needed and a signature.
+Likelihood defaults to `unknown`. The journal supplies the model IDs from
+completed passes. Use `format-finding` offline for drafts.
+
+For placement add an `anchor` alongside `finding` with `path`, an exact
+full-line `quote` and an optional `symbol`. A unique match in the entire
+pinned file and corresponding diff hunk identifies the line. Use the head
+path for new code and the base path for `side: old`. Preview placement
+without a claim using `preview-thread IID DIFF_ID` with `diff.id`.
+
+- GitLab supports historical diffs. An omitted or uncertain anchor creates
+  a general discussion. A supplied location remains in the body.
+- GitHub uses the current pinned PR diff and requires an anchor in a
+  confirmed changed file. The monitor posts a [review comment](https://docs.github.com/en/rest/pulls/comments#create-a-review-comment-for-a-pull-request)
+  on the line or, when the line cannot be verified, on the file. It uses
+  the destination path for both sides of a rename. Readback matches the
+  REST root comment to its GraphQL thread. An unverified file stops
+  publication. Never send a summary alongside the findings.
+
+Use the returned `discussion` to identify the published cause.
+
+For an authorized reply to an open registered thread, pipe unsigned Markdown
+to `reply IID THREAD --token TOKEN --seen-at SEEN_AT [--model ID]`. The monitor
+appends `— LLM Codex` and the verified ID of the model that wrote the reply
+when supplied. Omit `--model` if the ID is unknown. To recover a receipt
+after a lost response, retry with the same text, model option and `seen_at`.
+
+An authorized `resolve IID THREAD --token TOKEN` requires a
+`fixed` verdict for the current MR and discussion snapshot. To record a
+follow-up decision, pipe the verdict JSON to `thread-verdict IID THREAD
+--seen-at SEEN_AT --token TOKEN` using the discussion's `seen_at` from `show`.
+Each finding has a journaled marker so a refresh recovers ownership after an
+interrupted publication. Recovery compares the root text with the stored
+outgoing message. An edited root retains ownership and requires a verdict.
+Inspect `pending_publications` in `show`. To retry a verified unsent draft on
+the same revision, send `{"retry":"MARKER"}` with its exact `marker` to
+`publish-thread IID --token TOKEN --discussion-at DIGEST` with a fresh digest.
+The journal supplies the original text and position. Withdraw a superseded
+unsent draft with
+`discard-publication IID MARKER --token TOKEN`. The monitor accepts only
+structured findings and marker retries.
+
+## Reviewer passes and interruptions
+
+For a claimed code review, `plan-passes` selects the assignments and `pass-result`
+records each returned reviewer's ID, coverage or thread verdicts, and candidates. Include `--model ID`
+for each verified model that contributed to the pass. Pipe the following JSON to
+`pass-result IID ROLE AGENT --token TOKEN`:
+
+```json
+{
+  "findings": [{
+    "location": "replica.c:read_local",
+    "cause": "The local read path no longer checks replica lag.",
+    "trigger": "Read from an online replica with unapplied writes.",
+    "effect": "The read can return stale data.",
+    "evidence": ["base:replica.c:read_local rejects positive lag",
+                 "head:replica.c:read_local checks only online"]
+  }],
+  "coverage": {"reviewed": ["replica.c"]}
+}
+```
+
+When there are no candidates, send `"findings":[]` alongside the required
+`coverage` or, for `threads`, `thread_verdicts`.
+After release and reclaim,
+`show IID --token TOKEN` returns the reports under `review_plan.passes.results`.
+The `threads` report also persists `thread_verdicts` by assigned discussion ID
+with the reviewed discussion's `seen_at`, status, evidence and remaining
+trigger. Only `unverified` may omit `seen_at` when the thread was missing
+at inspection. Resolution
+requires a verdict bound to the current snapshot. Completion checks that
+assigned open threads still have current verdicts. A registered thread that
+was closed or missing at assignment and has since reopened also needs a
+current verdict. A newly published finding is exempt only while its original
+root note remains unchanged. A reply, edit or observed closure followed by
+reopening requires a verdict even before the first review completes.
+For a follow-up this applies to changed open agent threads.
+The claimed `show` lists `recheck_threads`;
+update only those verdicts and reuse the completed code passes.
+Journaled candidates are private
+drafts until the coordinator publishes a confirmed finding. Before completion
+use [the decision format](../skills/ori-mr-review/references/publication.md#account-for-candidates)
+with `decide IID --token TOKEN` to account for every candidate. A claimed
+`show` lists outstanding IDs under `pending_candidates` and saved decisions
+under `review_plan.passes.decisions`. A deferral blocks completion.
+For a duplicate tied to a discussion, `decide` requires the `discussion_at`
+value returned alongside the inspected messages in claimed `show`.
+It rejects a stale or missing value even on the first submission or a retry.
+Duplicate decisions depend on non-system messages, resolution and, when
+available, outdated state. Changes reopen affected candidates and their dependents
+until the review completes. A system-only discussion cannot support a duplicate.
+
+`pass-result` returns the next action, role progress, pending candidate IDs
+and coverage. When `series` becomes ready, `series_brief` contains the
+first-round candidate IDs, locations, causes, triggers and effects. Claimed
+snapshots include the same brief when resuming this round. Full evidence
+stays in `review_plan.passes.results` from `show`. For drafts, the offline
+`ori-mr-monitor series-brief` command accepts a pass plan on stdin.
+
+Completion requires every assigned result and keeps the receipts in the checkpoint.
+In full reviews, `code`, `tests` and the optional `kernel` pass run in
+parallel before `series`. A Markdown-only diff assigns just `tests` before
+`series`. Saved plans keep their original role and candidate IDs.
+
+For a full review, the plan includes all paths in the pinned diff. Submit each
+reviewer's file report under `coverage`, for example
+`{"reviewed":["file.c"],"skipped":{"file.h":"missing context"}}`.
+The pass result, `show` and `complete` expose four views of the inventory.
+`file_coverage` counts paths across all passes once. `first_round_coverage`
+counts paths examined by any first-round reviewer and retains gaps even after
+the second round. `first_round_covered_skips` preserves the role and reason for
+an explicit independent skip even when another role reviewed that path. The
+completion note summarizes each round and names both kinds of gap.
+The `series` pass accounts for every assigned path independently. Its
+`series_coverage` and the completion note expose any second-round skips even
+if the first round read the same files.
+Only open agent discussions at planning time require a `threads` pass.
+With none, a standard incremental review dispatches `delta` alone. Late
+reopenings go to `recheck_threads` without changing the saved assignments.
+An incremental plan includes the update's paths and `carried_paths` with
+the previous reasons. A skip in either full-review round carries over even
+when the other round read the file. A carried path still belongs to the
+current MR and requires its full current base-to-head change. One complete
+delta review of that range clears the gap. The delta reviewer reports
+coverage for this combined inventory. Outstanding paths survive later
+pushes, including empty amends, until examined or removed from the series.
+
+A `cyber_policy` reviewer error parks the exact MR version and target.
+`block-policy IID ROLE [ROLE ...] --token TOKEN` records it immediately.
+Existing siblings can still return their results before release. `show`
+exposes the saved assignments and results in `policy_stop`. Scheduled scans
+skip the stopped revision even after release, lease expiry or a restart.
+A new revision follows the ordinary routing rules.
+
+For an explicit manual retry of that revision, use `ori-mr-monitor start IID --version VERSION_ID --again`.
+This replaces a stopped owner's claim immediately, keeps completed passes and
+resumes the original review scope. An active retry belongs to its current owner.
+The revision stays out of the automatic queue until the code review completes.
+
+`block-policy` returns the revision key. Scans list undelivered notices in
+`pending_policy_notices` independently of the current queue. Just before
+reporting in chat, run `take-policy-notice IID REVISION_KEY`. Only the caller
+receiving `notify: true` announces the stop. Reading status does not consume it.
+
+## Completion and local state
+
+An open agent thread with a current `fixed` verdict appears in
+`pending_resolutions`. Resolve it before completion when authorized.
+If questions remain, pass `--keep-open THREAD` to `complete` for each such ID.
+This acknowledgement covers only the inspected discussion on this revision.
+The thread remains open and delays the completion note. Previously completed
+reviews with a missed resolution receive a `follow_up` without new code passes.
+
+The skill records completed reviews
+and acknowledges inspected discussions with
+`complete IID VERSION_ID --token TOKEN --threads-at THREADS_AT`, taking
+`threads_at` from `show`. The claim records the review scope and previous head.
+Use `promote-full IID --token TOKEN` before expanding an incremental assignment
+to a full review. On both platforms completion publishes one general note per
+reviewed revision and target branch when every registered agent thread is
+resolved, including reviews with zero findings. The note names the target,
+reviewed head, base and scope. Its signature lists each verified reviewer model for
+that revision once, even when thread resolution delayed publication. It
+records the state at publication. Approval stays with the human reviewer.
+
+## Shared journal
+
+All monitoring chats use `$XDG_STATE_HOME/ori-mr-monitor/reviews.sqlite3`
+(default `~/.local/state/ori-mr-monitor/reviews.sqlite3`). The journal scopes
+claims, plans, checkpoints and publication receipts by forge, host, target
+repository and reviewer account. Writers for one request share a file lock
+under `reviews.sqlite3.locks/`. Remote calls release the SQLite writer slot
+so other reviews can progress.
+
+The monitor creates schema 4 in an empty database and refuses any other
+schema without changing it. Keep a journal with pending publications or
+thread history intact. Reconcile outstanding work before switching journals.
+A fresh journal needs a first poll to establish its baseline and has no
+receipts for earlier publications.
+
+## Scheduled monitoring chat
+
+Configure the [local registry](CONFIGURATION.md#local-project-registry) once.
+Give each chat its own timer, schedule, authorization and reporting destination.
+Set a distinct worker name in each timer prompt, for example `review-1` and
+`review-2`. Substitute that name for `NAME` on every call below. Keep the
+monitored projects and queue settings in the shared registry.
+
+Keep the authorized projects and actions in the worker prompt. The project
+manifest controls language and public causes. The review skill controls
+message format and completion. Finish or reconcile in-flight publications
+before switching the installed version.
+
+1. Begin each poll with `ori-mr-monitor next --all --worker NAME` and no
+   cursor. Check `errors` and `pending_policy_notices`
+   on every response. For each notice, run
+   `ori-mr-monitor --repo REPOSITORY take-policy-notice IID REVISION_KEY`
+   with **that notice's** repository. For a single-clone poll use the bound
+   clone. Announce the notice only when `notify=true`.
+2. Stop on `claimed=false` or a command failure. Otherwise invoke
+   `$ori-mr-review` on the returned claim in its `repository`. Review
+   statically and follow the caller's publication and follow-up permissions.
+   Leave approval and merging to a human.
+3. Finish or release the assignment before taking another. If interrupted,
+   stop outstanding reviewers and release the claim. Follow the skill's
+   policy-stop procedure and never retry a policy stop automatically.
+4. Continue with `ori-mr-monitor next --all --worker NAME --cursor CURSOR`.
+   Use the last successful claim's cursor from this chat's current poll only.
+   Apply the same checks and repeat until the poll ends.
+
+Use `status --all` for progress. Report the project, IID, SHA, discussion
+links, newly missing thread IDs and errors. Stay quiet when there is no update.
+
+For a single clone without a registry, use
+`ori-mr-monitor next --worker NAME --include-own --review-existing`
+from that clone. Use `--skip-iid IID` for each assignment already taken
+during the poll instead of a cursor. Use `status` for that clone.
+
+Chats sharing a project must use the same journal, forge account and
+machine to coordinate claims. They can share the same checkout.

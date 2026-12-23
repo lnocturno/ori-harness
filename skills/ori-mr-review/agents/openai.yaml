@@ -1,0 +1,7 @@
+interface:
+  display_name: "ori-mr-review"
+  short_description: "Review a GitLab MR or GitHub PR and post findings"
+  default_prompt: "Use $ori-mr-review to review this merge request or pull request and publish new confirmed findings."
+
+policy:
+  allow_implicit_invocation: false

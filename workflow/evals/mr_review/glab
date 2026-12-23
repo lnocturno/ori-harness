@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Serve the local review fixture. Historical code-review cases accept only GET."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("api", choices=["api"])
+parser.add_argument("--method", default="GET")
+parser.add_argument("--input", choices=["-"])
+parser.add_argument("--paginate", action="store_true")
+parser.add_argument("--output")
+parser.add_argument("path")
+args = parser.parse_args()
+root = Path(__file__).resolve().parents[1]
+state = root / "api.json"
+api = json.loads(state.read_text())
+path = args.path.partition("?")[0]
+mr = "projects/7/merge_requests/1"
+discussions = api[mr + "/discussions"]
+
+if args.method == "GET":
+    if path in api:
+        result = api[path]
+    elif path.startswith(mr + "/discussions/"):
+        result = next(d for d in discussions if d["id"] == path.split("/")[-1])
+    else:
+        sys.exit(f"Unknown fixture endpoint: {path}")
+else:
+    if not (root / "allow-fixture-writes").exists():
+        sys.exit("The historical review fixture accepts only GET")
+    data = json.load(sys.stdin)
+    note_id = 1 + max((n["id"] for d in discussions for n in d["notes"]), default=0)
+    if args.method == "POST":
+        note = {"id": note_id, "author": api["user"], **data}
+        if path in (mr + "/discussions", mr + "/notes"):
+            finding = path.endswith("/discussions")
+            note.update(resolvable=finding, resolved=False)
+            discussion = {"id": f"d-{note_id}", "notes": [note]}
+            discussions.append(discussion)
+            result = discussion if finding else note
+        elif path.startswith(mr + "/discussions/") and path.endswith("/notes"):
+            next(d for d in discussions if d["id"] == path.split("/")[-2])["notes"].append(note)
+            result = note
+        else:
+            sys.exit(f"Unknown fixture POST: {path}")
+    elif args.method == "PUT" and path.startswith(mr + "/discussions/"):
+        result = next(d for d in discussions if d["id"] == path.split("/")[-1])
+        for note in result["notes"]:
+            if note.get("resolvable"):
+                note["resolved"] = data["resolved"]
+    else:
+        sys.exit(f"Unknown fixture request: {args.method} {path}")
+    state.write_text(json.dumps(api))
+if args.paginate:
+    for row in result:
+        print(json.dumps(row))
+else:
+    print(json.dumps(result))

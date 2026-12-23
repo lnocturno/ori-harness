@@ -1,0 +1,359 @@
+# Connect your own project
+
+An **adapter** is a directory that describes one repository to the harness.
+It can start as two text files. Keep it outside both the product checkout
+and the harness. You can version adapters separately and share them with
+your team. Each developer chooses their own workers and model preferences.
+
+This walkthrough adds one capability at a time to a Python project called
+`sample`. Stop after any step. The first two need only the
+[installed commands](INSTALLATION.md#install-the-commands) and a Git clone.
+For the complete built-in examples see [ori-harness](../projects/ori-harness)
+and [OSA-K](../projects/osa-k).
+
+## 1. Deliver a local patch
+
+Use a repository at `~/src/sample` with a local `main` branch and a tracked
+`README.md`. To try the whole guide in an empty directory, create this
+small example first. Git needs a configured author for the commit.
+Skip the block if you already have a project.
+
+```sh
+(
+set -e
+mkdir -p "$HOME/src"
+mkdir "$HOME/src/sample"
+cd "$HOME/src/sample"
+git init -b main
+printf '# Sample\n' > README.md
+cat > test_sample.py <<'PY'
+import unittest
+from pathlib import Path
+
+
+class ReadmeTest(unittest.TestCase):
+    def test_title(self):
+        self.assertTrue(Path("README.md").read_text().startswith("# Sample"))
+PY
+git add README.md test_sample.py
+git commit -m 'sample: add a title and a test'
+)
+```
+
+Create a new adapter directory. Use unused paths for these examples and
+keep the same shell for the remaining steps.
+
+```sh
+adapter="$HOME/adapters/sample"
+(
+set -e
+cd "$HOME/src/sample"
+mkdir -p "$HOME/adapters"
+mkdir "$adapter"
+cat > "$adapter/project.toml" <<'TOML'
+[project]
+name = "sample"
+base_branch = "main"
+forge = "local"
+report_language = "en"
+capabilities = ["dev"]
+
+[repository]
+required_files = ["README.md"]
+required_submodules = []
+TOML
+cat > "$adapter/dev.md" <<'GUIDE'
+Keep the project title on the first line of README.md.
+Cover changes to the title contract in test_sample.py using unittest.
+GUIDE
+ori-workflow bind "$adapter" . --branch-prefix alice
+ori-workflow project --require dev
+ori-workflow check-setup
+)
+cd "$HOME/src/sample"
+```
+
+Look for `project` equal to `sample` and `guide` pointing to your `dev.md`.
+Open the product checkout in a new Codex chat and try this request.
+
+```text
+$ori-dev Document how to run the test with python3 -m unittest.
+Deliver the change on alice/readme.
+```
+
+Inspect `git diff main...alice/readme`. The original checkout stays on
+its branch. The task branch now contains the change. To follow only the
+configuration steps you can skip the chat and use `HEAD` throughout.
+
+## 2. Prepare a series
+
+Each capability names a workflow you want to enable. Create the guide
+before enabling `series`.
+
+```sh
+cat > "$adapter/series.md" <<'GUIDE'
+Start subjects with the affected area and an imperative verb.
+Keep a behavior change and its regression test together.
+Put independent documentation changes last.
+GUIDE
+```
+
+**Replace** the `capabilities` line under `[project]` in `project.toml`.
+
+```toml
+capabilities = ["dev", "series"]
+```
+
+Run `ori-workflow project --require series`. It should return the new
+guide path. The next invocation reads the directory in place. There is
+no need to rebind after editing its files. Use `$ori-series alice/readme`
+to organize the commits while preserving the resulting Git tree.
+
+## 3. Add lint and remote tests
+
+Replace the same line again.
+
+```toml
+capabilities = ["dev", "series", "lint", "check"]
+```
+
+Append this table to the manifest. The test discovers `test_sample.py`
+from the repository root.
+
+```toml
+[check.commands.python]
+argv = ["python3", "-m", "unittest"]
+```
+
+```sh
+ori-workflow project --require check
+ori-check plan --ref HEAD
+```
+
+Expect `lint` and `python` on the same worker. Planning works
+before SSH setup. To run the plan, [configure a worker](ORI_CHECK.md#install-on-the-workstation),
+then run `ori-check --ref HEAD` or `ori-check --ref alice/readme`.
+Inspect the printed `report.txt` for the snapshot, stage verdicts and
+test count. Add `"merge"` to the capability list if this project also
+uses [local integration](AGENT_WORKFLOW.md#merge-a-local-series).
+
+## 4. Publish a GitHub pull request
+
+Continue with a real GitHub repository where you can push topics. The
+example repository created above has no remote. Set up
+[GitHub access](INSTALLATION.md#connect-github) and replace `OWNER/NAME`
+with the repository used by both fetch and push on `origin`.
+
+Create `publish.md` in the adapter. This guide controls the public title
+and body, including their language. For example, use the following text.
+
+```md
+Write the title and description in English. Use the commit subject style
+for the title. Explain the problem, who sees it and how the change helps.
+Mention any change to the command users run.
+```
+
+Replace the entire `[project]` table. Keep the repository, lint and
+command tables from the previous steps.
+
+```toml
+[project]
+name = "sample"
+base_branch = "main"
+forge = "github"
+github_repository = "OWNER/NAME"
+report_language = "en"
+capabilities = ["dev", "series", "lint", "check", "publish"]
+```
+
+Run `ori-workflow project --require publish` to inspect the target and
+guide. Try `$ori-publish alice/readme text only` on a nonempty topic to
+preview the title and description. An explicit [publication request](AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
+runs finalization and requires a passing `ori-check` report for the final
+range before pushing.
+
+For GitLab, use `forge = "gitlab"`, omit `github_repository` and
+[connect glab](INSTALLATION.md#connect-gitlab). The origin identifies
+the GitLab host and project.
+
+## 5. Review changes
+
+Add `"review"` to the capability list and append this table.
+
+```toml
+[review]
+language = "en"
+kernel = false
+allowed_attributions = ["introduced", "worsened", "preexisting"]
+```
+
+For a review-only project you can set `capabilities = ["review"]` with
+the forge settings, `[repository]` and `[review]`. Omit `[lint]` and
+`[check.commands.*]` in that case.
+
+```sh
+ori-workflow project --require review
+ori-workflow check-setup
+```
+
+Add an optional `review.md` with project-specific invariants. Try
+`$ori-mr-review #123 drafts only` on an actual GitHub PR or
+`$ori-mr-review !123 drafts only` on GitLab. This keeps findings in chat.
+[Monitor multiple projects](CONFIGURATION.md#local-project-registry) only
+after choosing which queues and actions to authorize.
+
+### Choose the language for each audience
+
+| Audience | Source | Example |
+| --- | --- | --- |
+| Chat reports about reviews and publication | `[project].report_language`, defaults to `"en"` | `"ru"` for the team following a review |
+| Public findings, drafts and completion notes | `[review].language`, required for review | `"en"` for contributors |
+| MR or PR title and description | `publish.md` | English title and a body in the project's chosen language |
+
+Both TOML fields accept `"en"` and `"ru"` independently. The forge does
+not choose either language. `kernel` defaults to true and enables an
+additional reviewer for relevant kernel changes. Omit `allowed_attributions`
+to leave the set unrestricted. A configured list must be nonempty and
+contain distinct values from `introduced`, `worsened`, `preexisting` and
+`unrelated`. Every published finding then needs an allowed attribution.
+
+### Finish the example
+
+When you are done with the sample clone, run `ori-workflow unbind sample`
+before deleting the directory. If you already deleted it, the same command
+[removes the registration](CONFIGURATION.md#move-or-remove-a-project).
+
+## Manifest reference
+
+Use a unique `project.name` beginning with a lowercase ASCII letter,
+followed by lowercase letters, digits or hyphens. `ori-harness` and `osa-k`
+are reserved. Choose a local branch for `base_branch`. External bindings
+pin the adapter's absolute path and declared name.
+
+| Capability | Required inputs |
+| --- | --- |
+| `dev` | `dev.md` |
+| `series` | `series.md` |
+| `lint` | Adds project linters to the mandatory `git diff --check`. |
+| `check` | One or more named `[check.commands.NAME]` tables |
+| `merge` | `dev`, `series`, `lint` and `check` |
+| `publish` | `publish.md`, `series`, `lint`, `check` and a supported forge |
+| `review` | A supported forge and `[review].language`. `review.md` is optional. |
+
+Both `repository.required_files` and `repository.required_submodules` are
+arrays of relative paths. Use empty arrays for unused marker types.
+The runner checks files and gitlinks at the requested revision. Use
+`[audit].required_files` for different audit markers. Registering a clone
+and checking its markers are separate operations.
+
+Set `private_paths` under `[repository]` to Git path patterns such as
+`["private/*.key"]` to [block selected exports](DATA.md#worker-inputs).
+Keep real credentials outside the checkout.
+
+### Configure worker lint
+
+With the `lint` capability you can extend the sample manifest with
+the following settings if your project provides these files.
+
+```toml
+[lint]
+tools = ["bash"]
+unset_env = ["EXAMPLE_SKIP"]
+
+[lint.scripts]
+style = "scripts/check-style"
+
+[lint.diff_scripts]
+patch = "scripts/check-patch"
+
+[lint.ruff]
+config = "ruff.toml"
+include = ["bin/my-tool"]
+```
+
+`ori-check` always runs `git diff --check` over the selected range. Independent
+linters run concurrently in a private checkout on the same worker as the
+builds and tests. Declare extra programs on the worker PATH in `lint.tools`.
+The worker probe and reuse fingerprint include these programs and add
+`uvx` automatically for Ruff. Executable wrappers run from
+the repository root. Entries under `scripts` receive no arguments. Entries
+under `diff_scripts` receive the base SHA. Give each check a distinct name.
+`unset_env` removes the named overrides from the lint environment.
+
+`[lint.ruff]` uses `uvx` on changed Python files that still exist.
+`include` adds whole repository-relative paths matched with Python
+`fnmatchcase`. Omit `config` for the [shared settings](../workflow/ruff.toml).
+Set `version` to pin a different Ruff release.
+
+### Declare remote checks
+
+Each named command runs independently in a private checkout on the worker.
+Use an argument array and put any shell logic in a tracked wrapper.
+For a project with a build target, append a separate job.
+
+```toml
+[check.commands.library]
+component = "build"
+argv = ["make", "build"]
+tools = ["cc"]
+env = { V = "1" }
+max_jobs = 4
+```
+
+The default component is `test`. The default verifier expects exactly one
+Python unittest summary with a nonzero count and a plain `OK` on success.
+Skipped tests change that footer. A build must exit successfully without
+warnings. List extra worker programs in `tools`, string values in `env` and
+a positive `max_jobs` when concurrency needs a cap. See the
+[command schema](../projects/manifest.py) and [verifiers](../tools/ori_check/commands.py)
+for accepted names and outputs. A different evidence format needs a verifier.
+
+### Local prerequisites and skills
+
+Declare workstation dependencies separately from worker tools.
+
+```toml
+[setup]
+tools = ["bash"]
+executables = ["scripts/check-style"]
+skills = ["ori-sample-release"]
+```
+
+`check-setup` checks PATH, execution permissions and skill links without
+running the listed programs. Provide `skills/ori-sample-release/SKILL.md`
+in the adapter. To install project skills run the following from the
+harness checkout. Plain `bind` only records the binding and registration.
+
+```sh
+python3 install.py setup --project "$HOME/adapters/sample" --repo "$HOME/src/sample"
+```
+
+### Python extensions
+
+Use extensions for evidence or orchestration that the manifest cannot
+express. Add `extensions = ["checks", "lint"]` under `[project]` and
+supply the corresponding packages. Enable only the packages you provide.
+
+- `checks/__init__.py` exports `CHECKS`, a
+  [ProjectChecks](../tools/ori_check/project.py) instance. Hooks can probe
+  prerequisites, collect artifacts and verify results. See the
+  [OSA-K self-test adapter](../projects/osa-k/checks/__init__.py) for
+  verification of a structured result and resource digests.
+- For kernel tests use [`KernelCheckPlanner`](../tools/ori_check/checks.py) with the
+  [KUnit interface](../tools/ori_check/kunit.py). For standalone analyzer
+  scans export a separate `OSAK` instance and set `check.config_dir` if
+  the policy lives outside `scripts/analyzers`. Track additional
+  environment inputs in `fingerprint_env`. For kernel overrides set
+  `kernel_tree_env` to the variable names for the build directory and
+  release. The worker fingerprints the selected tree for guest runs.
+- `lint/__init__.py` implements `run_selected(tree, base, head, paths)`
+  for extra [worker lint](../tools/ori_check/lint.py). Return a process exit
+  code. The optional `collect(tree, dest)` saves additional evidence in the
+  stage directory. The optional `verify(folder, check, manifest)` validates
+  each result on the worker and again after transfer. Keep verification
+  independent of the worker's executables and checkout.
+
+Use relative imports within each package. The harness captures the manifest
+and Python sources once for the run. The same adapter travels with the worker
+and participates in [report reuse](ORI_CHECK.md#reuse-a-local-report).
+Guides, skills and unrelated adapters stay on the workstation.

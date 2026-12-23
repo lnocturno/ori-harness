@@ -1,0 +1,202 @@
+# Configure a workstation
+
+The project defines what a workflow does. Your workstation chooses where it
+runs, which model handles a task and which clones to monitor. A local
+development session needs only a [clone binding](INSTALLATION.md#project-binding).
+Create the files below as you enable features.
+
+| I want to change | Where to change it |
+| --- | --- |
+| The local branch prefix or adapter for a clone | [Git settings](#clone-settings) |
+| The model for delegation, audit, assessment or repair | [`ori-harness/execution.toml`](#executors) |
+| The checkout used for audits or the review queue | [`ori-harness/config.toml`](#local-project-registry) |
+| The machines that run tests and scans | [`ori-check/config.toml`](#workers) |
+| The base branch, commands, forge, languages or contribution rules | [Project manifest and guides](PROJECTS.md) |
+
+The three TOML paths in the table are relative to `$XDG_CONFIG_HOME`
+(default `~/.config`). [Run data](DATA.md#local-files) lives under
+`$XDG_STATE_HOME` (default `~/.local/state`). The installer leaves your
+workstation settings in place.
+
+## Clone settings
+
+Run these commands in the bound repository.
+
+```sh
+ori-workflow project
+git config --local --get-regexp '^harness\.'
+```
+
+Git shares the binding across linked worktrees. `harness.project` identifies
+the manifest. `harness.projectDir` holds the absolute path for an external
+adapter. Built-in projects resolve by name. `harness.branchPrefix` supplies
+an optional prefix for local results. For example, `alice` allows a chat
+to choose `alice/fix-parser`. To change it, repeat the original bind command
+with `--branch-prefix NEW_PREFIX`.
+
+## Executors
+
+With no `ori-harness/execution.toml`, all four roles use `native`. The
+coordinating chat gives a new agent the calling model and reasoning effort.
+No Kimi account is needed. This setting covers delegation and the audit
+workflow. The [reviewer role](../agents/ori_personal_reviewer.toml) has
+its own instructions.
+
+To run investigation and edits through Kimi while keeping independent
+assessment in the chat, create `~/.config/ori-harness/execution.toml`
+(adjust for XDG). Set the four keys **before** any TOML table.
+
+```toml
+delegate = "kimi"
+audit = "kimi"
+triage = "native"
+fix = "kimi"
+
+[kimi]
+effort = "high"
+```
+
+Each role accepts `native` or `kimi`. Omit any role to use `native`. The
+optional tables `[native]` and `[kimi]` each accept `model` and `effort`
+as nonempty strings. A model in one table applies to every role using that
+executor. Leave the native model unset to follow the chat across turns.
+
+### How a new run chooses a model
+
+1. An explicit `--executor` chooses the executor for this run. Otherwise
+   the role selects it. An audit can request both with `--executor native,kimi`.
+   Use `--triage native`, `--triage kimi` or `--triage none` for its handoff.
+2. `--model` and `--effort` override the corresponding table values
+   independently. For a mixed audit, qualify each override, for example
+   `--model native=MODEL_ID` and `--effort kimi=high`.
+3. For remaining native values, the skill passes `ORI_CALLER_MODEL` and
+   `ORI_CALLER_EFFORT` from the active turn when available. If a new run
+   still needs a model, the harness looks up `CODEX_THREAD_ID` in the
+   local Codex state database. It reads only `model` and `reasoning_effort`
+   for that thread, filling an unset effort. The final effort fallback is
+   `xhigh`.
+4. For Kimi, the defaults are the latest eligible local alias and `high`.
+   The adapter checks the provider settings and verifies session records.
+   A mismatch stops the job.
+
+The chosen settings stay with the job on resume. Updating the file affects
+new jobs. A failed executor never triggers an automatic switch.
+
+**If the caller is unavailable.** The CLI lookup opens the newest numbered
+`state_*.sqlite` read-only under `CODEX_SQLITE_HOME`, which defaults to
+`CODEX_HOME` or `~/.codex`. It depends on the local Codex schema. Ephemeral
+sessions, inaccessible state or a schema change can prevent lookup.
+Provide the verified
+model and effort through `ORI_CALLER_MODEL` and `ORI_CALLER_EFFORT`,
+pass `--model` and `--effort` for a single task, or set `[native]` in
+`execution.toml` for a fixed choice. An unresolved model stops dispatch.
+Offline plans and resumed jobs skip the lookup.
+
+**Running from a shell.** A native run prepares an assignment and returns
+`waiting`. An active coordinator must dispatch the agent and submit its
+answer. A model ID alone cannot complete that handoff. Prefer the
+[chat examples](AGENT_WORKFLOW.md#delegate-a-task) for native work.
+For an unattended shell run choose a configured CLI executor. Only
+`ori-delegate run` also accepts a trusted executable via `--executor PATH`
+with explicit `--model` and `--effort`.
+
+**Kimi prerequisites.** Install `kimi` and `bwrap`, sign in and configure
+thinking at the chosen effort. The adapter reads
+`$KIMI_CODE_HOME/config.toml` (default `~/.kimi-code/config.toml`).
+It compares numeric versions of managed `kimi-code/kVERSION` and
+`kimi-code/kVERSION-pro` aliases and prefers Pro on ties. Use `--model`
+to choose a specific alias. See [executor access](DATA.md#models-and-workspaces)
+before sending source.
+
+## Local project registry
+
+Binding a primary clone registers its path and default branch in
+`$XDG_STATE_HOME/ori-harness/projects.sqlite3`. A linked worktree resolves
+to the primary checkout. Audits and the monitor share this inventory.
+The registry does not enable scheduled reviews by itself.
+
+Use `ori-harness/config.toml` for explicit locations and queue policy.
+This example assumes you have already bound a review-capable project
+named `sample`. The keys under `projects` match manifest names.
+
+```toml
+[monitor]
+include_own = false
+review_existing = false
+
+[projects.sample]
+repository = "~/src/sample"
+ref = "main"
+monitor = true
+```
+
+- A configured repository takes precedence over the stored path. Use an
+  absolute path or a path starting with `~/`. Keep the clone binding and
+  the key in agreement. `ref` names a local branch. If you omit it, a
+  registration for the same path can supply the branch.
+- Only projects with `monitor = true` participate in `next --all` and
+  `status --all`. For `include_own` and `review_existing`, a project value
+  overrides `[monitor]`, then the default is `false`. Explicit CLI flags
+  can enable either policy during one walk.
+- The [first poll](MR_MONITOR.md#queue-selection) establishes a baseline.
+  Enable `review_existing` if you want to review the backlog. Configure
+  [scheduling and posting permissions](MR_MONITOR.md#scheduled-monitoring-chat)
+  in the monitoring chat separately.
+
+```sh
+ori-workflow check-setup --all
+ori-audit projects
+ori-mr-monitor status --all
+```
+
+The first command checks local registrations, including offline or moved
+checkouts. The second lists audit paths. The third contacts the configured
+forges without claiming work. An empty inventory can pass. Check that the
+expected project names appear.
+
+An unbound [standalone audit checkout](AUDIT.md#audit-a-standalone-git-project)
+appears with `audit_only: true` and an empty capability list. The inventory
+checks its local branch and any bundled audit markers. A monitored entry
+needs a matching binding with `review`. A missing checkout, mismatched
+binding or missing branch blocks the inventory.
+
+### Move or remove a project
+
+After moving a bound clone, repeat `ori-workflow bind PROJECT NEW_PATH`.
+When the old path is gone, the registration follows the move and retains
+its branch. Binding a second clone leaves the first live registration in
+place. Use `ori-audit register NAME NEW_PATH` to choose another primary
+checkout explicitly or to move a standalone audit. Update explicit paths
+in `config.toml` yourself.
+
+```sh
+ori-workflow unbind sample
+ori-workflow check-setup --all
+```
+
+`unbind NAME` targets the registered checkout, even from outside Git.
+It forgets a missing checkout or a standalone audit and clears
+`harness.project`, `harness.projectDir` and `harness.branchPrefix` only
+on a matching clone. All its linked worktrees share those keys.
+Use `unbind NAME PATH` to target a specific clone or linked worktree.
+A different registered clone keeps its entry. Remove an explicit
+`[projects.NAME]` table first. Unbinding leaves files, branches, installed
+links, audit runs and review history in place.
+
+## Workers
+
+All projects on a workstation share `ori-check/config.toml`. Keep SSH
+destinations, CPU and memory budgets and local image paths here. Use
+[the worker guide](ORI_CHECK.md#install-on-the-workstation) to provision
+a machine and edit the [example](../tools/profiles/config.example.toml).
+
+| Selection | Example | Meaning |
+| --- | --- | --- |
+| File | `--config /path/to/config.toml` | Use this file for one runner invocation. |
+| Profile | `--profile shared` | Select a list of eligible hosts instead of the file's `default`. |
+| Destination | `--target container.example.org` | Restrict that profile to an exact `ssh` value. Repeat to allow several. |
+
+`ori-workflow check-setup` reads the default file and profile for projects
+with `check`. It cannot confirm SSH access, host capacity or installed
+worker tools. A [local plan](ORI_CHECK.md#run-your-first-check) shows the
+jobs before you allocate a worker.

@@ -1,0 +1,124 @@
+# ori-harness
+
+Codex skills and command-line tools for taking a change from a local Git
+branch through testing, publication and review on GitHub or GitLab.
+
+Give each chat its own task. One can implement a fix in a separate
+worktree while another reviews a pull request. You keep working in the
+original checkout. When you are ready to publish, the harness checks the
+exact commits you intend to push and records the result.
+
+- **Prepare reviewable commits.** Reorganize a topic while verifying that
+  its final Git tree stays identical.
+- **Check a specific revision.** Run lint, builds and tests on one
+  worker. Reuse a verified result when the inputs still match.
+- **Follow a review across pushes.** Track findings, recheck fixes and
+  pick up changed discussions without repeating completed work.
+- **Investigate a question over time.** Keep findings and independent
+  assessments in a local journal. Request repair branches when you choose.
+
+## Quick start
+
+Use Linux, Python 3.11+, Git 2.45+ and a Codex session. Configure your
+Git identity for commits. Start in a
+[full clone](doc/INSTALLATION.md#install-the-commands) of this repository.
+Keep it in place because the installed commands and skills link to it.
+
+```sh
+git submodule update --init --checkout --recursive
+python3 install.py setup
+export PATH="$HOME/.local/bin:$PATH"
+ori-workflow bind ori-harness . --branch-prefix alice
+ori-workflow project --require dev
+ori-check plan --ref HEAD
+```
+
+Replace `alice` with your preferred branch prefix. The last two commands
+should identify `ori-harness` on `main` and list the `lint` and
+`python` worker stages. This previews the work without contacting
+a worker. No forge account, Kimi setup or external adapter is needed.
+
+Open a new chat in this checkout. For a first local change, try
+
+```text
+$ori-dev Add an example of checking a tag to the worker guide.
+Deliver it on alice/check-tag.
+```
+
+Inspect `git diff main...alice/check-tag`. The skill writes commits and
+any needed test coverage. Running checks is a separate step. To use your
+own repository, follow [the sample project](doc/PROJECTS.md) instead of
+binding it as `ori-harness`.
+
+## Choose a workflow
+
+```mermaid
+flowchart LR
+    D[Develop] --> P[Project checks]
+    P -->|Fail| C[Append repairs] --> P
+    P -->|Pass| S[Prepare series]
+    S --> M[Local merge]
+    S --> F[Publish MR or PR]
+    R[Review] --> T[Discuss findings] -->|New push| V[Recheck]
+    A[Audit] --> I[Assess findings] -->|On request| B[Repair branch]
+```
+
+Start at the step you need. Publication includes series preparation and
+the project's full lint, build and test plan. You can also
+integrate a checked topic locally. Run reviews on existing requests and
+start audits from any registered project.
+
+| In a Codex chat | Result |
+| --- | --- |
+| [`$ori-dev`](doc/AGENT_WORKFLOW.md#develop-a-patch) | A new or updated local topic |
+| [`$ori-series`](doc/AGENT_WORKFLOW.md#prepare-an-existing-series) | A prepared commit series with the same final tree |
+| [`$ori-series-finish`](doc/AGENT_WORKFLOW.md#finish-a-local-series) | A series prepared after all project checks pass |
+| [`$ori-series-osak`](doc/AGENT_WORKFLOW.md#run-standalone-analysis) | A series prepared after the selected analyzers pass with zero active findings |
+| [`$ori-publish`](doc/AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request) | A pushed branch and a new or existing MR or PR |
+| [`$ori-mr-review`](doc/AGENT_WORKFLOW.md#review-a-change) | Static review with findings and follow-up across revisions |
+| [`$ori-delegate`](doc/AGENT_WORKFLOW.md#delegate-a-task) | An answer or patch from a separate agent or CLI |
+| [`$ori-audit`, `$ori-audit-triage`, `$ori-audit-fix`](doc/AUDIT.md) | Recorded findings, independent decisions and optional local fixes |
+
+**Preview before writing.** Ask for `$ori-publish alice/topic text only`
+to draft a title and body. Use `$ori-mr-review #123 drafts only` for a
+GitHub PR or `$ori-mr-review !123 drafts only` for a GitLab MR. An
+explicit review invocation on a ready request can post comments. For
+checks or scans, request `report only` to leave the topic unchanged.
+
+## Project support
+
+A project definition pairs a TOML manifest with short guides. It selects
+which operations are available, what to run and how to write for the
+project's audience. Your [workstation settings](doc/CONFIGURATION.md)
+choose the models and machines.
+
+| Operation | [ori-harness](projects/ori-harness/project.toml) | [OSA-K](projects/osa-k/project.toml) | [Your project](doc/PROJECTS.md) |
+| --- | --- | --- | --- |
+| Development and commit preparation | Yes | Yes | `dev` and `series` |
+| Project checks | Lint and Python tests | Lint and kit self-tests | Lint and declared commands |
+| Local integration | Yes | Yes | `merge` |
+| Publication and review | No | GitHub | GitHub or GitLab |
+| Standalone source scans | No | No | Adapter with `OSAK` |
+
+The [OSA-K clone](doc/INSTALLATION.md#develop-osa-k) is for developing
+the analyzer kit itself. The pinned kit under `vendor/osa-k` scans other
+projects whose adapters support it.
+
+## Documentation
+
+| Goal | Start here |
+| --- | --- |
+| Install commands, connect a forge or diagnose setup | [Installation](doc/INSTALLATION.md) |
+| Try a local project, then add checks and PRs | [Project walkthrough and manifest reference](doc/PROJECTS.md) |
+| Choose executors, workers and monitored clones | [Configuration](doc/CONFIGURATION.md) |
+| See which data and branches a task can touch | [Data and access](doc/DATA.md) |
+| Work on a branch, merge it or publish it | [Agent workflows](doc/AGENT_WORKFLOW.md) |
+| Provision a worker or read a failed report | [Remote checks and analysis](doc/ORI_CHECK.md) |
+| Run a recurring review queue | [Review monitor](doc/MR_MONITOR.md) |
+| Investigate and prioritize findings | [Audit journal](doc/AUDIT.md) |
+| Change the harness | [Contributing](CONTRIBUTING.md) · [Repository map](doc/AGENT_HARNESS.md) · [Design principles](doc/HARNESS.md) |
+
+## License
+
+ori-harness is licensed under the [GNU General Public License, version 2 only](LICENSE)
+(`GPL-2.0-only`).

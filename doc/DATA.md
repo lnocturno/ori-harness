@@ -1,0 +1,107 @@
+# What leaves your checkout
+
+Choose a workflow by the information it needs and the changes it can make.
+A local branch describes where the result lands. The chat, a model provider
+or a checking host may still process source while producing it.
+
+## Before the first run
+
+- Review the [adapter](PROJECTS.md) and the commands in the selected
+  revision. A project can provide Python extensions, executable lint
+  scripts, worker commands and skills. Only bind directories you trust.
+  Changing a linked adapter can change the next run.
+- Check the destination with `ori-workflow project`. Use
+  `ori-check plan --ref HEAD` to inspect the committed jobs locally.
+  Planning can load adapter code. It does not allocate a worker.
+- Choose a model provider and worker authorized to process the repository,
+  including its history and submodules. Keep credentials out of prompts,
+  tracked files, adapters, command arguments and report attachments.
+
+## Local and remote changes
+
+| Operation | Local effects | External effects |
+| --- | --- | --- |
+| `install.py setup` and `ori-workflow bind` | Install links and a role, or record Git settings and a registration. | No forge write. Fetching submodules is a separate Git operation. |
+| `$ori-dev` and `$ori-series` | Create or advance a topic, or reorganize its commits in a separate worktree. | No push. |
+| `$ori-series-finish` and `$ori-series-osak` | Can commit repairs and reorganize the passing topic. Request a report only to leave the topic unchanged. | Can send source to a worker even for a report. |
+| `ori-workflow merge` | Checks the final series, advances the local base and removes the integrated local topic on success. | Can send source to a worker. Leaves remote refs alone. |
+| `$ori-delegate` and `$ori-audit` | Save prompts, results and job state. Audit also records findings. Audit repair can deliver new local branches. | The chosen executor can read the assigned source. |
+| `$ori-publish … text only` | Drafts a title and body in chat. | No push or request creation. |
+| `$ori-publish` with publication requested | Can prepare commits, run checks and save a publication plan. | Pushes a branch and opens or reuses a pull or merge request. |
+| `$ori-mr-review … drafts only` | Inspects pinned source and drafts findings. | Reads the forge without posting feedback. |
+| Explicit `$ori-mr-review` on a ready request | Records assignments, decisions and receipts. | Can post findings and a completion note. Replies and resolutions require their own authorization. |
+
+[Queue selection](MR_MONITOR.md#queue-selection) and permission to post
+are separate decisions. Give scheduled chats a scope and a list of permitted
+actions. Keep claim tokens and publication plans private. After an interrupted
+write, [verify the result](AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
+before retrying.
+
+## Models and workspaces
+
+A delegation includes the user task and separate harness instructions.
+The executor receives a private checkout of the chosen commit with reachable
+history, tags and recorded submodules. Local edits and untracked files stay
+in the caller's worktree. Use `--no-repo` for a prompt without a repository.
+A delegated edit returns a patch for inspection. Audit and repair use their
+own pinned workspaces. A path filter focuses the investigation and still
+allows the agent to read related files.
+
+Worktree separation protects the caller's edits. Access to the host depends
+on how the executor runs.
+
+- The native coordinator passes the workspace and prompt to a new agent.
+  Native agents and custom CLI adapters must observe the assigned boundaries.
+- Kimi runs via bubblewrap with the host filesystem mounted read-only.
+  It can read host files. Writable areas include temporary storage, Kimi
+  state and task-specific outputs or editable workspaces. Do not rely on
+  these mounts to hide other data on the machine.
+- A trusted custom CLI receives the prompt on stdin and runs under your
+  account. Review its own storage and network behavior before use.
+
+## Worker inputs
+
+`ori-check --ref HEAD` sends the committed snapshot. Without `--ref`,
+the runner can also include tracked edits, deletions, nonignored new files
+and edits in initialized submodules. Inspect `git status --short` and
+submodule changes before a worktree run. See [snapshot selection](ORI_CHECK.md#run-your-first-check).
+
+The selected SSH host receives Git packs with available history, the shared
+runner and the chosen manifest with its declared Python packages. Scans
+also use the pinned OSA-K kit. The host executes the project's commands.
+An execution workspace is temporary. Logs and collected evidence return
+to the workstation. Inspect the report for cleanup failures.
+
+For audits and runner exports, a project's `repository.private_paths` can
+block transfer when matching paths appear in the selected Git history,
+even after deletion. Worktree checks also inspect current paths. A match
+stops the operation rather than producing a filtered copy. This check is
+specific to those export paths. Standalone delegation, Git pushes, chat
+messages and report contents need separate review.
+
+## Local files
+
+The clone stores local series rewrite records under `ori-series/` in its
+Git common directory. Each record contains the base, original and final
+commit IDs and their shared tree ID. Reports keep their original paths.
+
+Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
+
+| Path | Contents |
+| --- | --- |
+| `ori-harness/projects.sqlite3` | Project names, checkout locations and branches |
+| `ori-delegate/ID/` | Original request, prompt, attempt records, workspace, answers and possible patch |
+| `ori-harness/audit/` | `journal.sqlite3`, saved questions, findings, decisions, reports and unfinished workspaces under `runs/` |
+| `ori-mr-monitor/` | `reviews.sqlite3`, locks, assignments and publication receipts |
+| `ori-check/PROJECT/SHA/` | Project check reports, logs and possible source packs for recovery |
+| `ori-osak/PROJECT/SHA/` | Analyzer reports and invocation archives |
+
+`--output` can put runner reports elsewhere. A failed dirty snapshot's
+`repair-packs/` can reconstruct unpublished edits. Read logs before sharing
+them. A short error, the checked SHA and the failed stage often suffice.
+
+Before moving or removing state, finish active jobs, reconcile outstanding
+publications and preserve any needed evidence. Keep journal directories
+together, including SQLite side files. Losing the review journal also loses
+the local record of earlier posts. [Removing installed links](INSTALLATION.md#remove-the-installation)
+leaves this data in place.

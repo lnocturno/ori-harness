@@ -1,0 +1,103 @@
+"""Keep review and publication evidence across journal reopens."""
+
+import json
+import sqlite3
+import time
+import unittest
+from contextlib import closing
+from unittest.mock import Mock
+
+from mr_contract import digest
+from mr_findings import FindingJournal
+from mr_journal import SCHEMA, initialize
+from mr_review import Monitor
+from mr_threads import completion_marker, reply_marker
+from test_mr_github import MESSAGES
+from test_mr_snapshot import GitLabFixture
+
+
+class JournalTest(unittest.TestCase):
+    def setUp(self):
+        self.api = GitLabFixture()
+        self.scope = self.api.scope
+        self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        self.current = self.api.snapshot(1)["version"]
+        self.key = self.scope, 1, digest(self.current)
+        initialize(self.db)
+        with self.db:
+            self.db.execute("INSERT INTO initialized VALUES (?)", (self.scope,))
+            checkpoint = dict(version=self.current, reviewed_from=None, order=1,
+                              passes=dict(scope="empty", paths=[], required=[], results={}))
+            self.db.execute("INSERT INTO checkpoints VALUES (?, 1, 'reviewed', ?)",
+                            (self.scope, json.dumps(checkpoint)))
+
+    def reopen(self):
+        monitor = Monitor(self.api, self.db, MESSAGES)
+        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], SCHEMA)
+        return monitor
+
+    def test_completed_review_recognizes_the_original_note_after_a_diff_refresh(self):
+        with self.db:
+            self.db.execute("INSERT INTO followups VALUES (?, ?, ?, '{}', 42)", self.key)
+        summary = dict(id=42, author=dict(id=1), body="Done\n\n" + completion_marker(self.current))
+        comment = dict(id="note", status="comment", notes=[summary])
+        self.api.discussions = Mock(return_value=[comment])
+        self.api.number = 2
+        self.api.start = self.api.tip = "next"
+        monitor = self.reopen()
+        self.assertTrue(monitor.initialized())
+        self.assertEqual(monitor.checkpoint(1)["version"], self.current)
+        self.assertEqual(monitor.show(1)["completion_note_id"], 42)
+        self.assertEqual(monitor.start(1)["reason"], "reviewed")
+
+    def test_ownership_verdict_and_reply_receipt_survive_restart(self):
+        root = dict(id=3, author=dict(id=1), body="Review")
+        fingerprint = digest([self.current, "open", [[3, "Review", None, None, None, None]]])
+        verdict = dict(status="fixed", seen_at="seen")
+        with self.db:
+            self.db.execute("INSERT INTO agent_threads VALUES (?,1,'thread',3)", (self.scope,))
+            self.db.execute("INSERT INTO thread_reviews VALUES (?,1,'thread',?,'seen',?,0)",
+                            (self.scope, fingerprint, json.dumps(verdict)))
+        thread = dict(id="thread", status="open", notes=[root])
+        self.api.discussions = Mock(return_value=[thread])
+        monitor = self.reopen()
+        first = monitor.show(1)
+        self.assertEqual(first["discussions"][0]["verdict"], verdict)
+        body = "Confirmed"
+        reply = body + "\n\n" + reply_marker(self.current, "thread", body, "seen")
+        thread["notes"].append(dict(id=4, author=dict(id=1), body=reply))
+        item = monitor.show(1)
+        self.assertEqual(item["discussions"][0]["verdict"]["status"], "fixed")
+        self.api.reply = Mock(side_effect=AssertionError("duplicate reply"))
+        receipt = monitor.threads.update(item, "thread", body, None, "seen")
+        self.assertEqual(receipt, {"reply": 4})
+
+    def test_active_plan_notice_and_pending_publication_keep_their_evidence(self):
+        plan = dict(version=self.current, order=1, action="full_review", worker="one",
+                    started_at=1, passes=dict(required=["code"], paths=["file"], results={}))
+        findings = FindingJournal(self.db, self.scope, 1)
+        payload = dict(body="Pending")
+        with self.db:
+            self.db.execute("INSERT INTO claims VALUES (?,1,'token',?,?)",
+                            (self.scope, time.time() + 3600, json.dumps(plan)))
+            self.db.execute("INSERT INTO policy_stops VALUES (?,?,?,?,0,0)",
+                            (*self.key, json.dumps(dict(plan, blocked_roles=["code"]))))
+            marker = findings.prepare(1, self.current, payload)
+        monitor = self.reopen()
+        item = monitor.show(1, "token")
+        self.assertEqual(item["review_plan"]["passes"], plan["passes"])
+        self.assertEqual(item["pending_publications"][0]["version"], self.current)
+        self.assertEqual(monitor.findings.prepare(1, self.current, payload), marker)
+        self.assertEqual(monitor.findings.retry(1, self.current, marker), payload)
+        notice = monitor.take_policy_notice(1, digest(self.current))
+        self.assertEqual(notice["version"], self.current)
+
+    def test_unsupported_schemas_leave_every_record_untouched(self):
+        for version in (SCHEMA - 1, SCHEMA + 1):
+            with self.subTest(version=version):
+                self.db.execute(f"PRAGMA user_version={version}")
+                original = list(self.db.iterdump())
+                with self.assertRaisesRegex(ValueError, "unsupported MR journal version"):
+                    initialize(self.db)
+                self.assertEqual(list(self.db.iterdump()), original)
+                self.assertEqual(self.db.execute("PRAGMA user_version").fetchone(), (version,))

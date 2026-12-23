@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Delegate a task in a private snapshot."""
+
+import sys
+
+sys.dont_write_bytecode = True
+from delegate import main  # noqa: E402
+
+sys.exit(main(sys.argv[1:]))

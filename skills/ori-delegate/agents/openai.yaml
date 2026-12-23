@@ -1,0 +1,7 @@
+interface:
+  display_name: "ori-delegate"
+  short_description: "Relay the original task to the selected executor"
+  default_prompt: "$ori-delegate Explain how the tests are organized. Leave files unchanged."
+
+policy:
+  allow_implicit_invocation: true

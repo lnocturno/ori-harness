@@ -1,0 +1,404 @@
+"""Exercise publication with real local Git refs and an in-memory GitLab project."""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import mr_publish
+from fixture_projects import bind_fixture
+from git_ops import CheckBlocked, CheckError, git
+from mr_gitlab import GitLab
+from mr_publication import prepare, publish, verify, verify_commit_gitlinks
+
+
+class Project(GitLab):
+    host = "gitlab.test"
+    project = "team/app"
+    project_id = 7
+    squash_option = "default_on"
+    mrs = "/projects/7/merge_requests"
+
+    def __init__(self, repo):
+        self.repo = repo
+        self.url = str(repo.parent / "remote.git")
+        self.rows = []
+        self.lose_response = False
+
+    def matches_origin(self, url):
+        return url == self.url or super().matches_origin(url)
+
+    def get(self, path, **params):
+        if path == self.mrs:
+            return self.rows.copy()
+        return next(r.copy() for r in self.rows if path == f"{self.mrs}/{r['iid']}")
+
+    def post(self, path, data, method="POST"):
+        if method == "PUT":
+            self.rows[-1]["squash_on_merge"] = data["squash"]
+            return self.rows[-1].copy()
+        head = git(self.repo, "rev-parse", "origin/" + data["source_branch"]).stdout.strip()
+        base = git(self.repo, "rev-parse", "origin/" + data["target_branch"]).stdout.strip()
+        row = dict(iid=len(self.rows) + 1, web_url="https://gitlab.test/mr/1",
+                   sha=head, diff_refs=dict(head_sha=head, base_sha=base), state="opened",
+                   source_project_id=7, target_project_id=7, squash_on_merge=data["squash"],
+                   draft=data["title"].startswith("Draft: "), **data)
+        self.rows.append(row)
+        if self.lose_response:
+            raise subprocess.TimeoutExpired("glab api", 30)
+        return row.copy()
+
+
+class PublicationFixture(unittest.TestCase):
+    with_gitlink = False
+
+    def setUp(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.report = self.enterContext(patch("mr_publication.check_report",
+                                             return_value=dict(status="PASS", report="ok")))
+        self.repo = tmp / "app"
+        self.origin = tmp / "remote.git"
+        git(tmp, "init", "-q", "--bare", str(self.origin))
+        git(tmp, "init", "-q", "-b", "develop", str(self.repo))
+        git(self.repo, "config", "user.name", "Author")
+        git(self.repo, "config", "user.email", "author@example.org")
+        git(self.repo, "remote", "add", "origin", str(self.origin))
+        self.commit("base")
+        if self.with_gitlink:
+            bind_fixture(self.repo, "app")
+            (self.repo / "app").mkdir()
+            (self.repo / "app/Makefile").touch()
+            git(self.repo, "add", "app/Makefile")
+            self.lib = git(self.repo, "rev-parse", "HEAD").stdout.strip()
+            git(self.repo, "update-index", "--add", "--cacheinfo", "160000",
+                self.lib, "app/lib")
+            self.commit("pin Library")
+        git(self.repo, "push", "origin", "develop")
+        git(self.repo, "switch", "-c", "topic")
+        self.commit("feature")
+        self.api = Project(self.repo)
+        self.plan = prepare(self.api, None, "develop")
+
+    def publish(self, plan, *args, **kwargs):
+        with tempfile.TemporaryDirectory() as tmp:
+            return publish(self.api, plan, *args, folder=Path(tmp),
+                           attempt=Path(tmp) / "attempt", **kwargs)
+
+    def commit(self, msg):
+        (self.repo / "file").write_text(msg)
+        git(self.repo, "add", "file")
+        git(self.repo, "-c", "commit.gpgsign=false", "commit", "-qm", msg)
+
+
+class PublicationTest(PublicationFixture):
+    def test_library_publication_uses_main_and_honors_a_required_report(self):
+        self.exercise_publication("lib", "required project checks failed")
+
+    def exercise_publication(self, name, rejection):
+        from fixture_projects import fixture
+
+        bind_fixture(self.repo, name)
+        for marker in fixture(name).required_files:
+            path = self.repo / marker
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        git(self.repo, "add", ".")
+        self.commit(name)
+        git(self.repo, "push", "origin", "HEAD:main")
+        self.commit("patch")
+        self.api.project = f"team/{name}"
+        self.enterContext(patch("mr_forge.GitLab", return_value=self.api))
+
+        def cli(*args):
+            with (patch.object(sys, "argv", ["cmd", "--repo", str(self.repo), *args]),
+                  patch.object(sys, "stdout", io.StringIO()) as out):
+                mr_publish.main()
+                return json.loads(out.getvalue())
+
+        plan = cli("prepare")
+        self.assertEqual(plan["target"], "main")
+        self.assertEqual(plan["required_check"], "check")
+        self.assertEqual(Path(plan["guide"]), Path(__file__).resolve().parents[1]
+                         / f"workflow/fixtures/{name}/publish.md")
+        self.assertEqual(plan["base"], git(self.repo, "rev-parse", "HEAD^").stdout.strip())
+        saved = self.repo.parent / "plan.json"
+        saved.write_text(json.dumps(plan))
+        message = self.repo.parent / "text"
+        message.write_text("Library change")
+        args = ("publish", "--plan", str(saved), "--title", "fix(codec): correct the result",
+                "--description-file", str(message), "--report-dir", str(self.repo))
+        with self.assertRaisesRegex(SystemExit, rejection):
+            with patch("mr_publication.check_report", return_value=dict(status="FAIL", report="x")):
+                cli(*args)
+        self.assertFalse(git(self.origin, "branch", "--list", "topic").stdout)
+        self.assertFalse(self.api.rows)
+        self.assertEqual(cli(*args)["action"], "created")
+        saved = self.repo.parent / "reuse.json"
+        saved.write_text(json.dumps(cli("prepare")))
+        args = (*args[:2], str(saved), *args[3:])
+        self.assertEqual(cli(*args)["action"], "reused")
+        row, = self.api.rows
+        self.assertEqual(row["target_branch"], "main")
+        self.assertEqual(row["sha"], plan["head"])
+        self.assertFalse(row["squash_on_merge"] or row["draft"])
+
+    def test_push_cannot_target_another_project(self):
+        git(self.repo, "remote", "set-url", "--push", "origin", "git@gitlab.test:team/other")
+        with self.assertRaisesRegex(CheckError, "push URL"):
+            self.publish(self.plan, "Feature", "Description")
+        self.assertFalse(self.api.rows)
+        self.assertTrue(self.api.matches_origin("git@gitlab.test:team/app.git"))
+        self.assertFalse(self.api.matches_origin("git@other.test:team/app.git"))
+
+    def test_create_timeout_then_reuse_preserves_text(self):
+        self.api.lose_response = True
+        first = self.publish(self.plan, "Feature", "Description")
+        self.api.rows[0]["squash_on_merge"] = True
+        with self.assertRaisesRegex(CheckError, "changed since preparation"):
+            self.publish(self.plan, "Different title", "Replacement")
+        updated = prepare(self.api, "topic", "develop")
+        second = self.publish(updated, "Different title", "Replacement")
+        self.assertEqual(first["action"], "recovered")
+        self.assertTrue(first["title_matches"] and first["description_matches"])
+        self.assertEqual(second["action"], "reused")
+        self.assertFalse(second["title_matches"])
+        self.assertFalse(second["description_matches"])
+        self.assertEqual(first["url"], second["url"])
+        self.assertEqual(len(self.api.rows), 1)
+        self.assertFalse(self.api.rows[0]["squash_on_merge"])
+        self.assertFalse(self.api.rows[0]["draft"])
+        self.assertEqual(self.api.rows[0]["description"], "Description")
+        self.assertEqual(self.api.rows[0]["title"], "Feature")
+        self.assertEqual(first["head"], git(self.origin, "rev-parse", "topic").stdout.strip())
+
+    def test_rewrite_requires_a_matching_lease_on_an_existing_request(self):
+        old = self.plan["head"]
+        with self.assertRaisesRegex(CheckError, "pinned source tip"):
+            self.publish(self.plan, "Feature", "body", rewrite_from=old)
+        self.publish(self.plan, "Feature", "body")
+        git(self.repo, "reset", "--hard", self.plan["base"])
+        self.commit("rewritten patch")
+        plan = prepare(self.api, "topic", "develop")
+        with self.assertRaisesRegex(CheckError, "pinned source tip"):
+            self.publish(plan, "Feature", "body", rewrite_from=plan["head"])
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), old)
+        row = self.api.rows[0]
+        row.update(sha=plan["head"], diff_refs=dict(head_sha=plan["head"], base_sha=plan["base"]))
+        result = self.publish(plan, "Feature", "body", rewrite_from=old)
+        self.assertEqual(result["action"], "reused")
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), plan["head"])
+
+    def test_snapshot_ancestor_blocks_publication_before_push(self):
+        self.commit("Snapshot working tree for local validation")
+        self.commit("Fix a failing check")
+        with self.assertRaisesRegex(CheckError, "temporary validation snapshot"):
+            prepare(self.api, "topic", "develop")
+        self.assertFalse(git(self.origin, "branch", "--list", "topic").stdout)
+
+    def test_fork_with_same_branch_and_explicit_draft(self):
+        self.api.rows.append(dict(iid=1, source_branch="topic", source_project_id=9))
+        self.publish(self.plan, "Feature", "description", draft=True)
+        self.assertTrue(self.api.rows[1]["draft"])
+
+    def test_reusing_a_draft_requires_explicit_ready_to_expose_it(self):
+        result = self.publish(self.plan, "Feature", "body", draft=True)
+        self.assertTrue(result["draft"] and result["title_matches"])
+        plan = prepare(self.api, "topic", "develop")
+        with patch.object(self.api, "set_draft") as change:
+            result = self.publish(plan, "Feature", "body")
+            self.assertTrue(result["draft"])
+            change.assert_not_called()
+            change.side_effect = lambda iid, draft: self.api.rows[0].update(draft=draft)
+            result = self.publish(plan, "Feature", "body", draft=False)
+            change.assert_called_once_with(1, False)
+            self.assertFalse(result["draft"])
+
+    def test_verify_gitlab_attempt_only_reads_the_published_request(self):
+        attempt = self.repo.parent / "plan.attempt"
+        result = publish(self.api, self.plan, "Feature", "body", folder=self.repo, attempt=attempt)
+        with patch.object(self.api, "post") as write:
+            readback = verify(self.api, self.plan, attempt)
+            self.assertEqual(readback["url"], result["url"])
+            self.assertEqual(readback["action"], "recovered")
+            with self.assertRaisesRegex(CheckBlocked, "already attempted"):
+                publish(self.api, self.plan, "Feature", "body", folder=self.repo, attempt=attempt)
+            write.assert_not_called()
+
+    def test_existing_mr_is_draft_even_if_diff_refresh_times_out(self):
+        self.publish(self.plan, "Feature", "body")
+        self.commit("In progress")
+        plan = prepare(self.api, "topic", "develop")
+
+        def mark_draft(api, iid, draft):
+            before_push = git(self.origin, "rev-parse", "topic").stdout.strip()
+            self.assertEqual(before_push, self.plan["head"])
+            self.assertEqual((iid, draft), (1, True))
+            api.rows[0]["draft"] = True
+
+        with (patch.object(GitLab, "set_draft", autospec=True, side_effect=mark_draft),
+              patch("mr_publication.time.monotonic", side_effect=[0, 60]),
+              self.assertRaisesRegex(CheckError, "mr/1: expected")):
+            self.publish(plan, "Title", "body", draft=True)
+        self.assertTrue(self.api.rows[0]["draft"])
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), plan["head"])
+
+    def test_unconfirmed_draft_keeps_old_remote_tip(self):
+        self.publish(self.plan, "Feature", "body")
+        self.commit("In progress")
+        plan = prepare(self.api, "topic", "develop")
+        with (patch.object(GitLab, "set_draft", autospec=True) as update,
+              self.assertRaisesRegex(CheckError, "confirm Draft")):
+            self.publish(plan, "Title", "body", draft=True)
+        update.assert_called_once_with(self.api, 1, True)
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.plan["head"])
+
+    def test_existing_draft_stays_draft_until_new_diff_is_ready(self):
+        self.publish(self.plan, "Feature", "body", draft=True)
+        self.commit("Finish the change")
+        plan = prepare(self.api, "topic", "develop")
+        with (patch.object(GitLab, "set_draft", autospec=True) as update,
+              patch("mr_publication.time.monotonic", side_effect=[0, 60]),
+              self.assertRaisesRegex(CheckError, "mr/1: expected")):
+            self.publish(plan, "Title", "body")
+        update.assert_not_called()
+        self.assertTrue(self.api.rows[0]["draft"])
+
+    def test_report_and_project_conditions_stop_before_push(self):
+        failure = {"status": "FAIL", "report": "/log"}
+        with patch("mr_publication.check_report", return_value=failure):
+            with self.assertRaisesRegex(CheckError, "required project checks failed"):
+                self.publish(self.plan, "Title", "body")
+        self.api.rows.append(dict(source_branch="topic", source_project_id=7, target_project_id=7,
+                                  target_branch="release", web_url="elsewhere"))
+        with self.assertRaisesRegex(CheckError, "another target"):
+            self.publish(self.plan, "Title", "body")
+        self.api.rows.clear()
+        self.api.squash_option = "always"
+        with self.assertRaisesRegex(CheckError, "squash"):
+            self.publish(self.plan, "Title", "body")
+        self.assertEqual(git(self.origin, "branch", "--list", "topic").stdout, "")
+
+    def test_retarget_during_gitlink_verification_stops_ready_push(self):
+        def retarget(*args):
+            self.api.rows.append(dict(
+                source_branch="topic", source_project_id=7, target_project_id=7,
+                target_branch="release", web_url="elsewhere",
+            ))
+
+        with (
+            patch("mr_publication.verify_remote_gitlinks", side_effect=retarget),
+            self.assertRaisesRegex(CheckError, "another target"),
+        ):
+            self.publish(self.plan, "Title", "body")
+        self.assertEqual(git(self.origin, "branch", "--list", "topic").stdout, "")
+
+    def test_reject_unexpected_gitlab_diff_after_push(self):
+        self.publish(self.plan, "Title", "body")
+        self.api.rows[0]["diff_refs"]["base_sha"] = "different"
+        with patch("mr_publication.time.monotonic", side_effect=[0, 60]):
+            with self.assertRaisesRegex(CheckError, "mr/1: expected"):
+                self.publish(prepare(self.api, "topic", "develop"), "New title", "Replacement")
+        self.assertEqual(self.api.rows[0]["description"], "body")
+
+    def test_prepare_requires_the_checked_sha_even_when_the_tree_is_unchanged(self):
+        checked = self.plan["head"]
+        self.assertEqual(prepare(self.api, "topic", "develop", checked)["head"], checked)
+        git(self.repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "new tip")
+        with self.assertRaisesRegex(CheckError, "source branch moved"):
+            prepare(self.api, "topic", "develop", checked)
+
+
+class BranchPublicationTest(PublicationFixture):
+    @patch.dict(os.environ, GIT_ALLOW_PROTOCOL="file")
+    def test_fetchable_snapshot_ancestor_cannot_be_published(self):
+        remote = self.repo.parent / "lib.git"
+        git(self.repo, "clone", "--bare", ".", str(remote))
+        path = "app/lib"
+        git(self.repo, "submodule", "add", "../lib.git", path)
+        module = self.repo / path
+        for subject in ("Snapshot working tree for local validation", "Fix the module"):
+            git(module, "-c", "user.name=Test", "-c", "user.email=t@example.org",
+                "commit", "--allow-empty", "-qm", subject)
+        git(module, "push", "origin", "HEAD:refs/heads/pinned")
+        git(self.repo, "add", path)
+        git(self.repo, "commit", "-qm", "Pin module")
+        plan = prepare(self.api, "topic", "develop")
+        with self.assertRaisesRegex(CheckError, "temporary validation snapshot .*app/lib"):
+            self.publish(plan, "Title", "body")
+        self.assertFalse(git(self.origin, "branch", "--list", "topic").stdout)
+
+    @patch.dict(os.environ, GIT_ALLOW_PROTOCOL="file")
+    def test_publish_requires_a_fetchable_gitlink_on_the_named_source(self):
+        remote = self.repo.parent / "lib.git"
+        git(self.repo, "clone", "--bare", ".", str(remote))
+        git(self.repo, "submodule", "add", "../lib.git", "app/lib")
+        child = self.repo / "app/lib"
+        available = git(child, "rev-parse", "HEAD").stdout.strip()
+        git(child, "-c", "user.name=Author", "-c", "user.email=a@example.org",
+            "commit", "--allow-empty", "-qm", "unpublished")
+        oid = git(child, "rev-parse", "HEAD").stdout.strip()
+        git(self.repo, "add", "app/lib")
+        git(self.repo, "commit", "-qm", "pin module")
+        first = git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        git(child, "checkout", "--detach", available)
+        git(self.repo, "add", "app/lib")
+        git(self.repo, "commit", "-qm", "return to available module")
+        git(self.repo, "submodule", "deinit", "-f", "--all")
+        git(self.repo, "switch", "develop")
+        self.api.repo = self.repo / "scripts"
+        self.api.repo.mkdir()
+        plan = prepare(self.api, "topic", "develop")
+        with self.assertRaisesRegex(CheckBlocked, f"{first}: .*app/lib at {oid}"):
+            self.publish(plan, "Title", "description")
+        self.assertEqual(self.api.rows, [])
+        self.assertEqual(git(self.origin, "branch", "--list", "topic").stdout, "")
+        git(self.repo, "--git-dir=.git/modules/app/lib", "--work-tree=.",
+            "push", str(remote), f"{oid}:refs/heads/available")
+        self.assertEqual(self.publish(plan, "Title", "body")["head"], plan["head"])
+
+    @patch.dict(os.environ, GIT_ALLOW_PROTOCOL="file")
+    def test_each_patch_uses_its_own_submodule_url(self):
+        remote = self.repo.parent / "module.git"
+        other = self.repo.parent / "other.git"
+        git(self.repo, "clone", "--bare", ".", str(remote))
+        git(self.repo, "init", "--bare", str(other))
+        path = "app/lib"
+        git(self.repo, "submodule", "add", "../module.git", path)
+        git(self.repo, "commit", "-qm", "add available module")
+        for url in ("../other.git", "../module.git"):
+            git(self.repo, "submodule", "set-url", path, url)
+            git(self.repo, "commit", "-qam", "change the module remote")
+        plan = prepare(self.api, "topic", "develop")
+        with self.assertRaisesRegex(CheckBlocked, "cannot obtain submodule"):
+            self.publish(plan, "Title", "description")
+        self.assertEqual(git(self.origin, "branch", "--list", "topic").stdout, "")
+        git(remote, "push", str(other), "refs/heads/topic:refs/heads/topic")
+        with patch("mr_publication.verify_commit_gitlinks",
+                   wraps=verify_commit_gitlinks) as verify:
+            self.publish(plan, "Title", "description")
+            self.assertEqual(verify.call_count, 2)
+
+    def test_validate_base_and_tip_again_before_push(self):
+        self.commit("additional change")
+        with self.assertRaisesRegex(CheckError, "source branch moved"):
+            self.publish(self.plan, "Title", "body")
+        plan = prepare(self.api, "topic", "develop")
+        git(self.repo, "push", "origin", f"{self.plan['head']}:develop")
+        with self.assertRaisesRegex(CheckError, "merge base changed"):
+            self.publish(plan, "Title", "body")
+        self.assertEqual(git(self.origin, "branch", "--list", "topic").stdout, "")
+
+    def test_divergent_remote_source_is_preserved(self):
+        self.commit("remote only")
+        git(self.repo, "push", "origin", "topic")
+        remote = git(self.origin, "rev-parse", "topic").stdout
+        git(self.repo, "reset", "--hard", self.plan["head"])
+        with self.assertRaises(CheckBlocked):
+            self.publish(self.plan, "Title", "body")
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout, remote)
+        self.assertEqual(self.api.rows, [])

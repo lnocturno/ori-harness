@@ -1,0 +1,29 @@
+[project]
+extensions = ["checks"]
+name = "osa-k"
+report_language = "en"
+base_branch = "main"
+forge = "github"
+github_repository = "lnocturno/osa-k"
+capabilities = ["check", "dev", "series", "lint", "merge", "review", "publish"]
+
+[review]
+language = "en"
+kernel = false
+allowed_attributions = ["introduced", "worsened", "preexisting"]
+
+[repository]
+required_files = ["osa-k", "ruff.toml"]
+required_submodules = []
+
+[check.commands.python]
+argv = ["./osa-k", "self-test", "--result-file", "../reports/python/result.json"]
+
+[setup]
+executables = ["osa-k"]
+
+[lint.ruff]
+# Match the standalone OSA-K contribution guide.
+version = "0.17.7"
+config = "ruff.toml"
+include = ["osa-k"]

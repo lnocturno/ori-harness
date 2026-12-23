@@ -1,0 +1,7 @@
+[submodule "vendor/review-prompts"]
+	path = vendor/review-prompts
+	url = https://github.com/masoncl/review-prompts.git
+[submodule "vendor/osa-k"]
+	path = vendor/osa-k
+	url = https://github.com/lnocturno/osa-k.git
+	branch = main

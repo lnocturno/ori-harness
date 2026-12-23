@@ -1,0 +1,7 @@
+interface:
+  display_name: "ori-audit-fix"
+  short_description: "Prepare local repairs for accepted audit findings"
+  default_prompt: "$ori-audit-fix"
+
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,103 @@
+"""Plan OSA-K scans independently of a project's build and regression commands."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from integrations.osa_k import discovery
+from projects.manifest import RESERVED_CHECKS
+
+from .plan import Coverage, Executor, Job, RunPlan, SharedBuild, Stage
+
+
+@dataclass(frozen=True)
+class ScanPolicy:
+    """Project requirements beyond the OSA-K CLI contract."""
+
+    enabled: bool = True
+    variants: tuple[tuple[str, str], ...] = ()
+    export_tools: tuple[str, ...] = ()
+    environment: Callable[[str], dict] | None = None
+    check_export: Callable[[dict], None] | None = None
+    check_metadata: Callable[[str, dict, dict, bool], None] | None = None
+
+
+class OsaKPlan:
+    """Resolve enabled native scans and one optional compiler database."""
+
+    host_tools = ("make", "gcc")
+    shared_budget = True
+    coverage = Coverage(("analyzers",), full_scope="osak")
+
+    @classmethod
+    def coverage_for(cls, policy, commands):
+        return cls.coverage
+
+    def width(self, jobs, parallel, cpus):
+        return min(len(jobs), parallel)
+
+    def needs_scans(self, selected):
+        return True
+
+    needs_drivers = needs_scans
+
+    def __init__(self, project, data, checks):
+        self.export_tools = checks.scans.export_tools
+        self.specs = discovery.capabilities(data, project) if data is not None else {}
+        self.scans = set(self.specs)
+        if conflicts := sorted(self.scans & RESERVED_CHECKS):
+            raise ValueError(f"OSA-K analyzer names conflict with local checks: {conflicts}")
+        self.resolved = data.get("plan") if data else None
+        self.db_users = set(self.resolved["consumers"]) if self.resolved else set()
+
+    def selected_scans(self, chosen):
+        scans = self.scans if "analyzers" in chosen else self.scans & chosen
+        if "analyzers" in chosen and not scans:
+            raise ValueError("no enabled analyzers")
+        for tool in scans:
+            if "full" not in self.specs[tool]["selectors"]:
+                raise ValueError(f"{tool} does not support full analysis")
+        return scans
+
+    def validate_selection(self, selected, *, pending=False):
+        if "analyzers" in (selected or ()):
+            raise ValueError("omit --only to run all enabled OSA-K analyzers")
+        unknown = set(selected or ()) - self.scans
+        if pending:
+            unknown &= RESERVED_CHECKS
+        if unknown:
+            raise ValueError(f"unknown checks {sorted(unknown)}")
+
+    def resolve(self, selected):
+        self.validate_selection(selected)
+        scans = self.selected_scans(self.coverage.expand(selected))
+        if not self.resolved or not scans <= self.resolved["checks"].keys():
+            raise ValueError("missing OSA-K plan for selected analyzers")
+        tasks = sorted(scans)
+        if self.db_users.intersection(tasks):
+            tasks.insert(0, "analyzer-build")
+        return self.describe(tasks)
+
+    def describe(self, tasks):
+        consumers = self.db_users.intersection(tasks)
+        shared = (SharedBuild("analyzer-build", "analyzer-build", frozenset(consumers))
+                  if consumers else None)
+        jobs = []
+        for name in tasks:
+            if name == "analyzer-build":
+                step = Stage(name, Executor.EXPORT)
+            else:
+                step = Stage(name, Executor.SCAN, self.resolved["checks"][name]["max_jobs"])
+            jobs.append(Job(name, "analyzers", (step,)))
+        return RunPlan(self.coverage, tuple(jobs), shared)
+
+    def host_supports(self, caps, tasks):
+        if self.db_users.intersection(tasks) and not caps["private_mounts"]:
+            return False
+        scans = self.scans.intersection(tasks)
+        required = {"git", "python3"}
+        if self.db_users.intersection(tasks):
+            required.update(self.export_tools)
+        # ProjectOps can select a build tree unrelated to the running kernel.
+        if any(self.resolved["checks"][name]["family"] == "kbuild" for name in scans):
+            required.add("make")
+        return all(caps["tools"].get(tool) for tool in required)

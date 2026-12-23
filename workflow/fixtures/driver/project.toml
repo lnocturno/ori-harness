@@ -1,0 +1,25 @@
+[project]
+name = "driver"
+report_language = "ru"
+base_branch = "master"
+forge = "github"
+capabilities = ["dev", "series", "lint", "check", "review", "publish"]
+github_repository = "example/driver"
+extensions = ["checks"]
+
+[review]
+language = "en"
+allowed_attributions = ["introduced", "worsened"]
+
+[repository]
+required_files = ["Makefile", "driver/include/driver.h"]
+required_submodules = []
+private_paths = ["private/keys/*.key"]
+
+[check.commands.kernel]
+argv = ["make", "kernel"]
+component = "build"
+
+[check.commands.userspace]
+argv = ["make", "userspace"]
+component = "build"

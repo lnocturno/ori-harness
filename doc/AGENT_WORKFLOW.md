@@ -1,0 +1,358 @@
+# Work on a change with Codex
+
+Open a chat in a [bound checkout](INSTALLATION.md#project-binding).
+In the desktop app use the skill picker. The examples below use the
+`$ori-…` spelling for chat. Run commands without the dollar sign in a
+terminal. Check `ori-workflow project` for the base branch, forge and
+available capabilities.
+
+| What do you want to leave behind? | Start here |
+| --- | --- |
+| A local branch with an implementation and tests | [Develop a patch](#develop-a-patch) |
+| The same files in easier-to-review commits | [Prepare an existing series](#prepare-an-existing-series) |
+| A series with all project checks passing | [Finish a local series](#finish-a-local-series) |
+| A series with zero active analyzer findings | [Run standalone analysis](#run-standalone-analysis) |
+| The checked changes on the local base branch | [Merge a local series](#merge-a-local-series) |
+| A title and description, or a published request | [Open a merge request or pull request](#open-a-merge-request-or-pull-request) |
+| Draft feedback or published findings | [Review a change](#review-a-change) |
+| A single answer or an unapplied patch | [Delegate a task](#delegate-a-task) |
+| A persistent set of findings and decisions | [Audit, assess and repair](AUDIT.md) |
+
+## Develop a patch
+
+```text
+$ori-dev Handle an empty configuration file. Cover it with a regression
+test. Deliver the change on alice/empty-config.
+```
+
+[Development](../skills/ori-dev/SKILL.md) starts from the requested base
+or the existing topic. The agent works in a detached Git worktree,
+writes coverage according to the project guide and commits locally.
+Delivery checks ancestry, ownership, worktree contents and submodules,
+moves the local topic and removes the task worktree on success.
+
+The result is a commit to inspect. This step runs no linters, builds or
+tests. For another iteration, name the same topic. Give concurrent tasks
+different branch names.
+
+```sh
+git log --oneline main..alice/empty-config
+git diff main...alice/empty-config
+```
+
+These examples assume `main`. Substitute the binding's `base_branch` for
+other projects. Your primary checkout can still be on `main`, so name
+the topic explicitly when checking it.
+
+## Prepare an existing series
+
+```text
+$ori-series alice/empty-config
+```
+
+[Series preparation](../skills/ori-series/SKILL.md) can rewrite the topic's
+history. It starts with the combined diff, then inspects existing commits
+and the project's `series.md`. It separates independent fixes, orders
+dependencies and folds follow-up corrections into the patches they complete.
+
+The default boundary is the unique merge base with the local target.
+Specify the last commit to keep for a stacked series. The result gives
+the base, old and new counts, subjects and final tree ID. If the series
+already matches the plan, commit IDs stay intact. Otherwise the helper
+requires identical final trees and checks that the original branch has
+not moved before accepting a rewrite.
+
+## Finish a local series
+
+Choose one request. The first can change commits. The second keeps the
+topic as it is.
+
+```text
+$ori-series-finish alice/empty-config
+$ori-series-finish alice/empty-config report only
+```
+
+[Finalization](../skills/ori-series-finish/SKILL.md) runs the full project
+plan on the committed topic. It appends fixes for all reported issues,
+including those on the base, and repeats the plan until PASS. Only then
+does it prepare the series once, folding corrections into their owning
+patches. It [verifies the report locally](ORI_CHECK.md#reuse-a-local-report)
+against the final tip. A blocker leaves the work local with a diagnostic.
+
+### Check without an agent
+
+```sh
+ori-check plan --ref alice/empty-config
+ori-check --ref alice/empty-config
+```
+
+Planning is local. The second command needs a [checking host](ORI_CHECK.md)
+and writes a report. A bare `ori-check` targets the **current worktree**,
+including uncommitted changes. A passing dirty snapshot cannot authorize
+publication. See [recovering a failed snapshot](ORI_CHECK.md#verify-or-recover-a-snapshot).
+
+### Run standalone analysis
+
+For a project with an `OSAK` adapter, `ori-osak plan --ref HEAD` previews
+the analyzers. `ori-osak --ref HEAD` produces a report. The
+[`$ori-series-osak` skill](../skills/ori-series-osak/SKILL.md) resolves all
+active findings in local commits and reruns the same selection until PASS.
+It then prepares the series once and verifies the original report against
+the final tip. Ask for a report only to leave code and history unchanged.
+[Scan evidence](ORI_CHECK.md#standalone-osa-k-analysis) is independent of
+the project checks used for publication and local integration.
+
+## Merge a local series
+
+Use this path when the desired result is an updated local base branch.
+It requires the [merge capability](PROJECTS.md#manifest-reference),
+a clean checkout of `base_branch` and a topic that is free in all
+worktrees. Prepare the series and inspect **all** commits unique to the
+topic, including dependencies on earlier topics.
+
+```sh
+ori-workflow project --require merge
+branch=alice/empty-config
+base=$(git rev-parse HEAD)
+head=$(git rev-parse "refs/heads/$branch")
+git log --oneline "$base..$head"
+```
+
+After confirming the range and the intended base, continue in the same
+shell. This advances the current branch and deletes the integrated local
+topic on success.
+
+```sh
+task=$(mktemp -d)
+git worktree add --detach "$task" "$head"
+ori-workflow merge --worktree "$task" --branch "$branch" --base "$base" --head "$head"
+```
+
+An up-to-date series keeps its commit IDs. If the target advanced, the
+helper rebases in the detached worktree, preserving patch order and any
+commits that become empty. Only for a requested squash, append
+`--squash MESSAGE_FILE` with the desired message and attribution. The
+single commit must have the replayed series' final tree.
+
+Once `ori-check` passes, the helper fast-forwards the target. An initialized
+submodule whose pin changes must have a detached HEAD and the new object
+available locally. The helper moves it to the recorded revision. New or
+uninitialized submodules stay uninitialized. The helper verifies the
+target and source tips before removing the local topic and task worktree.
+It does not fetch, push or remove remote branches.
+
+A checked-out topic, dirty target, integrated source or merge commit in
+the series stops integration. A replay conflict or failed check leaves
+the worktree for inspection. If cleanup failed, inspect both branch tips
+before retrying. The target may already contain the series.
+
+## Open a merge request or pull request
+
+Start with a [publication-capable binding](PROJECTS.md#4-publish-a-github-pull-request).
+The project's `publish.md` defines the language and conventions for the
+title and body. For a draft in chat, try
+
+```text
+$ori-publish alice/empty-config text only
+```
+
+The agent reads the requested range and returns two copyable blocks, one
+title and one description. You can also give an explicit `base..head` range.
+Without a branch the skill uses HEAD. This path skips finalization and
+leaves Git and the forge unchanged. The body explains the problem and
+change. Check results belong in the chat report.
+
+To authorize finalization, a push and creation or reuse of a request, use
+
+```text
+$ori-publish alice/empty-config
+```
+
+[Publication](../skills/ori-publish/SKILL.md) pins the target and prior
+remote tip, finalizes the branch and verifies the origin, source history,
+submodule revisions and the `ori-check` report for the final base and head.
+You can go directly from development to this step.
+
+New requests are ready by default. Reuse preserves the existing title,
+description and draft state. Ask for the published text to get the verified
+body. The chat report uses `project.report_language` and distinguishes
+a pushed branch from a confirmed request.
+
+### Inspect the publication sequence
+
+The skill drives these commands. Uppercase arguments stand for the
+actual values and private paths outside the checkout. The `publish`
+command writes to the remote.
+
+```sh
+ori-publish prepare --source BRANCH --target TARGET
+# Finalize the topic. Use the final SHA and the original report directory.
+ori-publish prepare --source BRANCH --target TARGET --head SHA > PLAN
+ori-publish publish --plan PLAN --report-dir DIR --title TITLE --description-file BODY
+ori-publish verify --plan PLAN
+```
+
+A non-fast-forward update requires explicit authorization and
+`--rewrite-from SHA` matching the pinned previous remote tip. A moved
+remote requires reassessment. Keep the original plan if creation was
+interrupted. Run `verify` first to recover the result without a duplicate.
+
+## Review a change
+
+For private feedback in the matching bound clone use one of these requests.
+
+```text
+$ori-mr-review #123 drafts only
+$ori-mr-review !123 drafts only
+```
+
+Use `#` for GitHub and `!` for GitLab, or supply the full URL. Drafts read
+the pinned change and discussions without claiming work or posting feedback.
+For a current ready request, **invoking the skill without `drafts only`
+authorizes posting confirmed findings and a completion note when clear**.
+A general review request defaults to drafts. Replies and resolutions each
+need separate or standing authorization. Approval and merging stay with humans.
+
+[Reviewers](../skills/ori-mr-review/SKILL.md) work statically. They can cite
+existing CI evidence for the revision but do not execute the change.
+Public feedback and drafts use `review.language`. The coordinator reports
+scope, evidence and limits in `project.report_language`. Both settings
+come from the [project](PROJECTS.md#choose-the-language-for-each-audience).
+
+### What the review covers
+
+1. On a new change, reviewers inspect production code and tests, fixtures,
+   CI, build files and documentation. A Markdown-only change starts with
+   the tests reviewer. Relevant kernel changes can add a kernel reviewer
+   using the pinned kernel guides.
+2. A fresh reviewer reads the entire series with a short index of known
+   causes to help find omissions without duplicating findings. The
+   coordinator verifies the evidence and groups results by cause.
+3. On a subsequent push, the monitor can use the previous completed review,
+   changes since then and earlier coverage gaps. Outstanding agent findings
+   get a separate recheck. A changed target or unavailable comparison can
+   require a full review. Discussion-only changes can trigger follow-up.
+
+The [monitor](MR_MONITOR.md) tracks posted findings and completion per
+revision. Each finding explains the trigger and impact, carries priority
+and likelihood and includes verified reviewer model IDs when available.
+The completion note identifies the reviewed version when all registered
+agent threads are clear.
+
+### Respond to an agent finding
+
+After a fix, push the change and leave the thread open for verification.
+To defer or disagree, explain the decision in the thread and resolve it.
+Before relying on a completion note compare its target branch, base and
+head with the current request. Inspect new and reopened threads too.
+
+## Delegate a task
+
+Use [delegation](../skills/ori-delegate/SKILL.md) for a single question
+or an edit you want to inspect as a patch. It also works
+[without a project binding](INSTALLATION.md#install-delegation-alone).
+
+```text
+$ori-delegate Explain how the parser handles missing values. Leave files unchanged.
+$ori-delegate native Prepare a patch correcting the README examples.
+$ori-delegate status
+$ori-delegate resume
+```
+
+The skill relays the task verbatim, separate from workspace instructions.
+It returns the full answer and links the patch separately. A clean
+installation uses the calling model through `native`. See
+[executor selection](CONFIGURATION.md#executors) for optional Kimi setup,
+overrides and native handoff.
+
+### Source and prompts
+
+The private checkout starts at committed HEAD or `--ref REF`, including
+reachable history, tags and recursive submodules at their recorded commits.
+Missing submodule objects or shallow history stop preparation. Other branches,
+untracked files and local edits stay out. Use `--no-repo` for an empty
+workspace. The default is read-only. `--mode edit` allows edits in the
+private repository. Start a separate task at a submodule to edit it.
+Inspect a returned patch against `base` before applying it.
+
+In Desktop the skill passes the current user message content array to
+`run --chat`. Without the turn API, the coordinator passes the full visible
+`$ori-delegate` invocation on literal stdin to the same command.
+The command removes the invocation, optional
+executor and separator. Ambiguous input or an executor mismatch stops
+dispatch. If the shell rejects the encoded argument with `E2BIG`, no job
+starts. Provide the task as a file for a new request.
+
+### Use a CLI executor
+
+With Kimi configured, read the exact UTF-8 prompt from stdin.
+
+```sh
+printf '%s\n' 'Explain how the parser handles missing values.' | ori-delegate run --executor kimi --compact
+ori-delegate run --executor kimi --compact --no-repo < task.txt
+```
+
+A custom executable receives `--model`, `--effort` and the prompt on stdin.
+Return one JSON object with matching `model` and `effort`, a string `answer`
+and optional integer counters in `tokens`. Review
+[workspace access](DATA.md#models-and-workspaces) first.
+
+### Inspect or resume a job
+
+```sh
+ori-delegate status
+ori-delegate status --all
+ori-delegate status ID
+ori-delegate resume ID
+```
+
+`status` lists open jobs without prompts or answers. `--all` includes
+completed jobs. A running job with `controller=missing` has no active local
+writer. Check whether an external executor is still running before resuming.
+Resume reuses the saved settings and snapshot. For a paused native answer
+the next attempt receives the first 2,000 characters and the working files.
+See the [dispatch protocol](../skills/ori-delegate/references/native.md)
+and [recovery procedure](../skills/ori-delegate/references/recovery.md).
+
+A single-job query returns the full answer. `--compact` trims metadata.
+If output is clipped, recover the full text from `result`. The harness
+verifies the size and digest of long answers. `tokens` sums reported
+executor counts across attempts. `usage_incomplete` flags missing counters.
+Account separately for the coordinating chat. `elapsed_seconds` includes
+the native submission wait, `execution_seconds` measures executor time
+and `coordination_seconds` is the remainder. Missing measurements can
+leave the last two values null. Time between attempts is excluded.
+
+## Local workflow commands
+
+`ori-workflow bind PROJECT [PATH]` registers a clone.
+[`ori-workflow unbind NAME [PATH]`](CONFIGURATION.md#move-or-remove-a-project)
+removes a matching binding and registration.
+
+`ori-workflow project --require CAPABILITY` checks the clone binding and
+the named capability. `dev`, `series` and `publish` return the corresponding
+guide path. `review` can work without a supplementary guide. Use
+`ori-workflow check-setup` for [prerequisite diagnostics](INSTALLATION.md#check-the-local-setup).
+
+`snapshot` checks a candidate. `deliver` advances a local topic without
+rewriting it. `deliver-rewrite` verifies that the final tree is unchanged
+and guards the original tip. `merge` checks the replayed candidate before
+fast-forwarding. Run `ori-workflow COMMAND --help` for required arguments.
+
+Use `ori-workflow report DIR --head SHA --base BASE` to verify an
+`ori-check` report. Supply `--branch BRANCH` to check that its local tip
+still matches, or `--require osak` for separate analyzer evidence. Repeat
+the original `--only` list for a named analyzer selection. Compare
+`checked_head` with `head` to see whether the series was rewritten.
+
+## Lint the harness
+
+From the harness root use `make lint` for instruction checks and Ruff.
+Run `./workflow/harness_lint` alone for a JSON verdict. It inspects
+tracked working files including unstaged edits. Stage new files so it
+can discover them. Use `--repository PATH` to select another checkout.
+
+The linter checks required skills, metadata, invocation policies, references,
+roles and local inline Markdown link paths. It skips heading fragments
+and external URLs. The JSON result has `status` and `errors`. Exit codes
+are 0 for PASS, 1 for FAIL and 2 for BLOCKED.

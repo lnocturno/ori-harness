@@ -1,0 +1,18 @@
+[hosts.vm_a]
+ssh = "check-vm-a"
+cpus = 8
+ram_gib = 12
+guest_cpus = 6
+guest_mib = 4096
+
+[hosts.vm_b]
+ssh = "check-vm-b"
+cpus = 6
+ram_gib = 8
+guest_cpus = 6
+guest_mib = 4096
+
+[profiles.vms]
+parallel = 6
+transport = "rsync"
+hosts = [{host = "vm_a"}, {host = "vm_b"}]

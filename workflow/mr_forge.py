@@ -1,0 +1,35 @@
+"""Resolve a bound checkout before accessing a merge request service."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+from mr_contract import ReviewMessages
+from mr_github import GitHub
+from mr_gitlab import GitLab
+from mr_messages import Messages
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import projects  # noqa: E402
+
+
+def checkout_root(path):
+    return Path(subprocess.check_output(
+        ["git", "-C", path, "rev-parse", "--show-toplevel"], text=True
+    ).rstrip("\n"))
+
+
+def review_messages(project) -> ReviewMessages:
+    return Messages(project.review_language, allowed_attributions=project.allowed_attributions)
+
+
+def open_forge(path, capability, *, expected=None):
+    root = checkout_root(path)
+    project = projects.select(root, capability=capability)
+    if expected is not None and project.name != expected:
+        raise ValueError(f"{root} is bound to {project.name!r}, expected {expected!r}")
+    if project.forge == "github":
+        return project, GitHub(root, project.github_repository)
+    if project.forge == "gitlab":
+        return project, GitLab(root)
+    raise ValueError(f"{project.name}: unsupported MR forge {project.forge!r}")
