@@ -349,6 +349,18 @@ class Delegate(unittest.TestCase):
             self.assertEqual(resumed["settings"], job["settings"])
             self.assertEqual(self.submit(resumed)["status"], "completed")
 
+    def test_thread_lookup_preserves_plain_input_and_explicit_effort(self):
+        self.config.unlink()
+        self.codex_state()
+        body = "$ori-delegate kimi\r\n  This is source text.\n"
+        with patch.dict(os.environ, CODEX_THREAD_ID="active", CODEX_HOME=str(self.root / "other"),
+                        CODEX_SQLITE_HOME=str(self.root)):
+            job = self.call("run", "--no-repo", "--effort", "high", text=body)
+        task = job["task"]
+        self.assertEqual((task["model"], task["effort"]), ("chat-cli", "high"))
+        prompt = Path(task["prompt"]).read_bytes()
+        self.assertEqual(prompt.partition(b"User request:\n")[2], body.encode())
+
     def test_wrong_thread_and_ambiguous_cli_invocation_cannot_start_a_job(self):
         self.config.unlink()
         self.codex_state()
