@@ -20,6 +20,7 @@ class DiffRefs(TypedDict):
     id: Identifier
     base: str
     start: NotRequired[str]
+    created_at: NotRequired[str]
     head: str
 
 
@@ -92,6 +93,7 @@ class Note(TypedDict):
     position: NotRequired[dict]
     url: NotRequired[str]
     review_id: NotRequired[str]
+    review_state: NotRequired[str]
     commit: NotRequired[str]
     updated_at: NotRequired[str]
     created_at: NotRequired[str]
@@ -128,11 +130,14 @@ class Request(TypedDict):
     draft: bool
 
 
-class Snapshot(Request):
-    title: str
-    description: str | None
-    web_url: str
+class ListedRequest(Request):
     author: Author
+    title: str
+    web_url: str
+
+
+class Snapshot(ListedRequest):
+    description: str | None
     state: Literal["open", "closed", "merged"]
     version: Revision | None
     ci: CI | None
@@ -192,6 +197,8 @@ class ReviewForge(Protocol):
 
     def reference(self, iid: int) -> str: ...
     def opened(self) -> list[Request]: ...
+    def status_requests(self) -> list[ListedRequest]: ...
+    def approved(self, item: Snapshot) -> bool: ...
     def snapshot(self, iid: int, *, discussions: bool = True, ci: bool = True) -> Snapshot: ...
     def with_discussions(self, item: Snapshot) -> Snapshot: ...
     def diff(self, iid: int, diff_id: Identifier) -> tuple[DiffRefs, list[Patch]]: ...
