@@ -3,8 +3,9 @@
 from html import escape
 
 import mr_passes
-from agents.codex import REVIEW_SIGNATURE
 from mr_contract import model_ids
+
+from agents.codex import REVIEW_SIGNATURE
 
 PRIORITIES = {
     "high": ("Высокий приоритет", "High priority"),

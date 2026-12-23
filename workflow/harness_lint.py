@@ -7,10 +7,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from agents import codex
-from agents.codex import lint as codex_lint
 from entry_points import HARNESS_ENTRY_POINTS
 from git_ops import CheckBlocked, CheckError, git, read_text
+
+from agents import codex
+from agents.codex import lint as codex_lint
 
 
 def parse_skill_frontmatter(path: Path) -> tuple[dict[str, str], str]:
