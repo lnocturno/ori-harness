@@ -6,16 +6,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from check import (
-    changed_gitlinks,
-    check_report,
-    require_module_history,
-    require_source_history,
-    resolve_commit,
-)
 from git_ops import CheckBlocked, CheckError, git
 from mr_contract import PublicationForge
 from mr_origin import publication_origin
+from patch_history import changed_gitlinks, require_module_history, require_source_history
+from reports import check_report
+from snapshots import resolve_commit
 
 
 def local_source(repo, source, target, head):
