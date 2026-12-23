@@ -5,7 +5,7 @@ description: Develop and commit a patch in an isolated worktree of a bound proje
 
 # Develop a patch
 
-Run `ori-workflow project --require dev` before editing. Read its guide and
+Run `ori project show --require dev --json` before editing. Read its guide and
 applicable AGENTS.md files. Follow the [shared principles](../../doc/HARNESS.md).
 Use the returned repository and requested branch or a free branch under
 the configured prefix. For an existing target record its tip and verify it
@@ -22,7 +22,7 @@ the coverage the project calls for. Treat an explicit request to run checks
 as a separate step after development.
 
 From the original checkout run
-`ori-workflow deliver --worktree PATH --branch TARGET --base START --head SHA`.
+`ori branch deliver --json --worktree PATH --branch TARGET --base START --head SHA`.
 Append `--previous ORIGINAL_TIP` for an existing branch. Delivery verifies
 the committed worktree and moves the branch locally. If the target advanced,
 reconcile in the task worktree. Retain the worktree on failure. Report the

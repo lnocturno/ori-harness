@@ -71,9 +71,9 @@ class InstallationTest(unittest.TestCase):
                 self.assertEqual(entry.readlink(), harness / "tools" / name)
                 self.assertTrue(os.access(entry, os.X_OK))
             self.assertEqual(
-                (home / ".local/bin/ori-workflow").resolve(), harness / "workflow/check.py"
+                (home / ".local/bin/ori").resolve(), harness / "workflow/ori"
             )
-            self.assertTrue(os.access(home / ".local/bin/ori-workflow", os.X_OK))
+            self.assertTrue(os.access(home / ".local/bin/ori", os.X_OK))
 
 
 class LocalWorkflowTest(unittest.TestCase):
@@ -122,12 +122,12 @@ class LocalWorkflowTest(unittest.TestCase):
     def cli(self, *args):
         return self.installer(*args, "--project", self.project, "--repo", self.worktree)
 
-    def workflow(self, *args, cwd=None, status="PASS"):
-        command = self.bin / "ori-workflow"
+    def ori(self, *args, cwd=None, status="PASS"):
+        command = self.bin / "ori"
         if not command.exists():
-            command = self.harness / "workflow/check.py"
+            command = self.harness / "workflow/ori"
         result = subprocess.run(
-            [sys.executable, "-B", command, *args],
+            [sys.executable, "-B", command, *args, "--json"],
             cwd=cwd or self.home, env=self.env, capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, {"PASS": 0, "FAIL": 1, "BLOCKED": 2}[status],
@@ -139,13 +139,13 @@ class LocalWorkflowTest(unittest.TestCase):
     def test_personal_setup_never_binds_the_callers_repository(self):
         result = self.installer("setup", "--branch-prefix=alice", cwd=self.app)
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertFalse((self.bin / "ori-workflow").exists())
+        self.assertFalse((self.bin / "ori").exists())
         self.installer("setup").check_returncode()
         self.installer("setup", cwd=self.worktree / "app").check_returncode()
-        self.assertTrue((self.bin / "ori-workflow").is_symlink())
+        self.assertTrue((self.bin / "ori").is_symlink())
         self.assertTrue((self.home / ".agents/skills/ori-dev").is_symlink())
         self.assertFalse((self.home / "state/ori-harness/audit").exists())
-        self.workflow("project", cwd=self.app, status="BLOCKED")
+        self.ori("project", "show", cwd=self.app, status="BLOCKED")
         self.assertNotEqual(self.installer("setup", "--repo", self.app).returncode, 0)
         self.assertNotIn("harness.project", self.git("-C", self.app, "config", "--local", "-l"))
 
@@ -153,16 +153,18 @@ class LocalWorkflowTest(unittest.TestCase):
         self.installer("setup").check_returncode()
         role = self.home / "codex/agents/ori_personal_reviewer.toml"
         role.write_text("custom")
-        self.workflow("bind", self.project, self.worktree, "--branch-prefix", "a..b",
+        self.ori("project", "bind", self.project, self.worktree, "--branch-prefix", "a..b",
                       status="BLOCKED")
         self.git("-C", self.app, "config", "harness.branchPrefix", "bad..value")
-        self.workflow("bind", self.project, self.worktree, status="BLOCKED")
-        self.workflow("project", cwd=self.app, status="BLOCKED")
+        self.ori("project", "bind", self.project, self.worktree, status="BLOCKED")
+        self.ori("project", "show", cwd=self.app, status="BLOCKED")
         self.assertNotIn("harness.project", self.git("-C", self.app, "config", "--local", "-l"))
-        configured = self.workflow("bind", self.project, self.worktree, "--branch-prefix", "alice")
+        configured = self.ori("project", "bind", self.project, self.worktree,
+                              "--branch-prefix", "alice")
         self.assertEqual(configured["branch_prefix"], "alice")
-        self.assertEqual(self.workflow("bind", self.project, cwd=self.worktree / "app"), configured)
-        self.assertEqual(self.workflow("project", cwd=self.app)["branch_prefix"], "alice")
+        repeated = self.ori("project", "bind", self.project, cwd=self.worktree / "app")
+        self.assertEqual(repeated, configured)
+        self.assertEqual(self.ori("project", "show", cwd=self.app)["branch_prefix"], "alice")
         config = self.git("-C", self.app, "config", "--local", "--list")
         self.assertEqual(config.count("harness.project=app"), 1)
         self.assertTrue((self.home / "state/ori-harness/projects.sqlite3").is_file())
@@ -171,28 +173,28 @@ class LocalWorkflowTest(unittest.TestCase):
         self.assertEqual(self.git("-C", self.worktree, "status", "--porcelain"), "")
 
     def test_project_command_requires_binding_and_checks_each_worktree(self):
-        missing = self.workflow("project", cwd=self.app, status="BLOCKED")
+        missing = self.ori("project", "show", cwd=self.app, status="BLOCKED")
         self.assertIn("harness.project", missing["errors"][0])
         self.cli("setup", "--branch-prefix", "team").check_returncode()
-        info = self.workflow("project", "--require", "dev", cwd=self.worktree / "app")
+        info = self.ori("project", "show", "--require", "dev", cwd=self.worktree / "app")
         self.assertEqual(info["project"], "app")
         self.assertEqual(info["repository"], str(self.worktree))
         self.assertEqual(info["branch_prefix"], "team")
         self.assertEqual(info["base_branch"], "develop")
         self.assertEqual(info["forge"], "gitlab")
         self.assertIn("series", info["capabilities"])
-        self.workflow("project", "--require", "merge", cwd=self.app, status="BLOCKED")
+        self.ori("project", "show", "--require", "merge", cwd=self.app, status="BLOCKED")
         self.assertEqual(Path(info["guide"]), self.project / "dev.md")
         for capability in ("series", "publish", "review"):
-            info = self.workflow("project", "--require", capability, cwd=self.app)
+            info = self.ori("project", "show", "--require", capability, cwd=self.app)
             guide = self.project / f"{capability}.md"
             self.assertEqual(Path(info["guide"]), guide)
-        self.workflow("project", "--require", "unknown", cwd=self.app, status="BLOCKED")
+        self.ori("project", "show", "--require", "unknown", cwd=self.app, status="BLOCKED")
         (self.worktree / "app/Makefile").unlink()
-        self.workflow("project", cwd=self.worktree, status="BLOCKED")
-        self.workflow("project", "--repository", self.app)
+        self.ori("project", "show", cwd=self.worktree, status="BLOCKED")
+        self.ori("project", "show", "--repository", self.app)
         self.git("-C", self.app, "config", "--add", "harness.project", "app")
-        self.workflow("project", cwd=self.app, status="BLOCKED")
+        self.ori("project", "show", cwd=self.app, status="BLOCKED")
 
     def test_project_binding_is_shared_and_check_setup_is_read_only(self):
         def bindings(repo):
@@ -238,7 +240,7 @@ class LocalWorkflowTest(unittest.TestCase):
                          "other")
         self.git("-C", self.app, "config", "--local", "--add", "harness.project", "app")
         self.assertNotEqual(self.cli("setup").returncode, 0)
-        self.assertFalse((self.bin / "ori-workflow").exists())
+        self.assertFalse((self.bin / "ori").exists())
 
     def test_project_options_require_one_repository_and_a_full_installation(self):
         for cmd in [
@@ -261,7 +263,7 @@ class LocalWorkflowTest(unittest.TestCase):
                  f"160000,{self.git('-C', self.worktree, 'rev-parse', 'HEAD')},app/lib/child")
         for command in ("setup", "check-setup"):
             self.assertIn("gitlink app/lib", self.cli(command).stderr)
-        self.assertFalse((self.bin / "ori-workflow").exists())
+        self.assertFalse((self.bin / "ori").exists())
 
     def copy_harness(self):
         original = self.harness
@@ -346,11 +348,11 @@ executables = ["run"]
         other = self.home / "other"
         self.git("init", "-q", other)
         (other / "README.md").touch()
-        self.workflow("bind", external, cwd=other)
-        errors = self.workflow("check-setup", cwd=other, status="BLOCKED")["errors"]
+        self.ori("project", "bind", external, cwd=other)
+        errors = self.ori("project", "doctor", cwd=other, status="BLOCKED")["errors"]
         self.assertTrue(any(str(other / "run") in message for message in errors))
         (other / "run").touch(mode=0o755)
-        self.assertEqual(self.workflow("check-setup", cwd=other)["project_dir"], str(external))
+        self.assertEqual(self.ori("project", "doctor", cwd=other)["project_dir"], str(external))
 
     def test_setup_adds_app_to_a_standalone_journal_only_once(self):
         def audit(*args):
@@ -384,7 +386,7 @@ executables = ["run"]
         self.assertEqual(
             self.git("-C", self.app, "config", "--local", "harness.branchPrefix"), "user/team"
         )
-        self.assertEqual((self.bin / "ori-workflow").resolve(), self.harness / "workflow/check.py")
+        self.assertEqual((self.bin / "ori").resolve(), self.harness / "workflow/ori")
         self.assertEqual(
             json.loads(subprocess.check_output([self.bin / "ori-journal", "list"], env=self.env)),
             [],
@@ -461,12 +463,12 @@ executables = ["run"]
 
     def test_setup_rejects_invalid_prefix_and_conflicting_installation(self):
         self.assertNotEqual(self.cli("setup", "--branch-prefix", "a..b").returncode, 0)
-        self.assertFalse((self.bin / "ori-workflow").exists())
-        (self.bin / "ori-workflow").write_text("other")
+        self.assertFalse((self.bin / "ori").exists())
+        (self.bin / "ori").write_text("other")
         result = self.cli("setup", "--branch-prefix", "alice")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("ori-workflow", result.stderr)
-        self.assertEqual((self.bin / "ori-workflow").read_text(), "other")
+        self.assertIn(str(self.bin / "ori"), result.stderr)
+        self.assertEqual((self.bin / "ori").read_text(), "other")
         self.assertFalse((self.home / "codex/skills").exists())
         settings = self.git("-C", self.app, "config", "--local", "--list")
         self.assertNotIn("harness.branchprefix", settings)
@@ -477,23 +479,23 @@ executables = ["run"]
         self.cli("setup").check_returncode()
         before = self.cli("check-setup")
         (self.project / "review.md").unlink()
-        info = self.workflow("project", "--require", "review", cwd=self.worktree)
+        info = self.ori("project", "show", "--require", "review", cwd=self.worktree)
         self.assertIn("review", info["capabilities"])
         self.assertNotIn("guide", info)
         report = self.cli("check-setup")
         self.assertEqual((report.returncode, report.stdout, report.stderr),
                          (before.returncode, before.stdout, before.stderr))
         (self.project / "publish.md").unlink()
-        result = self.workflow("project", "--require", "publish", cwd=self.app, status="BLOCKED")
+        result = self.ori("project", "show", "--require", "publish", cwd=self.app, status="BLOCKED")
         self.assertIn("publish.md", result["errors"][0])
 
     def test_check_setup_keeps_missing_fixed_resources_in_the_inventory(self):
         self.copy_harness()
         self.cli("setup").check_returncode()
         (self.project / "dev.md").unlink()
-        missing = self.workflow("project", "--require", "dev", cwd=self.app, status="BLOCKED")
+        missing = self.ori("project", "show", "--require", "dev", cwd=self.app, status="BLOCKED")
         self.assertIn("dev.md", missing["errors"][0])
-        self.workflow("project", "--require", "series", cwd=self.app)
+        self.ori("project", "show", "--require", "series", cwd=self.app)
         (self.harness / "skills/ori-dev/SKILL.md").unlink()
         (self.harness / "agents/ori_personal_reviewer.toml").unlink()
         report = self.cli("check-setup")
@@ -577,7 +579,7 @@ executables = ["run"]
         self.assertIn("dev: PASS", report.stdout)
         self.assertIn("check: BLOCKED", report.stdout)
         self.assertIn("Branch prefix: alice", report.stdout)
-        machine = self.workflow("check-setup", cwd=self.worktree, status="BLOCKED")
+        machine = self.ori("project", "doctor", cwd=self.worktree, status="BLOCKED")
         self.assertEqual(machine["branch_prefix"], "alice")
         self.assertEqual(machine["readiness"]["dev"]["errors"], [])
         self.assertIn(str(self.bin / "ori-check"), str(machine["readiness"]["check"]["errors"]))
@@ -586,7 +588,7 @@ executables = ["run"]
         shadow = self.home / "shadow"
         shadow.mkdir()
         self.env["PATH"] = str(shadow) + os.pathsep + self.env["PATH"]
-        for name in ("ori-workflow", "ori-mr-monitor", "ori-publish",
+        for name in ("ori", "ori-mr-monitor", "ori-publish",
                      "ori-check", "ori-osak"):
             with self.subTest(shadow=name):
                 other = shadow / name
@@ -607,5 +609,5 @@ executables = ["run"]
         self.assertFalse((self.home / "codex/agents/ori_personal_reviewer.toml").exists())
 
         (self.worktree / "scripts/format/run_format.sh").unlink()
-        blocked = self.workflow("check-setup", "--repository", self.worktree, status="BLOCKED")
+        blocked = self.ori("project", "doctor", "--repository", self.worktree, status="BLOCKED")
         self.assertTrue(any("run_format.sh" in error for error in blocked["errors"]))

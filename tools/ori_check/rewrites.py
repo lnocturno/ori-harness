@@ -15,7 +15,7 @@ def directory(repo):
 
 
 def record_rewrite(repo, base, original, head, tree):
-    """Called only after deliver-rewrite has moved the branch from original to head."""
+    """Called only after a series rewrite has moved the branch from original to head."""
     if original != head:
         root = directory(repo)
         root.mkdir(exist_ok=True)

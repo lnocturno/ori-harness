@@ -73,7 +73,7 @@ def store(db, name, path, ref, *, replace=False, relocate=False):
             raise ValueError(f"{name} is configured in ori-harness/config.toml")
     owner = db.execute("SELECT name FROM projects WHERE path=?", (str(path),)).fetchone()
     if owner and owner[0] != name:
-        raise ValueError(f"{path} is registered as {owner[0]}, run ori-workflow unbind {owner[0]}")
+        raise ValueError(f"{path} is registered as {owner[0]}, run ori project unbind {owner[0]}")
     if not replace:
         previous = db.execute("SELECT path,ref FROM projects WHERE name=?", (name,)).fetchone()
         if previous:

@@ -59,54 +59,54 @@ class ExternalProject(unittest.TestCase):
     def git(self, *args, **kwargs):
         return self.command("git", *args, **kwargs).stdout.strip()
 
-    def workflow(self, *args, **kwargs):
-        return json.loads(self.command("ori-workflow", *args, **kwargs).stdout)
+    def ori(self, *args, **kwargs):
+        return json.loads(self.command("ori", *args, "--json", **kwargs).stdout)
 
     def test_inventory_lists_only_registered_clones_and_reports_missing_ones(self):
         self.command(sys.executable, self.install, "setup")
-        self.assertEqual(self.workflow("check-setup", "--all")["projects"], {})
-        self.workflow("bind", self.directory)
-        self.assertEqual(self.workflow("check-setup", "--all")["projects"],
-                         {"sample": self.workflow("check-setup")})
+        self.assertEqual(self.ori("project", "doctor", "--all")["projects"], {})
+        self.ori("project", "bind", self.directory)
+        self.assertEqual(self.ori("project", "doctor", "--all")["projects"],
+                         {"sample": self.ori("project", "doctor")})
         self.repo.rename(self.home / "moved")
-        report = self.workflow("check-setup", "--all", cwd=self.home, status=2)
+        report = self.ori("project", "doctor", "--all", cwd=self.home, status=2)
         self.assertEqual(list(report["projects"]), ["sample"])
         self.assertEqual(report["projects"]["sample"]["status"], "BLOCKED")
 
     def test_rebind_moved_clone_and_forget_deleted_checkout(self):
         self.command(sys.executable, self.install, "setup")
-        self.workflow("bind", self.directory)
+        self.ori("project", "bind", self.directory)
         moved = self.repo.rename(self.home / "moved")
-        self.workflow("bind", self.directory, moved, cwd=self.home)
-        row = self.workflow("check-setup", "--all", cwd=self.home)["projects"]["sample"]
+        self.ori("project", "bind", self.directory, moved, cwd=self.home)
+        row = self.ori("project", "doctor", "--all", cwd=self.home)["projects"]["sample"]
         self.assertEqual(row["repository"], str(moved))
         shutil.rmtree(moved)
-        result = self.workflow("unbind", "sample", cwd=self.home)
+        result = self.ori("project", "unbind", "sample", cwd=self.home)
         self.assertTrue(result["unregistered"])
         self.assertFalse(result["unbound"])
-        self.assertEqual(self.workflow("check-setup", "--all", cwd=self.home)["projects"], {})
+        self.assertEqual(self.ori("project", "doctor", "--all", cwd=self.home)["projects"], {})
 
     def test_unbind_one_clone_even_when_adapter_is_gone(self):
         self.command(sys.executable, self.install, "setup")
-        self.workflow("bind", self.directory, "--branch-prefix", "team")
+        self.ori("project", "bind", self.directory, "--branch-prefix", "team")
         self.git("config", "harness.other", "keep")
         second = self.home / "second"
         self.git("clone", "-q", str(self.repo), str(second))
-        self.workflow("unbind", "sample", second, status=2)
-        self.workflow("bind", self.directory, second)
-        self.assertFalse(self.workflow("unbind", "sample", second)["unregistered"])
-        row = self.workflow("check-setup", "--all")["projects"]["sample"]
+        self.ori("project", "unbind", "sample", second, status=2)
+        self.ori("project", "bind", self.directory, second)
+        self.assertFalse(self.ori("project", "unbind", "sample", second)["unregistered"])
+        row = self.ori("project", "doctor", "--all")["projects"]["sample"]
         self.assertEqual(row["repository"], str(self.repo))
         task = self.home / "linked"
         self.git("worktree", "add", "-q", "--detach", task)
         self.manifest.unlink()
-        self.workflow("unbind", "wrong", task, status=2)
-        result = self.workflow("unbind", "sample", task)
+        self.ori("project", "unbind", "wrong", task, status=2)
+        result = self.ori("project", "unbind", "sample", task)
         self.assertTrue(result["unregistered"] and result["unbound"])
         self.assertEqual(self.git("config", "--local", "--get-regexp", "^harness[.]"),
                          "harness.other keep")
         self.assertEqual(self.git("rev-parse", "HEAD", cwd=task), self.base)
-        self.assertEqual(self.workflow("check-setup", "--all")["projects"], {})
+        self.assertEqual(self.ori("project", "doctor", "--all")["projects"], {})
 
     def test_monitor_requires_a_review_binding_and_explicit_config_is_preserved(self):
         self.command(sys.executable, self.install, "setup")
@@ -114,24 +114,24 @@ class ExternalProject(unittest.TestCase):
         config.parent.mkdir(parents=True, exist_ok=True)
         text = '[projects.sample]\nrepository = "~/repo"\nref = "trunk"\nmonitor = true\n'
         config.write_text(text)
-        self.workflow("check-setup", "--all", status=2)
-        self.workflow("bind", self.directory)
-        report = self.workflow("check-setup", "--all", status=2)
+        self.ori("project", "doctor", "--all", status=2)
+        self.ori("project", "bind", self.directory)
+        report = self.ori("project", "doctor", "--all", status=2)
         self.assertIn("review", report["projects"]["sample"]["errors"][0])
-        self.workflow("unbind", "sample", status=2)
+        self.ori("project", "unbind", "sample", status=2)
         self.assertEqual(config.read_text(), text)
         self.assertEqual(self.git("config", "harness.project"), "sample")
         config.unlink()
-        self.workflow("unbind", "sample", self.repo)
+        self.ori("project", "unbind", "sample", self.repo)
 
     def test_registry_collision_precedes_git_changes(self):
         self.command(sys.executable, self.install, "setup")
         self.command("ori-audit", "register", "other", self.repo, "--ref", "trunk")
-        failure = self.workflow("bind", self.directory, status=2)
+        failure = self.ori("project", "bind", self.directory, status=2)
         self.assertIn("unbind other", failure["errors"][0])
         self.assertNotIn("harness.", self.git("config", "--local", "--list"))
-        self.workflow("unbind", "other")
-        self.workflow("bind", self.directory)
+        self.ori("project", "unbind", "other")
+        self.ori("project", "bind", self.directory)
 
     def test_embedded_clone_cannot_take_over_the_registered_project(self):
         self.command(sys.executable, self.install, "setup")
@@ -140,14 +140,14 @@ class ExternalProject(unittest.TestCase):
         self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q",
                  str(self.repo), "nested", cwd=parent)
         embedded = parent / "nested"
-        self.workflow("bind", self.directory, cwd=embedded)
-        self.assertEqual(self.workflow("project", cwd=embedded)["project"], "sample")
+        self.ori("project", "bind", self.directory, cwd=embedded)
+        self.assertEqual(self.ori("project", "show", cwd=embedded)["project"], "sample")
         self.assertNotIn("sample", json.loads(self.command("ori-audit", "projects").stdout))
         result = subprocess.run(["ori-audit", "plan", "--prompt", "Check title"], cwd=embedded,
                                 env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unregistered project: sample", result.stderr)
-        self.workflow("bind", self.directory)
+        self.ori("project", "bind", self.directory)
         registry = json.loads(self.command("ori-audit", "projects", cwd=embedded).stdout)
         self.assertEqual(registry["sample"]["path"], str(self.repo))
         plan = self.command("ori-audit", "plan", "--prompt", "Check title", cwd=embedded)
@@ -157,17 +157,17 @@ class ExternalProject(unittest.TestCase):
         task = self.home / "task"
         self.git("worktree", "add", "-q", "--detach", task)
         self.command(sys.executable, self.install, "setup")
-        info = self.workflow("bind", "./project notes", task, "--branch-prefix", "team",
+        info = self.ori("project", "bind", "./project notes", task, "--branch-prefix", "team",
                              cwd=self.home)
         self.assertEqual(info["project_dir"], str(self.directory))
         self.assertEqual(self.git("config", "--local", "harness.project"), "sample")
         self.assertEqual(self.git("config", "--local", "harness.projectDir"), str(self.directory))
-        self.assertEqual(self.workflow("check-setup")["status"], "PASS")
+        self.assertEqual(self.ori("project", "doctor")["status"], "PASS")
         for cwd, capability in ((task, "dev"), (self.repo, "series")):
-            answer = self.workflow("project", "--require", capability, cwd=cwd)
+            answer = self.ori("project", "show", "--require", capability, cwd=cwd)
             self.assertEqual(answer["guide"], str(self.directory / f"{capability}.md"))
             self.assertEqual(answer["branch_prefix"], "team")
-        self.workflow("project", "--require", "check", status=2)
+        self.ori("project", "show", "--require", "check", status=2)
 
         # Both delivery paths must leave the check suite to series finalization.
         self.manifest.write_text(MANIFEST + '\n[lint.scripts]\nstyle = "style"\n')
@@ -176,20 +176,21 @@ class ExternalProject(unittest.TestCase):
         script.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(calls))}\nexit 1\n")
         script.chmod(0o755)
         self.git("add", "style", cwd=task)
-        deliver = ("deliver", "--worktree", task, "--branch", "team/edit", "--base", self.base)
+        deliver = ("branch", "deliver", "--worktree", task, "--branch", "team/edit",
+                   "--base", self.base)
         readme = task / "README.md"
         readme.write_text("New text  \n")
         self.git("commit", "-qam", "edit", cwd=task)
         readme.write_text("New text\n")
         self.git("commit", "-qam", "fix whitespace", cwd=task)
         head = self.git("rev-parse", "HEAD", cwd=task)
-        self.workflow(*deliver, "--head", head)
+        self.ori(*deliver, "--head", head)
         self.assertFalse(task.exists())
         self.git("worktree", "add", "-q", "--detach", task, head)
         self.git("reset", "--soft", self.base, cwd=task)
         self.git("commit", "-qm", "edit text", cwd=task)
         tip = self.git("rev-parse", "HEAD", cwd=task)
-        report = self.workflow("deliver-rewrite", "--worktree", task, "--branch", "team/edit",
+        report = self.ori("branch", "rewrite", "--worktree", task, "--branch", "team/edit",
                                "--base", self.base, "--original", head, "--head", tip)
         self.assertEqual((report["before"], report["after"]), (2, 1))
         self.assertEqual(report["tree"], self.git("rev-parse", head + "^{tree}"))
@@ -201,7 +202,7 @@ class ExternalProject(unittest.TestCase):
 
     def test_merge_requires_opt_in_and_targets_the_declared_branch(self):
         self.command(sys.executable, self.install, "setup", "--project", self.directory)
-        self.workflow("project", "--require", "merge", status=2)
+        self.ori("project", "show", "--require", "merge", status=2)
         runner = self.home / ".local/bin/ori-check"
         runner.unlink()
         runner.write_text('#!/bin/sh\nset -eu\n'
@@ -212,14 +213,14 @@ class ExternalProject(unittest.TestCase):
         runner.chmod(0o755)
         self.manifest.write_text(MANIFEST.replace('"lint"', '"lint", "merge", "check"')
                                  + '\n[check.commands.python]\nargv=["make", "test"]\n')
-        self.assertEqual(self.workflow("project", "--require", "merge")["base_branch"], "trunk")
+        self.assertEqual(self.ori("project", "show", "--require", "merge")["base_branch"], "trunk")
         task = self.home / "task"
         self.git("worktree", "add", "-q", "--detach", task)
         (task / "README.md").write_text("New text\n")
         self.git("commit", "-qam", "edit", cwd=task)
         head = self.git("rev-parse", "HEAD", cwd=task)
         self.git("branch", "team/edit", head)
-        report = self.workflow("merge", "--worktree", task, "--branch", "team/edit",
+        report = self.ori("branch", "merge", "--worktree", task, "--branch", "team/edit",
                                "--base", self.base, "--head", head)
         self.assertEqual(report["target"], "trunk")
         self.assertEqual(self.git("rev-parse", "trunk"), head)
@@ -229,12 +230,12 @@ class ExternalProject(unittest.TestCase):
     def test_setup_checks_tools_in_path_without_importing_external_code(self):
         self.manifest.write_text(MANIFEST + '\n[setup]\ntools = ["sample-helper"]\n')
         self.command(sys.executable, self.install, "setup", "--project", self.directory)
-        errors = self.workflow("check-setup", status=2)["errors"]
+        errors = self.ori("project", "doctor", status=2)["errors"]
         self.assertIn("sample-helper: missing from PATH", errors)
         helper = self.home / ".local/bin/sample-helper"
         helper.write_text("#!/bin/sh\nexit 1\n")
         helper.chmod(0o755)
-        self.assertEqual(self.workflow("check-setup")["status"], "PASS")
+        self.assertEqual(self.ori("project", "doctor")["status"], "PASS")
 
     def test_configured_lint_reads_the_manifest_and_runs_checkout_files(self):
         self.command(sys.executable, self.install, "setup", "--project", self.directory)
@@ -256,12 +257,12 @@ include = ["tools/cli-*"]
         uvx = self.home / ".local/bin/uvx"
         uvx.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/ruff"\n')
         uvx.chmod(0o755)
-        problems = self.workflow("check-setup", status=2)["errors"]
+        problems = self.ori("project", "doctor", status=2)["errors"]
         self.assertTrue(any("tools/check style" in error for error in problems))
         self.assertTrue(any("ruff.toml" in error for error in problems))
         script.chmod(0o755)
         (self.repo / "ruff.toml").touch()
-        self.assertEqual(self.workflow("check-setup", status=2)["readiness"]["lint"]["errors"], [])
+        self.assertEqual(self.ori("project", "doctor", status=2)["readiness"]["lint"]["errors"], [])
         for path in ("app.py", "tools/cli-foo", "tools/cli-bar.py", "tools/example"):
             (self.repo / path).touch()
         self.git("add", ".")
@@ -288,11 +289,11 @@ include = ["tools/cli-*"]
     def test_installer_and_audit_use_the_bound_directory(self):
         preview = self.command(sys.executable, self.install, "check-setup",
                                "--project", self.directory, status=1)
-        self.assertIn(shlex.join(["ori-workflow", "bind", str(self.directory), str(self.repo)]),
+        self.assertIn(shlex.join(["ori", "project", "bind", str(self.directory), str(self.repo)]),
                       preview.stdout)
         self.assertNotIn("harness.project", self.git("config", "--local", "--list"))
         self.command(sys.executable, self.install, "setup", "--project", self.directory)
-        self.workflow("bind", self.directory)
+        self.ori("project", "bind", self.directory)
         self.assertIn(str(self.directory),
                       self.command(sys.executable, self.install, "check-setup").stdout)
         registry = json.loads(self.command("ori-audit", "projects").stdout)
@@ -302,7 +303,7 @@ include = ["tools/cli-*"]
         self.git("rm", "-q", "README.md")
         self.git("commit", "-qm", "remove marker")
         self.assertIn("README.md", self.command(*plan, status=1).stderr)
-        self.workflow("project", status=2)
+        self.ori("project", "show", status=2)
 
     def test_reject_ambiguous_or_incomplete_external_bindings(self):
         self.command(sys.executable, self.install, "setup")
@@ -342,19 +343,19 @@ include = ["tools/cli-*"]
         ):
             with self.subTest(reason=reason):
                 self.manifest.write_text(data)
-                result = self.workflow("bind", self.directory, status=2)
+                result = self.ori("project", "bind", self.directory, status=2)
                 self.assertIn(reason, result["errors"][0])
         self.assertNotIn("harness.project", self.git("config", "--local", "--list"))
         self.manifest.write_text(MANIFEST)
-        self.workflow("bind", self.directory)
+        self.ori("project", "bind", self.directory)
         other = self.home / "another"
         shutil.copytree(self.directory, other)
-        self.workflow("bind", other, status=2)
-        self.workflow("bind", "ori-harness", status=2)
+        self.ori("project", "bind", other, status=2)
+        self.ori("project", "bind", "ori-harness", status=2)
         self.manifest.write_text(MANIFEST.replace("sample", "renamed"))
-        self.workflow("project", status=2)
+        self.ori("project", "show", status=2)
         self.manifest.unlink()
-        self.workflow("project", status=2)
+        self.ori("project", "show", status=2)
         self.assertEqual(self.git("config", "--local", "harness.projectDir"), str(self.directory))
 
     def test_gitlab_guides_are_read_in_place(self):
@@ -364,13 +365,14 @@ include = ["tools/cli-*"]
             + '\n[review]\nlanguage = "ru"\n'
         )
         self.command(sys.executable, self.install, "setup")
-        self.assertIn("publish.md", self.workflow("bind", self.directory, status=2)["errors"][0])
+        error = self.ori("project", "bind", self.directory, status=2)
+        self.assertIn("publish.md", error["errors"][0])
         (self.directory / "publish.md").touch()
-        self.workflow("bind", self.directory)
-        self.assertNotIn("guide", self.workflow("project", "--require", "review"))
+        self.ori("project", "bind", self.directory)
+        self.assertNotIn("guide", self.ori("project", "show", "--require", "review"))
         (self.directory / "review.md").touch()
         for capability in ("publish", "review"):
-            result = self.workflow("project", "--require", capability)
+            result = self.ori("project", "show", "--require", capability)
             self.assertEqual(result["guide"], str(self.directory / f"{capability}.md"))
 
     def test_no_extension_can_be_bound_from_any_product_worktree(self):
@@ -379,7 +381,7 @@ include = ["tools/cli-*"]
         self.git("worktree", "add", "-q", "--detach", task)
         for checkout in (self.repo, task):
             nested = shutil.copytree(self.directory, checkout / "policy")
-            error = self.workflow("bind", nested, status=2)
+            error = self.ori("project", "bind", nested, status=2)
             self.assertIn("outside the checkout", error["errors"][0])
         self.assertNotIn("harness.project", self.git("config", "--local", "--list"))
 
@@ -387,7 +389,7 @@ include = ["tools/cli-*"]
         self.command(sys.executable, self.install, "setup")
         self.git("config", "harness.project", "sample")
         self.git("config", "harness.branchPrefix", "team")
-        self.workflow("project", status=2)
-        self.workflow("bind", self.directory)
-        self.assertEqual(self.workflow("project")["branch_prefix"], "team")
+        self.ori("project", "show", status=2)
+        self.ori("project", "bind", self.directory)
+        self.assertEqual(self.ori("project", "show")["branch_prefix"], "team")
         self.assertEqual(self.git("config", "harness.projectDir"), str(self.directory))

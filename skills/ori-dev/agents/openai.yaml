@@ -1,7 +1,7 @@
 interface:
   display_name: "ori-dev"
   short_description: "Develop in a worktree and deliver local commits"
-  default_prompt: "Use $ori-dev to implement the requested change in a worktree, create incremental commits and deliver them with ori-workflow deliver."
+  default_prompt: "Use $ori-dev to implement the requested change in a worktree, create incremental commits and deliver them with ori branch deliver."
 
 policy:
   allow_implicit_invocation: true

@@ -64,7 +64,7 @@ def parser(*, preview=False, osak=False):
     p.add_argument("--target", action="append", help="select an allowed SSH target (repeatable)")
     p.add_argument(
         "--repo", type=Path, default=Path.cwd(),
-        help="worktree of a clone bound by ori-workflow bind (default: current directory)",
+        help="worktree of a clone bound by ori project bind (default: current directory)",
     )
     p.add_argument(
         "--ref", metavar="REV", help="check this local Git revision, excluding worktree edits"

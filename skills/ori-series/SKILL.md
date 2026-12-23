@@ -7,7 +7,7 @@ description: Prepare a committed branch in a clone bound to ori-harness. Design 
 
 ## Select the history
 
-Run `ori-workflow project --require series` in the requested checkout.
+Run `ori project show --require series --json` in the requested checkout.
 On failure report the diagnostic and stop. Read the returned `guide` and
 applicable `AGENTS.md` files. Run Git commands from the returned `repository`.
 Identify the local branch (`target_ref=refs/heads/BRANCH`) and the last commit to keep
@@ -71,7 +71,7 @@ reassess the new range. Stop if the branch disappeared or the user pinned
 a different tip. Keep all commit IDs for an unchanged series. Report the
 base, unchanged tip, count, subjects and tree ID
 from `git rev-parse "${original_tip}^{tree}"`. Continue with any requested
-next task without creating a candidate worktree or running `ori-workflow deliver-rewrite`.
+next task without creating a candidate worktree or running `ori branch rewrite`.
 
 Otherwise rewrite only `base..original_tip` in a temporary detached worktree at the original tip.
 Adjust individual commits or repartition the range to fit the plan.
@@ -83,10 +83,10 @@ Review the intermediate commits and compare the two sequences with
 `git range-diff --no-relative --ignore-submodules=none "$base" "$original_tip" "$candidate_tip"`,
 where `candidate_tip`
 is the new committed HEAD. From the original checkout, run
-`ori-workflow deliver-rewrite` with the local branch name and the detached candidate.
+`ori branch rewrite` with the local branch name and the detached candidate.
 
 ```sh
-ori-workflow deliver-rewrite --worktree "$candidate_worktree" --branch "${target_ref#refs/heads/}" \
+ori branch rewrite --json --worktree "$candidate_worktree" --branch "${target_ref#refs/heads/}" \
     --base "$base" --original "$original_tip" --head "$candidate_tip"
 ```
 
@@ -100,7 +100,7 @@ When a caller supplies a PASS, verify the original report locally against
 the final branch before returning, even if the series was already in order.
 
 ```sh
-ori-workflow report DIR --require SCOPE --branch BRANCH --base BASE --head FINAL_SHA
+ori report verify DIR --json --require SCOPE --branch BRANCH --base BASE --head FINAL_SHA
 ```
 
 Keep the caller's profile, targets and any `--only` analyzer selection.

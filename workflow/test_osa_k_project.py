@@ -48,7 +48,7 @@ class OsaKProject(unittest.TestCase):
                           'printf "%s %s" "$3" "$5" > "$HOME/checked-range"\n'
                           'exit "${ORI_CHECK_STATUS:-0}"\n')
         runner.chmod(0o755)
-        self.workflow("bind", "osa-k", "--branch-prefix", "alice", cwd=self.task)
+        self.ori("project", "bind", "osa-k", "--branch-prefix", "alice", cwd=self.task)
 
     def command(self, *args, cwd=None, status=0):
         result = subprocess.run(
@@ -60,8 +60,8 @@ class OsaKProject(unittest.TestCase):
     def git(self, *args, cwd=None):
         return self.command("git", *args, cwd=cwd)
 
-    def workflow(self, *args, **kwargs):
-        return json.loads(self.command("ori-workflow", *args, **kwargs))
+    def ori(self, *args, **kwargs):
+        return json.loads(self.command("ori", *args, "--json", **kwargs))
 
     def change(self, root, filename, content):
         (root / filename).write_text(content + "\n")
@@ -71,7 +71,7 @@ class OsaKProject(unittest.TestCase):
 
     def merge_args(self, base, head):
         self.git("branch", "alice/topic", head)
-        return ("merge", "--worktree", self.task, "--branch", "alice/topic",
+        return ("branch", "merge", "--worktree", self.task, "--branch", "alice/topic",
                 "--base", base, "--head", head)
 
     def test_merge_preserves_a_patch_that_becomes_empty_and_unrelated_branches(self):
@@ -81,7 +81,7 @@ class OsaKProject(unittest.TestCase):
         self.git("config", "rebase.updateRefs", "true")
         self.change(self.root, "main.py", "C = 3")
         base = self.change(self.root, "first.py", "A = 1")
-        result = self.workflow(*self.merge_args(base, head))
+        result = self.ori(*self.merge_args(base, head))
         self.assertEqual((result["before"], result["after"]), (2, 2))
         self.assertEqual(self.git("rev-parse", "main~2"), base)
         self.assertEqual(self.git("rev-parse", "main"), result["head"])
@@ -98,7 +98,7 @@ class OsaKProject(unittest.TestCase):
         base = self.change(self.root, "main.py", "C = 3")
         message = self.home / "message"
         message.write_text("drivers: add both constants\n")
-        result = self.workflow(*self.merge_args(base, head), "--squash", message)
+        result = self.ori(*self.merge_args(base, head), "--squash", message)
         self.assertEqual((result["before"], result["after"]), (2, 1))
         self.assertEqual(self.git("log", "-1", "--format=%P"), base)
         self.assertEqual(self.git("log", "-1", "--format=%s"), message.read_text().strip())
@@ -113,10 +113,10 @@ class OsaKProject(unittest.TestCase):
         args = self.merge_args(base, head)
         local = self.root / "driver.py"
         local.write_text("X = 3\n")
-        self.workflow(*args, status=1)
+        self.ori(*args, status=1)
         self.assertEqual(local.read_text(), "X = 3\n")
         self.git("restore", "driver.py")
-        self.workflow(*args, status=2)
+        self.ori(*args, status=2)
         self.assertTrue(self.git("ls-files", "-u", cwd=self.task))
         self.assertEqual(self.git("rev-parse", "main"), base)
         self.assertEqual(self.git("rev-parse", "alice/topic"), head)
@@ -125,10 +125,10 @@ class OsaKProject(unittest.TestCase):
         head = self.change(self.task, "driver.py", "X = 1")
         args = self.merge_args(self.base, head)
         self.env["ORI_CHECK_STATUS"] = "1"
-        self.workflow(*args, status=1)
+        self.ori(*args, status=1)
         self.env["ORI_CHECK_STATUS"] = "0"
         self.git("worktree", "add", "-q", self.home / "other", "alice/topic")
-        self.workflow(*args, status=1)
+        self.ori(*args, status=1)
         self.assertEqual(self.git("rev-parse", "main"), self.base)
         self.assertEqual(self.git("rev-parse", "alice/topic"), head)
         self.assertTrue(self.task.exists())
@@ -139,10 +139,10 @@ class OsaKProject(unittest.TestCase):
         self.git("merge", "-q", "--no-ff", "-m", "prior merge", base, cwd=self.task)
         head = self.git("rev-parse", "HEAD", cwd=self.task)
         args = self.merge_args(base, head)
-        error = self.workflow(*args, status=1)
+        error = self.ori(*args, status=1)
         self.assertIn("merge commit", error["errors"][0])
         latest = self.change(self.root, "main.py", "C = 4")
-        error = self.workflow(*args, status=1)
+        error = self.ori(*args, status=1)
         self.assertIn("main moved", error["errors"][0])
         self.assertEqual(self.git("rev-parse", "main"), latest)
         self.assertEqual(self.git("rev-parse", "alice/topic"), head)
@@ -155,28 +155,28 @@ class OsaKProject(unittest.TestCase):
         hook.parent.mkdir(exist_ok=True)
         hook.write_text(f"#!/bin/sh\ngit update-ref refs/heads/alice/topic {self.base}\n")
         hook.chmod(0o755)
-        error = self.workflow(*args, status=2)
+        error = self.ori(*args, status=2)
         self.assertIn("fast-forward", error["errors"][0])
         self.assertEqual(self.git("rev-parse", "main"), head)
         self.assertEqual(self.git("rev-parse", "alice/topic"), self.base)
         self.assertTrue(self.task.exists())
 
     def test_driver_checkout_selects_local_workflows_and_standalone_audit(self):
-        setup = self.workflow("check-setup", status=2)
+        setup = self.ori("project", "doctor", status=2)
         self.assertEqual(setup["capabilities"],
                          ["check", "dev", "series", "lint", "merge", "review", "publish"])
         self.assertEqual(setup["branch_prefix"], "alice")
         self.assertNotIn("project_dir", setup)
         self.assertEqual(self.git("config", "--local", "harness.project"), "osa-k")
         self.assertNotIn("harness.projectdir", self.git("config", "--local", "--list"))
-        report = self.workflow("check-setup", "--all", status=2)
+        report = self.ori("project", "doctor", "--all", status=2)
         self.assertEqual(report["projects"], {"osa-k": setup})
         self.assertEqual(setup["base_branch"], "main")
         for name in ("dev", "series", "publish"):
-            info = self.workflow("project", "--require", name, cwd=self.task / "osa_k")
+            info = self.ori("project", "show", "--require", name, cwd=self.task / "osa_k")
             guide = self.harness / "projects/osa-k" / f"{name}.md"
             self.assertEqual(Path(info["guide"]), guide)
-        review = self.workflow("project", "--require", "review", cwd=self.task)
+        review = self.ori("project", "show", "--require", "review", cwd=self.task)
         self.assertIs(review["kernel_review"], False)
         self.assertEqual(review["forge"], "github")
         self.assertEqual(review["github_repository"], "lnocturno/osa-k")
@@ -184,7 +184,7 @@ class OsaKProject(unittest.TestCase):
         self.assertEqual(review["review_language"], "en")
         self.assertEqual(review["report_language"], "en")
         self.assertNotIn("kernel references", str(setup["readiness"]["review"]["errors"]))
-        self.workflow("project", "--require", "check")
+        self.ori("project", "show", "--require", "check")
         registry = json.loads(self.command("ori-audit", "projects", cwd=self.home))
         self.assertEqual(registry["osa-k"], dict(path=str(self.root), ref="main"))
         plan = json.loads(self.command("ori-audit", "plan", "--prompt", "Inspect", cwd=self.task))
@@ -193,10 +193,10 @@ class OsaKProject(unittest.TestCase):
         self.assertEqual(plan["base"], self.base)
         self.assertEqual(plan["context"], {})
         (self.task / "osa-k").chmod(0o644)
-        error = self.workflow("check-setup", cwd=self.task, status=2)
+        error = self.ori("project", "doctor", cwd=self.task, status=2)
         self.assertIn("executable", str(error["errors"]))
         (self.task / "osa-k").unlink()
-        self.workflow("project", cwd=self.task, status=2)
+        self.ori("project", "show", cwd=self.task, status=2)
 
     def test_delivery_does_not_run_ruff_or_project_checks(self):
         with (self.task / "osa-k").open("a") as script:
@@ -207,10 +207,10 @@ class OsaKProject(unittest.TestCase):
         self.git("add", ".", cwd=self.task)
         self.git("commit", "-qm", "update", cwd=self.task)
         head = self.git("rev-parse", "HEAD", cwd=self.task)
-        args = ("deliver", "--worktree", self.task, "--branch", "alice/drivers",
+        args = ("branch", "deliver", "--worktree", self.task, "--branch", "alice/drivers",
                 "--base", self.base, "--head", head)
         self.env["ORI_CHECK_STATUS"] = "1"
-        self.workflow(*args)
+        self.ori(*args)
         self.assertFalse((self.home / "ruff").exists())
         self.assertFalse((self.home / "checked-range").exists())
         self.assertFalse(self.task.exists())

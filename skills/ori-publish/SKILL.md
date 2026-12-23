@@ -5,7 +5,7 @@ description: Finalize and publish a topic as a new or updated GitLab MR or GitHu
 
 # Open or update a request
 
-Run `ori-workflow project --require publish` and read its guide. Use the
+Run `ori project show --require publish --json` and read its guide. Use the
 returned `report_language` for chat reports about publication. Use the
 bound origin and requested target, defaulting to the project's base branch.
 Only an explicit publication request authorizes the following workflow.
