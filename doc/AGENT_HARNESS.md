@@ -26,7 +26,7 @@ installed links change.
 
 | Files | What they control |
 | --- | --- |
-| [install.py](../install.py) | Command and skill links, role copies and project setup. |
+| [install.py](../install.py) | Command and skill links, managed role copies and project setup. The [Codex integration](../workflow/agents/codex/__init__.py) supplies the role paths. |
 | [projects/](../projects/__init__.py) | [Clone binding](INSTALLATION.md#project-binding), revision markers and audit registration. |
 | [ori-harness](../projects/ori-harness/project.toml) | Candidate worktree lint, [development](../projects/ori-harness/dev.md), [series](../projects/ori-harness/series.md), [review](../projects/ori-harness/review.md) and [publication](../projects/ori-harness/publish.md). |
 | [osa-k](../projects/osa-k/project.toml) | Standalone [development](../projects/osa-k/dev.md), [self-test checks](../projects/osa-k/checks/__init__.py), [series](../projects/osa-k/series.md), [review](../projects/osa-k/review.md) and [publication](../projects/osa-k/publish.md). |
@@ -56,7 +56,7 @@ commit the new submodule revision here.
 | [audit/runner.py](../workflow/audit/runner.py), [series.py](../workflow/audit/series.py) | Coordinate independent passes, retain reports and transfer the editor’s Git commits to a new local branch. |
 | [git_ops.py](../workflow/git_ops.py) | Shared Git operations. |
 | [project_registry.py](../workflow/project_registry.py) | Read the [workstation registry](CONFIGURATION.md#local-project-registry). Share primary checkout resolution with audits. |
-| [harness_lint](../workflow/harness_lint) and [harness_lint.py](../workflow/harness_lint.py) | [Instruction and link checks](AGENT_WORKFLOW.md#lint-the-harness). |
+| [harness_lint](../workflow/harness_lint) and [harness_lint.py](../workflow/harness_lint.py) | [Instruction and link checks](AGENT_WORKFLOW.md#lint-the-harness), including [Codex skill metadata and role checks](../workflow/agents/codex/lint.py). |
 | [ori](../workflow/ori), [ori_cli.py](../workflow/ori_cli.py) | Parse [local commands](AGENT_WORKFLOW.md#local-workflow-commands) and print text or JSON. |
 | [branches.py](../workflow/branches.py) | Deliver detached worktrees, replace a same-tree series and [integrate a local branch](AGENT_WORKFLOW.md#merge-a-local-series). |
 | [snapshots.py](../workflow/snapshots.py), [patch_history.py](../workflow/patch_history.py) | Validate and restore snapshots. Check source and submodule history for delivery and publication. |
