@@ -256,18 +256,13 @@ def settings(args, *, resolve=True):
         model = args.model if args.model is not None else preferences.get("model")
         effort = args.effort if args.effort is not None else preferences.get("effort")
         if executor == "native":
+            from agents import codex
+
             if model is None:
                 model = os.environ.get("ORI_CALLER_MODEL")
             if effort is None:
                 effort = os.environ.get("ORI_CALLER_EFFORT")
-            if resolve and not model and (thread_id := os.environ.get("CODEX_THREAD_ID")):
-                from codex_caller import caller
-
-                model, caller_effort = caller(thread_id)
-                if effort is None:
-                    effort = caller_effort
-            if effort is None:
-                effort = "xhigh"
+            model, effort = codex.native_settings(model, effort, resolve=resolve)
             require(not resolve or model, "set ORI_CALLER_MODEL or pass --model for native work")
         else:
             if resolve and model is None:
