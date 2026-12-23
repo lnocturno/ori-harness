@@ -119,9 +119,7 @@ The filter is local to this invocation and never changes the journal.
   the new lease deadline. Calling `start` again would find the MR already taken.
 - On `claimed=false`, end the poll. `no_work` means nothing was available
   on this walk. `incomplete_scan` means some MRs could not be read.
-- Inspect `errors` and `pending_policy_notices` even on a successful claim.
-  Another chat may already have taken a notice. Only announce it if
-  `take-policy-notice` returns `notify=true`.
+- Inspect `errors` even on a successful claim. Other MRs may have failed.
 
 ### Registered queues
 
@@ -137,11 +135,11 @@ A claim includes the local `project_name`, remote path in `project`, absolute
 It rotates to the next project, remembers exhausted queues and skips prior
 assignments only within their own project. For example, taking `sample!56`
 leaves `library!56` eligible. The cursor is local to the poll and carries no
-claim credentials. Start each scheduled poll without it.
+claim credentials. Start each manual or scheduled poll without it.
 
 An unavailable project appears in `errors` and other queues remain eligible.
-Errors and notices name their own projects, which can differ from the claim.
-Inspect them on every call. Use `--repo` and `--skip-iid` only in single-clone mode.
+Errors name their own projects, which can differ from the claim.
+Use `--repo` and `--skip-iid` only in single-clone mode.
 
 ## Queue selection
 
@@ -200,7 +198,7 @@ the next round and before completion.
 With a shared journal, one chat owns an MR at a time. A push or retarget
 immediately invalidates writes for the old revision. The MR stays busy until
 the owner stops its reviewers and releases the claim or the lease expires.
-A stopped or finished review does not delay a different revision.
+A finished review does not delay a different revision.
 On a manual request, the owning chat can report its current
 stage. Other chats can read `in_progress` and the lease deadline
 (`claim_expires_at`, Unix time) from `show IID`.
@@ -388,22 +386,12 @@ delta review of that range clears the gap. The delta reviewer reports
 coverage for this combined inventory. Outstanding paths survive later
 pushes, including empty amends, until examined or removed from the series.
 
-A `cyber_policy` reviewer error parks the exact MR version and target.
-`block-policy IID ROLE [ROLE ...] --token TOKEN` records it immediately.
-Existing siblings can still return their results before release. `show`
-exposes the saved assignments and results in `policy_stop`. Scheduled scans
-skip the stopped revision even after release, lease expiry or a restart.
-A new revision follows the ordinary routing rules.
-
-For an explicit manual retry of that revision, use `ori-mr-monitor start IID --version VERSION_ID --again`.
-This replaces a stopped owner's claim immediately, keeps completed passes and
-resumes the original review scope. An active retry belongs to its current owner.
-The revision stays out of the automatic queue until the code review completes.
-
-`block-policy` returns the revision key. Scans list undelivered notices in
-`pending_policy_notices` independently of the current queue. Just before
-reporting in chat, run `take-policy-notice IID REVISION_KEY`. Only the caller
-receiving `notify: true` announces the stop. Reading status does not consume it.
+After any [interruption](../skills/ori-mr-review/SKILL.md#interrupted-reviews),
+the journal retains each accepted `pass-result`. Once the claim is released or
+expires, `start` and `next` resume an `unfinished` review of the same revision
+with its saved results and decisions. Dispatch only `ready_roles`. A pass
+without a saved report runs from the beginning. If all reports are present,
+continue with reconciliation.
 
 ## Completion and local state
 
@@ -454,22 +442,19 @@ manifest controls language and public causes. The review skill controls
 message format and completion. Finish or reconcile in-flight publications
 before switching the installed version.
 
-1. Begin each poll with `ori-mr-monitor next --all --worker NAME` and no
-   cursor. Check `errors` and `pending_policy_notices`
-   on every response. For each notice, run
-   `ori-mr-monitor --repo REPOSITORY take-policy-notice IID REVISION_KEY`
-   with **that notice's** repository. For a single-clone poll use the bound
-   clone. Announce the notice only when `notify=true`.
-2. Stop on `claimed=false` or a command failure. Otherwise invoke
-   `$ori-mr-review` on the returned claim in its `repository`. Review
-   statically and follow the caller's publication and follow-up permissions.
-   Leave approval and merging to a human.
-3. Finish or release the assignment before taking another. If interrupted,
-   stop outstanding reviewers and release the claim. Follow the skill's
-   policy-stop procedure and never retry a policy stop automatically.
-4. Continue with `ori-mr-monitor next --all --worker NAME --cursor CURSOR`.
-   Use the last successful claim's cursor from this chat's current poll only.
-   Apply the same checks and repeat until the poll ends.
+1. Begin each manual or scheduled poll with `ori-mr-monitor next --all --worker NAME`
+   and no cursor. This includes unfinished reviews from earlier polls.
+2. Inspect `errors` on every response. End the poll when `claimed=false` or
+   the queue itself cannot advance. Otherwise invoke `$ori-mr-review` on the
+   claim in its `repository`. Review statically and follow the caller's
+   publication and follow-up permissions. Leave approval and merging to a human.
+3. Finish the assignment or follow the skill's
+   [interruption procedure](../skills/ori-mr-review/SKILL.md#interrupted-reviews).
+   A failure confined to one MR ends only that assignment.
+4. In either case, continue with `ori-mr-monitor next --all --worker NAME --cursor CURSOR`.
+   Use the last successful claim's cursor from this chat's current poll.
+   It skips every MR already taken, including those released unfinished.
+   Repeat from step 2.
 
 Use `status --all` for progress. Report the project, IID, SHA, discussion
 links, newly missing thread IDs and errors. Stay quiet when there is no update.
