@@ -218,7 +218,7 @@ class Audit(unittest.TestCase):
     def test_cli_uses_current_thread_only_when_starting_a_native_assignment(self):
         self.config.unlink()
         with patch.dict(os.environ, CODEX_THREAD_ID="active"), patch(
-            "codex_caller.caller", return_value=("chat-cli", "medium")
+            "agents.codex.state.caller", return_value=("chat-cli", "medium")
         ) as caller:
             self.assertIsNone(self.call("plan", *TASK)["models"]["native"]["model"])
             caller.assert_not_called()

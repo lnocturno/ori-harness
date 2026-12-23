@@ -47,7 +47,7 @@ commit the new submodule revision here.
 | --- | --- |
 | [patch_lint.py](../projects/patch_lint.py) | Parse [lint settings](PROJECTS.md#configure-worker-lint), check prerequisites and select Ruff inputs. |
 | [workflow/delegate.py](../workflow/delegate.py), [execution.py](../workflow/execution.py), [task_tree.py](../workflow/task_tree.py) | Standalone delegation, shared model adapters and private checkouts with Git history and recursive submodules. |
-| [codex_caller.py](../workflow/codex_caller.py) | Read the calling thread's model and effort when the client supplies no model. |
+| [Codex](../workflow/agents/codex/), [chat.py](../workflow/agents/codex/chat.py), [state.py](../workflow/agents/codex/state.py) | Decode the original delegation request and read the calling thread's model and effort when a new native run needs a model. |
 | [audit/cli.py](../workflow/audit/cli.py), [investigation.py](../workflow/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |
 | [audit/projects.py](../workflow/audit/projects.py) | Pin revisions and enforce export exclusions using the [shared registry](../workflow/project_registry.py). |
 | [ori-journal](../workflow/ori-journal), [audit/commands.py](../workflow/audit/commands.py) | Journal queries and assignment-local operations. |
