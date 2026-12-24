@@ -82,8 +82,10 @@ or reopening changes a decision, read that discussion again before acting.
   worse consequence, show what the earlier decision covered and what changed
   since. Link the old discussion and publish the distinct delta. For example,
   an extra scan previously accepted during recovery may now run on each I/O.
-- Within an authorized open agent thread, resolve only a verified fix after
-  its questions are answered. For a partial fix, reply with the remaining
+- Within an authorized open agent thread, resolve a verified fix or
+  withdraw a mistaken finding once its questions are answered. Explain the
+  evidence for a withdrawal. A decision to accept risk or defer work does
+  not disprove a finding. For a partial fix, reply with the remaining
   trigger and location when this adds information. An uncertain verdict stays
   open. Human-created and resolved discussions remain under their owners.
 
@@ -174,7 +176,11 @@ the option. The monitor always signs the reply and never inherits the
 original reviewers' models.
 
 For an authorized resolution, run `ori mr monitor resolve IID THREAD --token TOKEN`.
-Resolution requires a current `fixed` verdict. The monitor binds the threads
+Resolution requires a current `fixed` or `withdrawn` verdict. For an author
+objection, check the exact trigger on the pinned version. Use `withdrawn` with
+evidence and null `remaining` only if that check disproves the finding. If
+the objection leaves a real trigger, explain it and leave the thread open.
+The monitor binds the threads
 reviewer's verdicts to the discussions assigned to that pass. For each ID in
 the claimed `show` output's `recheck_threads`, inspect the pinned code and discussion.
 Pipe the reviewed verdict object (`status`, `evidence`,

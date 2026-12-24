@@ -183,8 +183,8 @@ or resolution is outside the caller's authorization, leave it pending
 and report it. Never assume that review publication grants either action.
 
 Refresh the claimed inventory. Handle authorized resolutions listed in
-`pending_resolutions`, including those from an earlier review. If a verified
-fix still has unanswered questions, explain them in chat and append
+`pending_resolutions`, including those from an earlier review. If a fixed or
+withdrawn finding still has unanswered questions, explain them in chat and append
 `--keep-open THREAD` for that discussion. Refresh after writes, then run
 `ori mr monitor complete IID VERSION_ID --token TOKEN --threads-at THREADS_AT`
 using that inventory. If completion reports `recheck` IDs, inspect those open

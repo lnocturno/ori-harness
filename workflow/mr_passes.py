@@ -5,6 +5,7 @@ import subprocess
 
 from mr_contract import model_ids
 
+RESOLVABLE = ("fixed", "withdrawn")
 FINDING_SUMMARY = ("location", "cause", "trigger", "effect")
 
 
@@ -254,13 +255,13 @@ def validate_thread_verdicts(verdicts, assigned):
             raise ValueError("a thread verdict needs status, evidence and remaining trigger")
         if "seen_at" in row and (not isinstance(row["seen_at"], str) or not row["seen_at"].strip()):
             raise ValueError("seen_at must identify the inspected discussion")
-        if row["status"] not in ("fixed", "partial", "unchanged", "unverified"):
+        if row["status"] not in (*RESOLVABLE, "partial", "unchanged", "unverified"):
             raise ValueError("unknown thread verdict")
         if not isinstance(row["evidence"], str) or not row["evidence"].strip():
             raise ValueError("supply evidence for each thread verdict")
-        if row["status"] == "fixed":
+        if row["status"] in RESOLVABLE:
             if row["remaining"] is not None:
-                raise ValueError("a fixed thread has no remaining trigger")
+                raise ValueError("a resolvable thread has no remaining trigger")
         elif not isinstance(row["remaining"], str) or not row["remaining"].strip():
             raise ValueError("describe the remaining trigger or uncertainty")
 
