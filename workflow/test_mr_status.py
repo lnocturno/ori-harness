@@ -17,6 +17,7 @@ import ori_cli
 import project_registry
 from fixture_projects import fixture
 from mr.model import digest
+from mr.observations import compact
 from mr.review.messages import signature
 from mr.review.session import Review
 from mr.threads import completion_marker
@@ -51,7 +52,8 @@ class PersonalStatusTest(unittest.TestCase):
         return summary
 
     def summary(self):
-        return mr_status.summarize(self.monitor, self.item, self.entry, True)
+        return mr_status.summarize(self.monitor.state, compact(self.item),
+                                   self.entry, self.api.user_id, "!1", True)
 
     def test_only_a_visible_completion_for_the_current_revision_passes(self):
         self.assertEqual(self.summary()["agent"]["state"], "pending")
@@ -120,7 +122,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.item["draft"] = True
         self.assertEqual(self.summary()["agent"]["state"], "draft")
 
-    def test_preview_discards_all_writes_and_does_not_create_locks(self):
+    def test_reader_refuses_writes_and_does_not_create_locks(self):
         path = mr_journal.state_file()
         path.parent.mkdir()
         self.complete()
@@ -128,12 +130,11 @@ class PersonalStatusTest(unittest.TestCase):
         with closing(sqlite3.connect(path)) as db:
             self.db.backup(db)
         before = path.read_bytes()
-        with mr_journal.preview() as db:
+        with mr_journal.reader() as db:
             monitor = Review(self.api, db, MESSAGES)
             self.assertEqual(monitor.state.reviewed_revisions(1), 1)
-            self.assertIsNone(monitor.state.lock_dir)
-            db.execute("DELETE FROM followups")
-            db.commit()
+            with self.assertRaises(sqlite3.OperationalError):
+                db.execute("DELETE FROM followups")
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(list(path.parent.iterdir()), [path])
 
@@ -201,7 +202,8 @@ class PersonalStatusTest(unittest.TestCase):
     def test_missing_approval_does_not_hide_thread_counts(self):
         with patch.object(self.api, "approved", side_effect=ValueError("not available")):
             item, approved, warning = mr_status.read_request(self.api, 1)
-        row = mr_status.summarize(self.monitor, item, self.entry, approved)
+        row = mr_status.summarize(self.monitor.state, compact(item),
+                                  self.entry, self.api.user_id, "!1", approved)
         self.assertIn("approvals", warning)
         self.assertIsNone(row["human"]["approved"])
         self.assertEqual(row["agent"]["open"], 0)
