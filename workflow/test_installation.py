@@ -395,9 +395,8 @@ executables = ["run"]
         self.assertEqual(triage.resolve(), self.harness / "workflow/ori-audit-triage")
         empty = subprocess.check_output([triage, "run", "--all"], cwd=self.worktree, env=self.env)
         self.assertEqual(json.loads(empty)["targets"], 0)
-        monitor = self.bin / "ori-mr-monitor"
-        self.assertEqual(monitor.resolve(), self.harness / "workflow/mr_monitor.py")
-        subprocess.run([monitor, "--help"], cwd=self.worktree, check=True, capture_output=True)
+        subprocess.run([self.bin / "ori", "mr", "monitor", "--help"],
+                       cwd=self.worktree, env=self.env, check=True, capture_output=True)
         self.assertEqual(other.read_text(), "my executable")
         self.assertEqual(self.git("-C", self.worktree, "status", "--porcelain"), "?? user-file")
 
@@ -619,14 +618,14 @@ executables = ["run"]
         shadow = self.home / "shadow"
         shadow.mkdir()
         self.env["PATH"] = str(shadow) + os.pathsep + self.env["PATH"]
-        for name in ("ori", "ori-mr-monitor", "ori-check", "ori-osak"):
+        for name in ("ori", "ori-check", "ori-osak"):
             with self.subTest(shadow=name):
                 other = shadow / name
                 other.write_text("#!/bin/sh\nexit 42\n")
                 other.chmod(0o755)
                 report = self.cli("check-setup")
                 self.assertIn(f"{name} resolves to {other}", report.stdout)
-                if name == "ori-mr-monitor":
+                if name == "ori":
                     self.assertIn("review: BLOCKED", report.stdout)
                 self.assertEqual(report.returncode, 1)
                 other.unlink()

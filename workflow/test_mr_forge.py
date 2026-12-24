@@ -9,7 +9,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-import mr_monitor
 import mr_publication
 import ori_cli
 from fixture_projects import FIXTURES, bind_fixture, fixture
@@ -29,17 +28,20 @@ class BoundMRTest(unittest.TestCase):
         git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{'1'*40},app/lib")
         self.adapter = self.enterContext(patch("mr_forge.GitLab"))
 
-    def test_commands_require_a_bound_worktree_before_any_remote_access(self):
-        db = self.root / "journal.db"
+    def monitor(self, *args, repo=None, status="PASS"):
+        argv = ["mr", "monitor", *args, "--repository", str(repo or self.checkout),
+                "--database", str(self.root / "shared.db"), "--json"]
+        with patch.object(sys, "stdout", io.StringIO()) as out:
+            code = ori_cli.main(argv)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["status"], status, result)
+        self.assertEqual(code, {"PASS": 0, "FAIL": 1, "BLOCKED": 2}[status])
+        return result
 
+    def test_commands_require_a_bound_worktree_before_any_remote_access(self):
         def rejected(reason):
-            argv = ["cmd", "--repo", str(self.checkout), "--database", str(db), "next"]
-            with (patch.object(sys, "argv", argv),
-                  patch.object(sys, "stderr", io.StringIO()) as stderr,
-                  self.assertRaises(SystemExit) as result):
-                mr_monitor.main()
-            self.assertIn(reason, stderr.getvalue() + str(result.exception))
-            self.assertFalse(db.exists())
+            self.assertIn(reason, self.monitor("next", status="FAIL")["errors"][0])
+            self.assertFalse((self.root / "shared.db").exists())
             for args in (
                 ["prepare"],
                 ["publish", "--plan", "plan", "--title", "MR",
@@ -95,41 +97,27 @@ required_submodules = []
 
     def test_draft_uses_the_bound_language_without_opening_a_remote_session(self):
         bind_fixture(self.root, "app")
-        argv = ["cmd", "--repo", str(self.checkout), "format-finding"]
+        argv = ["mr", "monitor", "format-finding", "--repository", str(self.checkout)]
         finding = dict(priority="high", body="Evidence")
-        with (patch.object(sys, "argv", argv),
-              patch.object(sys, "stdin", io.StringIO(json.dumps(finding))),
+        with (patch.object(sys, "stdin", io.StringIO(json.dumps(finding))),
               patch.object(sys, "stdout", io.StringIO()) as out):
-            mr_monitor.main()
+            self.assertEqual(ori_cli.main(argv), 0, out.getvalue())
         self.assertIn("Высокий приоритет", out.getvalue())
         self.adapter.assert_not_called()
 
     def test_invalid_guide_stops_before_claiming_work(self):
         bind_fixture(self.root, "app")
-        db = self.root / "journal.db"
-        argv = ["cmd", "--repo", str(self.checkout), "--database", str(db)]
-        for args in (["next"], ["start", "1"], ["repeat", "1", "2"]):
-            with (patch.object(sys, "argv", argv + args),
-                  patch.object(sys, "stderr", io.StringIO()) as err,
-                  patch.object(projects.Project, "guide", side_effect=ValueError("invalid guide")),
-                  self.assertRaises(SystemExit)):
-                mr_monitor.main()
-            self.assertIn("invalid guide", err.getvalue())
-            self.assertFalse(db.exists())
+        with patch.object(projects.Project, "guide", side_effect=ValueError("invalid guide")):
+            for args in (["next"], ["start", "1"], ["repeat", "1", "2"]):
+                self.assertIn("invalid guide", self.monitor(*args, status="FAIL")["errors"][0])
+                self.assertFalse((self.root / "shared.db").exists())
 
     def test_review_without_guide_still_accepts_one_kernel_assignment(self):
         bind_fixture(self.root, "app")
         api = FakeGitLab()
         self.adapter.return_value = api
         api.add(1)
-        argv = ["cmd", "--repo", str(self.root), "--database", str(self.root / "shared.db")]
-
-        def monitor(*args):
-            with (patch.object(sys, "argv", [*argv, *args]),
-                  patch.object(sys, "stdout", io.StringIO()) as out):
-                mr_monitor.main()
-            return json.loads(out.getvalue())
-
+        monitor = self.monitor
         with patch.object(projects.Project, "guide", return_value=None):
             claim = monitor("start", "1")
             self.assertTrue(claim["claimed"])
@@ -141,14 +129,12 @@ required_submodules = []
         self.assertEqual(plan["required"], ["code", "tests", "kernel", "series"])
         monitor("release", "1", claim["token"])
         disabled = replace(fixture("app"), kernel_review=False)
-        with (patch.object(projects, "declared_project", return_value=disabled),
-              patch.object(sys, "stderr", io.StringIO()) as err, self.assertRaises(SystemExit)):
-            monitor("start", "1")
-        self.assertIn("kernel review is disabled", err.getvalue())
+        with patch.object(projects, "declared_project", return_value=disabled):
+            error = monitor("start", "1", status="FAIL")
+        self.assertIn("kernel review is disabled", error["errors"][0])
         self.assertIn("kernel", monitor("start", "1")["ready_roles"])
 
     def test_same_iid_in_app_and_library_has_independent_claims_and_guides(self):
-        state = self.root / "shared.db"
         library = self.root / "standalone"
         git(self.root, "init", "-q", str(library))
         for marker in fixture("lib").required_files:
@@ -168,10 +154,7 @@ required_submodules = []
 
         def monitor(api, *args):
             self.adapter.return_value = api
-            argv = ["cmd", "--repo", str(api.repo), "--database", str(state), *args]
-            with patch.object(sys, "argv", argv), patch.object(sys, "stdout", io.StringIO()) as out:
-                mr_monitor.main()
-            return json.loads(out.getvalue())
+            return self.monitor(*args, repo=api.repo)
 
         app = client(self.root, "app", 11, "develop")
         lib_api = client(library, "lib", 12, "main")

@@ -27,7 +27,6 @@ def personal_links(home, bindir):
         (ROOT / "workflow/ori-audit", bindir / "ori-audit"),
         (ROOT / "workflow/ori-audit-fix", bindir / "ori-audit-fix"),
         (ROOT / "workflow/ori-audit-triage", bindir / "ori-audit-triage"),
-        (ROOT / "workflow/mr_monitor.py", bindir / "ori-mr-monitor"),
     ]
     for name in sorted(HARNESS_ENTRY_POINTS):
         skill = ROOT / "skills" / name
@@ -130,7 +129,7 @@ LINK_CAPABILITIES = {
     "ori-dev": "dev",
     "ori-series": "series",
     "ori-mr-publish": "publish",
-    "ori-mr-review": "review", "ori-mr-monitor": "review",
+    "ori-mr-review": "review",
 }
 
 

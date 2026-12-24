@@ -13,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-import mr_monitor
+import ori_cli
 from fixture_projects import bind_fixture, fixture
 from git_ops import git
 from test_mr_github import VIEWER, Fixture
@@ -61,17 +61,23 @@ monitor = true
 repository = "/missing"
 """)
 
-    def cli(self, *args, table=False):
-        argv = ["cmd", "--database", str(self.db), *args]
-        with (patch.object(sys, "argv", argv),
-              patch.object(sys, "stdout", io.StringIO()) as out,
+    def cli(self, *args, table=False, status="PASS"):
+        argv = ["mr", "monitor", *args, "--database", str(self.db)]
+        if not table:
+            argv.append("--json")
+        with (patch.object(sys, "stdout", io.StringIO()) as out,
               patch.object(sys, "stderr", io.StringIO()) as err):
-            mr_monitor.main()
-        return (out.getvalue(), err.getvalue()) if table else json.loads(out.getvalue())
+            code = ori_cli.main(argv)
+        self.assertEqual(code, {"PASS": 0, "FAIL": 1, "INCOMPLETE": 2}[status], out.getvalue())
+        if table:
+            return out.getvalue(), err.getvalue()
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["status"], status)
+        return result
 
     def test_status_separates_same_iid_and_preserves_initial_scan(self):
         self.app.add(2, draft=True)
-        status = self.cli("status", "--all", "--json")
+        status = self.cli("status", "--all")
         self.assertEqual(status["errors"], [])
         self.assertEqual([(row["project_name"], row["iid"]) for row in status["merge_requests"]],
                          [("app", 1), ("lib", 1)])
@@ -98,7 +104,7 @@ repository = "{repo}"
 """
         with patch("mr_forge.GitHub", return_value=api) as github:
             self.config.write_text(registry + "monitor = false\n")
-            self.cli("status", "--all", "--json")
+            self.cli("status", "--all")
             self.assertEqual(self.cli("next", "--all")["project_name"], "app")
             self.assertEqual(self.cli("next", "--all")["project_name"], "lib")
             idle = self.cli("next", "--all", "--include-own", "--review-existing")
@@ -110,7 +116,7 @@ monitor = true
 include_own = false
 review_existing = false
 """)
-            status = self.cli("status", "--all", "--json")
+            status = self.cli("status", "--all")
             github.assert_called_once_with(repo, "example/driver")
             self.assertEqual(status["errors"], [])
             self.assertEqual([r["reference"] for r in status["merge_requests"]],
@@ -134,7 +140,7 @@ review_existing = false
             stream.write(f'[projects.sdk]\nrepository = "{self.kit.repo}"\nmonitor = true\n')
         api = Fixture(self.kit.repo, "example/sdk")
         self.enterContext(patch("mr_forge.GitHub", return_value=api))
-        status = self.cli("status", "--all", "--json")
+        status = self.cli("status", "--all")
         self.assertEqual(status["errors"], [])
         policies = {"app": True, "lib": True, "sdk": False}
         self.assertEqual({p["project_name"]: p["kernel_review"] for p in status["projects"]},
@@ -146,23 +152,22 @@ review_existing = false
             self.assertIs(claim["kernel_review"], enabled)
             cursor = ["--cursor", claim["cursor"]]
 
-        repo = ("--repo", str(self.kit.repo))
+        repo = ("--repository", str(self.kit.repo))
         token = claim["token"]
-        self.assertIs(self.cli(*repo, "show", "1")["kernel_review"], False)
+        self.assertIs(self.cli("show", "1", *repo)["kernel_review"], False)
         with patch("mr_passes.changed_files", return_value=[("driver.py", "driver.py")]) as changes:
-            with self.assertRaises(SystemExit):
-                self.cli(*repo, "plan-passes", "1", "kernel", "--token", token)
+            self.cli("plan-passes", "1", "kernel", "--token", token, *repo, status="FAIL")
             changes.assert_not_called()
-            plan = self.cli(*repo, "plan-passes", "1", "standard", "--token", token)
+            plan = self.cli("plan-passes", "1", "standard", "--token", token, *repo)
         self.assertEqual(plan["required"], ["code", "tests", "series"])
         self.assertEqual(plan["ready_roles"], ["code", "tests"])
         report = json.dumps(dict(findings=[], coverage=dict(reviewed=["driver.py"])))
         for role in ("code", "tests"):
             with patch.object(sys, "stdin", io.StringIO(report)):
-                result = self.cli(*repo, "pass-result", "1", role, role, "--token", token)
+                result = self.cli("pass-result", "1", role, role, "--token", token, *repo)
         self.assertEqual(result["ready_roles"], ["series"])
-        self.cli(*repo, "release", "1", token)
-        resumed = self.cli(*repo, "start", "1")
+        self.cli("release", "1", token, *repo)
+        resumed = self.cli("start", "1", *repo)
         self.assertIs(resumed["kernel_review"], False)
         self.assertEqual(resumed["ready_roles"], ["series"])
 
@@ -208,8 +213,8 @@ review_existing = false
             self.assertEqual(result["iid"], iid)
             self.assertEqual("guide" in result, name == "app")
             self.assertEqual(result["review_plan"]["worker"], "only")
-            released = self.cli("--repo", result["repository"], "release",
-                                str(iid), result["token"])
+            released = self.cli("release", str(iid), result["token"],
+                                "--repository", result["repository"])
             self.assertTrue(released["released"])
             cursor = ["--cursor", result["cursor"]]
         self.assertEqual(self.cli("next", "--all", *cursor)["reason"], "no_work")
@@ -217,23 +222,21 @@ review_existing = false
 
     def test_failed_pass_does_not_repeat_until_the_next_poll(self):
         first = self.cli("next", "--all")
-        repo = ("--repo", first["repository"])
+        repo = ("--repository", first["repository"])
         token = first["token"]
         with patch("mr_passes.changed_files", return_value=[("app.c", "app.c")]):
-            self.cli(*repo, "plan-passes", "1", "standard", "--token", token)
+            self.cli("plan-passes", "1", "standard", "--token", token, *repo)
         # A failed report leaves its role pending. A sibling can still finish.
-        with (patch.object(sys, "stdin", io.StringIO('{"findings":[]}')),
-              self.assertRaises(SystemExit) as failed):
-            self.cli(*repo, "pass-result", "1", "tests", "tester", "--token", token)
-        self.assertEqual(failed.exception.code, 1)
+        with patch.object(sys, "stdin", io.StringIO('{"findings":[]}')):
+            self.cli("pass-result", "1", "tests", "tester", "--token", token, *repo, status="FAIL")
         report = json.dumps(dict(findings=[], coverage=dict(reviewed=["app.c"])))
         with patch.object(sys, "stdin", io.StringIO(report)):
-            self.cli(*repo, "pass-result", "1", "code", "prod", "--token", token)
-        self.assertTrue(self.cli(*repo, "release", "1", token)["released"])
+            self.cli("pass-result", "1", "code", "prod", "--token", token, *repo)
+        self.assertTrue(self.cli("release", "1", token, *repo)["released"])
 
         other = self.cli("next", "--all", "--cursor", first["cursor"])
         self.assertEqual((other["project_name"], other["iid"]), ("lib", 1))
-        self.cli("--repo", other["repository"], "release", "1", other["token"])
+        self.cli("release", "1", other["token"], "--repository", other["repository"])
         self.assertEqual(self.cli("next", "--all", "--cursor", other["cursor"])["reason"],
                          "no_work")
 
@@ -250,7 +253,7 @@ review_existing = false
             self.assertEqual(result["errors"][0]["repository"], str(self.app.repo))
             end = self.cli("next", "--all", "--cursor", result["cursor"])
             self.assertEqual(end["reason"], "no_work")
-            status = self.cli("status", "--all", "--json")
+            status = self.cli("status", "--all", status="INCOMPLETE")
             self.assertEqual(status["errors"][0]["project_name"], "app")
             self.assertEqual(status["merge_requests"][0]["project_name"], "lib")
 
@@ -264,7 +267,7 @@ review_existing = false
 
     def test_ignore_local_config_unless_all_is_requested(self):
         self.config.write_text("invalid")
-        result = self.cli("--repo", str(self.app.repo), "status", "--json")
+        result = self.cli("status", "--repository", str(self.app.repo))
         self.assertEqual(result["project"], self.app.project)
 
     def test_baseline_and_own_mrs_are_opt_in(self):
@@ -277,10 +280,10 @@ review_existing = false
         self.assertEqual(self.cli("next", "--all", "--include-own")["iid"], 1)
 
     def test_reject_ambiguous_selection_before_claim(self):
-        for args in (("--repo", str(self.app.repo), "next", "--all"),
+        for args in (("next", "--repository", str(self.app.repo), "--all"),
                      ("next", "--all", "--skip-iid", "1"),
                      ("next", "--cursor", "app:1"),
                      ("next", "--all", "--cursor", "other:1")):
-            with self.subTest(args=args), self.assertRaises(SystemExit):
-                self.cli(*args)
+            with self.subTest(args=args):
+                self.cli(*args, status="FAIL")
         self.forge.assert_not_called()
