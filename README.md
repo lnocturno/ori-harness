@@ -81,12 +81,12 @@ start audits from any registered project.
 | [`$ori-series`](doc/AGENT_WORKFLOW.md#prepare-an-existing-series) | A prepared commit series with the same final tree |
 | [`$ori-series-finish`](doc/AGENT_WORKFLOW.md#finish-a-local-series) | A series prepared after all project checks pass |
 | [`$ori-series-osak`](doc/AGENT_WORKFLOW.md#run-standalone-analysis) | A series prepared after the selected analyzers pass with zero active findings |
-| [`$ori-publish`](doc/AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request) | A pushed branch and a new or existing MR or PR |
+| [`$ori-mr-publish`](doc/AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request) | A pushed branch and a new or existing MR or PR |
 | [`$ori-mr-review`](doc/AGENT_WORKFLOW.md#review-a-change) | Static review with findings and follow-up across revisions |
 | [`$ori-delegate`](doc/AGENT_WORKFLOW.md#delegate-a-task) | An answer or patch from a separate agent or CLI |
 | [`$ori-audit`, `$ori-audit-triage`, `$ori-audit-fix`](doc/AUDIT.md) | Recorded findings, independent decisions and optional local fixes |
 
-**Preview before writing.** Ask for `$ori-publish alice/topic text only`
+**Preview before writing.** Ask for `$ori-mr-publish alice/topic text only`
 to draft a title and body. Use `$ori-mr-review #123 drafts only` for a
 GitHub PR or `$ori-mr-review !123 drafts only` for a GitLab MR. An
 explicit review invocation on a ready request can post comments. For

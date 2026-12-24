@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,7 +12,6 @@ from unittest.mock import patch
 
 import branches
 import mr_publication as publisher
-import mr_publish
 import ori_cli
 from fixture_projects import bind_fixture, fixture
 from git_ops import git
@@ -110,24 +110,27 @@ class Publication(unittest.TestCase):
 
         self.enterContext(patch.object(publisher, "git", side_effect=local))
 
-    def cli(self, *args):
-        argv = ["cmd", "--repo", str(self.repo / "driver"), *map(str, args)]
-        with patch.object(sys, "argv", argv), patch.object(sys, "stdout", io.StringIO()) as out:
-            mr_publish.main()
-            return json.loads(out.getvalue())
+    def cli(self, *args, status="PASS"):
+        argv = ["mr", *map(str, args), "--repository", str(self.repo / "driver"), "--json"]
+        with patch.object(sys, "stdout", io.StringIO()) as out:
+            code = ori_cli.main(argv)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["status"], status, result)
+        self.assertEqual(code, {"PASS": 0, "FAIL": 1, "BLOCKED": 2}[status])
+        return result
 
     def prepare(self):
         plan = self.cli("prepare", "--head", self.head)
         self.path.write_text(json.dumps(plan))
         return plan
 
-    def publish(self, *flags, report=None):
+    def publish(self, *flags, report=None, status="PASS"):
         return self.cli("publish", "--plan", self.path, "--title", "Fix",
                         "--description-file", self.body, "--report-dir", report or self.home,
-                        *flags)
+                        *flags, status=status)
 
-    def verify(self):
-        return self.cli("verify", "--plan", self.path)
+    def verify(self, status="PASS"):
+        return self.cli("verify", "--plan", self.path, status=status)
 
 
 class CheckedPublicationTest(Publication):
@@ -154,7 +157,7 @@ class CheckedPublicationTest(Publication):
     def test_collection_through_publication_and_readback(self):
         full = self.reports.save()
         result = self.publish(report=full)
-        self.assertEqual((result["status"], result["head"]), ("verified", self.head))
+        self.assertEqual((result["status"], result["head"]), ("PASS", self.head))
         self.assertEqual(self.verify()["report"], str(full))
         self.assertEqual(git(self.upstream, "rev-parse", SOURCE).stdout.strip(), self.head)
         self.assertEqual((len(self.pushes), len(self.api.writes)), (1, 1))
@@ -189,8 +192,8 @@ class CheckedPublicationTest(Publication):
         self.prepare_rewrite()
         self.reports.head = self.head
         self.reports.save(failed="kunit-run")
-        with self.assertRaisesRegex(SystemExit, "required project checks failed"):
-            self.publish(report=full)
+        result = self.publish(report=full, status="FAIL")
+        self.assertIn("required project checks failed", result["errors"][0])
         self.assertFalse(self.pushes or self.api.writes)
 
     def test_arbitrary_same_tree_commit_cannot_use_an_old_report(self):
@@ -198,8 +201,8 @@ class CheckedPublicationTest(Publication):
         git(self.repo, "commit", "--allow-empty", "-qm", "unrelated")
         self.head = git(self.repo, "rev-parse", "HEAD").stdout.strip()
         self.prepare()
-        with self.assertRaisesRegex(SystemExit, "no matching check report"):
-            self.publish(report=full)
+        result = self.publish(report=full, status="FAIL")
+        self.assertIn("no matching check report", result["errors"][0])
         self.assertFalse(self.pushes or self.api.writes)
 
     def test_new_guest_failure_during_gitlink_check_vetoes_a_pinned_report(self):
@@ -208,9 +211,9 @@ class CheckedPublicationTest(Publication):
         def finish_guest(*args):
             self.reports.save(failed="kunit-run")
 
-        with (patch.object(publisher, "verify_remote_gitlinks", side_effect=finish_guest),
-              self.assertRaisesRegex(SystemExit, "required project checks failed")):
-            self.publish(report=full)
+        with patch.object(publisher, "verify_remote_gitlinks", side_effect=finish_guest):
+            result = self.publish(report=full, status="FAIL")
+        self.assertIn("required project checks failed", result["errors"][0])
         self.assertFalse(self.pushes or self.api.writes)
         self.assertFalse(self.path.with_suffix(".json.attempt").exists())
 
@@ -220,15 +223,15 @@ class CheckedPublicationTest(Publication):
         folder = self.reports.save()
         manifest = folder / "input.json"
         dump(manifest, dict(read_object(manifest), base=self.head))
-        with self.assertRaisesRegex(SystemExit, "series base differs"):
-            self.publish(report=folder)
+        result = self.publish(report=folder, status="FAIL")
+        self.assertIn("series base differs", result["errors"][0])
         self.assertFalse(self.pushes or self.api.writes)
 
     def test_damaged_evidence_cannot_reach_origin(self):
         full = self.reports.save()
         (full / "lint/0.log").write_text("{}")
-        with self.assertRaisesRegex(SystemExit, "cannot verify validation report"):
-            self.publish(report=full)
+        result = self.publish(report=full, status="FAIL")
+        self.assertIn("cannot verify validation report", result["errors"][0])
         self.assertFalse(self.pushes or self.api.writes)
         self.assertFalse(self.path.with_suffix(".json.attempt").exists())
 
@@ -248,6 +251,35 @@ class GitHubPublicationTest(Publication):
                      "-m", "advance target").stdout.strip()
         git(self.repo, "push", str(self.upstream), f"{target}:refs/heads/master")
         return target
+
+    def test_prepare_prints_a_readable_summary_by_default(self):
+        with patch.object(sys, "stdout", io.StringIO()) as out:
+            code = ori_cli.main(["mr", "prepare", "--repository", str(self.repo)])
+        self.assertEqual(code, 0, out.getvalue())
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0], "PASS")
+        self.assertIn(f"Source: {SOURCE}", lines)
+        self.assertIn(f"Head: {self.head}", lines)
+        self.assertIn("Target: master", lines)
+        self.assertFalse(self.pushes or self.api.writes)
+
+    def test_reject_failed_or_damaged_plans_before_push(self):
+        plan = self.prepare()
+        for contents in ("{", "{}", json.dumps(dict(plan, status="FAIL")),
+                         json.dumps(dict(plan, required_check="osak"))):
+            with self.subTest(contents=contents):
+                self.path.write_text(contents)
+                self.assertTrue(self.publish(status="FAIL")["errors"])
+                self.assertTrue(self.verify(status="FAIL")["errors"])
+        self.assertFalse(self.pushes or self.api.writes)
+        self.assertFalse(self.path.with_suffix(".json.attempt").exists())
+
+    def test_forge_timeout_returns_a_blocked_diagnostic(self):
+        timeout = subprocess.TimeoutExpired("gh", 120)
+        with patch.object(self.api, "source_requests", side_effect=timeout):
+            result = self.cli("prepare", status="BLOCKED")
+        self.assertIn("timed out", result["errors"][0])
+        self.assertFalse(self.pushes or self.api.writes)
 
     def test_sdk_uses_a_branch_on_github_with_project_checks(self):
         project = fixture("sdk")
@@ -275,8 +307,7 @@ class GitHubPublicationTest(Publication):
     def test_repeat_after_push_stops_before_post_only_once(self):
         self.prepare()
         self.check.side_effect = [PASS, FAIL]
-        with self.assertRaises(SystemExit):
-            self.publish()
+        self.publish(status="FAIL")
         self.assertEqual(len(self.pushes), 1)
         self.assertFalse(self.path.with_suffix(".json.attempt").exists() or self.api.writes)
         self.check.side_effect = None
@@ -290,7 +321,7 @@ class GitHubPublicationTest(Publication):
         self.assertTrue(plan["guide"].endswith("/fixtures/driver/publish.md"))
         (self.repo / "Makefile").write_text("unrelated\n")
         result = self.publish()
-        self.assertEqual(result, dict(status="verified", head=self.head, base=self.base,
+        self.assertEqual(result, dict(status="PASS", head=self.head, base=self.base,
                                       title_matches=True, description_matches=True,
                                       draft=False, url="pr", report="verified", action="recovered"))
         self.assertEqual(self.check.call_args.args,
@@ -306,19 +337,15 @@ class GitHubPublicationTest(Publication):
     def test_inconclusive_post_allows_only_readback_of_recorded_request(self):
         self.prepare()
         self.api.delay = self.api.lose_response = True
-        with self.assertRaisesRegex(SystemExit, "creation unconfirmed"):
-            self.publish("--draft")
-        with self.assertRaisesRegex(SystemExit, "already attempted"):
-            self.publish()
-        with self.assertRaisesRegex(SystemExit, "cannot confirm"):
-            self.verify()
+        result = self.publish("--draft", status="BLOCKED")
+        self.assertIn("creation unconfirmed", result["errors"][0])
+        self.assertIn("already attempted", self.publish(status="BLOCKED")["errors"][0])
+        self.assertIn("cannot confirm", self.verify(status="FAIL")["errors"][0])
         self.api.open.append(self.api.pr)
-        with self.assertRaisesRegex(SystemExit, "draft"):
-            self.verify()
+        self.assertIn("draft", self.verify(status="FAIL")["errors"][0])
         self.api.pr.update(draft=True, body="different")
         self.body.write_text("different")
-        with self.assertRaisesRegex(SystemExit, "description"):
-            self.verify()
+        self.assertIn("description", self.verify(status="FAIL")["errors"][0])
         self.api.pr["body"] = "intent"
         self.assertTrue(self.verify()["draft"])
         self.assertEqual((len(self.api.writes), len(self.pushes)), (1, 1))
@@ -342,15 +369,14 @@ class GitHubPublicationTest(Publication):
         with patch.object(self.api, "api", wraps=self.api.api) as calls:
             self.assertEqual(self.publish()["action"], "reused")
             calls.assert_any_call(f"{self.api.prefix}/compare/{target}...{self.head}?per_page=1")
-        self.assertEqual(self.verify()["status"], "verified")
+        self.assertEqual(self.verify()["status"], "PASS")
         self.assertFalse(self.api.writes)
 
     def test_verify_rejects_target_movement_even_when_pr_and_merge_base_are_unchanged(self):
         self.prepare()
         self.publish()
         self.advance_target()
-        with self.assertRaisesRegex(SystemExit, "remote target moved"):
-            self.verify()
+        self.assertIn("remote target moved", self.verify(status="BLOCKED")["errors"][0])
 
     def test_target_movement_during_readback_keeps_the_pr_in_draft(self):
         self.existing()
@@ -362,9 +388,9 @@ class GitHubPublicationTest(Publication):
             self.api.pr["base"]["sha"] = self.advance_target()
             return read(iid)
 
-        with (patch.object(self.api, "read", side_effect=move_target),
-              self.assertRaisesRegex(SystemExit, "remote target moved")):
-            self.publish("--ready")
+        with patch.object(self.api, "read", side_effect=move_target):
+            result = self.publish("--ready", status="BLOCKED")
+        self.assertIn("remote target moved", result["errors"][0])
         self.assertFalse(self.api.writes)
 
     def test_existing_draft_requires_explicit_ready_after_push(self):
@@ -387,14 +413,11 @@ class GitHubPublicationTest(Publication):
 
     def test_full_pass_is_mandatory_and_rechecked_before_creation(self):
         self.prepare()
-        with self.assertRaises(SystemExit):
-            self.publish("--require", "tests")
-        with self.assertRaises(SystemExit):
-            self.cli("publish", "--plan", self.path, "--title", "Fix",
-                     "--description-file", self.body)
+        self.publish("--require", "tests", status="FAIL")
+        self.cli("publish", "--plan", self.path, "--title", "Fix",
+                 "--description-file", self.body, status="FAIL")
         self.check.side_effect = [FAIL]
-        with self.assertRaisesRegex(SystemExit, "newer"):
-            self.publish()
+        self.assertIn("newer", self.publish(status="FAIL")["errors"][0])
         self.gitlinks.assert_called_once()
         self.assertFalse(self.pushes or self.api.writes)
 
@@ -402,38 +425,32 @@ class GitHubPublicationTest(Publication):
         self.existing()
         self.prepare()
         self.gitlinks.side_effect = lambda *_: self.api.pr["base"].update(ref="release")
-        with self.assertRaisesRegex(SystemExit, "another target"):
-            self.publish()
+        self.assertIn("another target", self.publish(status="FAIL")["errors"][0])
         self.assertFalse(self.pushes or self.api.writes)
 
     def test_closed_pr_is_never_replaced(self):
         self.existing()
         self.prepare()
         self.api.open.clear()
-        with self.assertRaisesRegex(SystemExit, "changed since preparation"):
-            self.publish()
+        self.assertIn("changed since preparation", self.publish(status="FAIL")["errors"][0])
         self.assertFalse(self.pushes or self.api.writes)
 
     def test_reject_wrong_repository_and_ambiguous_push_destinations(self):
         self.prepare()
         git(self.repo, "remote", "set-url", "--push", "origin", DRIVER)
-        with self.assertRaisesRegex(SystemExit, "push URL"):
-            self.publish()
+        self.assertIn("push URL", self.publish(status="FAIL")["errors"][0])
         git(self.repo, "remote", "set-url", "--add", "--push", "origin", UPSTREAM)
-        with self.assertRaisesRegex(SystemExit, "single origin"):
-            self.publish()
+        self.assertIn("single origin", self.publish(status="FAIL")["errors"][0])
         self.assertFalse(self.pushes or self.api.writes)
 
     def test_reject_stale_base_and_same_tree_rewrite(self):
         self.prepare()
         plan = json.loads(self.path.read_text())
         self.path.write_text(json.dumps(dict(plan, base=self.head)))
-        with self.assertRaisesRegex(SystemExit, "merge base changed"):
-            self.publish()
+        self.assertIn("merge base changed", self.publish(status="FAIL")["errors"][0])
         self.path.write_text(json.dumps(plan))
         git(self.repo, "commit", "--allow-empty", "-qm", "new tip")
-        with self.assertRaisesRegex(SystemExit, "source branch moved"):
-            self.publish()
+        self.assertIn("source branch moved", self.publish(status="FAIL")["errors"][0])
         self.assertFalse(self.pushes or self.api.writes)
 
     def test_remote_source_race_before_push(self):
@@ -441,8 +458,7 @@ class GitHubPublicationTest(Publication):
         self.gitlinks.side_effect = lambda *_: git(
             self.repo, "push", str(self.upstream), f"{self.base}:refs/heads/{SOURCE}"
         )
-        with self.assertRaisesRegex(SystemExit, "remote source branch moved"):
-            self.publish()
+        self.assertIn("remote source branch moved", self.publish(status="BLOCKED")["errors"][0])
         self.assertFalse(self.pushes or self.api.writes)
 
     def test_target_movement_while_reading_post_push_report_stops_creation(self):
@@ -454,17 +470,15 @@ class GitHubPublicationTest(Publication):
             return PASS
 
         self.check.side_effect = move_target
-        with self.assertRaisesRegex(SystemExit, "remote target moved"):
-            self.publish()
+        self.assertIn("remote target moved", self.publish(status="BLOCKED")["errors"][0])
         self.assertEqual(len(self.pushes), 1)
         self.assertFalse(self.api.writes)
 
     def test_final_readback_rejects_an_unexpected_github_merge_base(self):
         self.prepare()
         self.api.base = self.head
-        with self.assertRaisesRegex(SystemExit, "pr: expected"):
-            self.publish()
+        self.assertIn("pr: expected", self.publish(status="FAIL")["errors"][0])
         self.api.base = self.base
         self.api.merge_bases.clear()
-        self.assertEqual(self.verify()["status"], "verified")
+        self.assertEqual(self.verify()["status"], "PASS")
         self.assertEqual(len(self.api.writes), 1)

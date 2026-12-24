@@ -12,7 +12,7 @@ a commit or omit it to include worktree edits. Preview with `ori-check plan`.
 For an explicit rerun, replace `--reuse` with `--fresh` from the first check.
 
 For repairs, pin the topic branch, its current tip and the series base.
-Use the values and constraints from [publication](../ori-publish/SKILL.md)
+Use the values and constraints from [publication](../ori-mr-publish/SKILL.md)
 when supplied. Otherwise use the unique merge base with the target branch.
 Preserve unrelated edits and respect any pinned SHA or limits on rewriting.
 Stop on an ambiguous range or unexpected branch movement.

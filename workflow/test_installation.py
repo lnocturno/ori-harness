@@ -404,22 +404,34 @@ executables = ["run"]
     def test_setup_restores_missing_skills_and_commands(self):
         self.installer("setup").check_returncode()
         skills = self.home / ".agents/skills"
-        for name in ("ori-series-finish", "ori-publish", "ori-series-osak"):
+        for name in ("ori-series-finish", "ori-mr-publish", "ori-series-osak"):
             (skills / name).unlink()
-        for name in ("ori-publish", "ori-osak"):
+        for name in ("ori", "ori-osak"):
             (self.bin / name).unlink()
 
         self.installer("setup").check_returncode()
         for name in ("ori-dev", "ori-series", "ori-series-finish", "ori-series-osak",
-                     "ori-publish"):
+                     "ori-mr-publish"):
             self.assertEqual((skills / name).resolve(strict=True), self.harness / "skills" / name)
         self.assertFalse((skills / "ori-osak").is_symlink())
-        for name, option in (("ori-osak", "--only"), ("ori-check", "--base"),
-                             ("ori-publish", "prepare")):
+        for name, option in (("ori-osak", "--only"), ("ori-check", "--base"), ("ori", "mr")):
             help_text = subprocess.check_output(
                 [self.bin / name, "--help"], cwd=self.home, env=self.env, text=True
             )
             self.assertIn(option, help_text)
+
+    def test_publication_uses_the_mr_group_and_one_explicit_skill(self):
+        self.installer("setup").check_returncode()
+        skills = self.home / ".agents/skills"
+        self.assertNotIn("ori-publish", os.listdir(skills))
+        self.assertNotIn("ori-publish", os.listdir(self.bin))
+        self.assertNotIn("ori-mr-publish", os.listdir(self.bin))
+        self.assertFalse(HARNESS_ENTRY_POINTS["ori-mr-publish"])
+        help_text = subprocess.check_output(
+            [self.bin / "ori", "mr", "--help"], cwd=self.home, env=self.env, text=True
+        )
+        for action in ("status", "prepare", "publish", "verify"):
+            self.assertIn(action, help_text)
 
     def test_link_name_cannot_switch_check_modes(self):
         for command, alias, expected, excluded in (
@@ -597,20 +609,25 @@ executables = ["run"]
         self.assertIn(str(self.bin / "ori-check"), str(machine["readiness"]["check"]["errors"]))
         self.cli("setup").check_returncode()
 
+        skill = self.home / ".agents/skills/ori-mr-publish"
+        skill.unlink()
+        machine = self.ori("project", "doctor", cwd=self.worktree, status="BLOCKED")
+        self.assertIn(str(skill), str(machine["readiness"]["publish"]["errors"]))
+        self.assertNotIn(str(skill), str(machine["readiness"]["review"]["errors"]))
+        self.cli("setup").check_returncode()
+
         shadow = self.home / "shadow"
         shadow.mkdir()
         self.env["PATH"] = str(shadow) + os.pathsep + self.env["PATH"]
-        for name in ("ori", "ori-mr-monitor", "ori-publish",
-                     "ori-check", "ori-osak"):
+        for name in ("ori", "ori-mr-monitor", "ori-check", "ori-osak"):
             with self.subTest(shadow=name):
                 other = shadow / name
                 other.write_text("#!/bin/sh\nexit 42\n")
                 other.chmod(0o755)
                 report = self.cli("check-setup")
                 self.assertIn(f"{name} resolves to {other}", report.stdout)
-                if name in ("ori-mr-monitor", "ori-publish"):
-                    owner = "publish" if name == "ori-publish" else "review"
-                    self.assertIn(f"{owner}: BLOCKED", report.stdout)
+                if name == "ori-mr-monitor":
+                    self.assertIn("review: BLOCKED", report.stdout)
                 self.assertEqual(report.returncode, 1)
                 other.unlink()
 

@@ -72,8 +72,7 @@ commit the new submodule revision here.
 | [workflow/mr_review.py](../workflow/mr_review.py) | Coordinates the queue, claims, review passes and completion. |
 | [workflow/mr_threads.py](../workflow/mr_threads.py) | Matches agent-owned threads, checks verdict freshness and handles replies and resolutions. |
 | [workflow/mr_forge.py](../workflow/mr_forge.py) | Checks the local binding and requested capability before selecting the forge adapter. Binds the public language and attribution policy independently of the adapter. |
-| [workflow/mr_publish.py](../workflow/mr_publish.py) | Reads the binding and report requirements, serializes access to a publication plan and dispatches commands. |
-| [workflow/mr_publication.py](../workflow/mr_publication.py) | Pins branches, validates gitlinks and reports, pushes the SHA and verifies creation or reuse on either forge. |
+| [workflow/mr_publication.py](../workflow/mr_publication.py) | Pins branches, locks the saved plan, validates gitlinks and reports, pushes the SHA and verifies creation or reuse on either forge. |
 | [workflow/mr_origin.py](../workflow/mr_origin.py) | Checks fetch and push destinations in setup diagnostics and publication. |
 | [workflow/mr_github.py](../workflow/mr_github.py) | Reads PRs, forks, Git refs, checks and patches. Posts individual line or file threads and clean status notes. |
 | [workflow/mr_github_threads.py](../workflow/mr_github_threads.py) | Joins GraphQL thread state to REST comments and handles authorized replies and resolutions. |
@@ -164,7 +163,7 @@ should allow the old PASS to authorize publication.
 
 Use disposable clones bound to GitLab and GitHub. Give one adapter
 `report_language = "ru"` and an English `publish.md` policy. Give the
-other the opposite combination. Ask `$ori-publish` for text only on a
+other the opposite combination. Ask `$ori-mr-publish` for text only on a
 change that fixes a bug and adds a regression test. Supply a passing
 `ori-check` summary with a test count. Keep publication disabled.
 

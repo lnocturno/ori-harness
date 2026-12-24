@@ -103,7 +103,7 @@ and inspect the diff for machine-specific paths, logs and personal settings.
 Report the tested revision, what ran and any checks you could not run.
 
 If you can push to the upstream repository, [connect GitHub](doc/INSTALLATION.md#connect-github)
-and use [`$ori-publish`](doc/AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
+and use [`$ori-mr-publish`](doc/AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
 with your topic branch. If you push to a fork, open the PR on GitHub.
 To [review the PR](doc/AGENT_WORKFLOW.md#review-a-change) without posting comments,
 use `$ori-mr-review #123 drafts only` with the actual PR number.
