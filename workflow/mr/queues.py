@@ -3,8 +3,9 @@
 import subprocess
 
 from git_ops import CheckBlocked
-from mr_forge import open_forge, review_messages
-from mr_review import Monitor
+
+from mr.forge.bind import open_forge, review_messages
+from mr.review.session import Monitor
 
 
 def remaining(names, cursor):

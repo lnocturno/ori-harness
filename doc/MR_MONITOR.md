@@ -132,7 +132,7 @@ ownership. A dash in the worker column can also mean an unnamed owner.
 Run `ori mr monitor scan` for JSON covering every opened
 non-draft request in the selected project. Each entry contains its URL,
 author, title, description, review decision and discussion history. It can
-also include labels and a milestone. The shared [review contract](../workflow/mr_contract.py)
+also include labels and a milestone. The shared [review contract](../workflow/mr/model.py)
 defines the snapshot returned by each adapter.
 
 - `version` identifies the reviewed code by both repositories and branches,

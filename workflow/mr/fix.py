@@ -8,15 +8,16 @@ from contextlib import closing
 from pathlib import Path
 
 import journal
-import mr_forge
-import mr_journal
-import mr_threads
 import project_sources
 from git_ops import CheckError
-from mr_contract import digest
-from mr_messages import signed_finding
-from mr_monitor import print_payload
 from task_tree import require
+
+import mr.forge.bind as mr_forge
+import mr.state as mr_journal
+import mr.threads as mr_threads
+from mr.cli import print_payload
+from mr.model import digest
+from mr.review.messages import signed_finding
 
 
 def add_commands(actions, command):

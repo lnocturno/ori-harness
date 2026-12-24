@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import mr_passes
+import mr.review.passes as mr_passes
 
 WORKFLOW = Path(__file__).resolve().parent
 FIXTURE = WORKFLOW / "evals/mr_review/two_versions.py"

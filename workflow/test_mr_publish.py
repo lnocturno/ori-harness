@@ -13,8 +13,8 @@ from unittest.mock import patch
 import ori_cli
 from fixture_projects import bind_fixture
 from git_ops import CheckBlocked, CheckError, git
-from mr_gitlab import GitLab
-from mr_publication import prepare, publish, verify, verify_commit_gitlinks
+from mr.forge.gitlab import GitLab
+from mr.publish import prepare, publish, verify, verify_commit_gitlinks
 
 
 class Project(GitLab):
@@ -59,7 +59,7 @@ class PublicationFixture(unittest.TestCase):
 
     def setUp(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.report = self.enterContext(patch("mr_publication.check_report",
+        self.report = self.enterContext(patch("mr.publish.check_report",
                                              return_value=dict(status="PASS", report="ok")))
         self.repo = tmp / "app"
         self.origin = tmp / "remote.git"
@@ -112,7 +112,7 @@ class PublicationTest(PublicationFixture):
         git(self.repo, "push", "origin", "HEAD:main")
         self.commit("patch")
         self.api.project = f"team/{name}"
-        self.enterContext(patch("mr_forge.GitLab", return_value=self.api))
+        self.enterContext(patch("mr.forge.bind.GitLab", return_value=self.api))
 
         def cli(*args, status="PASS"):
             with patch.object(sys, "stdout", io.StringIO()) as out:
@@ -134,7 +134,7 @@ class PublicationTest(PublicationFixture):
         message.write_text("Library change")
         args = ("publish", "--plan", str(saved), "--title", "fix(codec): correct the result",
                 "--description-file", str(message), "--report-dir", str(self.repo))
-        with patch("mr_publication.check_report", return_value=dict(status="FAIL", report="x")):
+        with patch("mr.publish.check_report", return_value=dict(status="FAIL", report="x")):
             self.assertIn(rejection, cli(*args, status="FAIL")["errors"][0])
         self.assertFalse(git(self.origin, "branch", "--list", "topic").stdout)
         self.assertFalse(self.api.rows)
@@ -242,7 +242,7 @@ class PublicationTest(PublicationFixture):
             api.rows[0]["draft"] = True
 
         with (patch.object(GitLab, "set_draft", autospec=True, side_effect=mark_draft),
-              patch("mr_publication.time.monotonic", side_effect=[0, 60]),
+              patch("mr.publish.time.monotonic", side_effect=[0, 60]),
               self.assertRaisesRegex(CheckError, "mr/1: expected")):
             self.publish(plan, "Title", "body", draft=True)
         self.assertTrue(self.api.rows[0]["draft"])
@@ -263,7 +263,7 @@ class PublicationTest(PublicationFixture):
         self.commit("Finish the change")
         plan = prepare(self.api, "topic", "develop")
         with (patch.object(GitLab, "set_draft", autospec=True) as update,
-              patch("mr_publication.time.monotonic", side_effect=[0, 60]),
+              patch("mr.publish.time.monotonic", side_effect=[0, 60]),
               self.assertRaisesRegex(CheckError, "mr/1: expected")):
             self.publish(plan, "Title", "body")
         update.assert_not_called()
@@ -271,7 +271,7 @@ class PublicationTest(PublicationFixture):
 
     def test_report_and_project_conditions_stop_before_push(self):
         failure = {"status": "FAIL", "report": "/log"}
-        with patch("mr_publication.check_report", return_value=failure):
+        with patch("mr.publish.check_report", return_value=failure):
             with self.assertRaisesRegex(CheckError, "required project checks failed"):
                 self.publish(self.plan, "Title", "body")
         self.api.rows.append(dict(source_branch="topic", source_project_id=7, target_project_id=7,
@@ -292,7 +292,7 @@ class PublicationTest(PublicationFixture):
             ))
 
         with (
-            patch("mr_publication.verify_remote_gitlinks", side_effect=retarget),
+            patch("mr.publish.verify_remote_gitlinks", side_effect=retarget),
             self.assertRaisesRegex(CheckError, "another target"),
         ):
             self.publish(self.plan, "Title", "body")
@@ -301,7 +301,7 @@ class PublicationTest(PublicationFixture):
     def test_reject_unexpected_gitlab_diff_after_push(self):
         self.publish(self.plan, "Title", "body")
         self.api.rows[0]["diff_refs"]["base_sha"] = "different"
-        with patch("mr_publication.time.monotonic", side_effect=[0, 60]):
+        with patch("mr.publish.time.monotonic", side_effect=[0, 60]):
             with self.assertRaisesRegex(CheckError, "mr/1: expected"):
                 self.publish(prepare(self.api, "topic", "develop"), "New title", "Replacement")
         self.assertEqual(self.api.rows[0]["description"], "body")
@@ -379,7 +379,7 @@ class BranchPublicationTest(PublicationFixture):
             self.publish(plan, "Title", "description")
         self.assertEqual(git(self.origin, "branch", "--list", "topic").stdout, "")
         git(remote, "push", str(other), "refs/heads/topic:refs/heads/topic")
-        with patch("mr_publication.verify_commit_gitlinks",
+        with patch("mr.publish.verify_commit_gitlinks",
                    wraps=verify_commit_gitlinks) as verify:
             self.publish(plan, "Title", "description")
             self.assertEqual(verify.call_count, 2)

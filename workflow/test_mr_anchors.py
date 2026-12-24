@@ -4,9 +4,9 @@ import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
-from mr_findings import render_thread
-from mr_gitlab import GitLab
-from mr_messages import Messages
+from mr.forge.gitlab import GitLab
+from mr.review.findings import render_thread
+from mr.review.messages import Messages
 
 
 class QuotePlacementTest(unittest.TestCase):
@@ -21,7 +21,7 @@ class QuotePlacementTest(unittest.TestCase):
         self.api = object.__new__(GitLab)
         self.api.mrs, self.api.repo = "projects/1/merge_requests", "checkout"
         self.api.get = Mock(return_value=self.version)
-        self.read = self.enterContext(patch("mr_anchors.subprocess.check_output"))
+        self.read = self.enterContext(patch("mr.review.anchors.subprocess.check_output"))
         self.read.return_value = b"\n" * 6 + b"context\r\nnew\r\ntail"
 
     def render(self, path, quote, **fields):

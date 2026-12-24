@@ -2,7 +2,7 @@
 
 import subprocess
 
-from mr_contract import CI, MergeCI, Snapshot, revision
+from mr.model import CI, MergeCI, Snapshot, revision
 
 
 class ReviewSnapshots:
