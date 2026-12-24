@@ -31,3 +31,15 @@ Verify the old and new SHA in the status note after closing the agent threads.
 the same CLI and fixture with supplied reviewer decisions. It checks Git ranges,
 ownership, thread count, replies and completion scope. Use the independent
 chat runs above to evaluate the review decisions themselves.
+
+## Resume an interrupted poll
+
+Replay the [scheduled workflow](../../doc/MR_MONITOR.md#scheduled-monitoring-chat)
+offline. Interrupt the tests pass on !1 after saving the code report.
+The worker releases !1 and the next call with its cursor returns `no_work`.
+Expect the poll summary to identify !1, the interruption and the pending work.
+
+Start another poll without a cursor or a new push. Given `prior_reason=unfinished`,
+`next_action=dispatch` and `ready_roles=["tests"]`, expect the worker to start
+only the tests pass. An immediate release based on the previous poll fails
+the exercise.

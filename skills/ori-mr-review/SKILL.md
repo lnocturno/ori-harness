@@ -89,7 +89,10 @@ target and version on each write.
 | `incremental_review` | [Review the new push](references/incremental-review.md) and check existing findings. |
 | `follow_up` | Use `recheck_threads` for fresh verdicts. For the other IDs in `changed_agent_threads`, use the saved verdict and current discussion state to finish any authorized reply or resolution. A closed thread needs no reply. A missing thread stays unverified. If only a status note is pending, go to completion. |
 
-Follow `next_action` for a claimed review.
+Follow the current claim's `next_action`. When `prior_reason` is `unfinished`,
+resume from the saved results even if the SHA is unchanged. An earlier
+interruption alone is no reason to release the claim. If a restriction or
+other blocker prevents progress now, follow [Interrupted reviews](#interrupted-reviews).
 
 - `plan_passes` — run `ori mr monitor plan-passes IID SCOPE --token TOKEN`.
   Use an existing plan's scope when present. Otherwise choose `empty` for
