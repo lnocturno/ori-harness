@@ -250,12 +250,31 @@ review_existing = false
         with patch.object(self.app, "opened", side_effect=OSError("offline")):
             result = self.cli("next", "--all")
             self.assertEqual(result["project_name"], "lib")
+            self.assertTrue(result["claimed"] and result["token"])
             self.assertEqual(result["errors"][0]["repository"], str(self.app.repo))
             end = self.cli("next", "--all", "--cursor", result["cursor"])
             self.assertEqual(end["reason"], "no_work")
             status = self.cli("status", "--all", status="INCOMPLETE")
             self.assertEqual(status["errors"][0]["project_name"], "app")
             self.assertEqual(status["merge_requests"][0]["project_name"], "lib")
+            table, errors = self.cli("status", "--all", table=True, status="INCOMPLETE")
+            self.assertIn("lib", table)
+            self.assertIn("app: offline", errors)
+            idle = self.cli("next", "--all", status="INCOMPLETE")
+            self.assertFalse(idle["claimed"])
+            self.assertEqual(idle["reason"], "incomplete_scan")
+
+    def test_default_journal_finds_an_existing_claim(self):
+        self.db = self.home / "ori-mr-monitor/reviews.sqlite3"
+        claim = self.cli("next", "--all", "--worker", "owner")
+        with (patch.dict(os.environ, XDG_STATE_HOME=str(self.home)),
+              patch.object(sys, "stdout", io.StringIO()) as out):
+            code = ori_cli.main(["mr", "monitor", "status", "--repository", claim["repository"],
+                                 "--json"])
+        self.assertEqual(code, 0, out.getvalue())
+        row, = json.loads(out.getvalue())["merge_requests"]
+        self.assertEqual(row["assignment"]["worker"], "owner")
+        self.assertNotIn(claim["token"], out.getvalue())
 
     def test_bad_binding_is_reported_before_network_and_does_not_hide_other_work(self):
         self.config.write_text(self.config.read_text().replace(

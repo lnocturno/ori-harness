@@ -432,6 +432,14 @@ executables = ["run"]
         for action in ("status", "prepare", "publish", "verify"):
             self.assertIn(action, help_text)
 
+    def test_monitor_is_only_available_under_mr(self):
+        self.installer("setup").check_returncode()
+        self.assertNotIn("ori-mr-monitor", os.listdir(self.bin))
+        invalid = self.ori("mr", "monitor", "next", "--repo", self.app, status="FAIL")
+        self.assertIn("--repo", invalid["errors"][0])
+        self.ori("mr", "monitor", "start", "1", "--again", status="FAIL")
+        self.assertFalse((self.home / "state/ori-mr-monitor").exists())
+
     def test_link_name_cannot_switch_check_modes(self):
         for command, alias, expected, excluded in (
             ("ori-check", "ori-osak", "--base", "--only"),
