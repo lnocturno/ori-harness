@@ -61,7 +61,8 @@ repository = "/missing"
 """)
 
     def cli(self, *args, table=False, status="PASS"):
-        argv = ["mr", "monitor", *args, "--database", str(self.db)]
+        group = "monitor" if args[0] in {"scan", "next", "status", "release"} else "review"
+        argv = ["mr", group, *args, "--database", str(self.db)]
         if not table:
             argv.append("--json")
         with (patch.object(sys, "stdout", io.StringIO()) as out,
@@ -162,7 +163,7 @@ review_existing = false
         report = json.dumps(dict(findings=[], coverage=dict(reviewed=["driver.py"])))
         for role in ("code", "tests"):
             with patch.object(sys, "stdin", io.StringIO(report)):
-                result = self.cli("pass-result", "1", role, role, "--token", token, *repo)
+                result = self.cli("record-pass", "1", role, role, "--token", token, *repo)
         self.assertEqual(result["ready_roles"], ["series"])
         self.cli("release", "1", token, *repo)
         resumed = self.cli("start", "1", *repo)
@@ -226,10 +227,10 @@ review_existing = false
             self.cli("plan-passes", "1", "standard", "--token", token, *repo)
         # A failed report leaves its role pending. A sibling can still finish.
         with patch.object(sys, "stdin", io.StringIO('{"findings":[]}')):
-            self.cli("pass-result", "1", "tests", "tester", "--token", token, *repo, status="FAIL")
+            self.cli("record-pass", "1", "tests", "tester", "--token", token, *repo, status="FAIL")
         report = json.dumps(dict(findings=[], coverage=dict(reviewed=["app.c"])))
         with patch.object(sys, "stdin", io.StringIO(report)):
-            self.cli("pass-result", "1", "code", "prod", "--token", token, *repo)
+            self.cli("record-pass", "1", "code", "prod", "--token", token, *repo)
         self.assertTrue(self.cli("release", "1", token, *repo)["released"])
 
         other = self.cli("next", "--all", "--cursor", first["cursor"])

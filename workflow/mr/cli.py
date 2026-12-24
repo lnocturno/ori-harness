@@ -1,4 +1,4 @@
-"""Inventory open requests and remember which revisions have been reviewed."""
+"""Register the MR command tree and dispatch queue and review operations."""
 
 import json
 import sqlite3
@@ -10,11 +10,15 @@ from pathlib import Path
 import project_registry
 from git_ops import CheckBlocked, CheckError
 
+import mr.fix as mr_fix
+import mr.publish as mr_publication
 import mr.queues as mr_queues
 import mr.review.passes as mr_passes
 import mr.state as mr_journal
+import mr.status as mr_status
+import mr.table as mr_table
 from mr.forge.bind import checkout_root, open_forge, projects, review_messages
-from mr.inventory import Inventory
+from mr.inventory import Inventory, sync
 from mr.monitor import Monitor
 from mr.review.findings import render_thread
 from mr.review.session import Review
@@ -67,10 +71,60 @@ def print_payload(result):
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
-def add_commands(group, register):
+def add_commands(group, command):
     actions = group.add_subparsers(dest="command", required=True)
 
+    def subgroup(name, help_text):
+        parser = actions.add_parser(name, help=help_text)
+        return parser.add_subparsers(dest="command", required=True)
+
+    mr_fix.add_commands(subgroup("fix", "respond to agent findings as the author"),
+                        command, print_payload)
+    monitor = subgroup("monitor", "inspect and coordinate review queues")
+    review = subgroup("review", "review a specific merge or pull request")
+    review_commands(monitor, review, command)
+    publication = subgroup("publish", "publish a checked branch or verify a publication")
+
+    status = command(actions, "status",
+                     "Show open merge requests and pull requests across projects", mr_status.status)
+    status.add_argument("--mine", action="store_true", help="only requests you authored")
+    status.add_argument("--project", help="only this registered project")
+    status.add_argument("--refresh", action="store_true", help="refresh from the forge first")
+    status.set_defaults(display=mr_table.display)
+    refresh = command(actions, "sync", "Refresh the shared project inventory", sync)
+    refresh.add_argument("--project", help="only this registered project")
+    refresh.set_defaults(display=mr_table.display_sync)
+
+    prepare = command(publication, "prepare", "Pin a publication plan (save with --json)",
+                      mr_publication.run)
+    prepare.add_argument("--source", help="default: checked-out local branch")
+    prepare.add_argument("--target", help="default: bound project base branch")
+    prepare.add_argument("--head", help="require this exact source SHA")
+
+    publish = command(publication, "submit", "Push a branch and open or reuse its request",
+                      mr_publication.run)
+    publish.add_argument("--title", required=True)
+    publish.add_argument("--description-file", type=Path, required=True)
+    state = publish.add_mutually_exclusive_group()
+    state.add_argument("--draft", dest="draft", action="store_true")
+    state.add_argument("--ready", dest="draft", action="store_false")
+    publish.set_defaults(draft=None)
+    publish.add_argument("--report-dir", type=Path, required=True, help="passing ori-check report")
+    publish.add_argument("--rewrite-from", metavar="SHA",
+                         help="expected remote source SHA before authorized series rewrite")
+
+    verify = command(publication, "verify", "Read back an attempt without publishing",
+                     mr_publication.run)
+    for parser in (publish, verify):
+        parser.add_argument("--plan", type=Path, required=True,
+                            help="saved ori mr publish prepare --json")
+    for parser in (prepare, publish, verify):
+        parser.add_argument("--repository", type=Path, help="bound checkout (default: cwd)")
+
+
+def review_commands(monitor, review, register):
     def add(name, description, *, display=print_payload, journal=True):
+        actions = monitor if name in {"scan", "next", "status", "release"} else review
         parser = register(actions, name, description, run)
         parser.set_defaults(display=display)
         scope = parser
@@ -119,7 +173,7 @@ def add_commands(group, register):
     promote = add("promote-full", "expand an incremental review to the full MR")
     promote.add_argument("iid", type=int)
     promote.add_argument("--token", required=True)
-    for name in ("plan-passes", "pass-result"):
+    for name in ("plan-passes", "record-pass"):
         passes = add(name, "record reviewer assignments or a returned result")
         passes.add_argument("iid", type=int)
         passes.add_argument("--token", required=True)
@@ -257,7 +311,7 @@ def review_action(review, project, args):
         return review.promote_full(args.iid, args.token)
     if args.command == "plan-passes":
         return review.review_passes(args.iid, args.token, scope=args.scope)
-    if args.command == "pass-result":
+    if args.command == "record-pass":
         report = mr_passes.report_fields(json.load(sys.stdin))
         return review.review_passes(
             args.iid,

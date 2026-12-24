@@ -187,10 +187,10 @@ the action. The skill uses private paths outside the checkout for the
 plan and description. Only `publish` writes to the remote.
 
 ```sh
-ori mr prepare --source BRANCH --target TARGET
+ori mr publish prepare --source BRANCH --target TARGET
 # Finalize the topic. Use the final SHA and the original report directory.
-ori mr prepare --source BRANCH --target TARGET --head SHA --json > PLAN &&
-    ori mr publish --plan PLAN --report-dir DIR --title TITLE --description-file BODY
+ori mr publish prepare --source BRANCH --target TARGET --head SHA --json > PLAN &&
+    ori mr publish submit --plan PLAN --report-dir DIR --title TITLE --description-file BODY
 ```
 
 The first `prepare` displays the pinned range. Save the complete JSON from
@@ -201,7 +201,7 @@ revision and action (`created`, `reused` or `recovered`).
 A non-fast-forward update requires explicit authorization and
 `--rewrite-from SHA` matching the pinned previous remote tip. A moved
 remote requires reassessment. If creation was interrupted, keep both
-`PLAN` and `PLAN.attempt` together. Run `ori mr verify --plan PLAN` to
+`PLAN` and `PLAN.attempt` together. Run `ori mr publish verify --plan PLAN` to
 read back the result without sending another request.
 
 ## Review a change
@@ -268,7 +268,7 @@ publishes local commits when you are ready.
 | Defer | Save a [project issue](JOURNAL.md#defer-a-review-finding), post the explanation and resolve the thread. |
 | Skip or discuss | Leave the code and thread alone. |
 
-Use `ori mr threads IID --json` to inspect the same inventory yourself.
+Use `ori mr fix threads IID --json` to inspect the same inventory yourself.
 It reads the forge and a private copy of the local review journal without
 claiming a review. Only open discussions with a registered root from your
 account are eligible. Missing roots, unverified agent signatures and mixed
@@ -278,8 +278,8 @@ For an approved public reply, use the exact thread ID and `snapshot` from
 that inventory. Supply unsigned Markdown on stdin. Choose one action.
 
 ```sh
-ori mr decline IID THREAD --snapshot SNAPSHOT < objection.md
-ori mr defer IID THREAD --snapshot SNAPSHOT --finding F-0042 < deferral.md
+ori mr fix decline IID THREAD --snapshot SNAPSHOT < objection.md
+ori mr fix defer IID THREAD --snapshot SNAPSHOT --finding F-0042 < deferral.md
 ```
 
 An active review or changed discussion blocks the write. Deferral requires

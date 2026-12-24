@@ -111,7 +111,8 @@ class Publication(unittest.TestCase):
         self.enterContext(patch.object(publisher, "git", side_effect=local))
 
     def cli(self, *args, status="PASS"):
-        argv = ["mr", *map(str, args), "--repository", str(self.repo / "driver"), "--json"]
+        argv = ["mr", "publish", *map(str, args),
+                "--repository", str(self.repo / "driver"), "--json"]
         with patch.object(sys, "stdout", io.StringIO()) as out:
             code = ori_cli.main(argv)
         result = json.loads(out.getvalue())
@@ -125,7 +126,7 @@ class Publication(unittest.TestCase):
         return plan
 
     def publish(self, *flags, report=None, status="PASS"):
-        return self.cli("publish", "--plan", self.path, "--title", "Fix",
+        return self.cli("submit", "--plan", self.path, "--title", "Fix",
                         "--description-file", self.body, "--report-dir", report or self.home,
                         *flags, status=status)
 
@@ -254,7 +255,7 @@ class GitHubPublicationTest(Publication):
 
     def test_prepare_prints_a_readable_summary_by_default(self):
         with patch.object(sys, "stdout", io.StringIO()) as out:
-            code = ori_cli.main(["mr", "prepare", "--repository", str(self.repo)])
+            code = ori_cli.main(["mr", "publish", "prepare", "--repository", str(self.repo)])
         self.assertEqual(code, 0, out.getvalue())
         lines = out.getvalue().splitlines()
         self.assertEqual(lines[0], "PASS")
@@ -297,7 +298,7 @@ class GitHubPublicationTest(Publication):
         self.api.pr["base"]["ref"] = "main"
         plan = self.cli("prepare", "--head", self.head)
         self.path.write_text(json.dumps(plan))
-        result = self.cli("publish", "--plan", self.path, "--title", "Fix",
+        result = self.cli("submit", "--plan", self.path, "--title", "Fix",
                           "--description-file", self.body, "--report-dir", self.home)
         self.assertEqual(result["head"], self.head)
         self.assertEqual(self.api.writes[0]["head"], SOURCE)
@@ -414,7 +415,7 @@ class GitHubPublicationTest(Publication):
     def test_full_pass_is_mandatory_and_rechecked_before_creation(self):
         self.prepare()
         self.publish("--require", "tests", status="FAIL")
-        self.cli("publish", "--plan", self.path, "--title", "Fix",
+        self.cli("submit", "--plan", self.path, "--title", "Fix",
                  "--description-file", self.body, status="FAIL")
         self.check.side_effect = [FAIL]
         self.assertIn("newer", self.publish(status="FAIL")["errors"][0])
