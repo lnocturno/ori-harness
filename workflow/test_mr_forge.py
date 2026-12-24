@@ -29,7 +29,8 @@ class BoundMRTest(unittest.TestCase):
         self.adapter = self.enterContext(patch("mr.forge.bind.GitLab"))
 
     def monitor(self, *args, repo=None, status="PASS"):
-        argv = ["mr", "monitor", *args, "--repository", str(repo or self.checkout),
+        group = "monitor" if args[0] in {"scan", "next", "status", "release"} else "review"
+        argv = ["mr", group, *args, "--repository", str(repo or self.checkout),
                 "--database", str(self.root / "shared.db"), "--json"]
         with patch.object(sys, "stdout", io.StringIO()) as out:
             code = ori_cli.main(argv)
@@ -44,12 +45,13 @@ class BoundMRTest(unittest.TestCase):
             self.assertFalse((self.root / "shared.db").exists())
             for args in (
                 ["prepare"],
-                ["publish", "--plan", "plan", "--title", "MR",
+                ["submit", "--plan", "plan", "--title", "MR",
                  "--description-file", "message", "--report-dir", "folder"],
                 ["verify", "--plan", "plan"],
             ):
                 with patch.object(sys, "stdout", io.StringIO()) as out:
-                    code = ori_cli.main(["mr", *args, "--repository", str(self.checkout), "--json"])
+                    code = ori_cli.main(["mr", "publish", *args,
+                                         "--repository", str(self.checkout), "--json"])
                 self.assertEqual(code, 2)
                 self.assertIn(reason, json.loads(out.getvalue())["errors"][0])
             self.adapter.assert_not_called()
@@ -97,7 +99,7 @@ required_submodules = []
 
     def test_draft_uses_the_bound_language_without_opening_a_remote_session(self):
         bind_fixture(self.root, "app")
-        argv = ["mr", "monitor", "format-finding", "--repository", str(self.checkout)]
+        argv = ["mr", "review", "format-finding", "--repository", str(self.checkout)]
         finding = dict(priority="high", body="Evidence")
         with (patch.object(sys, "stdin", io.StringIO(json.dumps(finding))),
               patch.object(sys, "stdout", io.StringIO()) as out):
@@ -185,7 +187,8 @@ required_submodules = []
         bind_fixture(self.root, "app")
         project = replace(fixture("app"), base_branch="trunk")
         for flags, target in (([], "trunk"), (["--target", "release"], "release")):
-            argv = ["mr", "prepare", "--repository", str(self.checkout), "--json", *flags]
+            argv = ["mr", "publish", "prepare",
+                    "--repository", str(self.checkout), "--json", *flags]
             with (patch.object(sys, "stdout", io.StringIO()) as out,
                   patch.object(projects, "declared_project", return_value=project),
                   patch.object(mr_publication, "prepare",

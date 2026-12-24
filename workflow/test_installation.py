@@ -429,7 +429,7 @@ executables = ["run"]
         help_text = subprocess.check_output(
             [self.bin / "ori", "mr", "--help"], cwd=self.home, env=self.env, text=True
         )
-        for action in ("status", "prepare", "publish", "verify", "threads", "decline", "defer"):
+        for action in ("status", "sync", "monitor", "review", "publish", "fix"):
             self.assertIn(action, help_text)
 
     def test_monitor_is_only_available_under_mr(self):
@@ -437,7 +437,8 @@ executables = ["run"]
         self.assertNotIn("ori-mr-monitor", os.listdir(self.bin))
         invalid = self.ori("mr", "monitor", "next", "--repo", self.app, status="FAIL")
         self.assertIn("--repo", invalid["errors"][0])
-        self.ori("mr", "monitor", "start", "1", "--again", status="FAIL")
+        self.ori("mr", "monitor", "start", "1", status="FAIL")
+        self.ori("mr", "review", "start", "1", "--again", status="FAIL")
         self.assertFalse((self.home / "state/ori-mr-monitor").exists())
 
     def test_link_name_cannot_switch_check_modes(self):

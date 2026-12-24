@@ -5,7 +5,7 @@ diff needs no code passes. For drafts only, return the result for that range.
 For a claimed review, proceed to existing threads and completion.
 
 Use the changed paths from `plan-passes`. For drafts, get the same inventory
-from `ori mr monitor file-coverage BASE HEAD`. Give each reviewer the paths
+from `ori mr review file-coverage BASE HEAD`. Give each reviewer the paths
 in its scope and ask it to return the paths it actually examined. A report
 looks like `{"reviewed":["src/example.c"],"skipped":{"doc/example.md":"reason"}}`.
 Mention a skipped path only if it was in that reviewer's scope. Include
@@ -52,8 +52,8 @@ For claimed passes include this object under `coverage` in the pass report.
 ### Prepare the candidate index
 
 Use `series_brief` returned with `ready_roles: ["series"]` from the last
-`pass-result` or the refreshed claimed snapshot. For drafts, run the
-`ori mr monitor series-brief` offline command with `{"required":["code","tests","series"],"results":{...}}`,
+`record-pass` or the refreshed claimed snapshot. For drafts, run the
+`ori mr review series-brief` offline command with `{"required":["code","tests","series"],"results":{...}}`,
 including `kernel` when assigned. For a Markdown-only plan, `required` is
 `["tests","series"]`. Put each first-round report under its role.
 The output includes each candidate's location, cause, trigger and effect.
@@ -63,5 +63,5 @@ report. Identical summaries share a row and retain every source ID. Provide
 
 Report any remaining paths and reasons with the result. For drafts, combine
 the reviewers' `coverage` objects in an array and pipe it to
-`ori mr monitor file-coverage BASE HEAD --reports-stdin` before round two
+`ori mr review file-coverage BASE HEAD --reports-stdin` before round two
 and again before returning the drafts.

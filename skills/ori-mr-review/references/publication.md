@@ -54,7 +54,7 @@ The default likelihood is unknown. Put any supporting evidence in the body.
 {"priority":"medium","attribution":"introduced","test":true,"likelihood":"unknown","body":"If cleanup finishes before the scan begins, this test passes without exercising the overlap."}
 ```
 
-Pipe this object to `ori mr monitor format-finding` for an offline draft.
+Pipe this object to `ori mr review format-finding` for an offline draft.
 For an anchored draft, use `preview-thread` below. For drafts only, include
 verified model IDs in `models`. Publication gets the signature from recorded
 passes. Return the formatted Markdown and any resolved position.
@@ -107,7 +107,7 @@ the base path and `"side":"old"` for removed code. Give the symbol when known.
 }
 ```
 
-Pipe the envelope to `ori mr monitor preview-thread IID DIFF_ID` for
+Pipe the envelope to `ori mr review preview-thread IID DIFF_ID` for
 read-only placement. Take `DIFF_ID` from `diff.id`. GitHub serves the
 current PR patch. For a historical GitHub review use an offline draft
 and verify both endpoints locally.
@@ -122,11 +122,11 @@ the same line as the diff hunk.
   be verified, keep the finding pending and find a supported anchor. Never
   fall back to a PR summary or guess a line.
 
-Before each external write read `ori mr monitor show IID --token TOKEN`.
+Before each external write read `ori mr review show IID --token TOKEN`.
 Reconcile all authors' discussions, including outdated threads. Outdated
 alone never justifies resolution. Handle `recheck_threads` first. Pipe
 the envelope to
-`ori mr monitor publish-thread IID --token TOKEN --discussion-at DIGEST`
+`ori mr review publish-thread IID --token TOKEN --discussion-at DIGEST`
 with the **top-level** `discussion_at` from that inspection. Refresh after
 each write. Use the returned `discussion` for the published candidate.
 Link to the GitHub root's `url` in `show` or `<MR URL>#note_<root_note>`
@@ -137,14 +137,14 @@ After interruption refresh `show` to recover confirmed threads. For each
 For a verified unsent finding on the current revision, send
 `{"retry":"MARKER"}` with the exact `marker` and fresh inventory digest
 to the same command. For an unsent draft that is obsolete, covered or needs
-a new anchor, run `ori mr monitor discard-publication IID MARKER --token TOKEN`
+a new anchor, run `ori mr review discard-publication IID MARKER --token TOKEN`
 before replacing it. Leave uncertain outcomes pending.
 
 ## Account for candidates
 
 For a claimed code review, settle every ID in the claimed `show.pending_candidates`
 before completion. After reconciling publications, pipe a batch of decisions
-to `ori mr monitor decide IID --token TOKEN`. IDs use the role and one-based
+to `ori mr review decide IID --token TOKEN`. IDs use the role and one-based
 finding number, including `series`, `threads` and `delta`.
 
 ```json
@@ -169,13 +169,13 @@ A deferred ID stays pending until replaced with a final decision. If blocked,
 release the claim and report what evidence is missing.
 
 For an authorized reply, pipe unsigned Markdown to
-`ori mr monitor reply IID THREAD --token TOKEN --seen-at SEEN_AT [--model ID]`.
+`ori mr review reply IID THREAD --token TOKEN --seen-at SEEN_AT [--model ID]`.
 Use the [model verification procedure](#reviewer-models) for the turn that
 wrote this reply. Pass its ID with `--model`. If the ID is unknown, omit
 the option. The monitor always signs the reply and never inherits the
 original reviewers' models.
 
-For an authorized resolution, run `ori mr monitor resolve IID THREAD --token TOKEN`.
+For an authorized resolution, run `ori mr review resolve IID THREAD --token TOKEN`.
 Resolution requires a current `fixed` or `withdrawn` verdict. For an author
 objection, check the exact trigger on the pinned version. Use `withdrawn` with
 evidence and null `remaining` only if that check disproves the finding. If
@@ -184,7 +184,7 @@ The monitor binds the threads
 reviewer's verdicts to the discussions assigned to that pass. For each ID in
 the claimed `show` output's `recheck_threads`, inspect the pinned code and discussion.
 Pipe the reviewed verdict object (`status`, `evidence`,
-`remaining`) to `ori mr monitor thread-verdict IID THREAD --seen-at SEEN_AT
+`remaining`) to `ori mr review thread-verdict IID THREAD --seen-at SEEN_AT
 --token TOKEN` using that discussion's `seen_at`. A confirmed monitor reply
 by itself preserves an existing verdict. If the discussion changed while
 drafting a reply, read it again before responding. After an uncertain
