@@ -103,6 +103,11 @@ required_submodules = []
               patch.object(sys, "stdout", io.StringIO()) as out):
             self.assertEqual(ori_cli.main(argv), 0, out.getvalue())
         self.assertIn("Высокий приоритет", out.getvalue())
+        draft = out.getvalue().rstrip()
+        with (patch.object(sys, "stdin", io.StringIO(json.dumps(finding))),
+              patch.object(sys, "stdout", io.StringIO()) as out):
+            self.assertEqual(ori_cli.main([*argv, "--json"]), 0, out.getvalue())
+        self.assertEqual(json.loads(out.getvalue()), {"status": "PASS", "body": draft})
         self.adapter.assert_not_called()
 
     def test_invalid_guide_stops_before_claiming_work(self):
