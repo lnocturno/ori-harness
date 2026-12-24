@@ -1,0 +1,7 @@
+interface:
+  display_name: "ori-mr-fix"
+  short_description: "Plan and address agent findings on your MR or PR"
+  default_prompt: "Use $ori-mr-fix to investigate all open agent findings on my request and wait for my approval before acting."
+
+policy:
+  allow_implicit_invocation: false
