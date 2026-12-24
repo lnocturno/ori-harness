@@ -186,9 +186,9 @@ class InventoryTest(unittest.TestCase):
 
     def test_thread_receipt_needs_seen_at(self):
         plan = {"required": ["threads"], "results": {}, "thread_ids": ["one"], "paths": []}
-        for status in ("fixed", "partial", "unchanged"):
+        for status in ("fixed", "withdrawn", "partial", "unchanged"):
             verdict = dict(status=status, evidence="pinned code",
-                           remaining=None if status == "fixed" else "path still reachable")
+                           remaining=None if status in mr_passes.RESOLVABLE else "trigger")
             with self.subTest(status=status), self.assertRaisesRegex(ValueError, "seen_at"):
                 mr_passes.record(
                     plan, "threads", "a", findings=[], thread_verdicts={"one": verdict}
