@@ -450,8 +450,12 @@ class Delegate(unittest.TestCase):
         config.write_text(config.read_text() + '[thinking]\neffort="max"\n')
         settings = delegate.execution.settings(delegate.options(["run"]))
         self.assertEqual(settings["model"], "kimi-code/k4")
-        with self.assertRaisesRegex(CheckError, "effort high"):
-            delegate.execution.kimi_settings(self.root, settings["model"], settings["effort"])
+        with patch.object(subprocess, "run") as run:
+            with self.assertRaisesRegex(CheckError, "effort high"):
+                delegate.execution.invoke(
+                    self.root / "work", "task", self.root / "executor", settings
+                )
+            run.assert_not_called()
 
     def test_relative_cli_with_large_input_and_private_output(self):
         adapter = self.root / "adapter"
@@ -498,7 +502,6 @@ class Delegate(unittest.TestCase):
             raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
         with (
-            patch.object(delegate.execution, "kimi_settings"),
             patch.object(subprocess, "run", side_effect=capture),
             self.assertRaisesRegex(CheckError, "timed out"),
         ):
@@ -508,7 +511,7 @@ class Delegate(unittest.TestCase):
                 self.root / "executor",
                 dict(
                     executor="kimi",
-                    model="k3",
+                    model="kimi-code/k3.1-pro",
                     effort="high",
                     timeout=1,
                     read_only=False,
@@ -520,7 +523,6 @@ class Delegate(unittest.TestCase):
     def test_series_editor_can_commit_and_use_skills_without_writing_context(self):
         work = self.root / "work"
         with (
-            patch.object(delegate.execution, "kimi_settings"),
             patch.object(
                 subprocess, "run", side_effect=subprocess.TimeoutExpired("kimi", 1)
             ) as run,
@@ -532,7 +534,7 @@ class Delegate(unittest.TestCase):
                 self.root / "executor",
                 dict(
                     executor="kimi",
-                    model="k3",
+                    model="kimi-code/k3.1-pro",
                     effort="high",
                     timeout=1,
                     read_only=False,
@@ -558,7 +560,6 @@ class Delegate(unittest.TestCase):
             raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
         with (
-            patch.object(delegate.execution, "kimi_settings"),
             patch.object(subprocess, "run", side_effect=timeout),
             self.assertRaisesRegex(CheckError, "timed out") as error,
         ):
@@ -566,7 +567,8 @@ class Delegate(unittest.TestCase):
                 self.root / "work",
                 "private task",
                 self.root / "executor",
-                dict(executor="kimi", model="k3", effort="high", timeout=1, read_only=True),
+                dict(executor="kimi", model="kimi-code/k3.1-pro", effort="high",
+                     timeout=1, read_only=True),
             )
         self.assertNotIn("private task", str(error.exception))
 
@@ -574,7 +576,7 @@ class Delegate(unittest.TestCase):
         root = self.root / "work"
         settings = dict(
             executor="kimi",
-            model="k3",
+            model="kimi-code/k3.1-pro",
             effort="high",
             timeout=None,
             deadline=1234,
@@ -582,7 +584,6 @@ class Delegate(unittest.TestCase):
             observations=True,
         )
         with (
-            patch.object(delegate.execution, "kimi_settings"),
             patch("time.time", return_value=1200),
             patch.object(
                 subprocess, "run", side_effect=subprocess.TimeoutExpired("kimi", 94)

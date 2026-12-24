@@ -2,18 +2,16 @@
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import time
 import tomllib
-from collections import Counter
 from pathlib import Path
 
 from git_ops import CheckError
 from task_tree import require
 
-EXECUTORS = ("native", "kimi")
+from agents import EXECUTORS, cli_executor
 
 
 def configure(args, kind):
@@ -29,7 +27,9 @@ def configure(args, kind):
     unknown = config.keys() - workflows - set(EXECUTORS)
     require(not unknown, f"{path}: unknown settings {sorted(unknown)}")
     for key in workflows & config.keys():
-        require(config[key] in EXECUTORS, f"{path}: expected native or kimi for {key}")
+        require(
+            config[key] in EXECUTORS, f"{path}: expected {' or '.join(EXECUTORS)} for {key}"
+        )
     for name in EXECUTORS:
         options = config.get(name, {})
         require(
@@ -42,76 +42,6 @@ def configure(args, kind):
         args.executor = config.get(kind, "native")
     if kind == "audit" and args.triage is None:
         args.triage = config.get("triage", "native")
-
-
-def kimi_home():
-    return Path(os.environ.get("KIMI_CODE_HOME") or Path.home() / ".kimi-code").resolve()
-
-
-def latest_kimi(home):
-    """Prefer the newest standard Kimi Code release, then Pro within a release."""
-    config = tomllib.loads((home / "config.toml").read_text())
-    releases = {}
-    for alias, spec in config.get("models", {}).items():
-        match = re.fullmatch(r"kimi-code/k(\d+(?:\.\d+)*)(-pro)?", alias)
-        if not match or spec.get("model") != alias.split("/")[1]:
-            continue
-        if spec.get("provider") != "managed:kimi-code":
-            continue
-        version = tuple(int(part) for part in match[1].split("."))
-        releases[alias] = (version, bool(match[2]))
-    require(releases, "no versioned standard Kimi Code models configured, specify --model")
-    return max(releases, key=releases.get)
-
-
-def kimi_settings(home, model, effort):
-    config = tomllib.loads((home / "config.toml").read_text())
-    spec = config.get("models", {}).get(model)
-    if not spec:
-        raise CheckError(f"unknown Kimi model alias {model}")
-    if "support_efforts" in spec and effort not in spec["support_efforts"]:
-        raise CheckError(f"Kimi model {model} does not support effort {effort}")
-    thinking = config.get("thinking", {})
-    effective = thinking.get("effort") or spec.get("default_effort")
-    if thinking.get("enabled") is False or effective != effort:
-        raise CheckError(f"enable Kimi thinking with effort {effort} before starting the task")
-
-
-def kimi_response(log, home, model, effort):
-    answer = session = None
-    with log.open() as stream:
-        for line in stream:
-            event = json.loads(line)
-            if event.get("role") == "assistant" and event.get("content"):
-                answer = event["content"]
-            if event.get("type") == "session.resume_hint":
-                session = event.get("session_id")
-    if not answer or not re.fullmatch(r"session_[a-zA-Z0-9_-]+", session or ""):
-        raise CheckError(f"missing Kimi response or session in {log}")
-    wires = list((home / "sessions").glob(f"*/{session}/agents/main/wire.jsonl"))
-    if len(wires) != 1:
-        raise CheckError(f"missing or ambiguous Kimi usage evidence for {session}")
-    bound = requests = 0
-    tokens = Counter()
-    with wires[0].open() as stream:
-        for line in stream:
-            row = json.loads(line)
-            if row["type"] == "profile.bind":
-                if (row.get("modelAlias"), row.get("thinkingEffort")) != (model, effort):
-                    raise CheckError(f"unexpected Kimi model or thinking effort in {session}")
-                bound += 1
-            if row["type"] == "usage.record":
-                if row.get("model") != model:
-                    raise CheckError(f"unexpected billed model in {session}")
-                requests += 1
-                tokens.update(row["usage"])
-    if not bound or not requests:
-        raise CheckError(f"unverified Kimi model or usage in {session}")
-    if isinstance(answer, list):
-        answer = "".join(v["text"] for v in answer if v.get("type") == "text")
-    return answer, dict(
-        session=session, model=model, effort=effort, requests=requests, tokens=dict(tokens)
-    )
 
 
 def invoke(root, prompt, folder, settings):
@@ -131,70 +61,13 @@ def invoke(root, prompt, folder, settings):
                 attempt=folder.parent.name,
             )
         )
-    if executable == "kimi":
-        home = kimi_home()
-        kimi_settings(home, model, effort)
-        # Only Kimi passes the task as an argument. Other CLIs always get the full stdin.
-        mounts = []
-        if settings.get("observations"):
-            output_dir = str(root.parent / "observations")
-            mounts.extend(["--bind", output_dir, output_dir])
-        if not settings.get("read_only"):
-            for path in settings.get("repositories", {".": None}):
-                protected = root / path
-                if path == settings.get("edit_root", "."):
-                    if settings.get("git_series"):
-                        continue
-                    protected /= ".git"
-                mounts.extend(["--ro-bind", str(protected), str(protected)])
-        if len(prompt.encode()) > 64000:
-            mounts.extend(["--ro-bind", str(folder / "prompt.txt"), "/tmp/ori-task.txt"])
-            prompt = "Read /tmp/ori-task.txt for your full assignment and carry it out."
-        if settings.get("git_series"):
-            skills = Path(__file__).resolve().parents[1] / "skills"
-        else:
-            skills = folder / "skills"
-            skills.mkdir()
-        # Allow writes only in the editor checkout, temporary storage and Kimi state.
-        command = [
-            "bwrap",
-            "--die-with-parent",
-            "--unshare-pid",
-            "--ro-bind",
-            "/",
-            "/",
-            "--dev",
-            "/dev",
-            "--proc",
-            "/proc",
-            "--tmpfs",
-            "/tmp",
-            "--bind",
-            str(home),
-            str(home),
-            "--ro-bind" if settings.get("read_only") else "--bind",
-            str(root),
-            str(root),
-            *mounts,
-            "--setenv",
-            "GIT_OPTIONAL_LOCKS",
-            "0",
-            "--chdir",
-            str(root),
-            "--",
-            "kimi",
-            "-m",
-            model,
-            "--skills-dir",
-            str(skills),
-            "--output-format",
-            "stream-json",
-            "-p",
-            prompt,
-        ]
+    cli = cli_executor(executable)
+    if cli:
+        command, stdin, read_response = cli.prepare(root, prompt, folder, settings)
     else:
         require(os.path.isabs(executable), f"unknown executor {executable}")
         command = [executable, "--model", model, "--effort", effort]
+        stdin = prompt
     timeout = settings["timeout"]
     if settings.get("deadline"):
         # Allow a minute for the final report, including on an overdue resume.
@@ -205,7 +78,7 @@ def invoke(root, prompt, folder, settings):
             started = time.monotonic()
             result = subprocess.run(
                 command,
-                input="" if executable == "kimi" else prompt,
+                input=stdin,
                 text=True,
                 cwd=root,
                 stdout=out,
@@ -218,8 +91,8 @@ def invoke(root, prompt, folder, settings):
         raise CheckError(f"executor timed out after {timeout:g}s, see {folder}") from None
     if result.returncode:
         raise CheckError(f"executor exited {result.returncode}, see {folder}")
-    if executable == "kimi":
-        answer, usage = kimi_response(output, home, model, effort)
+    if cli:
+        answer, usage = read_response(output)
     else:
         envelope = json.loads(output.read_text())
         require(isinstance(envelope, dict), f"expected a JSON object in {output}")
@@ -241,7 +114,7 @@ class Handoff(Exception):
 
 
 def arguments(parser):
-    parser.add_argument("--executor", help="native, kimi or a trusted executable")
+    parser.add_argument("--executor", help=", ".join(EXECUTORS) + " or a trusted executable")
     parser.add_argument("--model", help="override the caller model or configured executor model")
     parser.add_argument("--effort", help="override the requested reasoning effort")
     parser.add_argument("--timeout", type=int, default=2400, help="seconds per CLI attempt")
@@ -265,10 +138,7 @@ def settings(args, *, resolve=True):
             model, effort = codex.native_settings(model, effort, resolve=resolve)
             require(not resolve or model, "set ORI_CALLER_MODEL or pass --model for native work")
         else:
-            if resolve and model is None:
-                model = latest_kimi(kimi_home())
-            if effort is None:
-                effort = "high"
+            model, effort = cli_executor(executor).settings(model, effort, resolve=resolve)
     else:
         require(args.model and args.effort, "a CLI adapter requires --model and --effort")
         path = shutil.which(executor)

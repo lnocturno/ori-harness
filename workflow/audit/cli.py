@@ -71,7 +71,9 @@ def options(argv, *, kind="audit"):
         )
         sub.add_argument(
             "--executor",
-            help="native or kimi" if kind != "audit" else "native, kimi or both (native,kimi)",
+            help=" or ".join(execution.EXECUTORS) + (
+                " (comma-separated for parallel work)" if kind == "audit" else ""
+            ),
         )
         sub.add_argument("--model", action="append", default=[], metavar="[EXECUTOR=]MODEL")
         sub.add_argument("--effort", action="append", default=[], metavar="[EXECUTOR=]LEVEL")
@@ -108,7 +110,7 @@ def models(args):
     names = args.executor.split(",")
     require(
         set(names) <= set(execution.EXECUTORS) and len(set(names)) == len(names),
-        "select native, kimi or both once",
+        f"select each executor at most once from {', '.join(execution.EXECUTORS)}",
     )
     require(args.kind == "audit" or len(names) == 1, "select one executor for repairs or triage")
     settings = {
