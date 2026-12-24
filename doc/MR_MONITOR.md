@@ -522,7 +522,10 @@ before switching the installed version.
    Repeat from step 2.
 
 Use `status --all` for progress. Report the project, IID, SHA, discussion
-links, newly missing thread IDs and errors. Stay quiet when there is no update.
+links, newly missing thread IDs and errors. Include each assignment left
+unfinished during this poll and its blocker. A final `no_work` only means
+there are no more assignments on this walk. Stay quiet when the entire
+poll had no work and no errors.
 
 For a single clone without a registry, use
 `ori mr monitor next --worker NAME --include-own --review-existing --json`
