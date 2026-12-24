@@ -157,7 +157,7 @@ def inventory(name, entry, mine):
 
 
 def read_request(api, iid):
-    item = api.snapshot(iid, ci=False)
+    item = api.discussion_snapshot(iid)
     if item["state"] != "open":
         return None
     try:

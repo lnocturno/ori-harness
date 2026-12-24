@@ -22,7 +22,7 @@ class JournalTest(unittest.TestCase):
         self.api = GitLabFixture()
         self.scope = self.api.scope
         self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
-        self.current = self.api.snapshot(1)["version"]
+        self.current = self.api.review_snapshot(1)["version"]
         self.key = self.scope, 1, digest(self.current)
         initialize(self.db)
         with self.db:
