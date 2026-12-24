@@ -154,7 +154,7 @@ maintainer = true
 ```sh
 ori project doctor --all --json
 ori-audit projects
-ori-mr-monitor status --all
+ori mr monitor status --all
 ```
 
 The first command checks local registrations, including offline or moved
