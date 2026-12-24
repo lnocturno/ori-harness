@@ -186,11 +186,11 @@ actual values and private paths outside the checkout. The `publish`
 command writes to the remote.
 
 ```sh
-ori-publish prepare --source BRANCH --target TARGET
+ori mr prepare --source BRANCH --target TARGET
 # Finalize the topic. Use the final SHA and the original report directory.
-ori-publish prepare --source BRANCH --target TARGET --head SHA > PLAN
-ori-publish publish --plan PLAN --report-dir DIR --title TITLE --description-file BODY
-ori-publish verify --plan PLAN
+ori mr prepare --source BRANCH --target TARGET --head SHA --json > PLAN
+ori mr publish --plan PLAN --report-dir DIR --title TITLE --description-file BODY
+ori mr verify --plan PLAN
 ```
 
 A non-fast-forward update requires explicit authorization and
