@@ -136,6 +136,20 @@ class Delegate(unittest.TestCase):
         self.assertFalse(detail["truncated"])
         self.assertEqual(detail["tokens"], {"output": 3})
 
+    def test_native_chat_does_not_load_the_external_executor(self):
+        self.config.unlink()
+        with patch.dict(sys.modules, {"agents.kimi.cli": None}):
+            for prefix in ("", "native "):
+                body = "kimi-code is part of the task.  \n"
+                job = self.call(
+                    "run", "--chat", "--no-repo", "--model", "caller",
+                    text="$ori-delegate " + prefix + body,
+                )
+                task = job["task"]
+                self.assertEqual((task["model"], task["effort"]), ("caller", "xhigh"))
+                prompt = Path(task["prompt"]).read_bytes()
+                self.assertEqual(prompt.partition(b"User request:\n")[2], body.encode())
+
     def test_chat_relays_only_the_complete_kimi_final_answer(self):
         model = "kimi-code/k3.1-pro"
         wire = self.root / "sessions/example/session_test/agents/main/wire.jsonl"
@@ -456,6 +470,28 @@ class Delegate(unittest.TestCase):
                     self.root / "work", "task", self.root / "executor", settings
                 )
             run.assert_not_called()
+
+    def test_kimi_requires_usage_from_the_selected_model_in_the_reported_session(self):
+        settings = delegate.execution.settings(delegate.options(["run"]))
+        model = settings["model"]
+        wire = self.root / "sessions/example/session_test/agents/main/wire.jsonl"
+        wire.parent.mkdir(parents=True)
+        binding = dict(type="profile.bind", modelAlias=model, thinkingEffort="high")
+        usage = dict(type="usage.record", model="other", usage=dict(output=7))
+        wire.write_text(json.dumps(binding) + "\n" + json.dumps(usage) + "\n")
+
+        def run(command, *, input, stdout, **kwargs):
+            self.assertEqual(input, "")
+            skills = Path(command[command.index("--skills-dir") + 1])
+            self.assertEqual(list(skills.iterdir()), [])
+            print(json.dumps(dict(role="assistant", content="answer")), file=stdout)
+            print(json.dumps(dict(type="session.resume_hint", session_id="session_test")),
+                  file=stdout)
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(subprocess, "run", side_effect=run):
+            with self.assertRaisesRegex(CheckError, "unexpected billed model"):
+                delegate.execution.invoke(self.root, "task", self.root / "attempt", settings)
 
     def test_relative_cli_with_large_input_and_private_output(self):
         adapter = self.root / "adapter"
