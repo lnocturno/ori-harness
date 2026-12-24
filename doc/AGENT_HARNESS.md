@@ -164,7 +164,7 @@ should allow the old PASS to authorize publication.
 
 Use disposable clones bound to GitLab and GitHub. Give one adapter
 `report_language = "ru"` and an English `publish.md` policy. Give the
-other the opposite combination. Ask `$ori-publish` for text only on a
+other the opposite combination. Ask `$ori-mr-publish` for text only on a
 change that fixes a bug and adds a regression test. Supply a passing
 `ori-check` summary with a test count. Keep publication disabled.
 

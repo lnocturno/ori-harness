@@ -26,8 +26,8 @@ or a checking host may still process source while producing it.
 | `$ori-series-finish` and `$ori-series-osak` | Can commit repairs and reorganize the passing topic. Request a report only to leave the topic unchanged. | Can send source to a worker even for a report. |
 | `ori branch merge` | Checks the final series, advances the local base and removes the integrated local topic on success. | Can send source to a worker. Leaves remote refs alone. |
 | `$ori-delegate` and `$ori-audit` | Save prompts, results and job state. Audit also records findings. Audit repair can deliver new local branches. | The chosen executor can read the assigned source. |
-| `$ori-publish … text only` | Drafts a title and body in chat. | No push or request creation. |
-| `$ori-publish` with publication requested | Can prepare commits, run checks and save a publication plan. | Pushes a branch and opens or reuses a pull or merge request. |
+| `$ori-mr-publish … text only` | Drafts a title and body in chat. | No push or request creation. |
+| `$ori-mr-publish` with publication requested | Can prepare commits, run checks and save a publication plan. | Pushes a branch and opens or reuses a pull or merge request. |
 | `$ori-mr-review … drafts only` | Inspects pinned source and drafts findings. | Reads the forge without posting feedback. |
 | Explicit `$ori-mr-review` on a ready request | Records assignments, decisions and receipts. | Can post findings and a completion note. Replies and resolutions require their own authorization. |
 

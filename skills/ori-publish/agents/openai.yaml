@@ -1,7 +1,0 @@
-interface:
-  display_name: "ori-publish"
-  short_description: "Finalize a branch and open or update its MR or PR"
-  default_prompt: "Use $ori-publish to finalize this branch and open or update its merge request or pull request."
-
-policy:
-  allow_implicit_invocation: false

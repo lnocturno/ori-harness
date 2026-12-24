@@ -1,5 +1,5 @@
 ---
-name: ori-publish
+name: ori-mr-publish
 description: Finalize and publish a topic as a new or updated GitLab MR or GitHub PR. Draft publication text alone on request.
 ---
 

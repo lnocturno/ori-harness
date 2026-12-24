@@ -404,14 +404,14 @@ executables = ["run"]
     def test_setup_restores_missing_skills_and_commands(self):
         self.installer("setup").check_returncode()
         skills = self.home / ".agents/skills"
-        for name in ("ori-series-finish", "ori-publish", "ori-series-osak"):
+        for name in ("ori-series-finish", "ori-mr-publish", "ori-series-osak"):
             (skills / name).unlink()
         for name in ("ori-publish", "ori-osak"):
             (self.bin / name).unlink()
 
         self.installer("setup").check_returncode()
         for name in ("ori-dev", "ori-series", "ori-series-finish", "ori-series-osak",
-                     "ori-publish"):
+                     "ori-mr-publish"):
             self.assertEqual((skills / name).resolve(strict=True), self.harness / "skills" / name)
         self.assertFalse((skills / "ori-osak").is_symlink())
         for name, option in (("ori-osak", "--only"), ("ori-check", "--base"),

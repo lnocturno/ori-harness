@@ -168,7 +168,7 @@ capabilities = ["dev", "series", "lint", "check", "publish"]
 ```
 
 Run `ori project show --require publish` to inspect the target and
-guide. Try `$ori-publish alice/readme text only` on a nonempty topic to
+guide. Try `$ori-mr-publish alice/readme text only` on a nonempty topic to
 preview the title and description. An explicit [publication request](AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
 runs finalization and requires a passing `ori-check` report for the final
 range before pushing.
