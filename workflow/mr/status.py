@@ -1,20 +1,14 @@
 """Read personal merge requests and maintainer queues across registered projects."""
 
 import sqlite3
-import subprocess
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-import project_registry
-from git_ops import CheckBlocked, CheckError
+from git_ops import CheckBlocked
 
-import mr.forge.bind as mr_forge
+import mr.inventory as inventory
 import mr.state as mr_journal
-from mr.observations import assess, compact
-
-ERRORS = (CheckBlocked, CheckError, OSError, ValueError, KeyError, sqlite3.Error,
-          subprocess.SubprocessError)
+from mr.observations import assess
 
 
 def open_threads(item, user_id):
@@ -140,91 +134,45 @@ def stack(rows):
     return ordered
 
 
-def inventory(name, entry, mine):
-    root = entry.checkout()
-    project = mr_forge.projects.select(root)
-    if project.name != name:
-        raise ValueError(f"{root} is bound to {project.name!r}, expected {name!r}")
-    if "review" not in project.capabilities:
-        return None
-    api = mr_forge.client(root, project)
-    requests = [r for r in api.status_requests()
-                if (entry.maintainer and not mine) or r["author"]["id"] == api.user_id]
-    return project, api, requests
-
-
-def read_request(api, iid):
-    item = api.discussion_snapshot(iid)
-    if item["state"] != "open":
-        return None
-    try:
-        return item, api.approved(item), None
-    except ERRORS as error:
-        return item, None, f"approvals: {error}"
-
-
-def collect(entries, args):
-    """Bound remote concurrency and preserve registry order, including empty projects."""
-    groups = []
-    jobs = []
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        lists = {name: pool.submit(inventory, name, entry, args.mine)
-                 for name, entry in entries.items()}
-        for name, future in lists.items():
-            entry = entries[name]
-            group = dict(name=name, maintainer=entry.maintainer, monitor=entry.monitor,
-                         merge_requests=[], errors=[])
-            try:
-                result = future.result()
-                if result is None:
-                    if args.project:
-                        raise CheckError(f"{name} does not support review")
-                    continue
-                project, api, requests = result
-                group["forge"] = project.forge
-                tasks = [(request, pool.submit(read_request, api, request["iid"]))
-                         for request in requests]
-                jobs.append((group, entry, project, api, tasks))
-            except ERRORS as error:
-                group["errors"].append(str(error))
-            groups.append(group)
-    return groups, jobs
-
-
-def fill(group, entry, state, api, tasks):
+def fill(group, state, data, entry, mine):
     rows = []
-    for request, task in tasks:
-        ref = api.reference(request["iid"])
-        try:
-            if not (result := task.result()):
-                continue
-            item, approval, warning = result
-            if warning:
-                group["errors"].append(f"{ref} {warning}")
-            row = summarize(state, compact(item), entry, api.user_id, ref, approval)
-        except ERRORS as error:
-            group["errors"].append(f"{ref} {error}")
-            row = dict(request, reference=ref, mine=request["author"]["id"] == api.user_id,
-                       version=None, reviewed_version=None, rounds=None,
+    user = data["user_id"]
+    for item in data["requests"]:
+        own = item["author"]["id"] == user
+        if not own and (mine or not entry.maintainer):
+            continue
+        ref = item["reference"]
+        if item.get("warning"):
+            group["errors"].append(f"{ref} {item['warning']}")
+        if "error" in item:
+            group["errors"].append(f"{ref} {item['error']}")
+            row = dict(item, mine=own, version=None, reviewed_version=None, rounds=None,
                        agent=dict(state="unknown", open=None, since=None, reason="error"),
                        human=dict(approved=None, open=None))
+        else:
+            row = summarize(state, item, entry, user, ref, item["approved"])
         rows.append(row)
-    # Ordering before nesting ranks roots and siblings without splitting stacks.
     group["merge_requests"] = stack(sorted(rows, key=request_order))
 
 
 def status(args):
+    entries = inventory.registered(args.project)
+    # Never hold a SQLite transaction across a network request.
+    results = list(inventory.collect(entries, refresh=args.refresh, required=bool(args.project)))
+    groups = []
     try:
-        entries = project_registry.load().projects
-        if args.project:
-            if args.project not in entries:
-                raise CheckError(f"unknown project: {args.project}")
-            entries = {args.project: entries[args.project]}
-        groups, jobs = collect(entries, args)
         with mr_journal.reader() as db:
-            for group, entry, project, api, tasks in jobs:
-                state = mr_journal.ReviewJournal(db, api.scope)
-                fill(group, entry, state, api, tasks)
+            for name, result, error in results:
+                entry = entries[name]
+                group = dict(name=name, maintainer=entry.maintainer, monitor=entry.monitor,
+                             merge_requests=[], errors=[error] if error else [])
+                groups.append(group)
+                if result:
+                    _, project, data = result
+                    group.update(forge=project.forge, account=data["user_id"],
+                                 **inventory.age(data))
+                    state = mr_journal.ReviewJournal(db, data["scope"])
+                    fill(group, state, data, entry, args.mine)
     except sqlite3.Error as error:
         raise CheckBlocked(f"cannot read MR state: {error}") from error
     incomplete = any(group["errors"] for group in groups)

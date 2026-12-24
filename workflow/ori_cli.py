@@ -17,6 +17,7 @@ import mr.table as mr_table
 import project_registry
 import snapshots
 from git_ops import CheckBlocked, CheckError, git
+from mr.inventory import sync
 from ori_check.cli import checks
 from reports import check_report
 
@@ -128,7 +129,11 @@ def mr_commands(group):
                      "Show open merge requests and pull requests across projects", mr_status.status)
     status.add_argument("--mine", action="store_true", help="only requests you authored")
     status.add_argument("--project", help="only this registered project")
+    status.add_argument("--refresh", action="store_true", help="refresh from the forge first")
     status.set_defaults(display=mr_table.display)
+    refresh = command(actions, "sync", "Refresh the shared project inventory", sync)
+    refresh.add_argument("--project", help="only this registered project")
+    refresh.set_defaults(display=mr_table.display_sync)
 
     prepare = command(actions, "prepare", "Pin a publication plan (save with --json)",
                       mr_publication.run)

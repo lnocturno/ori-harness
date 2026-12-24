@@ -69,12 +69,28 @@ class GitLab(ReviewSnapshots):
             self.mrs, paginate=True, state="opened", scope="all", order_by="created_at", sort="asc"
         )
 
-    def opened(self):
-        return [dict(iid=row["iid"], draft=row["draft"]) for row in self.open_rows()]
-
-    def status_requests(self):
+    def list_open(self):
         return [dict(iid=row["iid"], draft=row["draft"], author=author_item(row["author"]),
-                     title=row["title"], web_url=row["web_url"]) for row in self.open_rows()]
+                     title=row["title"], web_url=row["web_url"], raw=row)
+                for row in self.open_rows()]
+
+    def batch(self, rows, submit):
+        # A GitLab list may omit diff refs. Load those once, without the second
+        # metadata round trip required for a live review.
+        tips = {branch: submit(self.branch_tip, branch)
+                for branch in dict.fromkeys(r["raw"]["target_branch"] for r in rows)}
+
+        def revision(row):
+            iid = row["iid"]
+            if row["raw"].get("diff_refs"):
+                data, raw = self.metadata(iid, row["raw"])
+            else:
+                data, raw = self.read(iid)
+            return self.describe_request(data, raw, lambda branch: tips[branch].result())[0]
+
+        for row in rows:
+            yield (row, submit(revision, row), submit(self.discussions, row["iid"]),
+                   submit(self.approved, row))
 
     def approved(self, item):
         approvals = self.get(f"{self.mrs}/{item['iid']}/approvals")
@@ -151,7 +167,9 @@ class GitLab(ReviewSnapshots):
         return json.loads(output)
 
     def read(self, iid):
-        mr = self.get(f"{self.mrs}/{iid}")
+        return self.metadata(iid, self.get(f"{self.mrs}/{iid}"))
+
+    def metadata(self, iid, mr):
         if mr["iid"] != iid or mr["target_project_id"] != self.project_id:
             raise ValueError("merge request does not belong to the selected repository")
         source = mr["source_project_id"]

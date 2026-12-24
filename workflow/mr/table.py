@@ -43,6 +43,17 @@ def elapsed(seconds):
     return "<1m"
 
 
+def freshness(groups):
+    ages = [g["age_seconds"] for g in groups if "age_seconds" in g]
+    if not ages:
+        return ""
+    age = max(ages)
+    label = f"{age}s" if age < 60 else elapsed(age)
+    stale = [g.get("name", g.get("project_name")) for g in groups if g.get("stale")]
+    suffix = " · stale: " + ", ".join(stale) if stale else ""
+    return f" · oldest sync {label} ago{suffix}"
+
+
 def labels(row, now):
     agent, human = row["agent"], row["human"]
     label, color = LABELS[agent["state"]]
@@ -135,7 +146,7 @@ def table(groups, *, width, now, color, links):
     passed = sum(line.row["agent"]["state"] == "passed" for line in data)
     count = f"{len(data)} shown · incomplete" if errors else f"{len(data)} open"
     draft_count = "1 draft" if drafts == 1 else f"{drafts} drafts"
-    lines.append(f"{count} · {draft_count} · {passed} passed")
+    lines.append(f"{count} · {draft_count} · {passed} passed" + freshness(groups))
     if empty:
         lines.append("No open requests in " + ", ".join(empty))
     lines.extend(paint(f"! {error}", "31") for error in errors)
@@ -147,3 +158,12 @@ def display(result):
     width = min(shutil.get_terminal_size().columns, 140) if terminal else 110
     print(table(result["projects"], width=width, now=int(time.time()),
                 color=terminal and "NO_COLOR" not in os.environ, links=terminal))
+
+
+def display_sync(result):
+    print(result["status"] + freshness(result["projects"]))
+    for group in result["projects"]:
+        count = group["observed"]
+        print(f"{group['name']}  {count if count is not None else '-'}")
+        for error in group["errors"]:
+            print("  ! " + clean(error))

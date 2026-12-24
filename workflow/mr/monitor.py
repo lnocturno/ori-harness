@@ -37,7 +37,7 @@ class Monitor:
         return self.review.describe(item, review_existing, include_own=include_own)
 
     def inventory(self, read, errors, *, strict=False):
-        for mr in self.api.opened():
+        for mr in self.api.list_open():
             if mr["draft"]:
                 continue
             iid = mr["iid"]
