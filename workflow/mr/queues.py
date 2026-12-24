@@ -5,7 +5,8 @@ import subprocess
 from git_ops import CheckBlocked
 
 from mr.forge.bind import open_forge, review_messages
-from mr.review.session import Monitor
+from mr.monitor import Monitor
+from mr.review.session import Review
 
 
 def remaining(names, cursor):
@@ -46,16 +47,16 @@ def walk(db, registry, *, status=False, cursor=None, worker=None,
             root = entry.checkout()
             project, api = open_forge(root, "review", expected=name)
             context.update(project=api.project, repository=str(root))
-            monitor = Monitor(api, db, review_messages(project),
+            reviewer = Review(api, db, review_messages(project),
                               kernel_review=project.kernel_review)
             if status:
                 context.update(kernel_review=project.kernel_review,
                                report_language=project.report_language,
                                review_language=project.review_language)
-                result = monitor.status()
+                result = Monitor(reviewer).status()
             else:
                 review = project.review_context()
-                result = monitor.take_next(
+                result = Monitor(reviewer).take_next(
                     worker=worker, skip_iids=skipped,
                     include_own=include_own or entry.include_own,
                     review_existing=review_existing or entry.review_existing,

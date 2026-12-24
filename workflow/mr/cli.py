@@ -14,8 +14,9 @@ import mr.queues as mr_queues
 import mr.review.passes as mr_passes
 import mr.state as mr_journal
 from mr.forge.bind import checkout_root, open_forge, projects, review_messages
+from mr.monitor import Monitor
 from mr.review.findings import render_thread
-from mr.review.session import Monitor
+from mr.review.session import Review
 
 
 def status_table(status):
@@ -222,38 +223,39 @@ def dispatch(args):
                              json.load(sys.stdin))
     # Resolve the local policy before taking a claim.
     snapshot = args.command in {"start", "next", "repeat", "show"}
-    review = project.review_context() if snapshot else None
+    context = project.review_context() if snapshot else None
     with journal(args) as db:
-        monitor = Monitor(api, db, review_messages(project), kernel_review=project.kernel_review)
-        result = review_action(monitor, args)
-    if review and (args.command == "show" or result["claimed"]):
-        result.update(review)
+        review = Review(api, db, review_messages(project), kernel_review=project.kernel_review)
+        result = review_action(review, args)
+    if context and (args.command == "show" or result["claimed"]):
+        result.update(context)
     return result
 
 
-def review_action(monitor, args):
+def review_action(review, args):
     if args.command == "scan":
-        return monitor.scan(args.summary, args.review_existing, include_own=args.include_own)
+        return Monitor(review).scan(args.summary, args.review_existing,
+                                    include_own=args.include_own)
     if args.command == "next":
-        return monitor.take_next(review_existing=args.review_existing,
+        return Monitor(review).take_next(review_existing=args.review_existing,
                                  include_own=args.include_own, worker=args.worker,
                                  skip_iids=set(args.skip_iid))
     if args.command == "status":
-        return monitor.status()
+        return Monitor(review).status()
     if args.command == "start":
-        return monitor.start(args.iid, args.version, again=args.again, worker=args.worker)
+        return review.start(args.iid, args.version, again=args.again, worker=args.worker)
     if args.command == "show":
-        return monitor.show(args.iid, args.token)
+        return review.show(args.iid, args.token)
     if args.command == "repeat":
-        return monitor.claim(args.iid, args.version, repeat=True, token=args.token,
+        return review.claim(args.iid, args.version, repeat=True, token=args.token,
                              worker=args.worker)
     if args.command == "promote-full":
-        return monitor.promote_full(args.iid, args.token)
+        return review.promote_full(args.iid, args.token)
     if args.command == "plan-passes":
-        return monitor.review_passes(args.iid, args.token, scope=args.scope)
+        return review.review_passes(args.iid, args.token, scope=args.scope)
     if args.command == "pass-result":
         report = mr_passes.report_fields(json.load(sys.stdin))
-        return monitor.review_passes(
+        return review.review_passes(
             args.iid,
             args.token,
             role=args.role,
@@ -262,27 +264,27 @@ def review_action(monitor, args):
             **report,
         )
     if args.command == "decide":
-        return monitor.decide(args.iid, args.token, json.load(sys.stdin))
+        return review.decide(args.iid, args.token, json.load(sys.stdin))
     if args.command == "release":
-        return monitor.release(args.iid, args.token)
+        return review.release(args.iid, args.token)
     if args.command == "complete":
-        return monitor.complete(
+        return review.complete(
             args.iid, args.version, args.token, args.threads_at, keep_open=args.keep_open
         )
     if args.command == "publish-thread":
-        return monitor.publish_thread(
+        return review.publish_thread(
             args.iid, args.token, args.discussion_at, json.load(sys.stdin)
         )
     if args.command == "reply":
-        return monitor.update_thread(
+        return review.update_thread(
             args.iid, args.token, args.discussion, sys.stdin.read(),
             model=args.model, seen_at=args.seen_at,
         )
     if args.command == "thread-verdict":
-        return monitor.update_thread(args.iid, args.token, args.discussion,
+        return review.update_thread(args.iid, args.token, args.discussion,
                                      verdict=json.load(sys.stdin), seen_at=args.seen_at)
     if args.command == "resolve":
-        return monitor.update_thread(args.iid, args.token, args.discussion)
+        return review.update_thread(args.iid, args.token, args.discussion)
     if args.command == "discard-publication":
-        return monitor.discard_publication(args.iid, args.token, args.marker)
+        return review.discard_publication(args.iid, args.token, args.marker)
     raise CheckError(f"unknown review action: {args.command}")
