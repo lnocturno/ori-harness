@@ -15,6 +15,7 @@ picker in the desktop app or the equivalent invocation in
 | The checked changes on the local base branch | [Merge a local series](#merge-a-local-series) |
 | A title and description, or a published request | [Open a merge request or pull request](#open-a-merge-request-or-pull-request) |
 | Draft feedback or published findings | [Review a change](#review-a-change) |
+| Local fixes or replies to agent findings | [Respond to an agent finding](#respond-to-an-agent-finding) |
 | An overview of your open MRs and PRs | [View personal status](MR_MONITOR.md#view-personal-status) |
 | A single answer or an unapplied patch | [Delegate a task](#delegate-a-task) |
 | A persistent set of findings and decisions | [Audit, assess and repair](AUDIT.md) |
@@ -247,8 +248,47 @@ agent threads are clear.
 
 ### Respond to an agent finding
 
-After a fix, push the change and leave the thread open for verification.
-To defer or disagree, explain the decision in the thread and resolve it.
+In the bound project, ask [ori-mr-fix](../skills/ori-mr-fix/SKILL.md) to
+inspect your open request.
+
+```text
+$ori-mr-fix #123
+$ori-mr-fix !123
+```
+
+The first response is a read-only plan. Review the evidence and proposed
+actions in chat. You can approve just one fix, change the scope or ask for
+more investigation. A separate request for `$ori-mr-publish` checks and
+publishes local commits when you are ready.
+
+| Decision | What happens after approval |
+| --- | --- |
+| Fix | Append commits to the local source branch. Leave the thread open for verification. |
+| Decline | Post the counterevidence. The reviewer can withdraw the finding after checking it. |
+| Defer | Save a [project issue](JOURNAL.md#defer-a-review-finding), post the explanation and resolve the thread. |
+| Skip or discuss | Leave the code and thread alone. |
+
+Use `ori mr threads IID --json` to inspect the same inventory yourself.
+It reads the forge and a private copy of the local review journal without
+claiming a review. Only open discussions with a registered root from your
+account are eligible. Missing roots, unverified agent signatures and mixed
+discussions appear under `blocked`. Human findings stay outside this workflow.
+
+For an approved public reply, use the exact thread ID and `snapshot` from
+that inventory. Supply unsigned Markdown on stdin. Choose one action.
+
+```sh
+ori mr decline IID THREAD --snapshot SNAPSHOT < objection.md
+ori mr defer IID THREAD --snapshot SNAPSHOT --finding F-0042 < deferral.md
+```
+
+An active review or changed discussion blocks the write. Deferral requires
+an accepted open issue matching this project, request, thread, reviewed
+head and current registered base. Check the defect on that base before
+recording it. A problem inherited only from a stacked parent needs a
+decision about the parent. If the reply succeeded but resolution failed,
+inspect the thread and retry with the original inputs only if still valid.
+
 Before relying on a completion note compare its target branch, base and
 head with the current request. Inspect new and reopened threads too.
 
