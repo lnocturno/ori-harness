@@ -142,7 +142,7 @@ def run(args):
         require(args.iid > 0, "expected a positive request number")
         project, api = mr_forge.open_forge(args.repository, "review")
         if args.command == "threads":
-            with mr_journal.preview() as db:
+            with mr_journal.reader() as db:
                 result = Author(api, db).inspect(args.iid)
         else:
             body = mr_forge.review_messages(project).format_reply(sys.stdin.read())
