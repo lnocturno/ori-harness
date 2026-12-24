@@ -332,8 +332,8 @@ leave the last two values null. Time between attempts is excluded.
 ## Local workflow commands
 
 Use `ori --help` to list groups and `ori branch --help` to explore a group.
-Commands print text by default. Add `--json` after the action for scripts
-and agents, for example `ori project show --require dev --json`.
+Add `--json` after the action for structured output and diagnostics in
+scripts and agents, for example `ori project show --require dev --json`.
 The JSON object includes `status`. Exit codes are 0 for `PASS`, 1 for
 `FAIL` (including invalid arguments) and 2 for `BLOCKED` or `INCOMPLETE`.
 
@@ -356,8 +356,9 @@ requires the original branch tip and preserves its final tree.
 before fast-forwarding. Use `ori branch deliver --help` for the required
 worktree and revision arguments.
 
-Use [`ori mr status`](MR_MONITOR.md#view-personal-status) to inspect open
-requests. The [publication commands](#inspect-the-publication-sequence)
+Use [`ori mr status`](MR_MONITOR.md#view-personal-status) to inspect your
+open requests and [`ori mr monitor status --all`](MR_MONITOR.md#inspect-the-queue)
+to see which reviews are in progress. The [publication commands](#inspect-the-publication-sequence)
 prepare, publish and verify a single topic on GitHub or GitLab.
 
 Use `ori report verify DIR --head SHA --base BASE` to verify an

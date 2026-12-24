@@ -6,14 +6,15 @@ in a bound clone and ask `$ori-mr-review #123 drafts only` on GitHub or
 on a ready request without that restriction can publish findings.
 
 The monitor tracks assignments and discussion history across chats.
-Both platforms use the same local journal. In the CLI examples, `IID`
-means the decimal request number in the selected project.
+Both platforms use the same local journal. Run `ori mr monitor --help`
+for the actions below. `IID` means the decimal request number in the
+selected project.
 
 | Task | Command or guide | Effect |
 | --- | --- | --- |
 | View your open work | [`ori mr status`](#view-personal-status) | Group personal and maintainer requests without updating the queue. |
-| Inspect one request | `ori-mr-monitor show 123` | Read the remote state and reconcile local observations. |
-| Inspect monitored projects | `ori-mr-monitor status --all` | See queue status without taking work. |
+| Inspect one request | `ori mr monitor show 123` | Read the remote state and reconcile local observations. |
+| Inspect monitored projects | `ori mr monitor status --all` | See queue status without taking work. |
 | Establish a baseline | [`scan`](#queue-selection) | Record what was already open. |
 | Take one assignment | [`next`](#take-the-next-available-mr) | Acquire a claim if work is available. |
 | Coordinate regular polling | [Scheduled monitoring chat](#scheduled-monitoring-chat) | Set the schedule, scope and permitted actions. |
@@ -24,6 +25,18 @@ commands. Configure [GitHub](INSTALLATION.md#connect-github) or
 [GitLab](INSTALLATION.md#connect-gitlab) access on the workstation. The
 monitor checks the binding and `review` capability before contacting
 the forge.
+
+Put options after the action. Use `--repository PATH` for one bound clone
+or `--all` with `status` and `next` for registered queues. Journal actions
+accept `--database PATH` to select a different [journal](#shared-journal).
+
+`status` displays a table and `format-finding` prints the draft. Other
+actions display structured review data. Add `--json` for compact JSON,
+including [failure diagnostics](AGENT_WORKFLOW.md#local-workflow-commands).
+A partial inventory returns `INCOMPLETE` with the available rows and errors.
+If `next` acquires a claim, it returns `PASS` even if an earlier queue
+failed. Use the claim and report any errors. An incomplete walk without
+a claim returns `INCOMPLETE` and `reason=incomplete_scan`.
 
 ## View personal status
 
@@ -99,12 +112,12 @@ The shared journal keeps claims separate by forge, host,
 project and account even when requests share a number.
 
 ```sh
-ori-mr-monitor status --all
-ori-mr-monitor --repo ../sample status
-ori-mr-monitor --repo ../library status
+ori mr monitor status --all
+ori mr monitor status --repository ../sample
+ori mr monitor status --repository ../library
 ```
 
-Run `ori-mr-monitor status` for a table of all open non-draft MRs, including
+Run `ori mr monitor status` for a table of all open non-draft MRs, including
 your own and the backlog. Use `status --json` for structured output and
 lease deadlines. This observes current discussions without claiming work,
 renewing leases or establishing the initial baseline. Pending roles include
@@ -116,7 +129,7 @@ Use a different `--worker NAME` in each chat to label its claims. The label
 is optional for `start` and `repeat`. Only the private token grants
 ownership. A dash in the worker column can also mean an unnamed owner.
 
-Run `ori-mr-monitor scan` for JSON covering every opened
+Run `ori mr monitor scan` for JSON covering every opened
 non-draft request in the selected project. Each entry contains its URL,
 author, title, description, review decision and discussion history. It can
 also include labels and a milestone. The shared [review contract](../workflow/mr_contract.py)
@@ -141,21 +154,20 @@ defines the snapshot returned by each adapter.
   parents leave that evidence unknown.
 
 Discussions include their forge IDs, open or resolved
-status, standalone comments, replies and diff positions. Use `--repo PATH`
-before the subcommand when running from another directory. GitLab projects
+status, standalone comments, replies and diff positions. GitLab projects
 use the origin host's authenticated `glab api` session. See [GitLab CLI setup](INSTALLATION.md#connect-gitlab).
 
 For a smaller inventory or the full history of one MR, use
 
 ```sh
-ori-mr-monitor scan --summary
-ori-mr-monitor show 123
+ori mr monitor scan --summary
+ori mr monitor show 123
 ```
 
 ## Take the next available MR
 
 ```sh
-ori-mr-monitor next --worker review-1 --include-own --review-existing
+ori mr monitor next --worker review-1 --include-own --review-existing
 ```
 
 This command reserves work. Use `status` for inspection. Each call walks
@@ -192,7 +204,7 @@ claim credentials. Start each manual or scheduled poll without it.
 
 An unavailable project appears in `errors` and other queues remain eligible.
 Errors name their own projects, which can differ from the claim.
-Use `--repo` and `--skip-iid` only in single-clone mode.
+Use `--repository` and `--skip-iid` only in single-clone mode.
 
 ## Queue selection
 
@@ -236,7 +248,7 @@ The same absence is reported once, across revisions.
 
 ## Claim and resume a review
 
-Use `ori-mr-monitor start IID` for a manual review and `start IID --version VERSION_ID`
+Use `ori mr monitor start IID` for a manual review and `start IID --version VERSION_ID`
 for a queued entry. This returns the current snapshot, eligibility, claim and
 saved review context together. Use `show` for inspection without a claim.
 For an explicit full repeat, use `start IID --version VERSION_ID --again`.
@@ -273,7 +285,7 @@ their original range and evidence. After planning, read them from
 `review_plan.passes.carried_candidates` and decide them on the new version.
 The new assignment starts with no completed passes.
 
-For an explicit incremental review, use `ori-mr-monitor repeat IID VERSION_ID`.
+For an explicit incremental review, use `ori mr monitor repeat IID VERSION_ID`.
 Read `version.id` from `show IID`. The command acquires
 the claim and returns `previous_version` and the token for `$ori-mr-review`.
 To switch your own active pass in place, append `--token TOKEN`. Other owners
@@ -287,8 +299,8 @@ target comes from `project.github_repository`. The local origin and contributor
 forks can differ from the target. To inspect a pull request and its queue, run
 
 ```sh
-ori-mr-monitor --repo ../sample show 123
-ori-mr-monitor --repo ../sample status
+ori mr monitor show 123 --repository ../sample
+ori mr monitor status --repository ../sample
 ```
 
 The adapter reads the target branch in the configured repository.
@@ -409,7 +421,7 @@ and coverage. When `series` becomes ready, `series_brief` contains the
 first-round candidate IDs, locations, causes, triggers and effects. Claimed
 snapshots include the same brief when resuming this round. Full evidence
 stays in `review_plan.passes.results` from `show`. For drafts, the offline
-`ori-mr-monitor series-brief` command accepts a pass plan on stdin.
+`ori mr monitor series-brief` command accepts a pass plan on stdin.
 
 Completion requires every assigned result and keeps the receipts in the checkpoint.
 In full reviews, `code`, `tests` and the optional `kernel` pass run in
@@ -495,7 +507,7 @@ manifest controls language and public causes. The review skill controls
 message format and completion. Finish or reconcile in-flight publications
 before switching the installed version.
 
-1. Begin each manual or scheduled poll with `ori-mr-monitor next --all --worker NAME`
+1. Begin each manual or scheduled poll with `ori mr monitor next --all --worker NAME --json`
    and no cursor. This includes unfinished reviews from earlier polls.
 2. Inspect `errors` on every response. End the poll when `claimed=false` or
    the queue itself cannot advance. Otherwise invoke `$ori-mr-review` on the
@@ -504,7 +516,7 @@ before switching the installed version.
 3. Finish the assignment or follow the skill's
    [interruption procedure](../skills/ori-mr-review/SKILL.md#interrupted-reviews).
    A failure confined to one MR ends only that assignment.
-4. In either case, continue with `ori-mr-monitor next --all --worker NAME --cursor CURSOR`.
+4. In either case, continue with `ori mr monitor next --all --worker NAME --cursor CURSOR --json`.
    Use the last successful claim's cursor from this chat's current poll.
    It skips every MR already taken, including those released unfinished.
    Repeat from step 2.
@@ -513,7 +525,7 @@ Use `status --all` for progress. Report the project, IID, SHA, discussion
 links, newly missing thread IDs and errors. Stay quiet when there is no update.
 
 For a single clone without a registry, use
-`ori-mr-monitor next --worker NAME --include-own --review-existing`
+`ori mr monitor next --worker NAME --include-own --review-existing --json`
 from that clone. Use `--skip-iid IID` for each assignment already taken
 during the poll instead of a cursor. Use `status` for that clone.
 

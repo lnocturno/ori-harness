@@ -67,7 +67,7 @@ commit the new submodule revision here.
 | [workflow/mr_journal.py](../workflow/mr_journal.py) | Owns the versioned SQLite schema, per-MR locks, checkpoints and saved plans. |
 | [workflow/mr_plan.py](../workflow/mr_plan.py) | Selects review actions and exposes the next dispatchable roles. |
 | [workflow/mr_status.py](../workflow/mr_status.py), [workflow/mr_table.py](../workflow/mr_table.py) | Select personal and maintainer requests, interpret live reviews on a private journal copy and display project groups for `ori mr status`. |
-| [workflow/mr_monitor.py](../workflow/mr_monitor.py) | Parses commands and displays queue status. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
+| [workflow/mr_monitor.py](../workflow/mr_monitor.py) | Registers the `ori mr monitor` actions, dispatches reviews and displays queue status. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
 | [workflow/mr_queues.py](../workflow/mr_queues.py) | Rotate between registered queues and return one project-qualified claim per call. |
 | [workflow/mr_review.py](../workflow/mr_review.py) | Coordinates the queue, claims, review passes and completion. |
 | [workflow/mr_threads.py](../workflow/mr_threads.py) | Matches agent-owned threads, checks verdict freshness and handles replies and resolutions. |
