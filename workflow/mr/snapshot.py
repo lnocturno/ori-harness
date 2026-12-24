@@ -66,21 +66,29 @@ class ReviewSnapshots:
         except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
             result["error"] = str(error)
 
-    def snapshot(self, iid, *, discussions=True, ci=True) -> Snapshot:
+    def pin_revision(self, iid) -> Snapshot:
+        """Check the live target and patch identity without loading threads or CI jobs."""
         item, raw = self.observe_request(iid)
-        if discussions:
-            return self.with_discussions(item, ci=ci)
-        if ci:
-            self.load_ci(item, raw, summary=True)
+        self.load_ci(item, raw, summary=True)
         return item
 
-    def with_discussions(self, item, *, ci=True):
+    def _discussions(self, item):
         iid = item["iid"]
         notes = self.discussions(iid)
         after, raw = self.observe_request(iid)
         if after != dict(item, ci=None):
             raise ValueError("request changed during inventory, refresh the snapshot")
         after["discussions"] = notes
-        if ci:
-            self.load_ci(after, raw, summary=False)
-        return after
+        return after, raw
+
+    def discussion_snapshot(self, iid) -> Snapshot:
+        """Verify both ends of a discussion read before acting on a thread."""
+        return self._discussions(self.pin_revision(iid))[0]
+
+    def review_snapshot(self, iid, *, pin=None) -> Snapshot:
+        """Include CI evidence only for a reviewer reading the full context."""
+        if pin is not None and pin["iid"] != iid:
+            raise ValueError("pin belongs to another request")
+        item, raw = self._discussions(pin or self.pin_revision(iid))
+        self.load_ci(item, raw, summary=False)
+        return item
