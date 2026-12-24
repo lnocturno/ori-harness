@@ -55,7 +55,7 @@ class FakeGitLab(GitLab):
 
     def add(self, iid, *, target_branch="develop", **changes):
         item = dict(
-            iid=iid,
+            iid=iid, title="MR", web_url=f"mr/{iid}",
             author={"id": 2},
             state="open",
             draft=False,
@@ -67,7 +67,15 @@ class FakeGitLab(GitLab):
         self.items[iid] = item
         return item
 
-    def opened(self):
+    def batch(self, rows, submit):
+        for row in rows:
+            iid = row["iid"]
+            yield row, submit(self.pin_revision, iid), submit(self.discussions, iid), None
+
+    def approved(self, item):
+        return False
+
+    def list_open(self):
         return [r for r in self.items.values() if r["state"] == "open"]
 
     def discussion(self, iid, discussion_id):

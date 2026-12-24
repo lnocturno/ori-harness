@@ -249,7 +249,7 @@ review_existing = false
         self.assertNotEqual(resumed["token"], token)
 
     def test_queue_failure_stays_with_its_clone(self):
-        with patch.object(self.app, "opened", side_effect=OSError("offline")):
+        with patch.object(self.app, "list_open", side_effect=OSError("offline")):
             result = self.cli("next", "--all")
             self.assertEqual(result["project_name"], "lib")
             self.assertTrue(result["claimed"] and result["token"])
