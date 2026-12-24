@@ -117,7 +117,7 @@ class HarnessProject(unittest.TestCase):
         self.assertFalse(result["unbound"])
         self.assertEqual(self.git("config", "harness.project", cwd=repo), "other")
         self.assertEqual(self.ori("project", "doctor", "--all")["projects"], {})
-        self.assertTrue((self.home / "state/ori-harness/audit/journal.sqlite3").is_file())
+        self.assertFalse((self.home / "state/ori-harness/journal").exists())
 
     def test_readiness_tracks_live_links_across_checkout_updates(self):
         report = self.ori("project", "doctor", "--all", status=2)

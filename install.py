@@ -23,7 +23,6 @@ def personal_links(home, bindir):
         (ROOT / "tools/ori-check", bindir / "ori-check"),
         (ROOT / "tools/ori-osak", bindir / "ori-osak"),
         (ROOT / "workflow/ori-delegate", bindir / "ori-delegate"),
-        (ROOT / "workflow/ori-journal", bindir / "ori-journal"),
         (ROOT / "workflow/ori-audit", bindir / "ori-audit"),
         (ROOT / "workflow/ori-audit-fix", bindir / "ori-audit-fix"),
         (ROOT / "workflow/ori-audit-triage", bindir / "ori-audit-triage"),

@@ -4,9 +4,9 @@ import json
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
+import journal
+import project_sources as projects
 from task_tree import require
-
-from . import journal, projects
 
 
 def normalize(path):
@@ -52,13 +52,13 @@ def assignment(plan):
         prompt.append("Begin your report with a short paragraph on areas examined and open leads.")
     if plan.get("known_ids") or plan.get("earlier_findings"):
         prompt.extend([
-            "To skip duplicates, use ori-journal list PATH or ori-journal search TEXT.",
-            "Use ori-journal show ID for details. Follow next_page with --page N as needed.",
+            "To skip duplicates, use ori journal list PATH or ori journal search TEXT.",
+            "Use ori journal show ID for details. Follow next_page with --page N as needed.",
         ])
     prompt.extend([
         "Report only new findings relevant to the question. Explain why each matters.",
         "Save each as you go. Pipe its Markdown description to",
-        "ori-journal add PATH --title 'short heading' using a related tracked file.",
+        "ori journal add PATH --title 'short heading' using a related tracked file.",
         "Return a Markdown summary of what you examined, conclusions and limitations.",
     ])
     if plan["request"]:

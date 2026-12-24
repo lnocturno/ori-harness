@@ -387,10 +387,9 @@ executables = ["run"]
             self.git("-C", self.app, "config", "--local", "harness.branchPrefix"), "user/team"
         )
         self.assertEqual((self.bin / "ori").resolve(), self.harness / "workflow/ori")
-        self.assertEqual(
-            json.loads(subprocess.check_output([self.bin / "ori-journal", "list"], env=self.env)),
-            [],
-        )
+        listed = self.ori("journal", "list", "--all", cwd=self.worktree)
+        self.assertEqual(listed["items"], [])
+        self.assertFalse((self.bin / "ori-journal").is_symlink())
         triage = self.bin / "ori-audit-triage"
         self.assertEqual(triage.resolve(), self.harness / "workflow/ori-audit-triage")
         empty = subprocess.check_output([triage, "run", "--all"], cwd=self.worktree, env=self.env)
