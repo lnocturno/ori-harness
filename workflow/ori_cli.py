@@ -1,4 +1,4 @@
-"""Manage ORI Harness projects, branches, snapshots and check reports."""
+"""Manage ORI Harness projects, branches, merge requests, snapshots and check reports."""
 
 import argparse
 import json
@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 
 import branches
+import mr_status
+import mr_table
 import project_registry
 import snapshots
 from git_ops import CheckBlocked, CheckError, git
@@ -114,6 +116,14 @@ def branch_commands(group):
                        help="make one commit with the message in this file")
 
 
+def mr_commands(group):
+    status = command(group.add_subparsers(required=True), "status",
+                     "Show open merge requests and pull requests across projects", mr_status.status)
+    status.add_argument("--mine", action="store_true", help="only requests you authored")
+    status.add_argument("--project", help="only this registered project")
+    status.set_defaults(display=mr_table.display)
+
+
 def snapshot_commands(group):
     actions = group.add_subparsers(required=True)
     verify = command(actions, "verify", "Check the committed range and worktree contents",
@@ -159,6 +169,7 @@ def parse_args(argv):
     groups = parser.add_subparsers(required=True)
     project_commands(groups.add_parser("project", help="manage local project bindings"))
     branch_commands(groups.add_parser("branch", help="deliver or integrate a topic"))
+    mr_commands(groups.add_parser("mr", help="inspect merge requests and pull requests"))
     snapshot_commands(groups.add_parser("snapshot", help="verify or recover a worktree"))
     report_commands(groups.add_parser("report", help="inspect worker evidence"))
     return parser.parse_args(argv)
@@ -193,6 +204,7 @@ def print_result(result):
 
 
 def main(argv):
+    display = print_result
     try:
         args = parse_args(argv)
     except CheckError as exc:
@@ -202,10 +214,12 @@ def main(argv):
     else:
         machine = args.json
         result = execute(args)
+        if result["status"] in ("PASS", "INCOMPLETE"):
+            display = getattr(args, "display", print_result)
     if machine:
         print(json.dumps(result, sort_keys=True))
     else:
-        print_result(result)
+        display(result)
     return {"PASS": 0, "FAIL": 1, "INCOMPLETE": 2, "BLOCKED": 2}[result["status"]]
 
 

@@ -15,6 +15,7 @@ picker in the desktop app or the equivalent invocation in
 | The checked changes on the local base branch | [Merge a local series](#merge-a-local-series) |
 | A title and description, or a published request | [Open a merge request or pull request](#open-a-merge-request-or-pull-request) |
 | Draft feedback or published findings | [Review a change](#review-a-change) |
+| An overview of your open MRs and PRs | [View personal status](MR_MONITOR.md#view-personal-status) |
 | A single answer or an unapplied patch | [Delegate a task](#delegate-a-task) |
 | A persistent set of findings and decisions | [Audit, assess and repair](AUDIT.md) |
 

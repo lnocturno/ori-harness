@@ -1,0 +1,149 @@
+"""Render project groups without terminal escapes in redirected output."""
+
+import os
+import shutil
+import sys
+import time
+import unicodedata
+from typing import NamedTuple
+
+LABELS = {
+    "passed": ("✓ Passed", "32"),
+    "findings": ("● {open} open", "31"),
+    "pending": ("◷ Pending", "33"),
+    "recheck": ("◷ Recheck", "33"),
+    "reviewing": ("↻ Reviewing", "34"),
+    "blocked": ("! Blocked", "31"),
+    "disabled": ("Disabled", "90"),
+    "draft": ("Draft", "90"),
+    "unknown": ("? Unknown", "90"),
+}
+
+
+def clean(text):
+    return "".join(char if char.isprintable() else " " for char in text)
+
+
+def fit(text, width):
+    used = 0
+    for index, char in enumerate(text):
+        cells = 1 + (unicodedata.east_asian_width(char) in "WF")
+        if unicodedata.combining(char):
+            cells = 0
+        if used + cells > width or (used + cells == width and index + 1 < len(text)):
+            return text[:index] + "…" + " " * (width - used - 1)
+        used += cells
+    return text + " " * (width - used)
+
+
+def elapsed(seconds):
+    for limit, unit in ((86400, "d"), (3600, "h"), (60, "m")):
+        if seconds >= limit:
+            return f"{seconds // limit}{unit}"
+    return "<1m"
+
+
+def labels(row, now):
+    agent, human = row["agent"], row["human"]
+    label, color = LABELS[agent["state"]]
+    label = label.format(**agent)
+    if agent["since"] is not None:
+        label += " " + elapsed(max(0, now - agent["since"]))
+    if agent["open"] and agent["state"] != "findings":
+        label += f" ({agent['open']})"
+    feedback = {True: "✓", False: "", None: "?"}[human["approved"]]
+    if human["open"]:
+        feedback = f"{feedback} ● {human['open']}".strip()
+    return label, color, feedback or "—"
+
+
+def prefixes(rows):
+    last = {row["parent"]: row["iid"] for row in rows}
+    stems = {}
+    for row in rows:
+        parent = row["parent"]
+        end = last[parent] == row["iid"]
+        base = stems[parent] if parent else ""
+        stems[row["iid"]] = base + (("  " if end else "│ ") if parent else "")
+        yield base + (("└─" if end else "├─") if parent else "")
+
+
+class Line(NamedTuple):
+    project: str
+    row: dict
+    prefix: str
+    star: str
+    agent: str
+    style: str
+    human: str
+
+    @property
+    def number_width(self):
+        return len(self.prefix + str(self.row["iid"]) + self.star)
+
+
+def request_lines(groups, now):
+    for group in groups:
+        rows = group["merge_requests"]
+        project = group["name"]
+        for row, prefix in zip(rows, prefixes(rows)):
+            star = " ★" if group["maintainer"] and row["mine"] else ""
+            yield Line(project, row, prefix, star, *labels(row, now))
+            project = ""
+
+
+def table(groups, *, width, now, color, links):
+    def paint(text, style):
+        return f"\033[{style}m{text}\033[0m" if color else text
+
+    if not groups:
+        return "No registered projects with review support."
+    data = list(request_lines(groups, now))
+    lines = []
+    if data:
+        project_width = max(7, *(len(line.project) for line in data))
+        ref_width = max(2, *(line.number_width for line in data))
+        agent_width = max(5, *(len(line.agent) for line in data))
+        human_width = max(5, *(len(line.human) for line in data))
+        # Five two-space gaps and the six-column round count.
+        title_width = max(8, width - project_width - ref_width - agent_width - human_width - 16)
+        lines.append(f"{'PROJECT':<{project_width}}  {'MR':<{ref_width}}  {'TITLE':<{title_width}}"
+                     f"  {'AGENT':<{agent_width}}  {'HUMAN':<{human_width}}  ROUNDS")
+        for line in data:
+            if line.project:
+                lines.append("")
+            project = paint(line.project.ljust(project_width), "1")
+            row = line.row
+            ref = str(row["iid"])
+            url = row["web_url"]
+            if links and url.startswith(("https://", "http://")) and url.isprintable():
+                ref = f"\033]8;;{url}\033\\{ref}\033]8;;\033\\"
+            attention = "33" if row["human"]["open"] else line.style
+            number = paint(ref + line.star, ("1;" if line.star else "") + attention)
+            number = line.prefix + number + " " * (ref_width - line.number_width)
+            title = fit(clean(row["title"]), title_width)
+            agent = paint(line.agent.ljust(agent_width), line.style)
+            human = paint(line.human.ljust(human_width), "33" if "●" in line.human else
+                          "32" if line.human == "✓" else "90")
+            rounds = row["rounds"] if row["rounds"] is not None else "?"
+            lines.append(f"{project}  {number}  {title}  {agent}  {human}  {rounds:>6}")
+        lines.append("")
+
+    errors = [f"{group['name']}  {clean(error)}" for group in groups for error in group["errors"]]
+    empty = [g["name"] for g in groups if not g["merge_requests"] and not g["errors"]]
+    drafts = sum(line.row["draft"] for line in data)
+    passed = sum(line.row["agent"]["state"] == "passed" for line in data)
+    count = f"{len(data)} shown · incomplete" if errors else f"{len(data)} open"
+    draft_count = "1 draft" if drafts == 1 else f"{drafts} drafts"
+    lines.append(f"{count} · {draft_count} · {passed} passed")
+    if empty:
+        lines.append("No open requests in " + ", ".join(empty))
+    lines.extend(paint(f"! {error}", "31") for error in errors)
+    return "\n".join(lines)
+
+
+def display(result):
+    terminal = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
+    width = min(shutil.get_terminal_size().columns, 140) if terminal else 110
+    print(table(result["projects"], width=width, now=int(time.time()),
+                color=terminal and "NO_COLOR" not in os.environ, links=terminal))

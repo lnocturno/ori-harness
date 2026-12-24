@@ -28,8 +28,12 @@ def open_forge(path, capability, *, expected=None):
     project = projects.select(root, capability=capability)
     if expected is not None and project.name != expected:
         raise ValueError(f"{root} is bound to {project.name!r}, expected {expected!r}")
+    return project, client(root, project)
+
+
+def client(root, project):
     if project.forge == "github":
-        return project, GitHub(root, project.github_repository)
+        return GitHub(root, project.github_repository)
     if project.forge == "gitlab":
-        return project, GitLab(root)
+        return GitLab(root)
     raise ValueError(f"{project.name}: unsupported MR forge {project.forge!r}")

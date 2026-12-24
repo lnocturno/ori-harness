@@ -131,12 +131,17 @@ review_existing = false
 repository = "~/src/sample"
 ref = "main"
 monitor = true
+maintainer = true
 ```
 
 - A configured repository takes precedence over the stored path. Use an
   absolute path or a path starting with `~/`. Keep the clone binding and
   the key in agreement. `ref` names a local branch. If you omit it, a
   registration for the same path can supply the branch.
+- Set `maintainer = true` to see everyone's open requests for this project in
+  [`ori mr status`](MR_MONITOR.md#view-personal-status). The default shows
+  requests you authored. This preference grants no review or publication
+  permissions and leaves scheduling unchanged.
 - Only projects with `monitor = true` participate in `next --all` and
   `status --all`. For `include_own` and `review_existing`, a project value
   overrides `[monitor]`, then the default is `false`. Explicit CLI flags

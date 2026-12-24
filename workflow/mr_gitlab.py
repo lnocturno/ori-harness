@@ -63,11 +63,22 @@ class GitLab(ReviewSnapshots):
     def reference(self, iid):
         return f"!{iid}"
 
-    def opened(self):
-        rows = self.get(
+    def open_rows(self):
+        return self.get(
             self.mrs, paginate=True, state="opened", scope="all", order_by="created_at", sort="asc"
         )
-        return [dict(iid=row["iid"], draft=row["draft"]) for row in rows]
+
+    def opened(self):
+        return [dict(iid=row["iid"], draft=row["draft"]) for row in self.open_rows()]
+
+    def status_requests(self):
+        return [dict(iid=row["iid"], draft=row["draft"], author=author_item(row["author"]),
+                     title=row["title"], web_url=row["web_url"]) for row in self.open_rows()]
+
+    def approved(self, item):
+        approvals = self.get(f"{self.mrs}/{item['iid']}/approvals")
+        return any(entry["user"]["id"] != item["author"]["id"]
+                   for entry in approvals["approved_by"])
 
     def discussion_path(self, iid, discussion_id):
         return f"{self.mrs}/{iid}/discussions/{quote(discussion_id, safe='')}"
@@ -170,8 +181,11 @@ class GitLab(ReviewSnapshots):
         refs = mr.get("diff_refs") or {}
         if all(latest.get(k + "_commit_sha") and latest[k + "_commit_sha"] == refs.get(k + "_sha")
                for k in ("base", "start", "head")):
-            return DiffRefs(id=latest["id"], base=refs["base_sha"], start=refs["start_sha"],
-                            head=refs["head_sha"]), latest["id"]
+            diff = DiffRefs(id=latest["id"], base=refs["base_sha"], start=refs["start_sha"],
+                            head=refs["head_sha"])
+            if latest.get("created_at"):
+                diff["created_at"] = latest["created_at"]
+            return diff, latest["id"]
         return None, None
 
     def ci_evidence(self, mr, head, *, summary):

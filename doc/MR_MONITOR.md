@@ -11,6 +11,7 @@ means the decimal request number in the selected project.
 
 | Task | Command or guide | Effect |
 | --- | --- | --- |
+| View your open work | [`ori mr status`](#view-personal-status) | Group personal and maintainer requests without updating the queue. |
 | Inspect one request | `ori-mr-monitor show 123` | Read the remote state and reconcile local observations. |
 | Inspect monitored projects | `ori-mr-monitor status --all` | See queue status without taking work. |
 | Establish a baseline | [`scan`](#queue-selection) | Record what was already open. |
@@ -23,6 +24,58 @@ commands. Configure [GitHub](INSTALLATION.md#connect-github) or
 [GitLab](INSTALLATION.md#connect-gitlab) access on the workstation. The
 monitor checks the binding and `review` capability before contacting
 the forge.
+
+## View personal status
+
+Run from any directory with [registered projects](CONFIGURATION.md#local-project-registry).
+
+```sh
+ori mr status
+ori mr status --mine
+ori mr status --project sample --json
+```
+
+The table groups requests by project. The default scope is the authenticated
+author's requests. Set `maintainer = true` on a project to include other
+authors there. A star marks your requests in those projects. Use `--mine`
+to narrow the view. The MR column links directly to the request on either
+forge. The footer counts open requests, drafts and successful agent reviews,
+then lists projects with no matching requests. Failed queries appear separately.
+
+Agent-reviewed requests with no remaining agent work come first. Within
+that group, approved changes without open human threads lead, followed by
+changes without human feedback and then those with open human threads.
+Next come agent findings, active reviews, rechecks, pending reviews,
+blocked or unavailable reviews, and finally drafts. Within a tier, older
+known state timestamps lead, then higher request numbers.
+
+A child targets its parent's source repository and branch. Only a unique
+visible match nests. Each stack stays with its root, even if a child would
+otherwise sort earlier. Projects sort by their highest-priority root,
+keeping registry order for ties. JSON preserves the same ordering, empty
+projects and native forge references.
+
+- **AGENT** shows `Pending`, `Reviewing` or `Recheck` while work is outstanding.
+  Counts in parentheses include still-open threads from prior revisions.
+  `Passed` requires a completed review of the current revision, its visible
+  completion note and no outstanding agent findings or follow-up. A missing
+  tracked thread blocks that result. `Disabled` means scheduling excludes
+  this request. A manual review can still supply a result.
+- **HUMAN** shows approval and the open human thread count independently.
+  An open discussion counts once by its root. Only a root from your
+  authenticated account with a journal receipt or agent signature counts
+  as an agent finding. A reply does not change the root's category.
+  A signature alone grants no permission to edit or resolve a thread.
+- **ROUNDS** counts distinct completed revisions recorded in this account's
+  journal. Rechecking replies or repeating the same revision does not
+  increase it. Times use known events only, such as a GitLab diff version,
+  the current review start or the published completion note.
+
+The command skips CI and reconciles discussions in memory. An unavailable
+project, snapshot or approval produces an incomplete result with exit code 2
+and preserves the other rows. JSON includes links, authors, branch and revision
+coordinates, parent numbers, separate agent and human signals, and errors
+per project. Unknown approvals appear as `null`.
 
 ## Project context
 
