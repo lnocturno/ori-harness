@@ -67,11 +67,14 @@ commit the new submodule revision here.
 | [workflow/mr/review/messages.py](../workflow/mr/review/messages.py) | Renders headers, findings and completion notes in the project's public language. Adds verified model IDs to the [Codex signature](../workflow/agents/codex/__init__.py). |
 | [workflow/mr/state.py](../workflow/mr/state.py) | Owns the versioned SQLite schema, per-MR locks, checkpoints and saved plans. |
 | [workflow/mr/review/plan.py](../workflow/mr/review/plan.py) | Selects review actions and exposes the next dispatchable roles. |
-| [workflow/mr/status.py](../workflow/mr/status.py), [workflow/mr/table.py](../workflow/mr/table.py) | Select personal and maintainer requests, interpret live reviews on a private journal copy and display project groups for `ori mr status`. |
+| [workflow/mr/status.py](../workflow/mr/status.py), [workflow/mr/table.py](../workflow/mr/table.py) | Select personal and maintainer requests, combine observations with current journal receipts and display project groups for `ori mr status`. |
 | [workflow/mr/fix.py](../workflow/mr/fix.py) | Inspect agent threads as the author and guard approved replies and deferrals. [ori-mr-fix](../skills/ori-mr-fix/SKILL.md) owns investigation and plan approval. |
-| [workflow/mr/cli.py](../workflow/mr/cli.py) | Registers the `ori mr monitor` actions, dispatches reviews and displays queue status. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
+| [workflow/mr/cli.py](../workflow/mr/cli.py) | Registers the `ori mr` command tree, dispatches reviews and displays queue status. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
+| [workflow/mr/inventory.py](../workflow/mr/inventory.py) | Refresh compact forge observations, bound concurrency and share the disposable SQLite inventory between processes. |
+| [workflow/mr/observations.py](../workflow/mr/observations.py) | Reduce discussions to facts and interpret those facts with current local review progress. |
+| [workflow/mr/monitor.py](../workflow/mr/monitor.py) | Display a project queue, establish its baseline and check live candidates before taking work. |
 | [workflow/mr/queues.py](../workflow/mr/queues.py) | Rotate between registered queues and return one project-qualified claim per call. |
-| [workflow/mr/review/session.py](../workflow/mr/review/session.py) | Coordinates the queue, claims, review passes and completion. |
+| [workflow/mr/review/session.py](../workflow/mr/review/session.py) | Owns individual claims, review passes and completion. |
 | [workflow/mr/threads.py](../workflow/mr/threads.py) | Matches agent-owned threads, checks verdict freshness and handles replies and resolutions. |
 | [workflow/mr/forge/bind.py](../workflow/mr/forge/bind.py) | Checks the local binding and requested capability before selecting the forge adapter. Binds the public language and attribution policy independently of the adapter. |
 | [workflow/mr/publish.py](../workflow/mr/publish.py) | Pins branches, locks the saved plan, validates gitlinks and reports, pushes the SHA and verifies creation or reuse on either forge. |
