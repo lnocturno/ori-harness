@@ -350,9 +350,11 @@ appends `— LLM Codex` and the verified ID of the model that wrote the reply
 when supplied. Omit `--model` if the ID is unknown. To recover a receipt
 after a lost response, retry with the same text, model option and `seen_at`.
 
-An authorized `resolve IID THREAD --token TOKEN` requires a
-`fixed` verdict for the current MR and discussion snapshot. To record a
-follow-up decision, pipe the verdict JSON to `thread-verdict IID THREAD
+An authorized `resolve IID THREAD --token TOKEN` requires a `fixed` or
+`withdrawn` verdict for the current MR and discussion snapshot. Use
+`withdrawn` only after independently disproving the finding. Both verdicts
+require evidence and a null remaining trigger. An [author objection](AGENT_WORKFLOW.md#respond-to-an-agent-finding)
+leaves the discussion open for rechecking. To record a follow-up decision, pipe the verdict JSON to `thread-verdict IID THREAD
 --seen-at SEEN_AT --token TOKEN` using the discussion's `seen_at` from `show`.
 Each finding has a journaled marker so a refresh recovers ownership after an
 interrupted publication. Recovery compares the root text with the stored
@@ -460,7 +462,7 @@ continue with reconciliation.
 
 ## Completion and local state
 
-An open agent thread with a current `fixed` verdict appears in
+An open agent thread with a current `fixed` or `withdrawn` verdict appears in
 `pending_resolutions`. Resolve it before completion when authorized.
 If questions remain, pass `--keep-open THREAD` to `complete` for each such ID.
 This acknowledgement covers only the inspected discussion on this revision.
