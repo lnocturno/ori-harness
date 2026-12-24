@@ -236,8 +236,11 @@ when updating scripts and adapter skills. For publication, use
 `$ori-mr-publish` in chat and [`ori mr`](AGENT_WORKFLOW.md#inspect-the-publication-sequence)
 in scripts. Save plans with `ori mr publish prepare --json`. Remove obsolete command
 and skill links only after confirming that they point into this checkout.
-Update scheduled review prompts and scripts that call the monitor directly
-to use [`ori mr monitor`](MR_MONITOR.md). Keep the existing journal in place.
+Use [`ori mr monitor`](MR_MONITOR.md) for queue operations and
+`ori mr review` for individual reviews, including `record-pass`. Update scripts
+that respond to findings to use `ori mr fix`. Use `ori mr publish submit` to
+publish a checked plan. Keep the review journal in place. Scheduled chats
+can follow the [polling guide](MR_MONITOR.md#scheduled-monitoring-chat).
 Repeat project-specific setup for changed project skill links. Open a new
 chat to load the updated instructions. Commands and symlinked skills use
 the files in the installed checkout. [Updating the kit pin](../CONTRIBUTING.md#update-the-pinned-osa-k)
