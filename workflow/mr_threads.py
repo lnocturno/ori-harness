@@ -8,6 +8,18 @@ from mr_contract import ReviewForge
 from mr_journal import digest
 
 
+def registered(db, scope, iid):
+    return dict(db.execute(
+        "SELECT discussion, root_note FROM agent_threads WHERE scope=? AND iid=?", (scope, iid)
+    ))
+
+
+def owns(owned, discussion, user_id):
+    root = next(iter(discussion["notes"]), None)
+    return bool(root and not root.get("system") and discussion["id"] in owned
+                and owned[discussion["id"]] == root["id"] and root["author"]["id"] == user_id)
+
+
 def discussion_evidence(item):
     snapshots = {}
     for thread in item["discussions"]:
@@ -80,12 +92,7 @@ class ThreadJournal:
         iid = item["iid"]
         item["pending_publications"] = self.findings.reconcile(iid, item["discussions"])
         item["discussion_at"] = digest(item["discussions"])
-        owned = dict(
-            self.db.execute(
-                "SELECT discussion, root_note FROM agent_threads WHERE scope=? AND iid=?",
-                (self.scope, iid),
-            )
-        )
+        owned = registered(self.db, self.scope, iid)
         revision = (self.scope, iid, digest(item["version"]))
         row = self.db.execute(
             """SELECT threads, note_id FROM followups
@@ -106,11 +113,8 @@ class ThreadJournal:
         pending_resolutions = []
         for discussion in item["discussions"]:
             notes = discussion["notes"]
-            root = notes[0] if notes else None
             key = discussion["id"]
-            discussion["agent_created"] = bool(
-                root and owned.get(key) == root["id"] and root["author"]["id"] == self.api.user_id
-            )
+            discussion["agent_created"] = owns(owned, discussion, self.api.user_id)
             if discussion["agent_created"]:
                 status = discussion["status"]
                 seen_at, discussion["verdict"] = self.observe_thread(
