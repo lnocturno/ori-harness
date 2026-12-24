@@ -25,6 +25,7 @@ or a checking host may still process source while producing it.
 | `$ori-dev` and `$ori-series` | Create or advance a topic, or reorganize its commits in a separate worktree. | No push. |
 | `$ori-series-finish` and `$ori-series-osak` | Can commit repairs and reorganize the passing topic. Request a report only to leave the topic unchanged. | Can send source to a worker even for a report. |
 | `ori branch merge` | Checks the final series, advances the local base and removes the integrated local topic on success. | Can send source to a worker. Leaves remote refs alone. |
+| [`ori journal`](JOURNAL.md) | Stores local findings, review references and decisions. | No forge access. |
 | `$ori-delegate` and `$ori-audit` | Save prompts, results and job state. Audit also records findings. Audit repair can deliver new local branches. | The chosen executor can read the assigned source. |
 | `$ori-mr-publish … text only` | Drafts a title and body in chat. | No push or request creation. |
 | `$ori-mr-publish` with publication requested | Can prepare commits, run checks and save a publication plan. | Pushes a branch and opens or reuses a pull or merge request. |
@@ -91,7 +92,8 @@ Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 | --- | --- |
 | `ori-harness/projects.sqlite3` | Project names, checkout locations and branches |
 | `ori-delegate/ID/` | Original request, prompt, attempt records, workspace, answers and possible patch |
-| `ori-harness/audit/` | `journal.sqlite3`, saved questions, findings, decisions, reports and unfinished workspaces under `runs/` |
+| `ori-harness/journal/journal.sqlite3` | Findings, evidence, decisions, review references, audit questions and receipts |
+| `ori-harness/audit/runs/` | Audit, assessment and repair plans, reports and unfinished workspaces |
 | `ori-mr-monitor/` | `reviews.sqlite3`, locks, assignments and publication receipts |
 | `ori-check/PROJECT/SHA/` | Project check reports, logs and possible source packs for recovery |
 | `ori-osak/PROJECT/SHA/` | Analyzer reports and invocation archives |

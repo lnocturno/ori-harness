@@ -122,7 +122,8 @@ projects whose adapters support it.
 | Work on a branch, merge it or publish it | [Agent workflows](doc/AGENT_WORKFLOW.md) |
 | Provision a worker or read a failed report | [Remote checks and analysis](doc/ORI_CHECK.md) |
 | Run a recurring review queue | [Review monitor](doc/MR_MONITOR.md) |
-| Investigate and prioritize findings | [Audit journal](doc/AUDIT.md) |
+| Track project issues and deferred review findings | [Project journal](doc/JOURNAL.md) |
+| Investigate, prioritize and repair findings | [Audit](doc/AUDIT.md) |
 | Change the harness | [Contributing](CONTRIBUTING.md) · [Repository map](doc/AGENT_HARNESS.md) · [Design principles](doc/HARNESS.md) |
 
 ## License

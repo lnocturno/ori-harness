@@ -98,8 +98,11 @@ deleted. A repair starts from the registered branch.
 
 ## Findings
 
+The [project journal](JOURNAL.md) also accepts direct entries and deferred
+review findings. Audit assignments have a restricted view of that journal.
+
 In the audit workspace, the auditor pipes each description to
-`ori-journal add PATH --title 'short heading'`. The path identifies a
+`ori journal add PATH --title 'short heading'`. The path identifies a
 related tracked file. The controller collects these records on completion
 or interruption. It saves the final answer separately as the report.
 
@@ -107,39 +110,24 @@ For duplicate checks the auditor sees the project's open findings at launch
 and its own earlier rounds. `--blind` hides the launch snapshot. Other
 executors' new findings and later decisions stay out of this view.
 
-- `ori-journal list PATH` lists titles under a file or directory.
-- `ori-journal search TEXT` matches a literal substring of the path, title
+- `ori journal list PATH` lists titles under a file or directory.
+- `ori journal search TEXT` matches a literal substring of the path, title
   or description, ignoring case. Search is only available to auditors.
-- `ori-journal show F-0042` returns the original text and any short
+- `ori journal show F-0042` returns the original text and any short
   rejection reason saved at launch.
 
 Assessors and editors read their assigned findings. Pages default to 20
 titles or 5 full findings. Choose a size with `--limit N` and follow
 `next_page` with `--page N`. Outside assignments, `list` and `show` return
-the full array unless you request a page or limit.
+the full selection unless you request a page or limit.
 
-Independent passes can share an open finding when project, path, title and
-description match. Comparisons ignore whitespace around the title, CRLF
-versus LF and trailing whitespace at the end of the description. The journal
-preserves the original text and each pass's provenance.
-
-```sh
-ori-journal list --project sample
-ori-journal list --priority high
-ori-journal show --run "$AUDIT_ID" --page 1
-ori-journal list --assessment pending
-ori-journal show --assessment all F-0042
-ori-journal list --closed
-```
-
-Journal queries default to accepted open findings. Use `--assessment`
-to include other decisions. The closed view includes all decisions by
-default. For a mistaken closure use `ori-audit reopen F-0042`.
+See [journal queries and decisions](JOURNAL.md#inspect-and-decide) for
+project, source, run and assessment filters.
 
 ## Independent assessment
 
-Each finding starts `pending`. On completion the chat follows `next_triage`
-once for the new findings of that run. Use `--triage kimi` to request Kimi
+Each new audit finding starts `pending`. On completion the chat follows
+`next_triage` once for the new findings of that run. Use `--triage kimi` to request Kimi
 or `--triage none` to defer. A shell invocation only returns the handoff.
 After an unattended run ask [`$ori-audit-triage`](../skills/ori-audit-triage/SKILL.md)
 to assess the audit ID. The shell example uses a configured Kimi executor.
@@ -166,9 +154,9 @@ One assessor handles each project and source audit, regardless of size.
 It chooses the order and saves decisions individually or in batches.
 
 ```sh
-ori-journal show --remaining --limit 8
-ori-journal assess F-0042 accepted --priority high --reason 'The default setup fails for new users.'
-ori-journal assess - <<'EOF'
+ori journal show --remaining --limit 8
+ori journal assess F-0042 accepted --priority high --reason 'The default setup fails for new users.'
+ori journal assess - <<'EOF'
 F-0043 rejected Duplicates F-0042.
 F-0044 pending The referenced build configuration is missing.
 F-0045 accepted low The workaround is documented and only affects an optional build.
@@ -187,15 +175,15 @@ remain in the journal and in the original assessment report.
 ## Journal repairs
 
 [`$ori-audit-fix`](../skills/ori-audit-fix/SKILL.md) selects only accepted,
-open findings. For both repairs and assessment the default is the current
-project. Select relative paths, `--project NAME`, `--run AUDIT_ID`, global
+open findings from every source. Both repair and assessment default to the
+current project. Select relative paths, `--project NAME`, `--run AUDIT_ID`, global
 IDs or explicitly `--all` across projects. An empty selection costs no call.
 
 Repairs default to high and normal priorities, highest first. Explicit
 finding IDs bypass this default. An explicit `--priority high`, `normal`
 or `low` restricts the whole selection, including IDs. Use `--priority all`
 to include all three levels. The same filters
-work with `ori-journal list` and `show`, which default to all levels.
+work with `ori journal list` and `show`, which default to all levels.
 
 In chat, use `$ori-audit-fix F-0048` with the requested finding ID.
 For a shell run with Kimi, inspect the selection and then use the returned
@@ -208,14 +196,14 @@ ori-audit-fix run --run "$AUDIT_ID" --executor kimi
 ori-audit-fix status "$FIX_ID" --reports
 ```
 
-The editor checks `ori-journal show` against the current registered base
+The editor checks `ori journal show` against the current registered base
 in a private checkout. It prepares its own commits. The controller transfers
 them unchanged to a new local branch per project. Checks, review, publication
 and integration are separate. Submodule findings in `context_only` stay open.
 
 **Preparing a fix leaves the finding open.** After integration, run repair
 again. Only an issue already resolved, obsolete or incorrect on the unedited
-base qualifies for `ori-journal close F-ID --reason '...'` inside the assignment.
+base qualifies for `ori journal close F-ID --reason '...'` inside the assignment.
 The successful attempt's closures apply if the base, registration and
 finding still match. Inspect `findings` for actual outcomes.
 
@@ -226,13 +214,11 @@ Check each group's warnings and retained workspace for undelivered work.
 ## Storage and recovery
 
 The [workstation registry](CONFIGURATION.md#local-project-registry) supplies
-the primary checkout and branch. All chats using the same
-`$XDG_STATE_HOME/ori-harness/audit/` share `journal.sqlite3` and `runs/`.
-The default is `~/.local/state/ori-harness/audit/`. Plans, reports and
-unfinished workspaces live under the run ID. SQLite retains the original
-question, scope and project for independent assessment.
+the primary checkout and branch. Plans, reports and unfinished workspaces
+live under `$XDG_STATE_HOME/ori-harness/audit/runs/ID/`. The shared
+[journal](JOURNAL.md#storage) stores the original question, scope and
+receipts alongside findings and decisions.
 
-Keep the [complete audit directory](DATA.md#local-files) private, including
-unfinished work and external evidence. A different or empty directory has
-no record of these findings. Resume from the original directory with the
-matching stage command and run ID. The journal requires schema 5.
+Keep both [state directories](DATA.md#local-files) private and together
+when moving or restoring work. Resume with the matching stage command and
+run ID from the same workstation state.
