@@ -31,7 +31,9 @@ class ReviewContractTest(unittest.TestCase):
         )
         self.item = dict(iid=1, draft=False, state="open", version=self.version,
                          author=dict(id="author"), discussions=[], ci=None, diff=self.version)
-        self.forge.snapshot.side_effect = self.snapshot
+        self.forge.review_snapshot.side_effect = self.snapshot
+        self.forge.discussion_snapshot.side_effect = self.snapshot
+        self.forge.pin_revision.side_effect = lambda iid: self.snapshot(iid, discussions=False)
         self.monitor = Review(self.forge, self.db, self.messages)
 
     def snapshot(self, iid, *, discussions=True, ci=True):

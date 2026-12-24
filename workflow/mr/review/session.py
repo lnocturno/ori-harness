@@ -92,7 +92,7 @@ class Review:
     @mr_write
     def start(self, iid, version_id=None, *, again=False, worker=None):
         """Return one observed snapshot and acquire only a current, eligible MR."""
-        item = self.api.snapshot(iid)
+        item = self.api.review_snapshot(iid)
         if version_id is not None:
             self.require_ready(item, version_id)
         self.observe(item)
@@ -107,7 +107,7 @@ class Review:
 
     @mr_write
     def claim(self, iid, version_id, again=False, *, repeat=False, token=None, worker=None):
-        item = self.api.snapshot(iid)
+        item = self.api.review_snapshot(iid)
         self.require_ready(item, version_id)
         self.observe(item)
         return self.acquire(item, again, repeat=repeat, token=token, worker=worker)
@@ -215,7 +215,7 @@ class Review:
 
     @mr_write
     def promote_full(self, iid, token):
-        item = self.api.snapshot(iid, ci=False)
+        item = self.api.discussion_snapshot(iid)
         plan, _ = self.observe_claimed_threads(item, token)
         with self.db:
             if plan["action"] == "follow_up":
@@ -238,8 +238,8 @@ class Review:
         coverage=None, findings=None, thread_verdicts=None,
     ):
         self.check_scope(scope)
-        item = self.api.snapshot(iid, discussions=scope is not None or role == "threads",
-                                 ci=False)
+        item = (self.api.discussion_snapshot(iid) if scope is not None or role == "threads"
+                else self.api.pin_revision(iid))
         plan, threads = self.observe_claimed_threads(item, token)
         with self.db:
             if plan.get("finished"):
@@ -312,7 +312,7 @@ class Review:
 
     @mr_write
     def decide(self, iid, token, decisions):
-        item = self.api.snapshot(iid, ci=False)
+        item = self.api.discussion_snapshot(iid)
         plan, _ = self.observe_claimed_threads(item, token)
         with self.db:
             passes = plan.get("passes")
@@ -325,7 +325,8 @@ class Review:
 
     @mr_write
     def show(self, iid, token=None):
-        item = self.api.snapshot(iid, ci=token is None)
+        item = (self.api.review_snapshot(iid) if token is None
+                else self.api.discussion_snapshot(iid))
         if token is not None:
             item["review_plan"], _ = self.observe_claimed_threads(item, token)
         else:
@@ -371,7 +372,7 @@ class Review:
 
     @mr_write
     def complete(self, iid, version_id, token=None, threads_at=None, *, keep_open=()):
-        item = self.api.snapshot(iid, ci=False)
+        item = self.api.discussion_snapshot(iid)
         self.require_ready(item, version_id)
         if not token or threads_at is None:
             raise ValueError(
@@ -458,7 +459,7 @@ class Review:
         marker = completion_marker(version)
         body = self.messages.completion_note(version, since, passes=passes) + "\n\n" + marker
         # Reconcile the forge first, including after a write with a lost response.
-        item = self.api.snapshot(iid, ci=False)
+        item = self.api.discussion_snapshot(iid)
         self.observe_claimed_threads(item, token)
         if (
             item["pending_publications"]
@@ -496,7 +497,7 @@ class Review:
 
     @mr_write
     def publish_thread(self, iid, token, inspected, payload):
-        item = self.api.snapshot(iid, discussions=False)
+        item = self.api.pin_revision(iid)
         if not isinstance(payload, dict) or not item["version"]:
             raise ValueError("expected a finding and an available diff version")
         version = item["version"]
@@ -518,7 +519,7 @@ class Review:
                 models=mr_passes.reviewer_models(plan["passes"]),
             )
         # Reconcile a lost response and check all discussions after locating the quote.
-        item = self.api.snapshot(iid, ci=False)
+        item = self.api.discussion_snapshot(iid)
         plan, _ = self.observe_claimed_threads(item, token)
         with self.db:
             if item["diff"] != refs:
@@ -545,7 +546,7 @@ class Review:
     @mr_write
     def update_thread(self, iid, token, discussion_id, body=None, *, model=None, verdict=None,
                       seen_at=None):
-        item = self.api.snapshot(iid, ci=False)
+        item = self.api.discussion_snapshot(iid)
         self.observe_claimed_threads(item, token)
         if body is not None:
             body = self.messages.format_reply(body, model=model)
@@ -553,7 +554,7 @@ class Review:
 
     @mr_write
     def discard_publication(self, iid, token, marker):
-        item = self.api.snapshot(iid, ci=False)
+        item = self.api.discussion_snapshot(iid)
         self.observe_claimed_threads(item, token)
         with self.db:
             receipt = self.findings.receipt(iid, marker)
