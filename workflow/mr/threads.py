@@ -40,6 +40,82 @@ def completion_marker(version):
     return f"<!-- ori-mr-review:{digest(version)} -->"
 
 
+def fingerprint(version, status, notes, outdated):
+    fields = ("id", "body", "position", "updated_at", "resolved", "resolved_at")
+    state = (status, outdated) if outdated is not None else status
+    return digest([version, state, [
+        [note.get(k) for k in fields] for note in notes
+    ]])
+
+
+def summarize_threads(state, item, user_id):
+    iid = item["iid"]
+    owned = registered(state.db, state.scope, iid)
+    revision = (state.scope, iid, digest(item["version"]))
+    row = state.db.execute(
+        """SELECT threads, note_id FROM followups
+           WHERE scope=? AND iid=? AND revision=?""", revision,
+    ).fetchone()
+    previous = json.loads(row[0]) if row else {}
+    note_id = row[1] if row else None
+    if note_id:
+        marker = completion_marker(item["version"])
+        if not any(
+            d["notes"] and d["notes"][0]["id"] == note_id
+            and d["notes"][0]["author"]["id"] == user_id
+            and marker in d["notes"][0]["body"].splitlines()
+            for d in item["discussions"]
+        ):
+            note_id = None
+    threads = dict.fromkeys(owned, "missing")
+    pending_resolutions = []
+    for discussion in item["discussions"]:
+        key = discussion["id"]
+        discussion["agent_created"] = owns(owned, discussion, user_id)
+        if discussion["agent_created"]:
+            status = discussion["status"]
+            if "seen_at" not in discussion:
+                # An inventory read never records a new observation or issues a verdict.
+                seen_at, verdict = "changed", None
+                saved = state.db.execute(
+                    "SELECT fingerprint, seen_at, verdict FROM thread_reviews "
+                    "WHERE scope=? AND iid=? AND discussion=?", (state.scope, iid, key),
+                ).fetchone()
+                if saved and saved[0] == discussion["fingerprint"]:
+                    seen_at = saved[1]
+                    verdict = json.loads(saved[2]) if saved[2] else None
+            else:
+                seen_at = discussion["seen_at"]
+                verdict = discussion["verdict"]
+            threads[key] = seen_at if status == "open" else status
+            verdict = (verdict or {}).get("status")
+            if status == "open" and verdict in mr_passes.RESOLVABLE:
+                if previous.get(key) == "kept:" + seen_at:
+                    threads[key] = previous[key]
+                else:
+                    pending_resolutions.append(key)
+    changed = sorted(key for key in threads if threads[key] != previous.get(key))
+    outstanding = sorted(key for key, state in threads.items() if state != "resolved")
+    missing = {key for key, state in threads.items() if state == "missing"}
+    reported = {
+        row[0]
+        for row in state.db.execute(
+            "SELECT discussion FROM reported_missing_threads WHERE scope=? AND iid=?",
+            (state.scope, iid),
+        )
+    }
+    item.update(
+        threads_at=digest(threads),
+        changed_agent_threads=changed,
+        pending_resolutions=sorted(pending_resolutions),
+        outstanding_agent_threads=outstanding,
+        missing_agent_threads=sorted(missing),
+        newly_missing_agent_threads=sorted(missing - reported),
+        completion_note_id=note_id,
+    )
+    return threads
+
+
 class ThreadJournal:
     def __init__(self, journal, api: ReviewForge, findings):
         self.journal = journal
@@ -51,15 +127,8 @@ class ThreadJournal:
     def observe_thread(self, item, tid, status, notes, *, outdated=None):
         version = item["version"]
 
-        def fingerprint(notes):
-            fields = ("id", "body", "position", "updated_at", "resolved", "resolved_at")
-            state = (status, outdated) if outdated is not None else status
-            return digest([version, state, [
-                [note.get(k) for k in fields] for note in notes
-            ]])
-
         messages = [note for note in notes if not note.get("system")]
-        current = fingerprint(messages)
+        current = fingerprint(version, status, messages, outdated)
         key = (self.scope, item["iid"], tid)
         row = self.db.execute(
             "SELECT fingerprint, seen_at, verdict FROM thread_reviews "
@@ -68,7 +137,8 @@ class ThreadJournal:
         if not row or row[0] != current:
             seen_at = uuid.uuid4().hex
             verdict = None
-            if row and row[2] and messages and row[0] == fingerprint(messages[:-1]):
+            if (row and row[2] and messages
+                    and row[0] == fingerprint(version, status, messages[:-1], outdated)):
                 # Carry a decision only over the single reply sent for that snapshot.
                 # A fresh read also covers a successful write whose response was lost.
                 last = messages[-1]
@@ -93,62 +163,15 @@ class ThreadJournal:
         item["pending_publications"] = self.findings.reconcile(iid, item["discussions"])
         item["discussion_at"] = digest(item["discussions"])
         owned = registered(self.db, self.scope, iid)
-        revision = (self.scope, iid, digest(item["version"]))
-        row = self.db.execute(
-            """SELECT threads, note_id FROM followups
-               WHERE scope=? AND iid=? AND revision=?""", revision,
-        ).fetchone()
-        previous = json.loads(row[0]) if row else {}
-        note_id = row[1] if row else None
-        if note_id:
-            marker = completion_marker(item["version"])
-            if not any(
-                d["notes"] and d["notes"][0]["id"] == note_id
-                and d["notes"][0]["author"]["id"] == self.api.user_id
-                and marker in d["notes"][0]["body"].splitlines()
-                for d in item["discussions"]
-            ):
-                note_id = None
-        threads = dict.fromkeys(owned, "missing")
-        pending_resolutions = []
         for discussion in item["discussions"]:
-            notes = discussion["notes"]
-            key = discussion["id"]
-            discussion["agent_created"] = owns(owned, discussion, self.api.user_id)
-            if discussion["agent_created"]:
-                status = discussion["status"]
-                seen_at, discussion["verdict"] = self.observe_thread(
-                    item, key, status, notes, outdated=discussion.get("outdated")
+            if owns(owned, discussion, self.api.user_id):
+                discussion["seen_at"], discussion["verdict"] = self.observe_thread(
+                    item, discussion["id"], discussion["status"], discussion["notes"],
+                    outdated=discussion.get("outdated"),
                 )
-                discussion["seen_at"] = seen_at
-                threads[key] = seen_at if status == "open" else status
-                verdict = (discussion["verdict"] or {}).get("status")
-                if status == "open" and verdict in mr_passes.RESOLVABLE:
-                    if previous.get(key) == "kept:" + seen_at:
-                        threads[key] = previous[key]
-                    else:
-                        pending_resolutions.append(key)
-        changed = sorted(key for key in threads if threads[key] != previous.get(key))
-        outstanding = sorted(key for key, state in threads.items() if state != "resolved")
-        missing = {key for key, state in threads.items() if state == "missing"}
-        for key in missing:
+        threads = summarize_threads(self.journal, item, self.api.user_id)
+        for key in item["missing_agent_threads"]:
             self.observe_thread(item, key, "missing", [])
-        reported = {
-            row[0]
-            for row in self.db.execute(
-                "SELECT discussion FROM reported_missing_threads WHERE scope=? AND iid=?",
-                (self.scope, iid),
-            )
-        }
-        item.update(
-            threads_at=digest(threads),
-            changed_agent_threads=changed,
-            pending_resolutions=sorted(pending_resolutions),
-            outstanding_agent_threads=outstanding,
-            missing_agent_threads=sorted(missing),
-            newly_missing_agent_threads=sorted(missing - reported),
-            completion_note_id=note_id,
-        )
         return threads
 
     def threads_to_recheck(self, item, plan):
