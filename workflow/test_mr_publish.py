@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import mr_publish
+import ori_cli
 from fixture_projects import bind_fixture
 from git_ops import CheckBlocked, CheckError, git
 from mr_gitlab import GitLab
@@ -114,11 +114,13 @@ class PublicationTest(PublicationFixture):
         self.api.project = f"team/{name}"
         self.enterContext(patch("mr_forge.GitLab", return_value=self.api))
 
-        def cli(*args):
-            with (patch.object(sys, "argv", ["cmd", "--repo", str(self.repo), *args]),
-                  patch.object(sys, "stdout", io.StringIO()) as out):
-                mr_publish.main()
-                return json.loads(out.getvalue())
+        def cli(*args, status="PASS"):
+            with patch.object(sys, "stdout", io.StringIO()) as out:
+                code = ori_cli.main(["mr", *args, "--repository", str(self.repo), "--json"])
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["status"], status, result)
+            self.assertEqual(code, 0 if status == "PASS" else 1)
+            return result
 
         plan = cli("prepare")
         self.assertEqual(plan["target"], "main")
@@ -132,9 +134,8 @@ class PublicationTest(PublicationFixture):
         message.write_text("Library change")
         args = ("publish", "--plan", str(saved), "--title", "fix(codec): correct the result",
                 "--description-file", str(message), "--report-dir", str(self.repo))
-        with self.assertRaisesRegex(SystemExit, rejection):
-            with patch("mr_publication.check_report", return_value=dict(status="FAIL", report="x")):
-                cli(*args)
+        with patch("mr_publication.check_report", return_value=dict(status="FAIL", report="x")):
+            self.assertIn(rejection, cli(*args, status="FAIL")["errors"][0])
         self.assertFalse(git(self.origin, "branch", "--list", "topic").stdout)
         self.assertFalse(self.api.rows)
         self.assertEqual(cli(*args)["action"], "created")

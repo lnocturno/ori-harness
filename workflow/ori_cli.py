@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import branches
+import mr_publication
 import mr_status
 import mr_table
 import project_registry
@@ -117,11 +118,37 @@ def branch_commands(group):
 
 
 def mr_commands(group):
-    status = command(group.add_subparsers(required=True), "status",
+    actions = group.add_subparsers(dest="command", required=True)
+    status = command(actions, "status",
                      "Show open merge requests and pull requests across projects", mr_status.status)
     status.add_argument("--mine", action="store_true", help="only requests you authored")
     status.add_argument("--project", help="only this registered project")
     status.set_defaults(display=mr_table.display)
+
+    prepare = command(actions, "prepare", "Pin a publication plan (save with --json)",
+                      mr_publication.run)
+    prepare.add_argument("--source", help="default: checked-out local branch")
+    prepare.add_argument("--target", help="default: bound project base branch")
+    prepare.add_argument("--head", help="require this exact source SHA")
+
+    publish = command(actions, "publish", "Push a checked branch and open or reuse its MR or PR",
+                      mr_publication.run)
+    publish.add_argument("--title", required=True)
+    publish.add_argument("--description-file", type=Path, required=True)
+    state = publish.add_mutually_exclusive_group()
+    state.add_argument("--draft", dest="draft", action="store_true")
+    state.add_argument("--ready", dest="draft", action="store_false")
+    publish.set_defaults(draft=None)
+    publish.add_argument("--report-dir", type=Path, required=True, help="passing ori-check report")
+    publish.add_argument("--rewrite-from", metavar="SHA",
+                         help="expected remote source SHA before authorized series rewrite")
+
+    verify = command(actions, "verify", "Read back a publication attempt without publishing",
+                     mr_publication.run)
+    for parser in (publish, verify):
+        parser.add_argument("--plan", type=Path, required=True, help="saved ori mr prepare --json")
+    for parser in (prepare, publish, verify):
+        parser.add_argument("--repository", type=Path, help="bound checkout (default: cwd)")
 
 
 def snapshot_commands(group):
@@ -169,7 +196,7 @@ def parse_args(argv):
     groups = parser.add_subparsers(required=True)
     project_commands(groups.add_parser("project", help="manage local project bindings"))
     branch_commands(groups.add_parser("branch", help="deliver or integrate a topic"))
-    mr_commands(groups.add_parser("mr", help="inspect merge requests and pull requests"))
+    mr_commands(groups.add_parser("mr", help="inspect and publish merge or pull requests"))
     snapshot_commands(groups.add_parser("snapshot", help="verify or recover a worktree"))
     report_commands(groups.add_parser("report", help="inspect worker evidence"))
     return parser.parse_args(argv)
@@ -228,5 +255,5 @@ def execute(args):
         return args.handler(args)
     except CheckError as exc:
         return dict(status="FAIL", errors=[str(exc)])
-    except (CheckBlocked, OSError, ValueError, subprocess.CalledProcessError) as exc:
+    except (CheckBlocked, OSError, ValueError, subprocess.SubprocessError) as exc:
         return dict(status="BLOCKED", errors=[str(exc)])

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import mr_monitor
 import mr_publication
-import mr_publish
+import ori_cli
 from fixture_projects import FIXTURES, bind_fixture, fixture
 from git_ops import git
 from mr_forge import open_forge, projects
@@ -33,20 +33,24 @@ class BoundMRTest(unittest.TestCase):
         db = self.root / "journal.db"
 
         def rejected(reason):
-            for module, args in (
-                (mr_monitor, ["--database", str(db), "next"]),
-                (mr_publish, ["prepare"]),
-                (mr_publish, ["publish", "--plan", "plan", "--title", "MR",
-                              "--description-file", "message", "--report-dir", "folder"]),
+            argv = ["cmd", "--repo", str(self.checkout), "--database", str(db), "next"]
+            with (patch.object(sys, "argv", argv),
+                  patch.object(sys, "stderr", io.StringIO()) as stderr,
+                  self.assertRaises(SystemExit) as result):
+                mr_monitor.main()
+            self.assertIn(reason, stderr.getvalue() + str(result.exception))
+            self.assertFalse(db.exists())
+            for args in (
+                ["prepare"],
+                ["publish", "--plan", "plan", "--title", "MR",
+                 "--description-file", "message", "--report-dir", "folder"],
+                ["verify", "--plan", "plan"],
             ):
-                argv = ["cmd", "--repo", str(self.checkout), *args]
-                with (patch.object(sys, "argv", argv),
-                      patch.object(sys, "stderr", io.StringIO()) as stderr,
-                      self.assertRaises(SystemExit) as result):
-                    module.main()
-                self.assertIn(reason, stderr.getvalue() + str(result.exception))
-                self.adapter.assert_not_called()
-                self.assertFalse(db.exists())
+                with patch.object(sys, "stdout", io.StringIO()) as out:
+                    code = ori_cli.main(["mr", *args, "--repository", str(self.checkout), "--json"])
+                self.assertEqual(code, 2)
+                self.assertIn(reason, json.loads(out.getvalue())["errors"][0])
+            self.adapter.assert_not_called()
 
         rejected("missing local harness.project")
         git(self.root, "config", "harness.project", "other")
@@ -193,13 +197,12 @@ required_submodules = []
         bind_fixture(self.root, "app")
         project = replace(fixture("app"), base_branch="trunk")
         for flags, target in (([], "trunk"), (["--target", "release"], "release")):
-            argv = ["cmd", "--repo", str(self.checkout), "prepare", *flags]
-            with (patch.object(sys, "argv", argv),
-                  patch.object(sys, "stdout", io.StringIO()) as out,
+            argv = ["mr", "prepare", "--repository", str(self.checkout), "--json", *flags]
+            with (patch.object(sys, "stdout", io.StringIO()) as out,
                   patch.object(projects, "declared_project", return_value=project),
                   patch.object(mr_publication, "prepare",
                                return_value={"target": target}) as prepare):
-                mr_publish.main()
+                self.assertEqual(ori_cli.main(argv), 0, out.getvalue())
             self.adapter.assert_called_with(self.root)
             prepare.assert_called_once_with(self.adapter.return_value, None, target, None)
             plan = json.loads(out.getvalue())

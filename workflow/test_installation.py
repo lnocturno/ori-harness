@@ -406,7 +406,7 @@ executables = ["run"]
         skills = self.home / ".agents/skills"
         for name in ("ori-series-finish", "ori-mr-publish", "ori-series-osak"):
             (skills / name).unlink()
-        for name in ("ori-publish", "ori-osak"):
+        for name in ("ori", "ori-osak"):
             (self.bin / name).unlink()
 
         self.installer("setup").check_returncode()
@@ -414,8 +414,7 @@ executables = ["run"]
                      "ori-mr-publish"):
             self.assertEqual((skills / name).resolve(strict=True), self.harness / "skills" / name)
         self.assertFalse((skills / "ori-osak").is_symlink())
-        for name, option in (("ori-osak", "--only"), ("ori-check", "--base"),
-                             ("ori-publish", "prepare")):
+        for name, option in (("ori-osak", "--only"), ("ori-check", "--base"), ("ori", "mr")):
             help_text = subprocess.check_output(
                 [self.bin / name, "--help"], cwd=self.home, env=self.env, text=True
             )
@@ -600,17 +599,15 @@ executables = ["run"]
         shadow = self.home / "shadow"
         shadow.mkdir()
         self.env["PATH"] = str(shadow) + os.pathsep + self.env["PATH"]
-        for name in ("ori", "ori-mr-monitor", "ori-publish",
-                     "ori-check", "ori-osak"):
+        for name in ("ori", "ori-mr-monitor", "ori-check", "ori-osak"):
             with self.subTest(shadow=name):
                 other = shadow / name
                 other.write_text("#!/bin/sh\nexit 42\n")
                 other.chmod(0o755)
                 report = self.cli("check-setup")
                 self.assertIn(f"{name} resolves to {other}", report.stdout)
-                if name in ("ori-mr-monitor", "ori-publish"):
-                    owner = "publish" if name == "ori-publish" else "review"
-                    self.assertIn(f"{owner}: BLOCKED", report.stdout)
+                if name == "ori-mr-monitor":
+                    self.assertIn("review: BLOCKED", report.stdout)
                 self.assertEqual(report.returncode, 1)
                 other.unlink()
 

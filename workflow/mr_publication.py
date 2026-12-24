@@ -1,5 +1,6 @@
 """Validate the local range and publication evidence shared by both forges."""
 
+import fcntl
 import json
 import subprocess
 import tempfile
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from git_ops import CheckBlocked, CheckError, git
 from mr_contract import PublicationForge
+from mr_forge import open_forge
 from mr_origin import publication_origin
 from patch_history import changed_gitlinks, require_module_history, require_source_history
 from reports import check_report
@@ -184,7 +186,7 @@ def confirm(api, plan, request, iid, action, *, read_only=False):
         expected = request[key].replace("\r\n", "\n").rstrip()
         return row[key].replace("\r\n", "\n").rstrip() == expected
 
-    result = dict(status="verified", url=row["web_url"], head=plan["head"], base=plan["base"],
+    result = dict(status="PASS", url=row["web_url"], head=plan["head"], base=plan["base"],
                   report=checked["report"], action=action, draft=row["draft"],
                   title_matches=matches("title"),
                   description_matches=matches("description"))
@@ -209,7 +211,7 @@ def verify(api, plan, attempt):
 
 def publish(api, plan, title, description, *, attempt, folder, draft=None, rewrite_from=None):
     if attempt.exists():
-        raise CheckBlocked("publication already attempted, use verify with this plan")
+        raise CheckBlocked("publication already attempted, use ori mr verify with this plan")
     if not title.strip():
         raise CheckError("supply a nonempty title")
     if rewrite_from is not None and (not plan["existing"] or rewrite_from != plan["source_tip"]):
@@ -263,6 +265,33 @@ def publish(api, plan, title, description, *, attempt, folder, draft=None, rewri
         except (subprocess.SubprocessError, ValueError, OSError, KeyError, TypeError):
             row = source_mr(api, source, target)
             if not row:
-                raise CheckBlocked("creation unconfirmed, use verify with this plan") from None
+                raise CheckBlocked("creation unconfirmed, run ori mr verify --plan PLAN") from None
             action = "recovered"
     return confirm(api, plan, request, row["iid"], action)
+
+
+def run(args):
+    """Keep the plan locked through publication or readback of its recorded attempt."""
+    try:
+        project, api = open_forge(args.repository or Path.cwd(), "publish")
+        if args.command == "prepare":
+            target = args.target if args.target is not None else project.base_branch
+            plan = prepare(api, args.source, target, args.head)
+            return dict(status="PASS", **plan, guide=project.guide("publish"),
+                        required_check=project.required_check)
+
+        with args.plan.open() as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            plan = json.load(stream)
+            if plan["status"] != "PASS":
+                raise CheckError("expected a successful ori mr prepare --json plan")
+            if plan["required_check"] != project.required_check:
+                raise CheckError("publication policy changed")
+            attempt = args.plan.with_name(args.plan.name + ".attempt")
+            if args.command == "verify":
+                return verify(api, plan, attempt)
+            return publish(api, plan, args.title, args.description_file.read_text(),
+                           attempt=attempt, draft=args.draft, folder=args.report_dir,
+                           rewrite_from=args.rewrite_from)
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise CheckError(f"invalid publication data: {exc}") from exc
