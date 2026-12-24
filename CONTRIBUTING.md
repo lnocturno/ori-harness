@@ -83,6 +83,12 @@ make lint
 make test
 ```
 
+The [GitHub Actions workflow](.github/workflows/ci.yml) runs these commands
+in the `harness` job on the proposed merge of each pull request into `main`
+and on each push to `main`. To reproduce a pull request failure locally,
+check out the merge commit from the run in a separate worktree and
+initialize its [pinned submodules](#work-in-isolation).
+
 Lint checks instructions, tracked Markdown file paths and Python code.
 Stage new files before linting so Git lists them. Verify heading links
 and external destinations separately. The [test entry point](run_tests.py)
@@ -107,6 +113,10 @@ and use [`$ori-mr-publish`](doc/AGENT_WORKFLOW.md#open-a-merge-request-or-pull-r
 with your topic branch. If you push to a fork, open the PR on GitHub.
 To [review the PR](doc/AGENT_WORKFLOW.md#review-a-change) without posting comments,
 use `$ori-mr-review #123 drafts only` with the actual PR number.
+
+Before merging on GitHub, make sure the branch is up to date with `main`
+and the `harness` check has passed. Maintainers can enforce both conditions
+in the branch protection settings for `main`.
 
 Maintainers run [`ori-check`](doc/ORI_CHECK.md#run-your-first-check)
 during [local integration](doc/AGENT_WORKFLOW.md#merge-a-local-series).
