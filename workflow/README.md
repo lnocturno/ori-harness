@@ -2,8 +2,9 @@
 
 [ori-series-finish](../skills/ori-series-finish/SKILL.md) checks and repairs the topic before preparing it for publication.
 [harness_lint](harness_lint) checks [instructions and local links](../doc/AGENT_WORKFLOW.md#lint-the-harness).
-[ori](ori)
-validates snapshots, delivers commits and checks reports. See the [local
+[ori](ori) validates snapshots, delivers commits, checks reports and
+[publishes requests](../doc/AGENT_WORKFLOW.md#inspect-the-publication-sequence).
+See the [local
 command reference](../doc/AGENT_WORKFLOW.md#local-workflow-commands) for usage.
 
 ## Monitor GitLab merge requests and GitHub pull requests

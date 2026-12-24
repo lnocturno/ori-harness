@@ -181,22 +181,27 @@ a pushed branch from a confirmed request.
 
 ### Inspect the publication sequence
 
-The skill drives these commands. Uppercase arguments stand for the
-actual values and private paths outside the checkout. The `publish`
-command writes to the remote.
+Run these commands in the bound clone or add `--repository PATH` after
+the action. The skill uses private paths outside the checkout for the
+plan and description. Only `publish` writes to the remote.
 
 ```sh
 ori mr prepare --source BRANCH --target TARGET
 # Finalize the topic. Use the final SHA and the original report directory.
-ori mr prepare --source BRANCH --target TARGET --head SHA --json > PLAN
-ori mr publish --plan PLAN --report-dir DIR --title TITLE --description-file BODY
-ori mr verify --plan PLAN
+ori mr prepare --source BRANCH --target TARGET --head SHA --json > PLAN &&
+    ori mr publish --plan PLAN --report-dir DIR --title TITLE --description-file BODY
 ```
+
+The first `prepare` displays the pinned range. Save the complete JSON from
+the second one in a new file. A successful preparation only pins the plan.
+A successful `publish` confirms the remote request and reports its URL,
+revision and action (`created`, `reused` or `recovered`).
 
 A non-fast-forward update requires explicit authorization and
 `--rewrite-from SHA` matching the pinned previous remote tip. A moved
-remote requires reassessment. Keep the original plan if creation was
-interrupted. Run `verify` first to recover the result without a duplicate.
+remote requires reassessment. If creation was interrupted, keep both
+`PLAN` and `PLAN.attempt` together. Run `ori mr verify --plan PLAN` to
+read back the result without sending another request.
 
 ## Review a change
 
@@ -350,6 +355,10 @@ requires the original branch tip and preserves its final tree.
 [`ori branch merge`](#merge-a-local-series) checks the replayed candidate
 before fast-forwarding. Use `ori branch deliver --help` for the required
 worktree and revision arguments.
+
+Use [`ori mr status`](MR_MONITOR.md#view-personal-status) to inspect open
+requests. The [publication commands](#inspect-the-publication-sequence)
+prepare, publish and verify a single topic on GitHub or GitLab.
 
 Use `ori report verify DIR --head SHA --base BASE` to verify an
 `ori-check` report. Supply `--branch BRANCH` to check that its local tip
