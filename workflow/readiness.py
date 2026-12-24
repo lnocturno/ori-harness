@@ -5,11 +5,11 @@ import sqlite3
 import subprocess
 
 import project_registry
-from audit.projects import validate_snapshot
 from git_ops import CheckBlocked, CheckError, git
 from mr_origin import github_project, origin_url, project_from_origin, publication_origin
 from ori_check.cli import parser
 from ori_check.profile import load_profile
+from project_sources import validate_snapshot
 
 import install
 import projects

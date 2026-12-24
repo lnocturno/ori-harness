@@ -7,7 +7,8 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-from audit import journal
+import journal
+from audit import records
 from git_ops import CheckError
 
 
@@ -27,7 +28,7 @@ class Journal(unittest.TestCase):
         self.data = [self.item]
 
     def record(self, name="native", **kw):
-        return journal.record(self.root, self.plan, 1, name, "answer", self.data, **kw)
+        return records.record(self.root, self.plan, 1, name, "answer", self.data, **kw)
 
     def test_keep_independent_evidence(self):
         self.assertFalse((self.root / journal.DB).exists())
@@ -72,7 +73,7 @@ class Journal(unittest.TestCase):
         self.assertEqual((item["id"], item["project"]),
                          ("F-0001", "demo"))
         self.assertEqual(len(item["notes"]), 2)
-        self.assertEqual(journal.results(self.root, "one")[0]["id"], item["id"])
+        self.assertEqual(records.results(self.root, "one")[0]["id"], item["id"])
         self.plan.update(id="three", kind="triage", versions={"F-0001": 2})
         self.data = [dict(id="F-0001", assessment="accepted", priority="normal", reason="verified")]
         self.record()
@@ -108,6 +109,7 @@ class Journal(unittest.TestCase):
                     path="file",
                     title=long_title,
                     assessment="pending",
+                    source="audit",
                 ),
             )
             self.assertEqual(sum("SELECT" in sql for sql in statements), 1)
@@ -120,7 +122,7 @@ class Journal(unittest.TestCase):
             self.assertEqual([x["path"] for x in details], ["src/b", "src/a"])
             self.assertEqual(provenance.call_count, 6)  # Two origins and two notes per finding.
             self.assertEqual(
-                sum("JOIN passes ON passes.id=notes.pass" in sql for sql in statements), 1
+                sum("JOIN sources ON sources.id=notes.receipt" in sql for sql in statements), 1
             )
             for item in details:
                 self.assertEqual([n["executor"] for n in item["notes"]], ["native", "kimi"])
@@ -149,7 +151,7 @@ class Journal(unittest.TestCase):
             self.plan, id="review", kind="triage", repository="app", versions={"F-0001": 1}
         )
         decision = dict(id="F-0001", assessment="accepted", priority="normal", reason="confirmed")
-        journal.record(self.root, review, 1, "native", "review", [decision])
+        records.record(self.root, review, 1, "native", "review", [decision])
         for selectors, filters, expected in (
             (["F-3", "F-2", "F-3"], {"assessment": "all"}, ["F-0003", "F-0002"]),
             (["src_%/"], {"project": "app", "assessment": "pending"}, ["F-0002"]),
@@ -196,14 +198,14 @@ class Journal(unittest.TestCase):
         self.plan.update(id="older", kind="fix")
         self.data = {"F-0001": "older result"}
         self.assertEqual(self.record(), {"F-0001": "finding-changed"})
-        self.assertEqual(journal.results(self.root, "older"), [])
+        self.assertEqual(records.results(self.root, "older"), [])
         self.assertTrue(journal.findings(self.root))
 
     def test_reopening_after_a_whitespace_only_match_keeps_a_single_open_id(self):
         self.record()
         repair = dict(self.plan, kind="fix", id="repair", versions={"F-0001": 1})
         data = {"F-0001": "obsolete"}
-        journal.record(self.root, repair, 1, "kimi", "answer", data)
+        records.record(self.root, repair, 1, "kimi", "answer", data)
         self.plan["id"] = "two"
         self.item["description"] += "\n"
         self.record()
@@ -221,14 +223,14 @@ class Journal(unittest.TestCase):
         journal.reopen(self.root, "F-0001")
         self.assertEqual(self.record("kimi"), outcome)
         (item,) = journal.findings(self.root)
-        self.assertEqual([n["action"] for n in item["notes"]], ["found", "close"])
+        self.assertEqual([n["action"] for n in item["notes"]], ["found", "close", "reopen"])
 
     def test_replaying_checkpoint_after_closure_does_not_reopen_or_duplicate(self):
         self.record("kimi")
         self.record(partial=True)
         repair = dict(self.plan, kind="fix", id="repair", versions={"F-0001": 2})
         data = {"F-0001": "obsolete"}
-        journal.record(self.root, repair, 1, "kimi", "answer", data)
+        records.record(self.root, repair, 1, "kimi", "answer", data)
         self.record()
         self.assertFalse(journal.findings(self.root))
         (closed,) = journal.findings(self.root, closed=True)
@@ -246,7 +248,7 @@ class Journal(unittest.TestCase):
             db.executescript("CREATE TABLE unrelated (id INTEGER); PRAGMA user_version = 3")
         before = path.read_bytes()
         for write in (False, True):
-            with self.assertRaisesRegex(CheckError, "unsupported audit schema"):
+            with self.assertRaisesRegex(CheckError, "unsupported journal schema"):
                 with journal.connect(self.root, write=write):
                     self.fail("unexpected database access")
         self.assertEqual(path.read_bytes(), before)
@@ -261,5 +263,5 @@ class Journal(unittest.TestCase):
                 db.execute("UPDATE notes SET priority=NULL WHERE action='accepted'")
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("UPDATE notes SET priority='low' WHERE action='found'")
-        self.assertEqual(journal.assessed(self.root, self.plan, False)["priorities"],
+        self.assertEqual(records.assessed(self.root, self.plan, False)["priorities"],
                          dict(high=0, normal=1, low=0))

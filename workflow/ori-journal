@@ -1,9 +1,0 @@
-#!/usr/bin/env python3
-"""Read the ORI journal or save findings and closures in an assigned workspace."""
-
-import sys
-
-sys.dont_write_bytecode = True
-from audit.commands import main  # noqa: E402
-
-sys.exit(main(sys.argv[1:]))
