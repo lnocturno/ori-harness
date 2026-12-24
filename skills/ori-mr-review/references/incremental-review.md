@@ -31,10 +31,13 @@ coordinator handles later reopenings and late registrations of older threads
 listed in `recheck_threads` without
 expanding the pass assignment. Trace each original trigger at NEW, including
 fixes outside the commented lines. Return one verdict per thread (fixed,
-partial, unchanged or unverified), the evidence and any remaining trigger.
+withdrawn, partial, unchanged or unverified), the evidence and any remaining
+trigger. Use `withdrawn` when you can demonstrate that the original finding
+was mistaken. Check the author's argument independently against the code.
+A disagreement alone leaves the finding open.
 For the `threads` receipt include `thread_verdicts` keyed by every discussion
 ID in the plan's `thread_ids`. Include `status`, `evidence` (pinned code
-and reasoning), `remaining` (trigger or uncertainty, null when fixed) and the
+and reasoning), `remaining` (trigger or uncertainty, null for fixed or withdrawn) and the
 inspected discussion's `seen_at`. If an assigned thread is missing from
 that `show`, return `unverified`, describe the missing evidence and omit
 `seen_at`.
