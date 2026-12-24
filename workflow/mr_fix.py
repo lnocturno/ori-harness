@@ -1,10 +1,17 @@
-"""Inspect a request as its author without taking a review assignment."""
+"""Handle approved author responses without taking a review assignment."""
 
+import re
+import sqlite3
+import sys
+import time
+from contextlib import closing
 from pathlib import Path
 
+import journal
 import mr_forge
 import mr_journal
 import mr_threads
+import project_sources
 from git_ops import CheckError
 from mr_contract import digest
 from mr_messages import signed_finding
@@ -13,16 +20,43 @@ from task_tree import require
 
 
 def add_commands(actions, command):
-    view = command(actions, "threads", "Inspect open agent findings on your request", run)
-    view.add_argument("iid", type=int)
-    view.add_argument("--repository", type=Path, default=Path.cwd())
-    view.set_defaults(display=print_payload)
+    for name, description in (
+        ("threads", "Inspect open agent findings on your request"),
+        ("decline", "Reply to a contested agent finding and leave it open"),
+        ("defer", "Explain and resolve an agent finding recorded in the issue journal"),
+    ):
+        parser = command(actions, name, description, run)
+        parser.add_argument("iid", type=int)
+        parser.add_argument("--repository", type=Path, default=Path.cwd())
+        parser.set_defaults(display=print_payload)
+        if name != "threads":
+            parser.add_argument("thread", help="registered discussion ID, pipe the reply on stdin")
+            parser.add_argument("--snapshot", required=True, help="digest from ori mr threads")
+        if name == "defer":
+            parser.add_argument("--finding", required=True, help="accepted, open finding ID")
 
 
 def snapshot(scope, item, thread, notes):
     """Stable across previews, specific to the account, request, diff and discussion."""
     return digest([scope, item["iid"], item["version"], item["target_tip"], item["draft"],
                    thread["id"], thread.get("outdated"), notes])
+
+
+def require_deferral(project, item, tid, identity):
+    require(re.fullmatch(r"F-[0-9]+", identity), "expected a finding ID")
+    rows = journal.select(journal.directory(), [identity], project=project, assessment="accepted")
+    require(rows, "deferral requires an accepted open finding")
+    base = project_sources.pin(project_sources.registry(), project)["base"]
+    require(any(n["source"] == "mr" and n["action"] == "found" and n["thread"] == tid
+                and n["mr"] == item["web_url"].rstrip("/") and n["head"] == item["version"]["head"]
+                and n["base"] == base for n in rows[0]["notes"]),
+            "finding lacks evidence for this thread, reviewed head and registered base")
+
+
+def marked_reply(body, snapshot_id, finding):
+    # A reviewer reply can preserve a verdict. An author reply must prompt a fresh look.
+    key = digest([snapshot_id, finding, body])
+    return f"{body}\n\n<!-- ori-mr-author:{key} -->"
 
 
 class Author(mr_journal.ReviewJournal):
@@ -61,13 +95,60 @@ class Author(mr_journal.ReviewJournal):
         return dict(iid=iid, web_url=item["web_url"], version=item["version"], draft=item["draft"],
                     target_tip=item["target_tip"], threads=threads, blocked=blocked)
 
+    def checked(self, iid, tid, expected, body, finding):
+        item = self.inspect(iid)
+        thread = next((t for t in item["threads"] if t["id"] == tid), None)
+        require(thread, "expected an open registered agent thread without other participants")
+        notes = thread["notes"]
+        prior = snapshot(self.scope, item, thread, notes[:-1])
+        sent = len(notes) > 1 and notes[-1]["body"] == marked_reply(body, prior, finding)
+        require(thread["snapshot"] == expected or (sent and prior == expected),
+                "request or discussion changed, inspect it again")
+        return item, notes[0]["id"], notes[-1]["id"] if sent else None
+
+    @mr_journal.mr_write
+    def respond(self, iid, tid, expected, body, project, finding=None):
+        claim = self.current_claim(iid)
+        require(not claim or claim[0] <= time.time(), "reviewer is active, retry after release")
+        item, root, reply = self.checked(iid, tid, expected, body, finding)
+        if finding is not None:
+            require_deferral(project, item, tid, finding)
+        if not reply:
+            marked = marked_reply(body, expected, finding)
+            response = self.api.reply(iid, tid, marked)
+            require(response.get("id") and not response.get("system")
+                    and response["author"]["id"] == self.api.user_id and response["body"] == marked,
+                    "could not confirm the author reply, inspect the thread")
+            reply = response["id"]
+        result = dict(iid=iid, thread=tid, reply=reply, resolved=False)
+        if finding is not None:
+            # The post may race a push, a new participant or a change to the journal.
+            fresh, _, last = self.checked(iid, tid, expected, body, finding)
+            require(last == reply, "expected the approved reply at the end of the discussion")
+            require_deferral(project, fresh, tid, finding)
+            resolved = self.api.resolve(iid, tid)
+            require(resolved["id"] == tid and resolved["status"] == "resolved"
+                    and mr_threads.owns({tid: root}, resolved, self.api.user_id),
+                    "could not confirm the deferral, inspect the thread")
+            result.update(resolved=True, finding=finding)
+        return result
+
 
 def run(args):
     try:
         require(args.iid > 0, "expected a positive request number")
         project, api = mr_forge.open_forge(args.repository, "review")
-        with mr_journal.preview() as db:
-            result = Author(api, db).inspect(args.iid)
+        if args.command == "threads":
+            with mr_journal.preview() as db:
+                result = Author(api, db).inspect(args.iid)
+        else:
+            body = mr_forge.review_messages(project).format_reply(sys.stdin.read())
+            uri = mr_journal.state_file().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                result = Author(api, db).respond(
+                    args.iid, args.thread, args.snapshot, body, project.name,
+                    getattr(args, "finding", None),
+                )
         return dict(status="PASS", project=project.name, language=project.review_language, **result)
     except (ValueError, KeyError, TypeError) as exc:
         raise CheckError(str(exc)) from exc
