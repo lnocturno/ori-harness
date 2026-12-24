@@ -377,7 +377,7 @@ class GitHubReviewTest(unittest.TestCase):
         self.assertEqual(thread["status"], "open")
         self.assertTrue(thread["outdated"])
         token = follow["token"]
-        with self.assertRaisesRegex(ValueError, "fixed verdict"):
+        with self.assertRaisesRegex(ValueError, "fixed or withdrawn verdict"):
             self.monitor.update_thread(1, token, "t")
         self.monitor.update_thread(1, token, "t", "Please clarify.", seen_at=thread["seen_at"])
         current = self.monitor.show(1, token)["discussions"][0]

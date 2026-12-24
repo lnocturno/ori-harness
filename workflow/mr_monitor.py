@@ -135,7 +135,7 @@ def add_commands(group, register):
     complete.add_argument("version", help="version.id from the reviewed snapshot")
     complete.add_argument("--token", required=True, help="this chat's review claim")
     complete.add_argument("--keep-open", action="append", default=[], metavar="THREAD",
-                          help="acknowledge a fixed thread with outstanding questions (repeatable)")
+                          help="keep a fixed or withdrawn thread open (repeatable)")
     complete.add_argument(
         "--threads-at",
         required=True,
