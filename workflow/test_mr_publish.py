@@ -116,7 +116,8 @@ class PublicationTest(PublicationFixture):
 
         def cli(*args, status="PASS"):
             with patch.object(sys, "stdout", io.StringIO()) as out:
-                code = ori_cli.main(["mr", *args, "--repository", str(self.repo), "--json"])
+                code = ori_cli.main(["mr", "publish", *args,
+                                     "--repository", str(self.repo), "--json"])
             result = json.loads(out.getvalue())
             self.assertEqual(result["status"], status, result)
             self.assertEqual(code, 0 if status == "PASS" else 1)
@@ -132,7 +133,7 @@ class PublicationTest(PublicationFixture):
         saved.write_text(json.dumps(plan))
         message = self.repo.parent / "text"
         message.write_text("Library change")
-        args = ("publish", "--plan", str(saved), "--title", "fix(codec): correct the result",
+        args = ("submit", "--plan", str(saved), "--title", "fix(codec): correct the result",
                 "--description-file", str(message), "--report-dir", str(self.repo))
         with patch("mr.publish.check_report", return_value=dict(status="FAIL", report="x")):
             self.assertIn(rejection, cli(*args, status="FAIL")["errors"][0])
