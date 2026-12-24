@@ -337,6 +337,9 @@ scripts and agents, for example `ori project show --require dev --json`.
 The JSON object includes `status`. Exit codes are 0 for `PASS`, 1 for
 `FAIL` (including invalid arguments) and 2 for `BLOCKED` or `INCOMPLETE`.
 
+[`ori journal`](JOURNAL.md) records and manages local project findings.
+Use `ori journal list --all` for accepted open issues across projects.
+
 `ori project bind PROJECT [PATH]` registers a clone.
 [`ori project unbind NAME [PATH]`](CONFIGURATION.md#move-or-remove-a-project)
 removes a matching binding and registration.
