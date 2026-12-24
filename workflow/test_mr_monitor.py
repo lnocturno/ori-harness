@@ -13,13 +13,13 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import mr_passes
-from mr_gitlab import GitLab, discussion_item, note_item
-from mr_journal import digest
-from mr_messages import Messages
-from mr_monitor import status_table
-from mr_origin import project_from_origin
-from mr_review import CLAIM_SECONDS, Monitor
+import mr.review.passes as mr_passes
+from mr.cli import status_table
+from mr.forge.gitlab import GitLab, discussion_item, note_item
+from mr.forge.origin import project_from_origin
+from mr.review.messages import Messages
+from mr.review.session import CLAIM_SECONDS, Monitor
+from mr.state import digest
 
 MESSAGES = Messages("ru")
 
@@ -168,7 +168,7 @@ def submit_passes(monitor, token, *, reconcile=True, models=None):
 
 class InventoryTest(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("mr_passes.changed_files", return_value=[
+        self.enterContext(patch("mr.review.passes.changed_files", return_value=[
             ("replica.c", "replica.c"), ("notes.md", "notes.md"),
         ]))
         self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
@@ -708,10 +708,10 @@ class InventoryTest(unittest.TestCase):
     def test_empty_passes_require_equal_trees_and_an_unchanged_incremental_base(self):
         item = self.api.add(1)
         token = self.monitor.claim(1, 20)["token"]
-        with patch("mr_passes.subprocess.check_output", side_effect=[b"x", b"y"]):
+        with patch("mr.review.passes.subprocess.check_output", side_effect=[b"x", b"y"]):
             with self.assertRaisesRegex(ValueError, "empty diff"):
                 self.monitor.review_passes(1, token, scope="empty")
-        with patch("mr_passes.subprocess.check_output", return_value=b"x") as diff:
+        with patch("mr.review.passes.subprocess.check_output", return_value=b"x") as diff:
             self.assertEqual(self.monitor.review_passes(1, token, scope="empty")["required"], [])
             self.assertEqual([c.args[0][-1] for c in diff.call_args_list], ["a^{tree}", "b^{tree}"])
         self.monitor.complete(1, 20, token, self.monitor.show(1, token)["threads_at"])
@@ -731,8 +731,8 @@ class InventoryTest(unittest.TestCase):
         item["version"] = version(21, head="amended")
         thread["notes"].append(note(2, 2, body="Does the guard fix this?"))
         token = self.monitor.claim(1, 21)["token"]
-        with patch("mr_passes.subprocess.check_output", return_value=b"same tree"), \
-                patch("mr_passes.changed_files", return_value=[]):
+        with patch("mr.review.passes.subprocess.check_output", return_value=b"same tree"), \
+                patch("mr.review.passes.changed_files", return_value=[]):
             self.assertEqual(self.monitor.review_passes(1, token, scope="empty")["required"], [])
         snap = self.monitor.show(1, token)
         self.assertEqual(snap["recheck_threads"], ["ours"])
@@ -790,7 +790,7 @@ class InventoryTest(unittest.TestCase):
         item["version"] = version(21, head="amended")
         token = self.monitor.start(1)["token"]
         self.monitor.review_passes(1, token, scope="standard")
-        with patch("mr_review.time.time", return_value=10**10):
+        with patch("mr.review.session.time.time", return_value=10**10):
             resumed = self.monitor.take_next()
             self.assertEqual(resumed["prior_reason"], "unfinished")
             self.assertEqual(resumed["action"], "incremental_review")
@@ -981,7 +981,7 @@ class InventoryTest(unittest.TestCase):
         item = self.api.add(1)
         self.api.add(2, author={"id": 1})
         self.api.add(3, draft=True)
-        with patch("mr_review.time.time", return_value=100) as now:
+        with patch("mr.review.session.time.time", return_value=100) as now:
             owner = self.monitor.start(1, worker="review-1")["token"]
             self.monitor.review_passes(1, owner, scope="kernel")
             self.monitor.review_passes(1, owner, role="code", agent="agent-id",
@@ -1063,7 +1063,7 @@ class InventoryTest(unittest.TestCase):
     def test_explicit_repeat_returns_new_claim_metadata(self):
         self.api.add(1)
         self.finish()
-        with patch("mr_review.time.time", return_value=200):
+        with patch("mr.review.session.time.time", return_value=200):
             result = self.monitor.start(1, 20, again=True)
         self.assertTrue(result["claimed"])
         self.assertEqual(result["claim_expires_at"], 200 + CLAIM_SECONDS)
@@ -1440,7 +1440,7 @@ class InventoryTest(unittest.TestCase):
         body = MESSAGES.completion_note(version(20), passes=passes)
         self.assertIn("kernel: <code>replica.c</code> — no kernel tree", body)
         self.assertIn("Первый проход: 1 из 1", body)
-        with patch("mr_passes.changed_files", return_value=[]):
+        with patch("mr.review.passes.changed_files", return_value=[]):
             inventory = mr_passes.incremental_inventory(
                 "repo", dict(version=version(20), passes=passes), version(21)
             )
@@ -1497,8 +1497,8 @@ class InventoryTest(unittest.TestCase):
         def diff(repo, base, head):
             return [(p, p) for p in plan["paths"]] if base == "a" else []
 
-        with patch("mr_passes.changed_files", side_effect=diff), patch(
-            "mr_passes.subprocess.check_output", return_value=b"same tree"
+        with patch("mr.review.passes.changed_files", side_effect=diff), patch(
+            "mr.review.passes.subprocess.check_output", return_value=b"same tree"
         ):
             with self.assertRaisesRegex(ValueError, "outstanding paths"):
                 self.monitor.review_passes(1, token, scope="empty")
@@ -1560,8 +1560,8 @@ class InventoryTest(unittest.TestCase):
         def diff(repo, base, head):
             return [] if base == "b" else [("notes.md", "notes.md")]
 
-        with patch("mr_passes.changed_files", side_effect=diff), patch(
-            "mr_passes.subprocess.check_output", return_value=b"same tree"
+        with patch("mr.review.passes.changed_files", side_effect=diff), patch(
+            "mr.review.passes.subprocess.check_output", return_value=b"same tree"
         ):
             with self.assertRaisesRegex(ValueError, "outstanding paths"):
                 self.monitor.review_passes(1, token, scope="empty")
@@ -1576,7 +1576,7 @@ class InventoryTest(unittest.TestCase):
 
         item["version"] = version(22, head="updated")
         token = self.monitor.claim(1, 22)["token"]
-        with patch("mr_passes.changed_files", return_value=[("notes.md", "guide.md")]):
+        with patch("mr.review.passes.changed_files", return_value=[("notes.md", "guide.md")]):
             plan = self.monitor.review_passes(1, token, scope="standard")
         self.assertEqual(plan["carried_paths"], {"guide.md": "binary"})
         submit_passes(self.monitor, token)
@@ -1592,7 +1592,7 @@ class InventoryTest(unittest.TestCase):
         def files(repo, base, head):
             return [("gone.c", "gone.c")] if base == "b" else []
 
-        with patch("mr_passes.changed_files", side_effect=files):
+        with patch("mr.review.passes.changed_files", side_effect=files):
             inventory = mr_passes.incremental_inventory(".", previous, version(21, head="new"))
         self.assertEqual(inventory, {"paths": ["gone.c"], "carried_paths": {}})
 
@@ -1668,7 +1668,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(publish(self.monitor, token, {"retry": marker}), receipt)
         self.assertEqual(len(item["discussions"]), 1)
 
-    @patch("mr_anchors.unique_line", return_value=4)
+    @patch("mr.review.anchors.unique_line", return_value=4)
     def test_pinned_inline_and_owned_thread_writes(self, unique):
         item = self.api.add(
             1, discussions=[{"id": "manual", "status": "open", "notes": [note(3, 1)]}]
@@ -1834,7 +1834,7 @@ class InventoryTest(unittest.TestCase):
         item = self.api.add(1, discussions=[ours])
         register_thread(self.monitor, 1, "ours", 1)
         self.api.post = Mock(side_effect=lambda path, data: note(2, 1, **data))
-        with patch("mr_review.time.time", return_value=100) as now:
+        with patch("mr.review.session.time.time", return_value=100) as now:
             token = self.monitor.claim(1, 20)["token"]
             seen = self.monitor.show(1, token)["discussions"][0]["seen_at"]
             now.return_value += CLAIM_SECONDS - 1
@@ -1959,7 +1959,7 @@ class InventoryTest(unittest.TestCase):
         self.monitor.complete(1, 20, token, snap["threads_at"])
         self.assertEqual(len(item["discussions"]), 1)
 
-    @patch("mr_anchors.unique_line", return_value=4)
+    @patch("mr.review.anchors.unique_line", return_value=4)
     def test_interrupted_publication_recovers_ownership_before_completion(self, unique):
         item = self.api.add(1)
         token = self.monitor.claim(1, 20)["token"]
@@ -2053,7 +2053,7 @@ class InventoryTest(unittest.TestCase):
 
     def test_retarget_waits_for_the_owner_without_extending_its_lease(self):
         item = self.api.add(1)
-        with patch("mr_review.time.time", return_value=100) as now:
+        with patch("mr.review.session.time.time", return_value=100) as now:
             token = self.monitor.start(1)["token"]
             item["version"]["target_branch"] = "release"
             now.return_value += CLAIM_SECONDS - 1
@@ -2069,7 +2069,7 @@ class InventoryTest(unittest.TestCase):
     def test_claim_expiry_version_change_and_interruption(self):
         self.monitor.scan()
         item = self.api.add(1)
-        with patch("mr_review.time.time", return_value=100) as now:
+        with patch("mr.review.session.time.time", return_value=100) as now:
             old = self.monitor.claim(1, 20)["token"]
             now.return_value += CLAIM_SECONDS - 1
             self.monitor.show(1, old)
@@ -2244,7 +2244,7 @@ class InventoryTest(unittest.TestCase):
         claim = self.monitor.claim(1, 21)
         self.assertEqual(claim["action"], "incremental_review")
         self.monitor.promote_full(1, claim["token"])
-        with patch("mr_review.time.time", return_value=10**10):
+        with patch("mr.review.session.time.time", return_value=10**10):
             self.assertEqual(self.summary()["action"], "full_review")
             resumed = self.monitor.claim(1, 21)
             self.assertNotEqual(resumed["token"], claim["token"])
@@ -2520,7 +2520,7 @@ class InventoryTest(unittest.TestCase):
 
 
 class GitLabTest(unittest.TestCase):
-    @patch("mr_gitlab.subprocess.check_output")
+    @patch("mr.forge.gitlab.subprocess.check_output")
     def test_posts_a_general_note_via_the_origin(self, cli):
         api = object.__new__(GitLab)
         api.repo, api.host, api.mrs = "/checkout", "lab:8443", "/projects/5/merge_requests"
@@ -2566,7 +2566,7 @@ class GitLabTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             project_from_origin("/tmp/local")
 
-    @patch("mr_gitlab.subprocess.check_output")
+    @patch("mr.forge.gitlab.subprocess.check_output")
     def test_reads_complete_paginated_discussions_from_origin_host(self, cli):
         api = object.__new__(GitLab)
         api.repo, api.host = "/checkout", "lab:8443"

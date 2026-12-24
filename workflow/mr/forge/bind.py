@@ -4,12 +4,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from mr_contract import ReviewMessages
-from mr_github import GitHub
-from mr_gitlab import GitLab
-from mr_messages import Messages
+from mr.forge.github import GitHub
+from mr.forge.gitlab import GitLab
+from mr.model import ReviewMessages
+from mr.review.messages import Messages
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import projects  # noqa: E402
 
 

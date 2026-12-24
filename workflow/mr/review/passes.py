@@ -3,7 +3,7 @@
 import os
 import subprocess
 
-from mr_contract import model_ids
+from mr.model import model_ids
 
 RESOLVABLE = ("fixed", "withdrawn")
 FINDING_SUMMARY = ("location", "cause", "trigger", "effect")

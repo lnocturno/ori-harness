@@ -5,7 +5,7 @@ import re
 import subprocess
 from collections import deque
 
-from mr_contract import DiffRefs, Patch
+from mr.model import DiffRefs, Patch
 
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 

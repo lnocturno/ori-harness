@@ -8,10 +8,11 @@ import sys
 from urllib.parse import quote, urlencode, urlsplit
 
 from git_ops import CheckError
-from mr_anchors import locate
-from mr_contract import CheckResult, DiffRefs, Discussion, Finding, Note, Patch
-from mr_origin import project_from_origin
-from mr_snapshot import ReviewSnapshots
+
+from mr.forge.origin import project_from_origin
+from mr.model import CheckResult, DiffRefs, Discussion, Finding, Note, Patch
+from mr.review.anchors import locate
+from mr.snapshot import ReviewSnapshots
 
 
 class GitLab(ReviewSnapshots):

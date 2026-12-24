@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branches
-import mr_publication as publisher
+import mr.publish as publisher
 import ori_cli
 from fixture_projects import bind_fixture, fixture
 from git_ops import git
@@ -92,7 +92,7 @@ class Publication(unittest.TestCase):
         git(self.repo, "commit", "-qam", "feature")
         self.head = git(self.repo, "rev-parse", "HEAD").stdout.strip()
         self.api = PullRequests(self.repo, self.base, self.head)
-        self.enterContext(patch("mr_forge.GitHub", return_value=self.api))
+        self.enterContext(patch("mr.forge.bind.GitHub", return_value=self.api))
         self.pushes = []
 
         def local(repo, *args, **kwargs):
@@ -106,7 +106,7 @@ class Publication(unittest.TestCase):
             result.stdout = result.stdout.replace(str(self.upstream), url)
             return result
 
-        self.enterContext(patch("mr_origin.git", side_effect=urls))
+        self.enterContext(patch("mr.forge.origin.git", side_effect=urls))
 
         self.enterContext(patch.object(publisher, "git", side_effect=local))
 
@@ -239,7 +239,7 @@ class CheckedPublicationTest(Publication):
 class GitHubPublicationTest(Publication):
     def setUp(self):
         super().setUp()
-        self.check = self.enterContext(patch("mr_publication.check_report", return_value=PASS))
+        self.check = self.enterContext(patch("mr.publish.check_report", return_value=PASS))
         self.gitlinks = self.enterContext(patch.object(publisher, "verify_remote_gitlinks"))
 
     def existing(self):

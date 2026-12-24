@@ -6,12 +6,13 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-import mr_forge
-import mr_journal
 import project_registry
 from git_ops import CheckBlocked, CheckError
-from mr_messages import signed_finding
-from mr_review import Monitor
+
+import mr.forge.bind as mr_forge
+import mr.state as mr_journal
+from mr.review.messages import signed_finding
+from mr.review.session import Monitor
 
 ERRORS = (CheckBlocked, CheckError, OSError, ValueError, KeyError, sqlite3.Error,
           subprocess.SubprocessError)

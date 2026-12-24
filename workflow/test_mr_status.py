@@ -10,16 +10,16 @@ from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import mr_journal
-import mr_status
-import mr_table
+import mr.state as mr_journal
+import mr.status as mr_status
+import mr.table as mr_table
 import ori_cli
 import project_registry
 from fixture_projects import fixture
-from mr_contract import digest
-from mr_messages import signature
-from mr_review import Monitor
-from mr_threads import completion_marker
+from mr.model import digest
+from mr.review.messages import signature
+from mr.review.session import Monitor
+from mr.threads import completion_marker
 from project_registry import LocalProject
 from test_mr_github import MESSAGES, VIEWER, Fixture
 from test_mr_snapshot import GitLabFixture
@@ -155,9 +155,9 @@ class PersonalStatusTest(unittest.TestCase):
         config = self.home / "ori-harness/config.toml"
         config.parent.mkdir()
         github = Fixture()
-        self.enterContext(patch("mr_forge.GitHub", return_value=github))
+        self.enterContext(patch("mr.forge.bind.GitHub", return_value=github))
         self.enterContext(patch.object(LocalProject, "checkout", return_value=self.home))
-        self.enterContext(patch("mr_forge.projects.select", return_value=fixture("driver")))
+        self.enterContext(patch("mr.forge.bind.projects.select", return_value=fixture("driver")))
         self.enterContext(patch.object(github, "commit_checks", side_effect=AssertionError))
         self.enterContext(patch.object(github, "merge_checks", side_effect=AssertionError))
         config.write_text(f'[projects.driver]\nrepository = "{self.home}"\n')
@@ -184,10 +184,10 @@ class PersonalStatusTest(unittest.TestCase):
     def test_partial_failures_keep_the_request_and_other_projects(self):
         registry = project_registry.Registry(dict(app=self.entry, driver=self.entry))
         github = Fixture()
-        with (patch("mr_status.project_registry.load", return_value=registry),
+        with (patch("mr.status.project_registry.load", return_value=registry),
               patch.object(LocalProject, "checkout", return_value=self.home),
-              patch("mr_forge.projects.select", return_value=fixture("driver")),
-              patch("mr_forge.GitHub", return_value=github),
+              patch("mr.forge.bind.projects.select", return_value=fixture("driver")),
+              patch("mr.forge.bind.GitHub", return_value=github),
               patch.object(github, "snapshot", side_effect=ValueError("incomplete page"))):
             result = self.invoke(code=2)
         self.assertEqual(result["status"], "INCOMPLETE")
