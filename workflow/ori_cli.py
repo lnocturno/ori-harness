@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import branches
+import mr_monitor
 import mr_publication
 import mr_status
 import mr_table
@@ -150,6 +151,9 @@ def mr_commands(group):
     for parser in (prepare, publish, verify):
         parser.add_argument("--repository", type=Path, help="bound checkout (default: cwd)")
 
+    monitor = actions.add_parser("monitor", help="inspect and coordinate review queues")
+    mr_monitor.add_commands(monitor, command)
+
 
 def snapshot_commands(group):
     actions = group.add_subparsers(required=True)
@@ -196,7 +200,7 @@ def parse_args(argv):
     groups = parser.add_subparsers(required=True)
     project_commands(groups.add_parser("project", help="manage local project bindings"))
     branch_commands(groups.add_parser("branch", help="deliver or integrate a topic"))
-    mr_commands(groups.add_parser("mr", help="inspect and publish merge or pull requests"))
+    mr_commands(groups.add_parser("mr", help="inspect, publish and review merge or pull requests"))
     snapshot_commands(groups.add_parser("snapshot", help="verify or recover a worktree"))
     report_commands(groups.add_parser("report", help="inspect worker evidence"))
     return parser.parse_args(argv)
