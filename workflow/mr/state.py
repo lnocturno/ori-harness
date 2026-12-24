@@ -19,14 +19,14 @@ def state_file():
 
 
 @contextmanager
-def preview():
-    """Reconcile observations on a private snapshot without touching queue state or locks."""
-    path = state_file()
-    with closing(sqlite3.connect(":memory:")) as db:
-        if path.exists():
-            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as source:
-                source.backup(db)
+def reader(path=None):
+    """Read one consistent view without replaying observations or acquiring MR locks."""
+    path = (path or state_file()).resolve()
+    target = path.as_uri() + "?mode=ro" if path.exists() else ":memory:"
+    with closing(sqlite3.connect(target, uri=True)) as db:
         initialize(db)
+        db.execute("PRAGMA query_only = ON")
+        db.execute("BEGIN")
         yield db
 
 
