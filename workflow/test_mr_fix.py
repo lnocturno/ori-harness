@@ -72,7 +72,7 @@ class AuthorTest(unittest.TestCase):
         self.assertEqual(result["version"]["target_branch"], "stack")
         self.assertEqual(result["language"], "en")
         self.assertEqual(list(self.db.iterdump()), before)
-        self.assertFalse(self.author.lock_dir.exists())
+        self.assertFalse(self.author.state.lock_dir.exists())
         self.assertFalse(journal.directory().exists())
         for tid in ("mixed", "unknown", "human", "manual", "done"):
             self.cli("decline", tid, "--snapshot", self.snapshot(), status="FAIL")

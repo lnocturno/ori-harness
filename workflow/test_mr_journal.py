@@ -8,8 +8,9 @@ from contextlib import closing
 from unittest.mock import Mock
 
 from mr.model import digest
+from mr.monitor import Monitor
 from mr.review.findings import FindingJournal
-from mr.review.session import Monitor
+from mr.review.session import Review
 from mr.state import SCHEMA, initialize
 from mr.threads import completion_marker, reply_marker
 from test_mr_github import MESSAGES
@@ -32,7 +33,7 @@ class JournalTest(unittest.TestCase):
                             (self.scope, json.dumps(checkpoint)))
 
     def reopen(self):
-        monitor = Monitor(self.api, self.db, MESSAGES)
+        monitor = Review(self.api, self.db, MESSAGES)
         self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], SCHEMA)
         return monitor
 
@@ -45,8 +46,8 @@ class JournalTest(unittest.TestCase):
         self.api.number = 2
         self.api.start = self.api.tip = "next"
         monitor = self.reopen()
-        self.assertTrue(monitor.initialized())
-        self.assertEqual(monitor.checkpoint(1)["version"], self.current)
+        self.assertTrue(Monitor(monitor).initialized())
+        self.assertEqual(monitor.state.checkpoint(1)["version"], self.current)
         self.assertEqual(monitor.show(1)["completion_note_id"], 42)
         self.assertEqual(monitor.start(1)["reason"], "reviewed")
 

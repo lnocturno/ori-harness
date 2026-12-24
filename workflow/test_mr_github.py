@@ -12,7 +12,7 @@ from mr.fix import Author
 from mr.forge.bind import review_messages
 from mr.forge.github import GitHub
 from mr.forge.github_threads import REPLIES, RESOLVE, THREADS
-from mr.review.session import Monitor
+from mr.review.session import Review
 
 MESSAGES = review_messages(fixture("driver"))
 VIEWER = dict(login="reviewer", node_id="viewer")
@@ -129,7 +129,7 @@ class GitHubReviewTest(unittest.TestCase):
     def setUp(self):
         self.api = Fixture()
         self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
-        self.monitor = Monitor(self.api, self.db, MESSAGES)
+        self.monitor = Review(self.api, self.db, MESSAGES)
         self.enterContext(patch("mr.review.passes.changed_files",
                                 return_value=[("old.c", "new.c")]))
         self.enterContext(patch("mr.review.anchors.unique_line", return_value=1))
@@ -309,7 +309,7 @@ class GitHubReviewTest(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.publish()
         self.monitor.release(1, self.token)
-        self.monitor = Monitor(self.api, self.db, MESSAGES)
+        self.monitor = Review(self.api, self.db, MESSAGES)
         self.token = self.monitor.start(1)["token"]
         receipt = self.publish()
         self.assertEqual(receipt["discussion"], "t")

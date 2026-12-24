@@ -10,7 +10,7 @@ from mr.forge.gitlab import GitLab
 from mr.model import digest
 from mr.publish import read_pinned_mr, source_mr
 from mr.review.plan import classify
-from mr.review.session import Monitor
+from mr.review.session import Review
 from test_mr_github import MESSAGES, Fixture
 
 
@@ -109,7 +109,7 @@ class SnapshotTest(unittest.TestCase):
     def test_changed_merge_base_waits_for_matching_patch_and_invalidates_claim(self):
         for api in (GitLabFixture(), GitHubFixture()):
             with closing(sqlite3.connect(":memory:")) as db:
-                monitor = Monitor(api, db, MESSAGES)
+                monitor = Review(api, db, MESSAGES)
                 claim = monitor.start(1)
                 api.tip = "diverged"
                 self.assertEqual(monitor.show(1)["reason"], "in_progress")
@@ -139,7 +139,7 @@ class SnapshotTest(unittest.TestCase):
     def test_gitlab_diff_refresh_keeps_the_claim_and_completion_identity(self):
         api = GitLabFixture()
         with closing(sqlite3.connect(":memory:")) as db:
-            monitor = Monitor(api, db, MESSAGES)
+            monitor = Review(api, db, MESSAGES)
             claim = monitor.start(1)
             api.tip = api.start = "advanced"
             api.number = 2
@@ -157,12 +157,12 @@ class SnapshotTest(unittest.TestCase):
             api.number = 2
             monitor.release(1, claim["token"])
             with db:
-                monitor.save(claim, "reviewed")
-            result = classify(api.snapshot(1, discussions=False), monitor.checkpoint(1), None,
+                monitor.state.save(claim, "reviewed")
+            result = classify(api.snapshot(1, discussions=False), monitor.state.checkpoint(1), None,
                               review_existing=True, include_own=True, user_id=1, now=0)
             self.assertEqual(result["reason"], "reviewed")
             with db:
-                monitor.save(updated, "reviewed")
+                monitor.state.save(updated, "reviewed")
             api.number = 1
             with self.assertRaisesRegex(ValueError, "newer checkpoint"):
                 monitor.start(1, again=True)
