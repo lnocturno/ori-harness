@@ -33,6 +33,9 @@ explain the decision with `--reason` when appropriate.
 
 ## Defer a review finding
 
+Use [ori-mr-fix](AGENT_WORKFLOW.md#respond-to-an-agent-finding) to coordinate
+an approved deferral with a public reply and discussion resolution.
+
 Only record a problem confirmed on the project's registered branch. A stacked
 MR can inherit a problem from an unmerged parent. Leave that case in review
 for a decision about which series should fix it.
