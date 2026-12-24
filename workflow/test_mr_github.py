@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from fixture_projects import fixture
+from mr_fix import Author
 from mr_forge import review_messages
 from mr_github import GitHub
 from mr_github_threads import REPLIES, RESOLVE, THREADS
@@ -365,6 +366,35 @@ class GitHubReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different position"):
             self.monitor.show(1, self.token)
         self.assertFalse(self.db.execute("SELECT * FROM agent_threads").fetchall())
+
+    def test_author_objection_requires_an_independent_reviewer_decision(self):
+        self.api.pr["user"] = VIEWER
+        self.ready()
+        self.publish()
+        self.finish()
+        author = Author(self.api, self.db)
+        thread = author.inspect(1)["threads"][0]
+        body = MESSAGES.format_reply("The caller holds the lock.")
+        response = author.respond(1, "t", thread["snapshot"], body, "driver")
+        self.assertEqual(response, dict(iid=1, thread="t", reply=11, resolved=False))
+        self.assertFalse(self.api.resolved)
+
+        follow = self.monitor.start(1)
+        self.assertEqual(follow["action"], "follow_up")
+        self.assertEqual(follow["recheck_threads"], ["t"])
+        token = follow["token"]
+        seen = follow["discussions"][0]["seen_at"]
+        with self.assertRaisesRegex(ValueError, "current fixed"):
+            self.monitor.update_thread(1, token, "t")
+        verdict = dict(status="withdrawn", evidence="Verified the caller lock.", remaining=None)
+        for changes in (dict(evidence=""), dict(remaining="Other caller")):
+            with self.assertRaises(ValueError):
+                self.monitor.update_thread(1, token, "t", seen_at=seen,
+                                           verdict={**verdict, **changes})
+        self.monitor.update_thread(1, token, "t", seen_at=seen, verdict=verdict)
+        self.assertEqual(self.monitor.show(1, token)["pending_resolutions"], ["t"])
+        self.monitor.update_thread(1, token, "t")
+        self.assertTrue(self.api.resolved)
 
     def test_outdated_is_open_and_reply_and_resolution_are_separate(self):
         self.ready()
