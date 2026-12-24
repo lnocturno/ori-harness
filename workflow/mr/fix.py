@@ -15,12 +15,11 @@ from task_tree import require
 import mr.forge.bind as mr_forge
 import mr.state as mr_journal
 import mr.threads as mr_threads
-from mr.cli import print_payload
 from mr.model import digest
 from mr.review.messages import signed_finding
 
 
-def add_commands(actions, command):
+def add_commands(actions, command, print_payload):
     for name, description in (
         ("threads", "Inspect open agent findings on your request"),
         ("decline", "Reply to a contested agent finding and leave it open"),
@@ -32,7 +31,7 @@ def add_commands(actions, command):
         parser.set_defaults(display=print_payload)
         if name != "threads":
             parser.add_argument("thread", help="registered discussion ID, pipe the reply on stdin")
-            parser.add_argument("--snapshot", required=True, help="digest from ori mr threads")
+            parser.add_argument("--snapshot", required=True, help="digest from ori mr fix threads")
         if name == "defer":
             parser.add_argument("--finding", required=True, help="accepted, open finding ID")
 

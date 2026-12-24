@@ -38,7 +38,7 @@ class AuthorTest(unittest.TestCase):
         register_thread(self.author, 1, "one", 1)
 
     def cli(self, action, *args, body="Guarded at entry.", status="PASS"):
-        command = ori_cli.parse_args(["mr", action, "1", *args, "--json"])
+        command = ori_cli.parse_args(["mr", "fix", action, "1", *args, "--json"])
         with patch("sys.stdin", io.StringIO(body)):
             result = ori_cli.execute(command)
         self.assertEqual(result["status"], status, result)

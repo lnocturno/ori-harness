@@ -9,15 +9,10 @@ from pathlib import Path
 
 import branches
 import journal_cli
-import mr.cli as mr_monitor
-import mr.fix as mr_fix
-import mr.publish as mr_publication
-import mr.status as mr_status
-import mr.table as mr_table
+import mr.cli
 import project_registry
 import snapshots
 from git_ops import CheckBlocked, CheckError, git
-from mr.inventory import sync
 from ori_check.cli import checks
 from reports import check_report
 
@@ -122,48 +117,6 @@ def branch_commands(group):
                        help="make one commit with the message in this file")
 
 
-def mr_commands(group):
-    actions = group.add_subparsers(dest="command", required=True)
-    mr_fix.add_commands(actions, command)
-    status = command(actions, "status",
-                     "Show open merge requests and pull requests across projects", mr_status.status)
-    status.add_argument("--mine", action="store_true", help="only requests you authored")
-    status.add_argument("--project", help="only this registered project")
-    status.add_argument("--refresh", action="store_true", help="refresh from the forge first")
-    status.set_defaults(display=mr_table.display)
-    refresh = command(actions, "sync", "Refresh the shared project inventory", sync)
-    refresh.add_argument("--project", help="only this registered project")
-    refresh.set_defaults(display=mr_table.display_sync)
-
-    prepare = command(actions, "prepare", "Pin a publication plan (save with --json)",
-                      mr_publication.run)
-    prepare.add_argument("--source", help="default: checked-out local branch")
-    prepare.add_argument("--target", help="default: bound project base branch")
-    prepare.add_argument("--head", help="require this exact source SHA")
-
-    publish = command(actions, "publish", "Push a checked branch and open or reuse its MR or PR",
-                      mr_publication.run)
-    publish.add_argument("--title", required=True)
-    publish.add_argument("--description-file", type=Path, required=True)
-    state = publish.add_mutually_exclusive_group()
-    state.add_argument("--draft", dest="draft", action="store_true")
-    state.add_argument("--ready", dest="draft", action="store_false")
-    publish.set_defaults(draft=None)
-    publish.add_argument("--report-dir", type=Path, required=True, help="passing ori-check report")
-    publish.add_argument("--rewrite-from", metavar="SHA",
-                         help="expected remote source SHA before authorized series rewrite")
-
-    verify = command(actions, "verify", "Read back a publication attempt without publishing",
-                     mr_publication.run)
-    for parser in (publish, verify):
-        parser.add_argument("--plan", type=Path, required=True, help="saved ori mr prepare --json")
-    for parser in (prepare, publish, verify):
-        parser.add_argument("--repository", type=Path, help="bound checkout (default: cwd)")
-
-    monitor = actions.add_parser("monitor", help="inspect and coordinate review queues")
-    mr_monitor.add_commands(monitor, command)
-
-
 def snapshot_commands(group):
     actions = group.add_subparsers(required=True)
     verify = command(actions, "verify", "Check the committed range and worktree contents",
@@ -222,7 +175,7 @@ def parse_args(argv):
     branch_commands(groups.add_parser("branch", help="deliver or integrate a topic"))
     journal_cli.add_commands(groups.add_parser("journal", help="manage project findings"),
                              command, run_journal)
-    mr_commands(groups.add_parser("mr", help="inspect, publish and review merge or pull requests"))
+    mr.cli.add_commands(groups.add_parser("mr", help="manage merge or pull requests"), command)
     snapshot_commands(groups.add_parser("snapshot", help="verify or recover a worktree"))
     report_commands(groups.add_parser("report", help="inspect worker evidence"))
     return parser.parse_args(argv)

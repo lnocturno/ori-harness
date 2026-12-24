@@ -12,7 +12,7 @@ Leave human discussions entirely out of scope. Never take a review claim.
 
 1. Run `ori project show --require dev --json`, read the guide and applicable
    AGENTS.md files. Match the requested project and number to the bound checkout.
-   Run `ori mr threads IID --json`. Verify `web_url` and pin `version` (both
+   Run `ori mr fix threads IID --json`. Verify `web_url` and pin `version` (both
    repositories and branches, merge base and head) and `target_tip`.
 2. Read every returned thread, including outdated ones. Keep its ID and
    `snapshot`. Report IDs in `blocked` as skipped without investigating them.
@@ -47,7 +47,7 @@ alone never approves the plan.
 
 ## Apply approved actions
 
-Refresh `ori mr threads` and compare the pinned request, threads and snapshots
+Refresh `ori mr fix threads` and compare the pinned request, threads and snapshots
 with the plan. Revisit changes with the user before acting on affected items.
 Leave new, unapproved and undecided findings alone.
 
@@ -57,13 +57,13 @@ Leave new, unapproved and undecided findings alone.
   obtain and verify that exact head before creating it. Append coherent commits
   in isolation. Leave the thread open without posting a reply.
 - **DECLINE** — pipe the approved unsigned Markdown to
-  `ori mr decline IID THREAD --snapshot SNAPSHOT --json`. Only the reviewer
+  `ori mr fix decline IID THREAD --snapshot SNAPSHOT --json`. Only the reviewer
   can withdraw a mistaken finding after rechecking it.
 - **DEFER** — first [record the approved issue](../../doc/JOURNAL.md#defer-a-review-finding)
   with the pinned registered base, request URL, thread ID and reviewed head.
   Verify an accepted open ID and matching evidence, including on a duplicate.
   Then pipe the approved unsigned explanation to
-  `ori mr defer IID THREAD --snapshot SNAPSHOT --finding F-ID --json`.
+  `ori mr fix defer IID THREAD --snapshot SNAPSHOT --finding F-ID --json`.
   Keep private IDs and paths out of public replies. Leave the issue open.
   Never journal a defect confined to this series or an unmerged parent.
 

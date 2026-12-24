@@ -13,7 +13,7 @@ import mr.review.passes as mr_passes
 WORKFLOW = Path(__file__).resolve().parent
 FIXTURE = WORKFLOW / "evals/mr_review/two_versions.py"
 MR = "projects/7/merge_requests/1"
-MONITOR = [sys.executable, "-B", WORKFLOW / "ori", "mr", "monitor"]
+MR_CLI = [sys.executable, "-B", WORKFLOW / "ori", "mr"]
 
 
 class TwoVersionReview(unittest.TestCase):
@@ -43,7 +43,7 @@ class TwoVersionReview(unittest.TestCase):
         current = dict(base=base, head=head)
         self.assertEqual(mr_passes.incremental_inventory(subdir, previous, current)["paths"], paths)
         out = subprocess.check_output(
-            [*MONITOR, "file-coverage", base, head, "--json"],
+            [*MR_CLI, "review", "file-coverage", base, head, "--json"],
             cwd=subdir, text=True,
         )
         self.assertEqual(sorted(json.loads(out)["unreviewed"]), paths)
@@ -100,7 +100,7 @@ class TwoVersionReview(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             env = dict(os.environ, PATH=temp, XDG_STATE_HOME=temp)
             out = subprocess.check_output(
-                [*MONITOR, "series-brief", "--json"],
+                [*MR_CLI, "review", "series-brief", "--json"],
                 cwd=temp, input=json.dumps(passes), text=True, env=env,
             )
             self.assertFalse((Path(temp) / "ori-mr-monitor").exists())
@@ -137,7 +137,8 @@ class TwoVersionReview(unittest.TestCase):
                 return json.loads(out)
 
             def monitor(*args, payload=None):
-                result = run([*MONITOR, *args, "--json"], payload)
+                group = "monitor" if args[0] in {"scan", "next", "status", "release"} else "review"
+                result = run([*MR_CLI, group, *args, "--json"], payload)
                 self.assertEqual(result.pop("status"), "PASS", result)
                 return result
 
@@ -171,7 +172,7 @@ class TwoVersionReview(unittest.TestCase):
                         paths = ["replica.c"] if role in {"series", "delta"} else []
                         report["coverage"] = {"reviewed": paths}
                     step = monitor(
-                        "pass-result", "1", role, role,
+                        "record-pass", "1", role, role,
                         "--model", f"model-v{version}", "--token", token,
                         payload=report,
                     )
