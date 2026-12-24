@@ -2,8 +2,32 @@
 
 import subprocess
 
+from mr.inventory import age
+from mr.observations import assess
 from mr.review.session import Review, summarize_checkpoint
 from mr.state import mr_write
+
+
+def queue_status(state, data):
+    """Report current leases and progress without observing or reserving any threads."""
+    rows = []
+    errors = []
+    for item in data["requests"]:
+        if item["draft"]:
+            continue
+        if "error" in item:
+            errors.append({k: item[k] for k in ("iid", "reference", "error")})
+            continue
+        assess(state, item, data["user_id"], review_existing=True)
+        version = item["version"] or {}
+        rows.append(dict(
+            iid=item["iid"], reference=item["reference"], version=version.get("id"),
+            target_branch=version.get("target_branch"), reason=item["reason"],
+            action=item["action"], assignment=item["assignment"],
+            claim_expires_at=item["claim_expires_at"],
+        ))
+    return dict(project=data["project"], account=data["user_id"], merge_requests=rows,
+                errors=errors, **age(data))
 
 
 class Monitor:
@@ -36,8 +60,8 @@ class Monitor:
             return result if result["claimed"] else None
         return self.review.describe(item, review_existing, include_own=include_own)
 
-    def inventory(self, read, errors, *, strict=False):
-        for mr in self.api.list_open():
+    def inventory(self, read, errors, *, strict=False, requests=None):
+        for mr in self.api.list_open() if requests is None else requests:
             if mr["draft"]:
                 continue
             iid = mr["iid"]
@@ -50,24 +74,6 @@ class Monitor:
                 continue
             if item is not None:
                 yield item
-
-    def status(self):
-        """Observe the full queue without establishing a baseline or taking a lease."""
-        def read(iid):
-            return self.scan_item(iid, summary=False, review_existing=True, include_own=True)
-
-        errors = []
-        rows = []
-        for item in self.inventory(read, errors):
-            rows.append(dict(
-                iid=item["iid"], reference=self.api.reference(item["iid"]),
-                version=(item["version"] or {}).get("id"),
-                target_branch=(item["version"] or {}).get("target_branch"),
-                reason=item["reason"],
-                action=item["action"], assignment=item["assignment"],
-                claim_expires_at=item["claim_expires_at"],
-            ))
-        return dict(project=self.api.project, merge_requests=rows, errors=errors)
 
     def initialized(self):
         return self.db.execute(
@@ -107,8 +113,16 @@ class Monitor:
             "errors": errors,
         }
 
-    def take_next(self, *, review_existing=False, include_own=False, worker=None, skip_iids=()):
+    def take_next(self, *, review_existing=False, include_own=False, worker=None,
+                  skip_iids=(), cache=None):
         """Claim at most one MR, leaving the rest available to other chats."""
+        requests = None
+        if cache:
+            data = cache.load(everyone=True, worker=self.api)
+            if data is None:
+                return dict(project=self.api.project, claimed=False, reason="busy",
+                            next_action="stop", errors=[])
+            requests = data["requests"]
         if not self.initialized():
             # Only the first poll needs a complete inventory before any claim.
             self.scan(summary=True, review_existing=review_existing, include_own=include_own)
@@ -121,7 +135,18 @@ class Monitor:
                                   worker=worker, skip_locked=True)
 
         errors = []
-        result = next(self.inventory(take, errors), None)
+
+        def candidate(item):
+            if item.get("error") or not item.get("version"):
+                return True
+            assess(self.state, item, self.api.user_id, review_existing=review_existing,
+                   include_own=include_own)
+            return item["review_needed"]
+
+        # Cached facts only select candidates. scan_item pins and checks again under lock.
+        if requests is not None:
+            requests = filter(candidate, requests)
+        result = next(self.inventory(take, errors, requests=requests), None)
         if result is None:
             result = dict(claimed=False, reason="no_work" if not errors else "incomplete_scan",
                           next_action="stop")

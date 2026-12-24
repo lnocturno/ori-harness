@@ -3,13 +3,11 @@
 import io
 import json
 import os
-import sqlite3
 import sys
 import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -86,9 +84,7 @@ repository = "/missing"
         self.assertEqual(errors, "")
         self.assertIn("PROJECT", table)
         self.assertEqual(table.count("!1"), 2)
-        with closing(sqlite3.connect(self.db)) as db:
-            for name in ("initialized", "claims", "checkpoints"):
-                self.assertEqual(db.execute(f"SELECT * FROM {name}").fetchall(), [])
+        self.assertFalse(self.db.exists())
 
     def test_mixed_queue_honors_driver_opt_in_and_project_policy(self):
         repo = self.home / "fork"
