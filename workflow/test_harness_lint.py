@@ -48,7 +48,7 @@ class InstructionCheckTest(unittest.TestCase):
             errors = harness_lint.instruction_errors(self.repository)
         self.assertIn("missing required skill: skills/ori-series-finish/SKILL.md", errors)
         self.assertIn(
-            "skills/ori-publish/SKILL.md: missing linked file: ../ori-series-finish/SKILL.md",
+            "skills/ori-mr-publish/SKILL.md: missing linked file: ../ori-series-finish/SKILL.md",
             errors,
         )
 
@@ -197,7 +197,7 @@ class InstructionCheckTest(unittest.TestCase):
         self.assertTrue(any("missing skill metadata" in error for error in errors))
 
     def test_user_facing_skill_requires_interface(self) -> None:
-        for name in ("ori-publish", "ori-series-finish", "ori-series-osak"):
+        for name in ("ori-mr-publish", "ori-series-finish", "ori-series-osak"):
             with self.subTest(skill=name), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 skill = root / "skills" / name

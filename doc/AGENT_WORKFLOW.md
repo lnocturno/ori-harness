@@ -154,7 +154,7 @@ The project's `publish.md` defines the language and conventions for the
 title and body. For a draft in chat, try
 
 ```text
-$ori-publish alice/empty-config text only
+$ori-mr-publish alice/empty-config text only
 ```
 
 The agent reads the requested range and returns two copyable blocks, one
@@ -166,10 +166,10 @@ change. Check results belong in the chat report.
 To authorize finalization, a push and creation or reuse of a request, use
 
 ```text
-$ori-publish alice/empty-config
+$ori-mr-publish alice/empty-config
 ```
 
-[Publication](../skills/ori-publish/SKILL.md) pins the target and prior
+[Publication](../skills/ori-mr-publish/SKILL.md) pins the target and prior
 remote tip, finalizes the branch and verifies the origin, source history,
 submodule revisions and the `ori-check` report for the final base and head.
 You can go directly from development to this step.

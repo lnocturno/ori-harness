@@ -130,7 +130,7 @@ LINK_CAPABILITIES = {
     "ori-check": "check", "ori-osak": "check",
     "ori-dev": "dev",
     "ori-series": "series",
-    "ori-publish": "publish",
+    "ori-mr-publish": "publish", "ori-publish": "publish",
     "ori-mr-review": "review", "ori-mr-monitor": "review",
 }
 
