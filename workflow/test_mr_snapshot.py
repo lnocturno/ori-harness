@@ -15,6 +15,7 @@ from test_mr_github import MESSAGES, Fixture
 
 
 class GitLabFixture(GitLab):
+    project = "group/driver"
     project_id = 10
     host = "lab"
     mrs = "/projects/10/merge_requests"

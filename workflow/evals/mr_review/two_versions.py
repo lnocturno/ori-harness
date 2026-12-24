@@ -77,7 +77,7 @@ def create(root):
     api = {
         "projects/review%2Fapp": {"id": 7},
         "user": {"id": 1},
-        "projects/7/merge_requests": [{"iid": 1, "draft": False}],
+        MR + "/approvals": {"approved_by": []},
         MR: dict(
             iid=1,
             title="Consolidate replica eligibility",

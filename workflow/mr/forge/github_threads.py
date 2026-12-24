@@ -71,7 +71,32 @@ class GitHubThreads:
             raise ValueError(f"GitHub discussion query failed: {result.get('errors')}")
         return result["data"]
 
-    def list(self, iid):
+    def batch(self, numbers):
+        """Share a GraphQL round trip across PRs. Keep native comment IDs for receipts."""
+        owner, name = self.client.project.split("/")
+        selections = []
+        for number in numbers:
+            selections.append("pr%d: pullRequest(number:%d) { ...Inventory }" % (number, number))
+        query = """
+        query($owner:String!, $name:String!) {
+          repository(owner:$owner, name:$name) { SELECTIONS }
+        }
+        fragment Inventory on PullRequest {
+          number headRefOid baseRefName headRefName
+          reviewThreads(first:50) {
+            PAGE nodes { id isResolved isOutdated comments(first:50) { PAGE nodes { id } } }
+          }
+          comments(first:50) {
+            PAGE nodes { databaseId body createdAt author { ... on Node { id } } }
+          }
+          reviews(first:50) {
+            PAGE nodes { id state author { ... on Node { id } } }
+          }
+        }
+        """.replace("PAGE", PAGE).replace("SELECTIONS", " ".join(selections))
+        return self.query(query, owner=owner, name=name)["repository"]
+
+    def list(self, iid, *, first=None):
         owner, name = self.client.project.split("/")
 
         def threads(cursor):
@@ -87,7 +112,7 @@ class GitHubThreads:
             raise ValueError("duplicate GitHub comment, refresh the inventory")
         result = []
         roots = {}
-        for thread in nodes(threads(None), threads):
+        for thread in nodes(first if first is not None else threads(None), threads):
             tid = thread["id"]
 
             def replies(cursor, tid=tid):
@@ -108,7 +133,8 @@ class GitHubThreads:
                                outdated=thread["isOutdated"], notes=[comment(r) for r in ordered]))
         if comments:
             raise ValueError("GitHub omitted review threads, refresh the inventory")
-        self.roots = roots
+        if first is None:
+            self.roots = roots
         return result
 
     def reply(self, iid, tid, body):

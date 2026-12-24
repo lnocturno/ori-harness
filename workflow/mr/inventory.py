@@ -1,0 +1,193 @@
+"""Share disposable project observations across personal views and queue workers."""
+
+import fcntl
+import json
+import sqlite3
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+
+import project_registry
+from git_ops import CheckBlocked, CheckError, git
+
+from mr.forge import bind
+from mr.model import InventoryForge, digest
+from mr.observations import compact
+from mr.state import state_file
+
+ERRORS = (CheckBlocked, CheckError, OSError, ValueError, KeyError, TypeError, sqlite3.Error,
+          subprocess.SubprocessError)
+MAX_AGE = 60
+
+
+def fetch(api: InventoryForge, *, everyone):
+    requests = [r for r in api.list_open() if everyone or r["author"]["id"] == api.user_id]
+    records = []
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        jobs = list(api.batch(requests, pool.submit))
+        for listed, pin, notes, approval in jobs:
+            record = {k: listed[k] for k in ("iid", "author", "draft", "title", "web_url")}
+            record.update(reference=api.reference(listed["iid"]), approved=None)
+            try:
+                item = pin.result()
+                if item["state"] != "open":
+                    continue
+                if item["iid"] != listed["iid"] or item["author"]["id"] != listed["author"]["id"]:
+                    raise ValueError("request changed during inventory")
+                item["discussions"] = notes.result()
+                record.update(compact(item))
+                try:
+                    record["approved"] = approval.result() if approval else api.approved(item)
+                except ERRORS as error:
+                    record["warning"] = f"approvals: {error}"
+            except ERRORS as error:
+                record["error"] = str(error)
+            records.append(record)
+    return dict(project=api.project, scope=api.scope, user_id=api.user_id, requests=records,
+                everyone=everyone, updated_at=time.time())
+
+
+class Inventory:
+    """One local binding, one writer. Readers can use the last complete list during sync."""
+
+    def __init__(self, root, project, database=None):
+        self.root = root
+        self.project = project
+        origin = git(root, "remote", "get-url", "origin", check=False).stdout.strip()
+        self.key = digest([str(root), project.name, project.forge,
+                           project.github_repository, origin])
+        db = (database or state_file()).resolve()
+        self.directory = db.parent / (db.name + ".inventory")
+        self.path = self.directory / "cache.sqlite3"
+
+    def read(self):
+        if not self.path.exists():
+            return None
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='projects'").fetchone():
+                return None
+            row = db.execute("SELECT payload FROM projects WHERE binding=?", (self.key,)).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def save(self, data):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS projects "
+                       "(binding TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+            db.execute("INSERT OR REPLACE INTO projects VALUES (?, ?)",
+                       (self.key, json.dumps(data)))
+
+    def load(self, *, everyone, refresh=False, worker=None):
+        """A worker only accepts recent observations from its authenticated account."""
+        started = time.time()
+
+        def usable(data):
+            if not data or (everyone and not data["everyone"]):
+                return False
+            if worker is not None and data["scope"] != worker.scope:
+                return False
+            return True
+
+        def ready(data):
+            if not usable(data):
+                return False
+            if worker is not None:
+                return 0 <= time.time() - data["updated_at"] < MAX_AGE and not data.get("error")
+            return not refresh or (not data.get("error")
+                                   and started <= data["updated_at"] <= time.time())
+
+        data = self.read()
+        if ready(data):
+            return data
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (self.directory / self.key).open("a") as guard:
+            try:
+                fcntl.flock(guard, fcntl.LOCK_EX | (fcntl.LOCK_NB if worker else 0))
+            except BlockingIOError:
+                # A concurrent poll owns this refresh. Continue with the next project.
+                return None
+            data = self.read()
+            if ready(data):
+                return data
+            api = worker
+            try:
+                api = worker or bind.client(self.root, self.project)
+                # A personal refresh can also update an existing full queue without
+                # forcing the first personal lookup to read every other author's MR.
+                full = everyone or bool(data and data["everyone"] and data["scope"] == api.scope)
+                result = fetch(api, everyone=full)
+            except ERRORS as error:
+                if not usable(data) or (api and api.scope != data["scope"]):
+                    raise
+                # Preserve the last successful observation time, including on repeated failures.
+                result = dict(data, error=str(error))
+                if worker:
+                    self.save(result)
+                    raise
+            self.save(result)
+            return result
+
+
+def age(data):
+    elapsed = time.time() - data["updated_at"]
+    seconds = max(0, int(elapsed))
+    return dict(updated_at=data["updated_at"], age_seconds=seconds,
+                stale=not 0 <= elapsed < MAX_AGE or bool(data.get("error")))
+
+
+def registered(project):
+    entries = project_registry.load().projects
+    if not project:
+        return entries
+    if project not in entries:
+        raise CheckError(f"unknown project: {project}")
+    return {project: entries[project]}
+
+
+def sync(args):
+    """Report refresh failures across the entire requested scope, including other authors."""
+    groups = []
+    entries = registered(args.project)
+    for name, result, error in collect(entries, refresh=True, sync_monitored=True,
+                                       required=bool(args.project)):
+        errors = [error] if error else []
+        group = dict(name=name, errors=errors, observed=None)
+        if result:
+            _, project, data = result
+            group.update(forge=project.forge, account=data["user_id"], **age(data),
+                         observed=len(data["requests"]))
+            for item in data["requests"]:
+                if failure := item.get("error") or item.get("warning"):
+                    errors.append(f"{item['reference']} {failure}")
+        groups.append(group)
+    incomplete = any(group["errors"] for group in groups)
+    return dict(status="INCOMPLETE" if incomplete else "PASS", projects=groups)
+
+
+def collect(entries, *, refresh=False, queue=False, sync_monitored=False, database=None,
+            required=False):
+    """Read projects concurrently and return in registry order. Keep errors project-local."""
+    def read(name, entry):
+        root = entry.checkout()
+        project = bind.projects.select(root)
+        if project.name != name:
+            raise ValueError(f"{root} is bound to {project.name!r}, expected {name!r}")
+        if "review" not in project.capabilities:
+            if required or queue:
+                raise CheckError(f"{name} does not support review")
+            return None
+        cache = Inventory(root, project, database)
+        everyone = queue or entry.maintainer or (sync_monitored and entry.monitor)
+        data = cache.load(everyone=everyone, refresh=refresh)
+        return root, project, data
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = {name: pool.submit(read, name, entry) for name, entry in entries.items()}
+        for name, job in jobs.items():
+            try:
+                result = job.result()
+            except ERRORS as error:
+                yield name, None, str(error)
+                continue
+            if result:
+                yield name, result, result[2].get("error")
