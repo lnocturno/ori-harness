@@ -5,6 +5,10 @@ import re
 
 from task_tree import require
 
+from agents import EXECUTORS
+
+SELECTORS = "|".join(map(re.escape, EXECUTORS))
+
 
 def chat_request(data, executor):
     """Accept a complete CLI invocation or the content array from Desktop."""
@@ -15,7 +19,7 @@ def chat_request(data, executor):
     # Strip exactly the invocation and its separator. Preserve all task whitespace.
     prefix = re.match(
         r"[ \t]*(?:\$ori-delegate|\[\$ori-delegate\]\([^\r\n)]*\))"
-        r"(?:[ \t]+(kimi|native)(?=\s|$))?(?:\r?\n|[ \t]|$)",
+        rf"(?:[ \t]+({SELECTORS})(?=\s|$))?(?:\r?\n|[ \t]|$)",
         text,
     )
     require(prefix, "expected an explicit $ori-delegate invocation")
