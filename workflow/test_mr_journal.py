@@ -7,11 +7,11 @@ import unittest
 from contextlib import closing
 from unittest.mock import Mock
 
-from mr_contract import digest
-from mr_findings import FindingJournal
-from mr_journal import SCHEMA, initialize
-from mr_review import Monitor
-from mr_threads import completion_marker, reply_marker
+from mr.model import digest
+from mr.review.findings import FindingJournal
+from mr.review.session import Monitor
+from mr.state import SCHEMA, initialize
+from mr.threads import completion_marker, reply_marker
 from test_mr_github import MESSAGES
 from test_mr_snapshot import GitLabFixture
 

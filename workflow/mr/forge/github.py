@@ -5,11 +5,12 @@ import subprocess
 from urllib.parse import quote
 
 from git_ops import CheckError
-from mr_anchors import locate
-from mr_contract import CheckResult, Patch
-from mr_github_threads import GitHubThreads, author
-from mr_origin import github_project
-from mr_snapshot import ReviewSnapshots
+
+from mr.forge.github_threads import GitHubThreads, author
+from mr.forge.origin import github_project
+from mr.model import CheckResult, Patch
+from mr.review.anchors import locate
+from mr.snapshot import ReviewSnapshots
 
 
 def branch_request(pr):

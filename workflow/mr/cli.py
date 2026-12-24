@@ -7,14 +7,15 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-import mr_journal
-import mr_passes
-import mr_queues
 import project_registry
 from git_ops import CheckBlocked, CheckError
-from mr_findings import render_thread
-from mr_forge import checkout_root, open_forge, projects, review_messages
-from mr_review import Monitor
+
+import mr.queues as mr_queues
+import mr.review.passes as mr_passes
+import mr.state as mr_journal
+from mr.forge.bind import checkout_root, open_forge, projects, review_messages
+from mr.review.findings import render_thread
+from mr.review.session import Monitor
 
 
 def status_table(status):

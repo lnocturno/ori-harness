@@ -6,11 +6,11 @@ from contextlib import closing
 from unittest.mock import patch
 
 from git_ops import CheckError
-from mr_contract import digest
-from mr_gitlab import GitLab
-from mr_plan import classify
-from mr_publication import read_pinned_mr, source_mr
-from mr_review import Monitor
+from mr.forge.gitlab import GitLab
+from mr.model import digest
+from mr.publish import read_pinned_mr, source_mr
+from mr.review.plan import classify
+from mr.review.session import Monitor
 from test_mr_github import MESSAGES, Fixture
 
 

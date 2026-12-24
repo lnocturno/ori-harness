@@ -9,11 +9,11 @@ from pathlib import Path
 
 import branches
 import journal_cli
-import mr_fix
-import mr_monitor
-import mr_publication
-import mr_status
-import mr_table
+import mr.cli as mr_monitor
+import mr.fix as mr_fix
+import mr.publish as mr_publication
+import mr.status as mr_status
+import mr.table as mr_table
 import project_registry
 import snapshots
 from git_ops import CheckBlocked, CheckError, git
