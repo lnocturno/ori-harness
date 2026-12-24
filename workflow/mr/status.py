@@ -11,8 +11,7 @@ from git_ops import CheckBlocked, CheckError
 
 import mr.forge.bind as mr_forge
 import mr.state as mr_journal
-from mr.review.messages import signed_finding
-from mr.review.session import Review
+from mr.observations import assess, compact
 
 ERRORS = (CheckBlocked, CheckError, OSError, ValueError, KeyError, sqlite3.Error,
           subprocess.SubprocessError)
@@ -25,7 +24,7 @@ def open_threads(item, user_id):
             continue
         root = thread["notes"][0]
         if (root["author"]["id"] == user_id
-                and (thread.get("agent_created") or signed_finding(root["body"]))):
+                and (thread.get("agent_created") or thread["signed"])):
             agent += 1
         else:
             human += 1
@@ -63,23 +62,21 @@ def timestamp(date):
     return int(datetime.fromisoformat(date).timestamp()) if date else None
 
 
-def summarize(monitor, item, entry, approved):
-    mine = item["author"]["id"] == monitor.api.user_id
-    monitor.observe(item)
-    # Queue policy affects scheduling only. A manual review still counts.
-    monitor.describe(item, review_existing=entry.review_existing)
-    agent, human = open_threads(item, monitor.api.user_id)
+def summarize(state, item, entry, user_id, reference, approved):
+    mine = item["author"]["id"] == user_id
+    assess(state, item, user_id, review_existing=entry.review_existing)
+    agent, human = open_threads(item, user_id)
     enabled = entry.monitor and (entry.include_own or not mine)
-    state, since = agent_state(item, agent, enabled)
+    phase, since = agent_state(item, agent, enabled)
     last = item["checkpoint"]
     reviewed = last["version"] if last and last["kind"] == "reviewed" else None
     return dict(
-        iid=item["iid"], reference=monitor.api.reference(item["iid"]),
+        iid=item["iid"], reference=reference,
         title=item["title"], web_url=item["web_url"], author=item["author"], mine=mine,
         draft=item["draft"], version=item["version"], reviewed_version=reviewed,
-        agent=dict(state=state, open=agent, since=since, reason=item["reason"]),
+        agent=dict(state=phase, open=agent, since=since, reason=item["reason"]),
         human=dict(approved=approved, open=human),
-        rounds=monitor.state.reviewed_revisions(item["iid"]),
+        rounds=state.reviewed_revisions(item["iid"]),
     )
 
 
@@ -194,8 +191,7 @@ def collect(entries, args):
     return groups, jobs
 
 
-def fill(group, entry, monitor, tasks):
-    api = monitor.api
+def fill(group, entry, state, api, tasks):
     rows = []
     for request, task in tasks:
         ref = api.reference(request["iid"])
@@ -205,7 +201,7 @@ def fill(group, entry, monitor, tasks):
             item, approval, warning = result
             if warning:
                 group["errors"].append(f"{ref} {warning}")
-            row = summarize(monitor, item, entry, approval)
+            row = summarize(state, compact(item), entry, api.user_id, ref, approval)
         except ERRORS as error:
             group["errors"].append(f"{ref} {error}")
             row = dict(request, reference=ref, mine=request["author"]["id"] == api.user_id,
@@ -225,10 +221,10 @@ def status(args):
                 raise CheckError(f"unknown project: {args.project}")
             entries = {args.project: entries[args.project]}
         groups, jobs = collect(entries, args)
-        with mr_journal.preview() as db:
+        with mr_journal.reader() as db:
             for group, entry, project, api, tasks in jobs:
-                monitor = Review(api, db, mr_forge.review_messages(project))
-                fill(group, entry, monitor, tasks)
+                state = mr_journal.ReviewJournal(db, api.scope)
+                fill(group, entry, state, api, tasks)
     except sqlite3.Error as error:
         raise CheckBlocked(f"cannot read MR state: {error}") from error
     incomplete = any(group["errors"] for group in groups)
