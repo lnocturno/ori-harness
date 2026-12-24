@@ -420,6 +420,19 @@ executables = ["run"]
             )
             self.assertIn(option, help_text)
 
+    def test_publication_uses_the_mr_group_and_one_explicit_skill(self):
+        self.installer("setup").check_returncode()
+        skills = self.home / ".agents/skills"
+        self.assertNotIn("ori-publish", os.listdir(skills))
+        self.assertNotIn("ori-publish", os.listdir(self.bin))
+        self.assertNotIn("ori-mr-publish", os.listdir(self.bin))
+        self.assertFalse(HARNESS_ENTRY_POINTS["ori-mr-publish"])
+        help_text = subprocess.check_output(
+            [self.bin / "ori", "mr", "--help"], cwd=self.home, env=self.env, text=True
+        )
+        for action in ("status", "prepare", "publish", "verify"):
+            self.assertIn(action, help_text)
+
     def test_link_name_cannot_switch_check_modes(self):
         for command, alias, expected, excluded in (
             ("ori-check", "ori-osak", "--base", "--only"),
@@ -594,6 +607,13 @@ executables = ["run"]
         self.assertEqual(machine["branch_prefix"], "alice")
         self.assertEqual(machine["readiness"]["dev"]["errors"], [])
         self.assertIn(str(self.bin / "ori-check"), str(machine["readiness"]["check"]["errors"]))
+        self.cli("setup").check_returncode()
+
+        skill = self.home / ".agents/skills/ori-mr-publish"
+        skill.unlink()
+        machine = self.ori("project", "doctor", cwd=self.worktree, status="BLOCKED")
+        self.assertIn(str(skill), str(machine["readiness"]["publish"]["errors"]))
+        self.assertNotIn(str(skill), str(machine["readiness"]["review"]["errors"]))
         self.cli("setup").check_returncode()
 
         shadow = self.home / "shadow"
