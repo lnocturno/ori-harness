@@ -48,6 +48,8 @@ Run from any directory with [registered projects](CONFIGURATION.md#local-project
 ori mr status
 ori mr status --mine
 ori mr status --project sample --json
+ori mr status --refresh
+ori mr sync --project sample
 ```
 
 The table groups requests by project. The default scope is the authenticated
@@ -86,8 +88,31 @@ projects and native forge references.
   increase it. Times use known events only, such as a GitLab diff version,
   the current review start or the published completion note.
 
-The command skips CI and reconciles discussions in memory. An unavailable
-project, snapshot or approval produces an incomplete result with exit code 2
+## Refresh remote observations
+
+`ori mr status` and `ori mr monitor status` share a local inventory. The first
+read of a project fetches the requested scope. Later reads use the last
+observation, even offline, and read current assignments and receipts directly
+from the journal. Neither view changes the journal or queries CI. The table
+shows the oldest sync age. JSON includes `account`, `updated_at` (Unix time),
+`age_seconds` and `stale` per project. A stale result describes the last
+observation. It cannot confirm that a request is still open or unchanged.
+
+Use `ori mr sync` to refresh registered projects. It reports observed counts
+and errors across the full monitored or maintainer scope, including other
+authors. Add `--refresh` to either view to update and display its own rows. After switching accounts, refresh before relying on the table.
+A failed project refresh keeps its previous rows and timestamp when available
+and marks them stale. A failed detail read marks that request unknown.
+The monitor also refreshes monitored projects as it visits them. A project
+becomes stale after 60 seconds. There is no background process.
+
+The disposable SQLite inventory lives in `reviews.sqlite3.inventory/` next
+to the [journal](#shared-journal). It stores request metadata, revision
+coordinates, thread fingerprints and completion markers. Discussion text,
+patches, tokens and reviewer reports stay out of it. Removing that directory
+while no command is running forces a new fetch. Keep the journal itself.
+
+An unavailable project, snapshot or approval produces an incomplete result with exit code 2
 and preserves the other rows. JSON includes links, authors, branch and revision
 coordinates, parent numbers, separate agent and human signals, and errors
 per project. Unknown approvals appear as `null`.
@@ -121,8 +146,9 @@ ori mr monitor status --repository ../library
 
 Run `ori mr monitor status` for a table of all open non-draft MRs, including
 your own and the backlog. Use `status --json` for structured output and
-lease deadlines. This observes current discussions without claiming work,
-renewing leases or establishing the initial baseline. Pending roles include
+lease deadlines. The [shared inventory](#refresh-remote-observations)
+provides the last observed discussions. Use `--refresh` for a new observation.
+This view never claims work, renews leases or establishes the initial baseline. Pending roles include
 later rounds. The counts reflect saved results, not live subagent activity.
 An arrow between versions or `awaiting release` indicates a push or retarget
 while another chat still owns the MR.
@@ -177,6 +203,14 @@ open MRs in creation order, skipping drafts, busy MRs (including those
 locked during another remote request) and versions without pending work.
 After the initial baseline, it stops at the first successful claim. Each
 worker reads and reserves one MR under its own MR lock.
+
+A poll reuses a complete list for the same authenticated project and account
+for up to 60 seconds. A new push or discussion may first appear on the next
+refresh. If another worker is refreshing a project, the poll can continue
+with the next project. The list only selects candidates. Before claiming one,
+the worker checks its live revision and eligibility under the request lock
+and loads the review context. Author replies, reviewer actions and publication
+also use live reads. Use `review show` for a live inspection of a specific MR.
 For a single clone, repeat `--skip-iid IID` to omit released, unfinished MRs.
 The filter is local to this invocation and never changes the journal.
 

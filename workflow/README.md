@@ -9,7 +9,8 @@ command reference](../doc/AGENT_WORKFLOW.md#local-workflow-commands) for usage.
 
 ## Monitor GitLab merge requests and GitHub pull requests
 
-[ori mr monitor](mr/cli.py) tracks review assignments, discussions and
-completion. The [monitor guide](../doc/MR_MONITOR.md) covers the queue, local
+[ori mr](mr/cli.py) shares the [inventory](mr/inventory.py) between personal
+status and the monitor. [Review sessions](mr/review/session.py) track
+individual assignments, discussions and completion. The [monitor guide](../doc/MR_MONITOR.md) covers the queue, local
 journal and monitoring chat. The [repository map](../doc/AGENT_HARNESS.md#local-workflow-and-forges)
 shows which files implement these commands.
