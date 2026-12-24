@@ -9,6 +9,7 @@ from pathlib import Path
 
 import branches
 import journal_cli
+import mr_fix
 import mr_monitor
 import mr_publication
 import mr_status
@@ -122,6 +123,7 @@ def branch_commands(group):
 
 def mr_commands(group):
     actions = group.add_subparsers(dest="command", required=True)
+    mr_fix.add_commands(actions, command)
     status = command(actions, "status",
                      "Show open merge requests and pull requests across projects", mr_status.status)
     status.add_argument("--mine", action="store_true", help="only requests you authored")
