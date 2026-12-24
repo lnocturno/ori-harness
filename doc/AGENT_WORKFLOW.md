@@ -184,7 +184,7 @@ a pushed branch from a confirmed request.
 
 Run these commands in the bound clone or add `--repository PATH` after
 the action. The skill uses private paths outside the checkout for the
-plan and description. Only `publish` writes to the remote.
+plan and description. Only `publish submit` writes to the remote.
 
 ```sh
 ori mr publish prepare --source BRANCH --target TARGET
@@ -195,7 +195,7 @@ ori mr publish prepare --source BRANCH --target TARGET --head SHA --json > PLAN 
 
 The first `prepare` displays the pinned range. Save the complete JSON from
 the second one in a new file. A successful preparation only pins the plan.
-A successful `publish` confirms the remote request and reports its URL,
+A successful `submit` confirms the remote request and reports its URL,
 revision and action (`created`, `reused` or `recovered`).
 
 A non-fast-forward update requires explicit authorization and
@@ -401,7 +401,9 @@ worktree and revision arguments.
 
 Use [`ori mr status`](MR_MONITOR.md#view-personal-status) to inspect your
 open requests and [`ori mr monitor status --all`](MR_MONITOR.md#inspect-the-queue)
-to see which reviews are in progress. The [publication commands](#inspect-the-publication-sequence)
+to see which reviews are in progress. Use `ori mr sync` to refresh the
+[shared inventory](MR_MONITOR.md#refresh-remote-observations).
+The [publication commands](#inspect-the-publication-sequence)
 prepare, publish and verify a single topic on GitHub or GitLab.
 
 Use `ori report verify DIR --head SHA --base BASE` to verify an
