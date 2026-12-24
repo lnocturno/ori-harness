@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import mr.review.plan as mr_plan
 from mr.model import ReviewForge, ReviewMessages, Revision
-from mr.review.session import Monitor
+from mr.review.session import Review
 from mr.threads import completion_marker
 
 
@@ -32,7 +32,7 @@ class ReviewContractTest(unittest.TestCase):
         self.item = dict(iid=1, draft=False, state="open", version=self.version,
                          author=dict(id="author"), discussions=[], ci=None, diff=self.version)
         self.forge.snapshot.side_effect = self.snapshot
-        self.monitor = Monitor(self.forge, self.db, self.messages)
+        self.monitor = Review(self.forge, self.db, self.messages)
 
     def snapshot(self, iid, *, discussions=True, ci=True):
         self.assertEqual(iid, 1)
@@ -57,7 +57,7 @@ class ReviewContractTest(unittest.TestCase):
         self.assertEqual(result["completion_note_id"], "007")
         self.forge.post_note.assert_called_once_with(
             1, "Project summary\n\n" + completion_marker(self.version))
-        resumed = Monitor(self.forge, self.db, self.messages)
+        resumed = Review(self.forge, self.db, self.messages)
         self.assertEqual(resumed.show(1)["reason"], "reviewed")
         self.item["version"] = dict(self.version, id="revision-a", head="next")
         claim = resumed.start(1, "revision-a")
@@ -100,7 +100,7 @@ class ReviewContractTest(unittest.TestCase):
         payload = {"finding": {"body": "Evidence"}}
         with self.assertRaises(TimeoutError):
             self.monitor.publish_thread(1, token, self.at, payload)
-        resumed = Monitor(self.forge, self.db, self.messages)
+        resumed = Review(self.forge, self.db, self.messages)
         receipt = resumed.publish_thread(1, token, self.at, payload)
         self.assertEqual(receipt, dict(iid=1, discussion="thread", root_note="007"))
         self.forge.create_thread.assert_called_once()
@@ -141,6 +141,6 @@ class ReviewContractTest(unittest.TestCase):
             self.db.execute("PRAGMA user_version=1")
             self.db.execute("INSERT INTO initialized VALUES ('saved')")
         with self.assertRaisesRegex(ValueError, "unsupported MR journal version 1"):
-            Monitor(self.forge, self.db, self.messages)
+            Review(self.forge, self.db, self.messages)
         self.assertEqual(self.db.execute("PRAGMA user_version").fetchone(), (1,))
         self.assertEqual(self.db.execute("SELECT scope FROM initialized").fetchall(), [("saved",)])

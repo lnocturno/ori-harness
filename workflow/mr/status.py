@@ -12,7 +12,7 @@ from git_ops import CheckBlocked, CheckError
 import mr.forge.bind as mr_forge
 import mr.state as mr_journal
 from mr.review.messages import signed_finding
-from mr.review.session import Monitor
+from mr.review.session import Review
 
 ERRORS = (CheckBlocked, CheckError, OSError, ValueError, KeyError, sqlite3.Error,
           subprocess.SubprocessError)
@@ -79,7 +79,7 @@ def summarize(monitor, item, entry, approved):
         draft=item["draft"], version=item["version"], reviewed_version=reviewed,
         agent=dict(state=state, open=agent, since=since, reason=item["reason"]),
         human=dict(approved=approved, open=human),
-        rounds=monitor.reviewed_revisions(item["iid"]),
+        rounds=monitor.state.reviewed_revisions(item["iid"]),
     )
 
 
@@ -227,7 +227,7 @@ def status(args):
         groups, jobs = collect(entries, args)
         with mr_journal.preview() as db:
             for group, entry, project, api, tasks in jobs:
-                monitor = Monitor(api, db, mr_forge.review_messages(project))
+                monitor = Review(api, db, mr_forge.review_messages(project))
                 fill(group, entry, monitor, tasks)
     except sqlite3.Error as error:
         raise CheckBlocked(f"cannot read MR state: {error}") from error

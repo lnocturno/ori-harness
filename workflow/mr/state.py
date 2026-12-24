@@ -87,10 +87,10 @@ def mr_write(operation):
     """Serialize writes and ownership changes for one MR across forge requests."""
     @wraps(operation)
     def run(self, iid, *args, skip_locked=False, **kwargs):
-        if self.lock_dir is None:  # Private in-memory journal.
+        if self.state.lock_dir is None:  # Private in-memory journal.
             return operation(self, iid, *args, **kwargs)
-        self.lock_dir.mkdir(exist_ok=True)
-        with (self.lock_dir / digest([self.scope, iid])).open("a") as guard:
+        self.state.lock_dir.mkdir(exist_ok=True)
+        with (self.state.lock_dir / digest([self.scope, iid])).open("a") as guard:
             if skip_locked:
                 try:
                     fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -151,13 +151,3 @@ class ReviewJournal:
             "UPDATE claims SET plan=? WHERE scope=? AND iid=? AND token=?",
             (json.dumps(plan), self.scope, iid, token),
         )
-
-    @mr_write
-    def release(self, iid, token):
-        """Relinquish ownership but leave the plan and all saved results for the next claim."""
-        with self.db:
-            result = self.db.execute(
-                "UPDATE claims SET token=NULL, expires=0 WHERE scope=? AND iid=? AND token=?",
-                (self.scope, iid, token),
-            )
-        return {"released": bool(result.rowcount)}

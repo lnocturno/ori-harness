@@ -17,15 +17,16 @@ import mr.review.passes as mr_passes
 from mr.cli import status_table
 from mr.forge.gitlab import GitLab, discussion_item, note_item
 from mr.forge.origin import project_from_origin
+from mr.monitor import Monitor
 from mr.review.messages import Messages
-from mr.review.session import CLAIM_SECONDS, Monitor
+from mr.review.session import CLAIM_SECONDS, Review
 from mr.state import digest
 
 MESSAGES = Messages("ru")
 
 
 def ori_monitor(api, db):
-    return Monitor(api, db, MESSAGES)
+    return Review(api, db, MESSAGES)
 
 
 def version(number, base="a", head="b", *, target="develop"):
@@ -167,6 +168,10 @@ def submit_passes(monitor, token, *, reconcile=True, models=None):
 
 
 class InventoryTest(unittest.TestCase):
+    @property
+    def queue(self):
+        return Monitor(self.monitor)
+
     def setUp(self):
         self.enterContext(patch("mr.review.passes.changed_files", return_value=[
             ("replica.c", "replica.c"), ("notes.md", "notes.md"),
@@ -293,7 +298,7 @@ class InventoryTest(unittest.TestCase):
                 elif action == "promote":
                     self.monitor.promote_full(1, token)
                 elif action == "status":
-                    self.monitor.status()
+                    self.queue.status()
                 else:
                     self.monitor.review_passes(1, token, scope="standard")
                 ours["notes"].pop()
@@ -420,7 +425,7 @@ class InventoryTest(unittest.TestCase):
         snap = self.monitor.show(1, token)
         with self.assertRaisesRegex(ValueError, "recheck: outdated"):
             self.monitor.complete(1, 21, token, snap["threads_at"])
-        self.assertEqual(self.monitor.checkpoint(1)["version"]["id"], 20)
+        self.assertEqual(self.monitor.state.checkpoint(1)["version"]["id"], 20)
         self.monitor.release(1, token)
         token = self.monitor.claim(1, 21)["token"]
         snap = self.monitor.show(1, token)
@@ -435,7 +440,7 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pending fixed"):
             self.monitor.complete(1, 21, token, snap["threads_at"], keep_open=["outdated"])
         self.monitor.complete(1, 21, token, snap["threads_at"], keep_open=["same"])
-        self.assertEqual(self.monitor.checkpoint(1)["version"]["id"], 21)
+        self.assertEqual(self.monitor.state.checkpoint(1)["version"]["id"], 21)
         self.assertFalse(self.summary()["review_needed"])
         rows[0]["notes"].append(note(4, 2, body="What about retries?"))
         self.assertEqual(self.summary()["action"], "follow_up")
@@ -469,18 +474,18 @@ class InventoryTest(unittest.TestCase):
         second = self.api.add(2, draft=True)
         self.api.add(3, author={"id": 1})
         self.api.add(4, state="closed")
-        result = self.monitor.scan()
+        result = self.queue.scan()
         self.assertTrue(result["initial_scan"])
         self.assertEqual(
             [(i["iid"], i["reason"], i["review_needed"]) for i in result["merge_requests"]],
             [(1, "baseline", False), (3, "own_mr", False)],
         )
         self.assertTrue(
-            self.monitor.scan(review_existing=True)["merge_requests"][0]["review_needed"]
+            self.queue.scan(review_existing=True)["merge_requests"][0]["review_needed"]
         )
         second["draft"] = False
         first["version"] = version(21, head="c")
-        res = self.monitor.scan(summary=True)
+        res = self.queue.scan(summary=True)
         self.assertFalse(res["initial_scan"])
         changed, ready, own = res["merge_requests"]
         self.assertEqual((changed["reason"], ready["reason"]), ("changed", "new"))
@@ -493,9 +498,9 @@ class InventoryTest(unittest.TestCase):
             self.monitor.complete(1, 20)
         self.finish()
         first["discussions"].append({"id": "abc", "status": "open", "notes": [note(3, 5)]})
-        self.assertFalse(self.monitor.scan()["merge_requests"][0]["review_needed"])
+        self.assertFalse(self.queue.scan()["merge_requests"][0]["review_needed"])
         first["version"] = version(22, base="d", head="c")
-        self.assertTrue(self.monitor.scan()["merge_requests"][0]["review_needed"])
+        self.assertTrue(self.queue.scan()["merge_requests"][0]["review_needed"])
 
     def test_partial_read_or_interrupted_review_does_not_consume_work(self):
         self.api.add(1)
@@ -504,23 +509,23 @@ class InventoryTest(unittest.TestCase):
             self.api, "snapshot", side_effect=[self.api.snapshot(1), OSError("offline")]
         ):
             with self.assertRaises(OSError):
-                self.monitor.scan()
+                self.queue.scan()
         item["version"] = None
         self.assertEqual(
-            [x["reason"] for x in self.monitor.scan()["merge_requests"]],
+            [x["reason"] for x in self.queue.scan()["merge_requests"]],
             ["baseline", "diff_pending"],
         )
         item["version"] = version(30)
         for _ in range(2):
-            self.assertEqual(self.monitor.scan()["merge_requests"][1]["reason"], "new")
+            self.assertEqual(self.queue.scan()["merge_requests"][1]["reason"], "new")
 
     def test_include_own_uses_the_same_initial_baseline_and_draft_filter(self):
         self.api.add(1, author={"id": 1})
         draft = self.api.add(2, author={"id": 1}, draft=True)
-        first = self.monitor.scan(include_own=True)["merge_requests"]
+        first = self.queue.scan(include_own=True)["merge_requests"]
         self.assertEqual([(mr["iid"], mr["reason"]) for mr in first], [(1, "baseline")])
         draft["draft"] = False
-        ready = self.monitor.scan(summary=True, review_existing=True, include_own=True)
+        ready = self.queue.scan(summary=True, review_existing=True, include_own=True)
         self.assertEqual([mr["action"] for mr in ready["merge_requests"]], ["full_review"] * 2)
 
     def test_partial_poll_returns_other_work_and_retries_the_failed_mr(self):
@@ -529,12 +534,12 @@ class InventoryTest(unittest.TestCase):
         self.summary()  # Initialize the queue before simulating a partial inventory.
         self.api.add(2)
         with patch.object(self.api, "discussions", side_effect=TimeoutError("timeout")):
-            poll = self.monitor.scan(summary=True)
+            poll = self.queue.scan(summary=True)
         self.assertEqual(poll["errors"], [{"iid": 1, "reference": "!1", "error": "timeout"}])
         self.assertEqual(
             [(mr["iid"], mr["action"]) for mr in poll["merge_requests"]], [(2, "full_review")]
         )
-        next_poll = self.monitor.scan(summary=True)
+        next_poll = self.queue.scan(summary=True)
         self.assertFalse(next_poll["errors"])
         self.assertEqual([mr["iid"] for mr in next_poll["merge_requests"]], [1, 2])
 
@@ -545,7 +550,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(self.summary()["reason"], "own_mr")
 
         def action():
-            return self.monitor.scan(summary=True, include_own=True)["merge_requests"][0]["action"]
+            return self.queue.scan(summary=True, include_own=True)["merge_requests"][0]["action"]
 
         self.assertEqual(action(), "full_review")
         register_thread(self.monitor, 1, "agent", 1)
@@ -573,11 +578,11 @@ class InventoryTest(unittest.TestCase):
         self.assertFalse(snapshot["review_needed"])
         self.assertIsNone(snapshot["action"])
         self.assertEqual(snapshot["checkpoint"]["version"], item["version"])
-        row = self.monitor.scan()["merge_requests"][0]
+        row = self.queue.scan()["merge_requests"][0]
         self.assertEqual(row["reason"], "reviewed")
         self.assertEqual([d["agent_created"] for d in row["discussions"]], [True, False, False])
         self.api.scope = "host/11/1"
-        other = ori_monitor(self.api, self.db).scan()["merge_requests"][0]
+        other = Monitor(ori_monitor(self.api, self.db)).scan()["merge_requests"][0]
         self.assertEqual(other["reason"], "baseline")
         self.assertFalse(any(d["agent_created"] for d in other["discussions"]))
 
@@ -603,7 +608,7 @@ class InventoryTest(unittest.TestCase):
         for summary in (True, False):
             with self.subTest(summary=summary):
                 with patch.object(self.api, "snapshot", side_effect=finish_during_scan):
-                    scanner.scan(summary=summary)
+                    Monitor(scanner).scan(summary=summary)
                 current = manual.show(1)
                 self.assertEqual(current["reason"], "reviewed")
                 self.assertEqual(current["discussions"][0]["verdict"]["status"], "unchanged")
@@ -616,14 +621,14 @@ class InventoryTest(unittest.TestCase):
 
         def check_lock(iid, **kwargs):
             self.assertFalse(monitor.db.in_transaction)
-            with (monitor.lock_dir / digest([monitor.scope, iid])).open("a") as guard:
+            with (monitor.state.lock_dir / digest([monitor.scope, iid])).open("a") as guard:
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return snapshot(iid, **kwargs)
 
         with patch.object(self.api, "snapshot", side_effect=check_lock):
             monitor.show(1)
-            monitor.scan()
+            Monitor(monitor).scan()
 
     def test_gitlab_requests_leave_the_journal_writable_for_another_mr(self):
         self.api.add(1)
@@ -693,7 +698,7 @@ class InventoryTest(unittest.TestCase):
                 self.assertFalse(status["review_needed"])
                 self.assertGreater(status["claim_expires_at"], 0)
                 self.assertNotIn(token, json.dumps(status))
-                mr = monitor.scan()["merge_requests"][0]
+                mr = Monitor(monitor).scan()["merge_requests"][0]
                 self.assertFalse(mr["review_needed"])
                 self.assertNotIn(token, json.dumps(mr))
                 for bad_token in (None, "another"):
@@ -746,7 +751,7 @@ class InventoryTest(unittest.TestCase):
 
     def test_previously_stopped_review_resumes_with_saved_passes(self):
         self.api.add(1)
-        first = self.monitor.take_next(review_existing=True)
+        first = self.queue.take_next(review_existing=True)
         token = first["token"]
         self.monitor.review_passes(1, token, scope="kernel")
         self.monitor.review_passes(1, token, role="code", agent="prod",
@@ -765,7 +770,7 @@ class InventoryTest(unittest.TestCase):
         self.monitor.release(1, token)
 
         monitor = ori_monitor(self.api, self.db)
-        resumed = monitor.take_next()
+        resumed = Monitor(monitor).take_next()
         self.assertEqual(resumed["prior_reason"], "unfinished")
         self.assertEqual(resumed["review_plan"]["passes"], plan["passes"])
         self.assertEqual(resumed["ready_roles"], ["tests", "kernel"])
@@ -782,7 +787,7 @@ class InventoryTest(unittest.TestCase):
             monitor.review_passes(1, manual["token"], role=role, agent=role, findings=[],
                                   coverage={"reviewed": ["replica.c", "notes.md"]})
         monitor.complete(1, 20, manual["token"], manual["threads_at"])
-        self.assertEqual(monitor.take_next()["reason"], "no_work")
+        self.assertEqual(Monitor(monitor).take_next()["reason"], "no_work")
 
     def test_next_after_expiry_keeps_incremental_scope(self):
         item = self.api.add(1)
@@ -791,7 +796,7 @@ class InventoryTest(unittest.TestCase):
         token = self.monitor.start(1)["token"]
         self.monitor.review_passes(1, token, scope="standard")
         with patch("mr.review.session.time.time", return_value=10**10):
-            resumed = self.monitor.take_next()
+            resumed = self.queue.take_next()
             self.assertEqual(resumed["prior_reason"], "unfinished")
             self.assertEqual(resumed["action"], "incremental_review")
             self.assertEqual(resumed["previous_version"], version(20))
@@ -837,7 +842,7 @@ class InventoryTest(unittest.TestCase):
             with closing(sqlite3.connect(path)) as db:
                 monitor = ori_monitor(self.api, db)
                 together.wait(timeout=5)
-                return monitor.take_next(worker=worker, review_existing=True)
+                return Monitor(monitor).take_next(worker=worker, review_existing=True)
 
         with ThreadPoolExecutor(3) as pool:
             results = list(pool.map(poll, ("alpha", "beta", "gamma")))
@@ -857,7 +862,7 @@ class InventoryTest(unittest.TestCase):
         peer.review_passes(1, token, role="code", agent="e",
                            coverage={"reviewed": ["replica.c"]}, findings=[])
         peer.release(1, token)
-        resumed = peer.take_next(worker="delta", review_existing=True)
+        resumed = Monitor(peer).take_next(worker="delta", review_existing=True)
         self.assertEqual(resumed["iid"], 1)
         self.assertEqual(resumed["ready_roles"], ["tests"])
         self.assertEqual(resumed["completed_roles"], ["code"])
@@ -867,7 +872,7 @@ class InventoryTest(unittest.TestCase):
     def test_next_does_not_wait_for_a_slow_gitlab_request_on_another_mr(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "queue.db"
         peer = ori_monitor(self.api, self.enterContext(closing(sqlite3.connect(path))))
-        peer.scan()
+        Monitor(peer).scan()
         self.api.add(1)
         self.api.add(2)
         waiting = threading.Event()
@@ -882,14 +887,14 @@ class InventoryTest(unittest.TestCase):
 
         def take_first():
             with closing(sqlite3.connect(path)) as db:
-                return ori_monitor(self.api, db).take_next(worker="first")
+                return Monitor(ori_monitor(self.api, db)).take_next(worker="first")
 
         with (patch.object(self.api, "discussions", side_effect=delayed),
               ThreadPoolExecutor(1) as pool):
             first = pool.submit(take_first)
             try:
                 self.assertTrue(waiting.wait(timeout=5))
-                self.assertEqual(peer.take_next(worker="second")["iid"], 2)
+                self.assertEqual(Monitor(peer).take_next(worker="second")["iid"], 2)
             finally:
                 resume.set()
             self.assertEqual(first.result()["iid"], 1)
@@ -897,15 +902,15 @@ class InventoryTest(unittest.TestCase):
     def test_next_can_defer_released_work_for_one_poll_only(self):
         for iid in (1, 2, 3):
             self.api.add(iid)
-        first = self.monitor.take_next(review_existing=True)
+        first = self.queue.take_next(review_existing=True)
         self.monitor.review_passes(1, first["token"], scope="standard")
         self.monitor.release(1, first["token"])
         with patch.object(self.api, "snapshot", wraps=self.api.snapshot) as snapshot:
-            third = self.monitor.take_next(review_existing=True, skip_iids={1, 2})
+            third = self.queue.take_next(review_existing=True, skip_iids={1, 2})
             self.assertEqual(third["iid"], 3)
             snapshot.assert_called_once_with(3, discussions=False)
-        self.assertFalse(self.monitor.take_next(review_existing=True, skip_iids={1, 2})["claimed"])
-        resumed = self.monitor.take_next(review_existing=True)
+        self.assertFalse(self.queue.take_next(review_existing=True, skip_iids={1, 2})["claimed"])
+        resumed = self.queue.take_next(review_existing=True)
         self.assertEqual(resumed["iid"], 1)
         self.assertIn("passes", resumed["review_plan"])
 
@@ -914,36 +919,36 @@ class InventoryTest(unittest.TestCase):
         self.api.add(2, author={"id": 1})
         self.api.add(3, draft=True)
         self.api.add(4, version=None)
-        self.assertFalse(self.monitor.take_next(include_own=True)["claimed"])
-        self.assertFalse(self.monitor.take_next()["claimed"])
+        self.assertFalse(self.queue.take_next(include_own=True)["claimed"])
+        self.assertFalse(self.queue.take_next()["claimed"])
         with patch.object(self.api, "snapshot", wraps=self.api.snapshot) as snapshot:
-            first = self.monitor.take_next(review_existing=True)
+            first = self.queue.take_next(review_existing=True)
             snapshot.assert_called_once_with(1, discussions=False)
         self.assertEqual(first["iid"], 1)
-        self.assertFalse(self.monitor.take_next(review_existing=True)["claimed"])
-        second = self.monitor.take_next(review_existing=True, include_own=True)
+        self.assertFalse(self.queue.take_next(review_existing=True)["claimed"])
+        second = self.queue.take_next(review_existing=True, include_own=True)
         self.assertEqual(second["iid"], 2)
-        self.assertEqual(self.monitor.take_next(include_own=True)["reason"], "no_work")
+        self.assertEqual(self.queue.take_next(include_own=True)["reason"], "no_work")
 
     def test_next_skips_stale_ownership_until_release(self):
-        self.monitor.scan()
+        self.queue.scan()
         item = self.api.add(1)
         self.api.add(2)
         old = self.monitor.start(1)
         item["version"] = version(21, head="new")
-        self.assertEqual(self.monitor.take_next()["iid"], 2)
-        self.assertFalse(self.monitor.take_next()["claimed"])
+        self.assertEqual(self.queue.take_next()["iid"], 2)
+        self.assertFalse(self.queue.take_next()["claimed"])
         self.monitor.release(1, old["token"])
-        self.assertEqual(self.monitor.take_next()["version"]["id"], 21)
+        self.assertEqual(self.queue.take_next()["version"]["id"], 21)
 
     def test_next_returns_errors_and_continues_to_an_available_mr(self):
         self.api.add(1)
         self.api.add(2)
         with patch.object(self.api, "snapshot", side_effect=TimeoutError("timeout")):
             with self.assertRaises(TimeoutError):
-                self.monitor.take_next(review_existing=True)
-        self.assertFalse(self.monitor.initialized())
-        self.monitor.scan()
+                self.queue.take_next(review_existing=True)
+        self.assertFalse(self.queue.initialized())
+        self.queue.scan()
         original = self.api.discussions
 
         def discussions(iid):
@@ -952,28 +957,28 @@ class InventoryTest(unittest.TestCase):
             return original(iid)
 
         with patch.object(self.api, "discussions", side_effect=discussions):
-            result = self.monitor.take_next(review_existing=True)
+            result = self.queue.take_next(review_existing=True)
             self.assertEqual(result["iid"], 2)
             self.assertEqual(result["errors"], [{"iid": 1, "reference": "!1", "error": "timeout"}])
             self.assertEqual(
-                self.monitor.take_next(review_existing=True)["reason"], "incomplete_scan"
+                self.queue.take_next(review_existing=True)["reason"], "incomplete_scan"
             )
-        self.assertEqual(self.monitor.take_next(review_existing=True)["iid"], 1)
+        self.assertEqual(self.queue.take_next(review_existing=True)["iid"], 1)
 
     def test_next_observes_replies_and_routes_the_next_push_from_completion(self):
         thread = dict(id="agent", status="open", notes=[note(1, 1)])
         item = self.api.add(1, discussions=[thread])
         register_thread(self.monitor, 1, "agent", 1)
         self.finish()
-        self.assertFalse(self.monitor.take_next(review_existing=True)["claimed"])
+        self.assertFalse(self.queue.take_next(review_existing=True)["claimed"])
         thread["notes"].append(note(2, 2))
-        follow = self.monitor.take_next(worker="first")
+        follow = self.queue.take_next(worker="first")
         self.assertEqual(follow["action"], "follow_up")
         self.assertEqual(follow["recheck_threads"], ["agent"])
         self.assertEqual(follow["next_action"], "reconcile")
         self.monitor.release(1, follow["token"])
         item["version"] = version(21, head="new")
-        queued = self.monitor.take_next(worker="second")
+        queued = self.queue.take_next(worker="second")
         self.assertEqual(queued["action"], "incremental_review")
         self.assertEqual(queued["previous_version"], version(20))
 
@@ -989,7 +994,7 @@ class InventoryTest(unittest.TestCase):
                                        coverage={"reviewed": ["replica.c"]})
             peer = ori_monitor(self.api, self.db)
             now.return_value += 600
-            status = peer.status()
+            status = Monitor(peer).status()
             busy, queued = status["merge_requests"]
             self.assertEqual(queued["action"], "full_review")
             self.assertEqual(busy["claim_expires_at"], 100 + CLAIM_SECONDS)
@@ -997,18 +1002,18 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(busy["assignment"]["worker"], "review-1")
             self.assertNotIn(owner, json.dumps(status))
             self.assertNotIn("agent-id", json.dumps(status))
-            self.assertFalse(peer.initialized())
+            self.assertFalse(Monitor(peer).initialized())
             text = status_table(status)
             for value in ("!1 ", "review-1", "1/4", "10m"):
                 self.assertIn(value, text)
             self.monitor.release(1, owner)
-            unowned = peer.status()["merge_requests"][0]
+            unowned = Monitor(peer).status()["merge_requests"][0]
             self.assertEqual(unowned["reason"], "unfinished")
             self.assertIsNone(unowned["assignment"]["worker"])
             self.assertIsNone(unowned["assignment"]["started_at"])
             peer.start(1, worker="review-2")
             item["version"] = version(21, head="next")
-            changed = self.monitor.status()
+            changed = self.queue.status()
             job = changed["merge_requests"][0]["assignment"]
             self.assertFalse(job["current"])
             self.assertEqual(job["worker"], "review-2")
@@ -1018,7 +1023,7 @@ class InventoryTest(unittest.TestCase):
     def test_status_accepts_claims_without_a_worker_label(self):
         self.api.add(1)
         self.monitor.start(1)
-        status = self.monitor.status()
+        status = self.queue.status()
         self.assertIsNone(status["merge_requests"][0]["assignment"]["worker"])
         self.assertIn("plan_passes", status_table(status))
 
@@ -1054,7 +1059,7 @@ class InventoryTest(unittest.TestCase):
     def test_start_claims_a_baseline_with_consistent_review_fields(self):
         item = self.api.add(1)
         with self.db:
-            self.monitor.save(item, "baseline")
+            self.monitor.state.save(item, "baseline")
         result = self.monitor.start(1)
         self.assertTrue(result["claimed"])
         self.assertTrue(result["review_needed"])
@@ -1121,7 +1126,7 @@ class InventoryTest(unittest.TestCase):
         record("series", "series", ["model-b"])
         self.monitor.complete(1, 20, token, inspected)
         self.assertEqual(
-            self.monitor.checkpoint(1)["passes"]["results"]["code"]["agent"], "a"
+            self.monitor.state.checkpoint(1)["passes"]["results"]["code"]["agent"], "a"
         )
         body = self.api.discussions(1)[0]["notes"][0]["body"]
         self.assertEqual(body.splitlines()[-3], "— LLM Codex · `model-a` · `model-b` · `model-c`")
@@ -1178,17 +1183,17 @@ class InventoryTest(unittest.TestCase):
         token = fresh.claim(1, 20)["token"]
         with self.assertRaisesRegex(ValueError, "code-1"):
             fresh.complete(1, 20, token, fresh.show(1, token)["threads_at"])
-        self.assertIsNone(fresh.checkpoint(1))
+        self.assertIsNone(fresh.state.checkpoint(1))
         self.assertEqual(self.api.discussions(1), [])
         decision = {"code-1": {"status": "rejected", "reason": "caller checks lag"}}
         fresh.decide(1, token, decision)
         fresh.decide(1, token, decision)
         fresh.complete(1, 20, token, fresh.show(1, token)["threads_at"])
-        self.assertEqual(fresh.checkpoint(1)["passes"]["decisions"], decision)
-        results = fresh.checkpoint(1)["passes"]["results"]
+        self.assertEqual(fresh.state.checkpoint(1)["passes"]["decisions"], decision)
+        results = fresh.state.checkpoint(1)["passes"]["results"]
         self.assertEqual(results["code"]["findings"], [finding])
         self.assertEqual(results["tests"]["findings"], [])
-        compact = fresh.scan(summary=True)["merge_requests"][0]["checkpoint"]["passes"]
+        compact = Monitor(fresh).scan(summary=True)["merge_requests"][0]["checkpoint"]["passes"]
         self.assertNotIn("findings", compact["results"]["code"])
         self.assertNotIn("decisions", compact)
 
@@ -1242,8 +1247,8 @@ class InventoryTest(unittest.TestCase):
             fresh.complete(1, 22, token, snap["threads_at"])
         fresh.decide(1, token, {k: dict(status="rejected", reason="fixed on v22") for k in carried})
         fresh.complete(1, 22, token, snap["threads_at"])
-        self.assertNotIn("carried_candidates",
-                         fresh.scan(summary=True)["merge_requests"][0]["checkpoint"]["passes"])
+        row = Monitor(fresh).scan(summary=True)["merge_requests"][0]
+        self.assertNotIn("carried_candidates", row["checkpoint"]["passes"])
 
     def test_confirmed_publication_disappears_before_candidate_decision(self):
         item = self.api.add(1)
@@ -1855,7 +1860,7 @@ class InventoryTest(unittest.TestCase):
         thread, = item["discussions"]
         self.assertEqual(self.monitor.show(1, token)["recheck_threads"], [])
         thread["status"] = "resolved"
-        self.monitor.status()  # Another chat observed the closure during an active claim.
+        self.queue.status()  # Another chat observed the closure during an active claim.
         self.monitor.release(1, token)
         thread["status"] = "open"
         resumed = ori_monitor(self.api, self.db)
@@ -2008,7 +2013,7 @@ class InventoryTest(unittest.TestCase):
         item["discussions"][0]["notes"].append(note(101, 2, body="Reply"))
         self.assertNotEqual(first["threads_at"], self.monitor.show(1)["threads_at"])
         self.assertEqual(self.db.execute("SELECT * FROM claims").fetchall(), claim)
-        self.assertIsNone(self.monitor.checkpoint(1))
+        self.assertIsNone(self.monitor.state.checkpoint(1))
         self.api.post.assert_not_called()
         self.api.post_note.assert_not_called()
 
@@ -2067,7 +2072,7 @@ class InventoryTest(unittest.TestCase):
             self.assertFalse(self.monitor.release(1, token)["released"])
 
     def test_claim_expiry_version_change_and_interruption(self):
-        self.monitor.scan()
+        self.queue.scan()
         item = self.api.add(1)
         with patch("mr.review.session.time.time", return_value=100) as now:
             old = self.monitor.claim(1, 20)["token"]
@@ -2093,7 +2098,7 @@ class InventoryTest(unittest.TestCase):
             self.assertFalse(self.monitor.release(1, replacement)["released"])
             self.assertEqual(self.monitor.show(1, current)["version"]["head"], "new")
             self.assertTrue(self.monitor.release(1, current)["released"])
-            self.assertTrue(self.monitor.scan()["merge_requests"][0]["review_needed"])
+            self.assertTrue(self.queue.scan()["merge_requests"][0]["review_needed"])
 
     def finish(self, action="full_review"):
         version_id = self.api.items[1]["version"]["id"]
@@ -2105,7 +2110,7 @@ class InventoryTest(unittest.TestCase):
         return self.monitor.complete(1, version_id, token, inspected["threads_at"])
 
     def summary(self):
-        return self.monitor.scan(summary=True)["merge_requests"][0]
+        return self.queue.scan(summary=True)["merge_requests"][0]
 
     def test_delta_only_plan_stays_frozen_when_a_closed_thread_reopens(self):
         thread = dict(id="old", status="resolved", notes=[note(1, 1)])
@@ -2229,7 +2234,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(snapshot["review_plan"]["action"], "full_review")
         submit_passes(self.monitor, token)
         self.monitor.complete(1, 22, token, snapshot["threads_at"])
-        self.assertIsNone(self.monitor.checkpoint(1)["reviewed_from"])
+        self.assertIsNone(self.monitor.state.checkpoint(1)["reviewed_from"])
 
     def test_interrupted_repeat_and_promotion_keep_their_full_scope(self):
         item = self.api.add(1)
@@ -2273,7 +2278,7 @@ class InventoryTest(unittest.TestCase):
         item = self.api.add(1)
         with self.assertRaisesRegex(ValueError, "earlier completed review"):
             self.monitor.claim(1, 20, repeat=True)
-        self.monitor.scan()
+        self.queue.scan()
         item["version"] = version(21, head="new")
         with self.assertRaisesRegex(ValueError, "earlier completed review"):
             self.monitor.claim(1, 21, repeat=True)
@@ -2318,7 +2323,7 @@ class InventoryTest(unittest.TestCase):
         revision = mr["version"]
         mr["version"] = None
         self.assertEqual(self.monitor.show(1)["reason"], "diff_pending")
-        self.assertEqual(self.monitor.scan()["merge_requests"][0]["reason"], "diff_pending")
+        self.assertEqual(self.queue.scan()["merge_requests"][0]["reason"], "diff_pending")
         mr["version"] = revision
         self.assertFalse(self.summary()["review_needed"])
         self.assertEqual(self.monitor.show(1)["discussions"][0], before)
@@ -2402,7 +2407,7 @@ class InventoryTest(unittest.TestCase):
 
     def test_completion_follows_the_reviewed_version(self):
         item = self.api.add(1)
-        self.monitor.scan()
+        self.queue.scan()
         self.assertFalse(self.summary()["review_needed"])
         first = self.finish()["completion_note_id"]
         self.assertFalse(self.summary()["review_needed"])
@@ -2424,7 +2429,7 @@ class InventoryTest(unittest.TestCase):
     def test_deleted_completion_note_only_needs_one_follow_up(self):
         item = self.api.add(1)
         first = self.finish()["completion_note_id"]
-        checkpoint = self.monitor.checkpoint(1)
+        checkpoint = self.monitor.state.checkpoint(1)
         removed = item["discussions"].pop()
         self.assertEqual(self.summary()["reason"], "completion_pending")
         # A quotation of the marker by a colleague is not our note.
@@ -2433,7 +2438,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(self.summary()["action"], "follow_up")
         new = self.finish("follow_up")["completion_note_id"]
         self.assertNotEqual(first, new)
-        self.assertEqual(self.monitor.checkpoint(1)["passes"], checkpoint["passes"])
+        self.assertEqual(self.monitor.state.checkpoint(1)["passes"], checkpoint["passes"])
         self.assertFalse(self.summary()["review_needed"])
         self.assertEqual(len(item["discussions"]), 2)
 
