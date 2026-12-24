@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -250,6 +251,35 @@ class GitHubPublicationTest(Publication):
                      "-m", "advance target").stdout.strip()
         git(self.repo, "push", str(self.upstream), f"{target}:refs/heads/master")
         return target
+
+    def test_prepare_prints_a_readable_summary_by_default(self):
+        with patch.object(sys, "stdout", io.StringIO()) as out:
+            code = ori_cli.main(["mr", "prepare", "--repository", str(self.repo)])
+        self.assertEqual(code, 0, out.getvalue())
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0], "PASS")
+        self.assertIn(f"Source: {SOURCE}", lines)
+        self.assertIn(f"Head: {self.head}", lines)
+        self.assertIn("Target: master", lines)
+        self.assertFalse(self.pushes or self.api.writes)
+
+    def test_reject_failed_or_damaged_plans_before_push(self):
+        plan = self.prepare()
+        for contents in ("{", "{}", json.dumps(dict(plan, status="FAIL")),
+                         json.dumps(dict(plan, required_check="osak"))):
+            with self.subTest(contents=contents):
+                self.path.write_text(contents)
+                self.assertTrue(self.publish(status="FAIL")["errors"])
+                self.assertTrue(self.verify(status="FAIL")["errors"])
+        self.assertFalse(self.pushes or self.api.writes)
+        self.assertFalse(self.path.with_suffix(".json.attempt").exists())
+
+    def test_forge_timeout_returns_a_blocked_diagnostic(self):
+        timeout = subprocess.TimeoutExpired("gh", 120)
+        with patch.object(self.api, "source_requests", side_effect=timeout):
+            result = self.cli("prepare", status="BLOCKED")
+        self.assertIn("timed out", result["errors"][0])
+        self.assertFalse(self.pushes or self.api.writes)
 
     def test_sdk_uses_a_branch_on_github_with_project_checks(self):
         project = fixture("sdk")
