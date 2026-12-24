@@ -73,7 +73,7 @@ ori-delegate status
 
 This installs only the delegation command and skill. The status query
 reads local jobs without starting an executor. Full setup includes both.
-For a persistent [audit journal](AUDIT.md#audit-a-standalone-git-project)
+For a persistent [project journal](JOURNAL.md)
 use the full installation.
 
 ## Project binding
@@ -264,5 +264,5 @@ find "$HOME/.local/bin" "$HOME/.agents/skills" -maxdepth 1 -type l \( -name ori 
    header, preserving any personal edits.
 4. Decide separately whether to retain [configuration](CONFIGURATION.md)
    and [local data](DATA.md#local-files). Unlinking commands leaves any
-   remaining registrations, audit journals, pending jobs and reports on
+   remaining registrations, journals, pending jobs and reports on
    disk. Archive needed state before discarding it.
