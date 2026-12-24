@@ -184,6 +184,23 @@ class PersonalStatusTest(unittest.TestCase):
             self.assertEqual(ori_cli.main(["mr", "status", "--json", *args]), code)
         return json.loads(out.getvalue())
 
+    def test_sync_reports_errors_for_requests_outside_the_personal_view(self):
+        entry = LocalProject(self.home, monitor=True)
+        registry = project_registry.Registry(dict(driver=entry))
+        with (patch("mr.inventory.project_registry.load", return_value=registry),
+              patch.object(LocalProject, "checkout", return_value=self.home),
+              patch("mr.forge.bind.projects.select", return_value=fixture("driver")),
+              patch("mr.forge.bind.GitHub", return_value=Fixture()) as client,
+              patch.object(Fixture, "feedback", side_effect=ValueError("incomplete page")),
+              redirect_stdout(io.StringIO()) as out):
+            self.assertEqual(ori_cli.main(["mr", "sync", "--json"]), 2)
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["status"], "INCOMPLETE")
+            self.assertIn("incomplete page", result["projects"][0]["errors"][0])
+            self.assertEqual(result["projects"][0]["observed"], 1)
+            self.assertFalse(self.invoke()["projects"][0]["merge_requests"])
+            client.assert_called_once()
+
     def test_partial_failures_keep_the_request_and_other_projects(self):
         registry = project_registry.Registry(dict(app=self.entry, driver=self.entry))
         github = Fixture()
