@@ -60,9 +60,11 @@ def marked_reply(body, snapshot_id, finding):
     return f"{body}\n\n<!-- ori-mr-author:{key} -->"
 
 
-class Author(mr_journal.ReviewJournal):
+class Author:
     def __init__(self, api, db):
-        super().__init__(db, api.scope)
+        self.state = mr_journal.ReviewJournal(db, api.scope)
+        self.db = db
+        self.scope = api.scope
         self.api = api
 
     def inspect(self, iid):
@@ -109,7 +111,7 @@ class Author(mr_journal.ReviewJournal):
 
     @mr_journal.mr_write
     def respond(self, iid, tid, expected, body, project, finding=None):
-        claim = self.current_claim(iid)
+        claim = self.state.current_claim(iid)
         require(not claim or claim[0] <= time.time(), "reviewer is active, retry after release")
         item, root, reply = self.checked(iid, tid, expected, body, finding)
         if finding is not None:
