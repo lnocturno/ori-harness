@@ -1,10 +1,7 @@
-#!/usr/bin/env python3
 """Inventory open requests and remember which revisions have been reviewed."""
 
-import argparse
 import json
 import sqlite3
-import subprocess
 import sys
 import time
 from contextlib import closing
@@ -14,6 +11,7 @@ import mr_journal
 import mr_passes
 import mr_queues
 import project_registry
+from git_ops import CheckBlocked, CheckError
 from mr_findings import render_thread
 from mr_forge import checkout_root, open_forge, projects, review_messages
 from mr_review import Monitor
@@ -59,35 +57,45 @@ def print_status(result):
         print(f"{label}: {error['error']}", file=sys.stderr)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", type=Path, help="bound checkout (default: current directory)")
-    parser.add_argument("--database", type=Path, default=mr_journal.state_file())
-    commands = parser.add_subparsers(dest="command", required=True)
-    inventory = commands.add_parser("file-coverage", help="summarize a local pinned diff offline")
+def print_payload(result):
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+def add_commands(group, register):
+    actions = group.add_subparsers(dest="command", required=True)
+
+    def add(name, description, *, display=print_payload, journal=True):
+        parser = register(actions, name, description, run)
+        parser.set_defaults(display=display)
+        scope = parser
+        if name in ("next", "status"):
+            scope = parser.add_mutually_exclusive_group()
+            scope.add_argument("--all", action="store_true", help="use all monitored projects")
+        if name != "series-brief":
+            scope.add_argument("--repository", type=Path, help="bound checkout (default: cwd)")
+        if journal:
+            parser.add_argument("--database", type=Path, help="override the shared review journal")
+        return parser
+
+    inventory = add("file-coverage", "summarize a local pinned diff offline", journal=False)
     inventory.add_argument("base")
     inventory.add_argument("head")
     inventory.add_argument("--reports-stdin", action="store_true", help="read JSON file reports")
-    commands.add_parser(
-        "series-brief", help="read a pass plan on stdin and print its cause index offline"
-    )
-    scan = commands.add_parser("scan", help="list opened non-draft MRs and review decisions")
+    add("series-brief", "read a pass plan on stdin and print its cause index", journal=False)
+    scan = add("scan", "list opened non-draft MRs and review decisions")
     scan.add_argument("--summary", action="store_true", help="omit discussions from the inventory")
-    take = commands.add_parser("next", help="claim the first available MR and return its context")
+    take = add("next", "claim the first available MR and return its context")
     take.add_argument("--skip-iid", type=int, action="append", default=[],
                       help="skip an MR for this walk only (repeatable)")
     take.add_argument("--cursor", help="resume this poll using the cursor from next --all")
     for command in (scan, take):
         command.add_argument("--review-existing", action="store_true", help="include baseline MRs")
         command.add_argument("--include-own", action="store_true", help="also review your own MRs")
-    status = commands.add_parser("status", help="show coordinators and all open non-draft MRs")
-    status.add_argument("--json", action="store_true", help="print structured queue status")
-    for command in (take, status):
-        command.add_argument("--all", action="store_true", help="use all monitored projects")
-    start = commands.add_parser("start", help="claim the current MR and return its review context")
+    add("status", "show coordinators and all open non-draft MRs", display=print_status)
+    start = add("start", "claim the current MR and return its review context")
     start.add_argument("iid", type=int)
     start.add_argument("--version", help="require version.id from the queued review")
-    show = commands.add_parser("show", help="refresh one MR and its discussion history")
+    show = add("show", "refresh one MR and its discussion history")
     show.add_argument("iid", type=int)
     show.add_argument("--token", help="renew this chat's claim on the current diff")
     start.add_argument(
@@ -95,19 +103,17 @@ def main():
         action="store_true",
         help="start a fresh full review of the specified version",
     )
-    repeat = commands.add_parser("repeat", help="review changes since the last completed version")
+    repeat = add("repeat", "review changes since the last completed version")
     repeat.add_argument("iid", type=int)
     repeat.add_argument("version", help="version.id from the current snapshot")
     repeat.add_argument("--token", help="switch this chat's active claim to incremental review")
     for command in (start, repeat, take):
         command.add_argument("--worker", help="chat label shown in status")
-    promote = commands.add_parser(
-        "promote-full", help="expand an incremental review to the full MR"
-    )
+    promote = add("promote-full", "expand an incremental review to the full MR")
     promote.add_argument("iid", type=int)
     promote.add_argument("--token", required=True)
     for name in ("plan-passes", "pass-result"):
-        passes = commands.add_parser(name, help="record reviewer assignments or a returned result")
+        passes = add(name, "record reviewer assignments or a returned result")
         passes.add_argument("iid", type=int)
         passes.add_argument("--token", required=True)
         if name == "plan-passes":
@@ -118,13 +124,13 @@ def main():
             passes.add_argument(
                 "--model", action="append", help="verified reviewer model ID (repeatable)"
             )
-    decide = commands.add_parser("decide", help="save candidate decisions from JSON on stdin")
+    decide = add("decide", "save candidate decisions from JSON on stdin")
     decide.add_argument("iid", type=int)
     decide.add_argument("--token", required=True)
-    release = commands.add_parser("release", help="release an unfinished review")
+    release = add("release", "release an unfinished review")
     release.add_argument("iid", type=int)
     release.add_argument("token")
-    complete = commands.add_parser("complete", help="record a completed review of the current diff")
+    complete = add("complete", "record a completed review of the current diff")
     complete.add_argument("iid", type=int)
     complete.add_argument("version", help="version.id from the reviewed snapshot")
     complete.add_argument("--token", required=True, help="this chat's review claim")
@@ -135,16 +141,17 @@ def main():
         required=True,
         help="acknowledge inspected threads and publish a status note when clear",
     )
-    commands.add_parser("format-finding", help="render a finding offline in the project language")
-    preview = commands.add_parser("preview-thread", help="render an anchored draft without posting")
+    add("format-finding", "render a finding offline in the project language",
+        display=lambda result: print(result["body"]), journal=False)
+    preview = add("preview-thread", "render an anchored draft without posting", journal=False)
     preview.add_argument("iid", type=int)
     preview.add_argument("diff_id", help="diff.id from the request snapshot")
-    publish = commands.add_parser("publish-thread", help="publish a finding from JSON on stdin")
+    publish = add("publish-thread", "publish a finding from JSON on stdin")
     publish.add_argument("iid", type=int)
     publish.add_argument("--token", required=True)
     publish.add_argument("--discussion-at", required=True, help="digest from claimed show")
     for name in ("reply", "resolve", "thread-verdict"):
-        followup = commands.add_parser(name, help=f"{name} an open registered agent thread")
+        followup = add(name, f"{name} an open registered agent thread")
         followup.add_argument("iid", type=int)
         followup.add_argument("discussion")
         followup.add_argument("--token", required=True)
@@ -152,136 +159,129 @@ def main():
             followup.add_argument("--seen-at", required=True, help="discussion snapshot from show")
         if name == "reply":
             followup.add_argument("--model", help="verified ID of the model that wrote this reply")
-    discard = commands.add_parser("discard-publication", help="withdraw a verified unsent draft")
+    discard = add("discard-publication", "withdraw a verified unsent draft")
     discard.add_argument("iid", type=int)
     discard.add_argument("marker")
     discard.add_argument("--token", required=True)
-    args = parser.parse_args()
+
+
+def run(args):
     if args.command == "start" and args.again and args.version is None:
-        parser.error("start --again requires --version VERSION_ID")
-    if getattr(args, "all", False) and args.repo is not None:
-        parser.error("--all cannot be combined with --repo")
+        raise CheckError("start --again requires --version VERSION_ID")
     if args.command == "next":
         if args.all and args.skip_iid:
-            parser.error("use --cursor instead of --skip-iid with --all")
+            raise CheckError("use --cursor instead of --skip-iid with --all")
         if not args.all and args.cursor is not None:
-            parser.error("--cursor requires next --all")
+            raise CheckError("--cursor requires next --all")
     try:
-        if getattr(args, "all", False):
-            registry = project_registry.load()
-            args.database.parent.mkdir(parents=True, exist_ok=True)
-            with closing(sqlite3.connect(args.database, timeout=30)) as db:
-                if args.command == "status":
-                    result = mr_queues.walk(db, registry, status=True)
-                    if not args.json:
-                        print_status(result)
-                        return
-                else:
-                    result = mr_queues.walk(
-                        db, registry, cursor=args.cursor, worker=args.worker,
-                        include_own=args.include_own, review_existing=args.review_existing,
-                    )
-            print(json.dumps(result, ensure_ascii=False))
-            return
-        args.repo = args.repo or Path.cwd()
-        if args.command == "format-finding":
-            project = projects.select(checkout_root(args.repo), capability="review")
-            print(review_messages(project).format_finding(json.load(sys.stdin)))
-            return
-        if args.command == "series-brief":
-            print(json.dumps(mr_passes.series_brief(json.load(sys.stdin)), ensure_ascii=False))
-            return
-        if args.command == "file-coverage":
-            reports = json.load(sys.stdin) if args.reports_stdin else []
-            if not isinstance(reports, list):
-                raise ValueError("expected a list of file reports")
-            paths = mr_passes.changed_paths(checkout_root(args.repo), args.base, args.head)
-            print(json.dumps(mr_passes.file_coverage(paths, reports)))
-            return
-        project, api = open_forge(args.repo, "review")
-        # Resolve the local policy before taking a claim.
-        snapshot = args.command in {"start", "next", "repeat", "show"}
-        review = project.review_context() if snapshot else None
-        if args.command == "preview-thread":
-            result = render_thread(api, review_messages(project), args.iid, args.diff_id,
-                                   json.load(sys.stdin))
-            print(json.dumps(result, ensure_ascii=False))
-            return
-        args.database.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(args.database, timeout=30)) as db:
-            monitor = Monitor(api, db, review_messages(project),
-                              kernel_review=project.kernel_review)
-            if args.command == "scan":
-                result = monitor.scan(
-                    args.summary, args.review_existing, include_own=args.include_own
-                )
-            elif args.command == "next":
-                result = monitor.take_next(review_existing=args.review_existing,
-                                           include_own=args.include_own, worker=args.worker,
-                                           skip_iids=set(args.skip_iid))
-            elif args.command == "status":
-                result = monitor.status()
-                if not args.json:
-                    print_status(result)
-                    return
-            elif args.command == "start":
-                result = monitor.start(args.iid, args.version, again=args.again, worker=args.worker)
-            elif args.command == "show":
-                result = monitor.show(args.iid, args.token)
-            elif args.command == "repeat":
-                result = monitor.claim(args.iid, args.version, repeat=True, token=args.token,
-                                       worker=args.worker)
-            elif args.command == "promote-full":
-                result = monitor.promote_full(args.iid, args.token)
-            elif args.command == "plan-passes":
-                result = monitor.review_passes(args.iid, args.token, scope=args.scope)
-            elif args.command == "pass-result":
-                report = mr_passes.report_fields(json.load(sys.stdin))
-                result = monitor.review_passes(
-                    args.iid,
-                    args.token,
-                    role=args.role,
-                    agent=args.agent,
-                    models=args.model,
-                    **report,
-                )
-            elif args.command == "decide":
-                result = monitor.decide(args.iid, args.token, json.load(sys.stdin))
-            elif args.command == "release":
-                result = monitor.release(args.iid, args.token)
-            elif args.command == "complete":
-                result = monitor.complete(
-                    args.iid, args.version, args.token, args.threads_at, keep_open=args.keep_open
-                )
-            elif args.command == "publish-thread":
-                result = monitor.publish_thread(
-                    args.iid, args.token, args.discussion_at, json.load(sys.stdin)
-                )
-            elif args.command == "reply":
-                result = monitor.update_thread(
-                    args.iid, args.token, args.discussion, sys.stdin.read(),
-                    model=args.model, seen_at=args.seen_at,
-                )
-            elif args.command == "thread-verdict":
-                result = monitor.update_thread(args.iid, args.token, args.discussion,
-                                               verdict=json.load(sys.stdin), seen_at=args.seen_at)
-            elif args.command == "resolve":
-                result = monitor.update_thread(args.iid, args.token, args.discussion)
-            elif args.command == "discard-publication":
-                result = monitor.discard_publication(args.iid, args.token, args.marker)
-        if review and (args.command == "show" or result["claimed"]):
-            result.update(review)
-        json.dump(result, sys.stdout, ensure_ascii=False)
-        print()
-    except (
-        ValueError,
-        KeyError,
-        OSError,
-        sqlite3.Error,
-        subprocess.SubprocessError,
-    ) as exc:
-        parser.exit(1, f"ori-mr-monitor: {exc}\n")
+        result = dispatch(args)
+    except sqlite3.Error as exc:
+        raise CheckBlocked(f"cannot access review journal: {exc}") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise CheckError(str(exc)) from exc
+
+    # A claim is live even when an earlier queue was unavailable.
+    incomplete = result.get("errors") and not result.get("claimed")
+    return dict(status="INCOMPLETE" if incomplete else "PASS", **result)
 
 
-if __name__ == "__main__":
-    main()
+def journal(args):
+    path = args.database or mr_journal.state_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return closing(sqlite3.connect(path, timeout=30))
+
+
+def dispatch(args):
+    if getattr(args, "all", False):
+        registry = project_registry.load()
+        with journal(args) as db:
+            if args.command == "status":
+                return mr_queues.walk(db, registry, status=True)
+            return mr_queues.walk(
+                db, registry, cursor=args.cursor, worker=args.worker,
+                include_own=args.include_own, review_existing=args.review_existing,
+            )
+
+    if args.command == "series-brief":
+        return mr_passes.series_brief(json.load(sys.stdin))
+    repo = args.repository or Path.cwd()
+    if args.command == "format-finding":
+        project = projects.select(checkout_root(repo), capability="review")
+        return dict(body=review_messages(project).format_finding(json.load(sys.stdin)))
+    if args.command == "file-coverage":
+        reports = json.load(sys.stdin) if args.reports_stdin else []
+        if not isinstance(reports, list):
+            raise CheckError("expected a list of file reports")
+        paths = mr_passes.changed_paths(checkout_root(repo), args.base, args.head)
+        return mr_passes.file_coverage(paths, reports)
+
+    project, api = open_forge(repo, "review")
+    if args.command == "preview-thread":
+        return render_thread(api, review_messages(project), args.iid, args.diff_id,
+                             json.load(sys.stdin))
+    # Resolve the local policy before taking a claim.
+    snapshot = args.command in {"start", "next", "repeat", "show"}
+    review = project.review_context() if snapshot else None
+    with journal(args) as db:
+        monitor = Monitor(api, db, review_messages(project), kernel_review=project.kernel_review)
+        result = review_action(monitor, args)
+    if review and (args.command == "show" or result["claimed"]):
+        result.update(review)
+    return result
+
+
+def review_action(monitor, args):
+    if args.command == "scan":
+        return monitor.scan(args.summary, args.review_existing, include_own=args.include_own)
+    if args.command == "next":
+        return monitor.take_next(review_existing=args.review_existing,
+                                 include_own=args.include_own, worker=args.worker,
+                                 skip_iids=set(args.skip_iid))
+    if args.command == "status":
+        return monitor.status()
+    if args.command == "start":
+        return monitor.start(args.iid, args.version, again=args.again, worker=args.worker)
+    if args.command == "show":
+        return monitor.show(args.iid, args.token)
+    if args.command == "repeat":
+        return monitor.claim(args.iid, args.version, repeat=True, token=args.token,
+                             worker=args.worker)
+    if args.command == "promote-full":
+        return monitor.promote_full(args.iid, args.token)
+    if args.command == "plan-passes":
+        return monitor.review_passes(args.iid, args.token, scope=args.scope)
+    if args.command == "pass-result":
+        report = mr_passes.report_fields(json.load(sys.stdin))
+        return monitor.review_passes(
+            args.iid,
+            args.token,
+            role=args.role,
+            agent=args.agent,
+            models=args.model,
+            **report,
+        )
+    if args.command == "decide":
+        return monitor.decide(args.iid, args.token, json.load(sys.stdin))
+    if args.command == "release":
+        return monitor.release(args.iid, args.token)
+    if args.command == "complete":
+        return monitor.complete(
+            args.iid, args.version, args.token, args.threads_at, keep_open=args.keep_open
+        )
+    if args.command == "publish-thread":
+        return monitor.publish_thread(
+            args.iid, args.token, args.discussion_at, json.load(sys.stdin)
+        )
+    if args.command == "reply":
+        return monitor.update_thread(
+            args.iid, args.token, args.discussion, sys.stdin.read(),
+            model=args.model, seen_at=args.seen_at,
+        )
+    if args.command == "thread-verdict":
+        return monitor.update_thread(args.iid, args.token, args.discussion,
+                                     verdict=json.load(sys.stdin), seen_at=args.seen_at)
+    if args.command == "resolve":
+        return monitor.update_thread(args.iid, args.token, args.discussion)
+    if args.command == "discard-publication":
+        return monitor.discard_publication(args.iid, args.token, args.marker)
+    raise CheckError(f"unknown review action: {args.command}")

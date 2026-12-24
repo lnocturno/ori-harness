@@ -13,6 +13,7 @@ import mr_passes
 WORKFLOW = Path(__file__).resolve().parent
 FIXTURE = WORKFLOW / "evals/mr_review/two_versions.py"
 MR = "projects/7/merge_requests/1"
+MONITOR = [sys.executable, "-B", WORKFLOW / "ori", "mr", "monitor"]
 
 
 class TwoVersionReview(unittest.TestCase):
@@ -42,7 +43,7 @@ class TwoVersionReview(unittest.TestCase):
         current = dict(base=base, head=head)
         self.assertEqual(mr_passes.incremental_inventory(subdir, previous, current)["paths"], paths)
         out = subprocess.check_output(
-            [sys.executable, "-B", WORKFLOW / "mr_monitor.py", "file-coverage", base, head],
+            [*MONITOR, "file-coverage", base, head, "--json"],
             cwd=subdir, text=True,
         )
         self.assertEqual(sorted(json.loads(out)["unreviewed"]), paths)
@@ -97,14 +98,13 @@ class TwoVersionReview(unittest.TestCase):
         }
         passes = {"required": ["code", "tests", "kernel", "series"], "results": results}
         with tempfile.TemporaryDirectory() as temp:
-            db = Path(temp) / "journal.db"
+            env = dict(os.environ, PATH=temp, XDG_STATE_HOME=temp)
             out = subprocess.check_output(
-                [sys.executable, "-B", WORKFLOW / "mr_monitor.py",
-                 "--database", db, "series-brief"],
-                cwd=temp, input=json.dumps(passes), text=True, env=dict(os.environ, PATH=temp),
+                [*MONITOR, "series-brief", "--json"],
+                cwd=temp, input=json.dumps(passes), text=True, env=env,
             )
-            self.assertFalse(db.exists())
-        self.assertEqual(json.loads(out), {"candidates": [
+            self.assertFalse((Path(temp) / "ori-mr-monitor").exists())
+        self.assertEqual(json.loads(out), {"status": "PASS", "candidates": [
             {"ids": ["code-1", "kernel-1"], **summary},
             {"ids": ["tests-1"], **{k: v for k, v in test.items() if k != "evidence"}},
         ]})
@@ -123,7 +123,8 @@ class TwoVersionReview(unittest.TestCase):
                 subprocess.run([sys.executable, "-B", FIXTURE, step, root], check=True)
 
             fixture("create")
-            env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"])
+            env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
+                       XDG_STATE_HOME=str(root / "state"))
 
             def run(args, payload=None):
                 out = subprocess.check_output(
@@ -136,17 +137,9 @@ class TwoVersionReview(unittest.TestCase):
                 return json.loads(out)
 
             def monitor(*args, payload=None):
-                return run(
-                    [
-                        sys.executable,
-                        "-B",
-                        WORKFLOW / "mr_monitor.py",
-                        "--database",
-                        root / "journal.db",
-                        *args,
-                    ],
-                    payload,
-                )
+                result = run([*MONITOR, *args, "--json"], payload)
+                self.assertEqual(result.pop("status"), "PASS", result)
+                return result
 
             def record_passes(version, token):
                 snap = monitor("show", "1", "--token", token)
@@ -231,7 +224,7 @@ class TwoVersionReview(unittest.TestCase):
             self.assertEqual(Path(second["guide"]), guide)
             self.assertEqual(second["previous_version"], previous)
             token = second["token"]
-            status = monitor("status", "--json")
+            status = monitor("status")
             self.assertEqual(status["merge_requests"][0]["assignment"]["worker"], "second")
             self.assertNotIn(token, json.dumps(status))
             self.assertEqual(monitor("next", "--worker", "other")["reason"], "no_work")
