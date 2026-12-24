@@ -16,6 +16,7 @@ import mr.table as mr_table
 import ori_cli
 import project_registry
 from fixture_projects import fixture
+from mr.inventory import fetch
 from mr.model import digest
 from mr.observations import compact
 from mr.review.messages import signature
@@ -161,10 +162,10 @@ class PersonalStatusTest(unittest.TestCase):
         self.enterContext(patch("mr.forge.bind.projects.select", return_value=fixture("driver")))
         self.enterContext(patch.object(github, "commit_checks", side_effect=AssertionError))
         self.enterContext(patch.object(github, "merge_checks", side_effect=AssertionError))
-        config.write_text(f'[projects.driver]\nrepository = "{self.home}"\n')
-        with patch.object(github, "discussion_snapshot", side_effect=AssertionError):
+        config.write_text(f'[projects.driver]\nrepository = "{self.home}"\nmonitor = true\n')
+        with patch.object(github, "feedback", side_effect=AssertionError):
             self.assertFalse(self.invoke()["projects"][0]["merge_requests"])
-        config.write_text(config.read_text() + "maintainer = true\n")
+        config.write_text(config.read_text().replace("monitor = true", "maintainer = true"))
         result = self.invoke("--project", "driver")
         self.assertFalse(result["projects"][0]["monitor"])
         row, = result["projects"][0]["merge_requests"]
@@ -172,7 +173,8 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertFalse(row["mine"])
         self.assertFalse(self.invoke("--mine")["projects"][0]["merge_requests"])
         github.pr["user"] = VIEWER
-        self.assertTrue(self.invoke("--mine")["projects"][0]["merge_requests"][0]["mine"])
+        refreshed = self.invoke("--mine", "--refresh")
+        self.assertTrue(refreshed["projects"][0]["merge_requests"][0]["mine"])
         self.assertFalse(mr_journal.state_file().exists())
         self.assertFalse(github.writes)
         self.assertEqual(self.invoke("--project", "missing", code=1)["status"], "FAIL")
@@ -185,11 +187,11 @@ class PersonalStatusTest(unittest.TestCase):
     def test_partial_failures_keep_the_request_and_other_projects(self):
         registry = project_registry.Registry(dict(app=self.entry, driver=self.entry))
         github = Fixture()
-        with (patch("mr.status.project_registry.load", return_value=registry),
+        with (patch("mr.inventory.project_registry.load", return_value=registry),
               patch.object(LocalProject, "checkout", return_value=self.home),
               patch("mr.forge.bind.projects.select", return_value=fixture("driver")),
               patch("mr.forge.bind.GitHub", return_value=github),
-              patch.object(github, "discussion_snapshot",
+              patch.object(github, "feedback",
                            side_effect=ValueError("incomplete page"))):
             result = self.invoke(code=2)
         self.assertEqual(result["status"], "INCOMPLETE")
@@ -201,10 +203,10 @@ class PersonalStatusTest(unittest.TestCase):
 
     def test_missing_approval_does_not_hide_thread_counts(self):
         with patch.object(self.api, "approved", side_effect=ValueError("not available")):
-            item, approved, warning = mr_status.read_request(self.api, 1)
-        row = mr_status.summarize(self.monitor.state, compact(item),
-                                  self.entry, self.api.user_id, "!1", approved)
-        self.assertIn("approvals", warning)
+            item, = fetch(self.api, everyone=True)["requests"]
+        row = mr_status.summarize(self.monitor.state, item, self.entry,
+                                  self.api.user_id, "!1", item["approved"])
+        self.assertIn("approvals", item["warning"])
         self.assertIsNone(row["human"]["approved"])
         self.assertEqual(row["agent"]["open"], 0)
 
