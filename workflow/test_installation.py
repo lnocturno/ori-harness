@@ -402,14 +402,14 @@ executables = ["run"]
     def test_setup_restores_missing_skills_and_commands(self):
         self.installer("setup").check_returncode()
         skills = self.home / ".agents/skills"
-        for name in ("ori-series-finish", "ori-mr-publish", "ori-series-osak"):
+        for name in ("ori-series-finish", "ori-mr-publish", "ori-mr-fix", "ori-series-osak"):
             (skills / name).unlink()
         for name in ("ori", "ori-osak"):
             (self.bin / name).unlink()
 
         self.installer("setup").check_returncode()
         for name in ("ori-dev", "ori-series", "ori-series-finish", "ori-series-osak",
-                     "ori-mr-publish"):
+                     "ori-mr-publish", "ori-mr-fix"):
             self.assertEqual((skills / name).resolve(strict=True), self.harness / "skills" / name)
         self.assertFalse((skills / "ori-osak").is_symlink())
         for name, option in (("ori-osak", "--only"), ("ori-check", "--base"), ("ori", "mr")):
@@ -425,10 +425,11 @@ executables = ["run"]
         self.assertNotIn("ori-publish", os.listdir(self.bin))
         self.assertNotIn("ori-mr-publish", os.listdir(self.bin))
         self.assertFalse(HARNESS_ENTRY_POINTS["ori-mr-publish"])
+        self.assertFalse(HARNESS_ENTRY_POINTS["ori-mr-fix"])
         help_text = subprocess.check_output(
             [self.bin / "ori", "mr", "--help"], cwd=self.home, env=self.env, text=True
         )
-        for action in ("status", "prepare", "publish", "verify"):
+        for action in ("status", "prepare", "publish", "verify", "threads", "decline", "defer"):
             self.assertIn(action, help_text)
 
     def test_monitor_is_only_available_under_mr(self):
