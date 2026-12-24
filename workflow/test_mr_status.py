@@ -18,7 +18,7 @@ import project_registry
 from fixture_projects import fixture
 from mr.model import digest
 from mr.review.messages import signature
-from mr.review.session import Monitor
+from mr.review.session import Review
 from mr.threads import completion_marker
 from project_registry import LocalProject
 from test_mr_github import MESSAGES, VIEWER, Fixture
@@ -40,11 +40,11 @@ class PersonalStatusTest(unittest.TestCase):
         self.item = self.api.snapshot(1, ci=False)
         self.version = self.item["version"]
         self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
-        self.monitor = Monitor(self.api, self.db, MESSAGES)
+        self.monitor = Review(self.api, self.db, MESSAGES)
         self.key = self.api.scope, 1, digest(self.version)
 
     def complete(self):
-        self.monitor.save(self.item, "reviewed")
+        self.monitor.state.save(self.item, "reviewed")
         self.db.execute("INSERT INTO followups VALUES (?, ?, ?, '{}', 42)", self.key)
         summary = thread(42, 1, completion_marker(self.version), "comment")
         self.item["discussions"].append(summary)
@@ -129,9 +129,9 @@ class PersonalStatusTest(unittest.TestCase):
             self.db.backup(db)
         before = path.read_bytes()
         with mr_journal.preview() as db:
-            monitor = Monitor(self.api, db, MESSAGES)
-            self.assertEqual(monitor.reviewed_revisions(1), 1)
-            self.assertIsNone(monitor.lock_dir)
+            monitor = Review(self.api, db, MESSAGES)
+            self.assertEqual(monitor.state.reviewed_revisions(1), 1)
+            self.assertIsNone(monitor.state.lock_dir)
             db.execute("DELETE FROM followups")
             db.commit()
         self.assertEqual(path.read_bytes(), before)

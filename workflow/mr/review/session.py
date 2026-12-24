@@ -1,7 +1,6 @@
-"""Coordinate the review queue, pinned passes and publication."""
+"""Run one claimed review, including pinned passes and publication."""
 
 import json
-import subprocess
 import time
 import uuid
 
@@ -36,14 +35,16 @@ def summarize_checkpoint(item):
             receipt.pop(key, None)
 
 
-class Monitor(ReviewJournal):
+class Review:
     def __init__(self, api: ReviewForge, db, messages: ReviewMessages, *, kernel_review=True):
-        super().__init__(db, api.scope)
+        self.state = ReviewJournal(db, api.scope)
+        self.db = db
+        self.scope = api.scope
         self.kernel_review = kernel_review
         self.api = api
         self.messages = messages
         self.findings = FindingJournal(db, self.scope, api.user_id)
-        self.threads = ThreadJournal(self, api, self.findings)
+        self.threads = ThreadJournal(self.state, api, self.findings)
 
     def check_scope(self, scope):
         if scope == "kernel" and not self.kernel_review:
@@ -52,12 +53,12 @@ class Monitor(ReviewJournal):
     def describe(self, item, review_existing=False, *, include_own=True):
         """Classify a snapshot without replaying its observations into the journal."""
         iid = item["iid"]
-        claim = self.current_claim(iid)
+        claim = self.state.current_claim(iid)
         return self.classify(item, claim, review_existing, include_own)
 
     def classify(self, item, claim, review_existing, include_own):
         item.update(mr_plan.classify(
-            item, self.checkpoint(item["iid"]), claim, review_existing=review_existing,
+            item, self.state.checkpoint(item["iid"]), claim, review_existing=review_existing,
             include_own=include_own, user_id=self.api.user_id, now=time.time(),
         ))
         return item
@@ -69,117 +70,14 @@ class Monitor(ReviewJournal):
                 return self.threads.thread_status(item)
 
     @mr_write
-    def scan_item(self, iid, summary, review_existing, include_own, *, take=False, worker=None):
-        item = self.api.snapshot(iid, discussions=not summary)
-        if item["state"] != "open" or item["draft"]:
-            return None
-        if summary:
-            status = self.describe(item.copy(), review_existing, include_own=include_own)
-            if status["reason"] == "reviewed" or (take and status["review_needed"]):
-                item = self.api.with_discussions(item)
-                if item["state"] != "open" or item["draft"] or not item["version"]:
-                    return None
-            elif take:
-                return None
-        self.observe(item)
-        if take:
-            # Keep the MR lock from the snapshot through the claim. Recheck
-            # the queue filters and thread observations inside acquire().
-            result = self.acquire(item, context=True, worker=worker,
-                                  review_existing=review_existing, include_own=include_own)
-            return result if result["claimed"] else None
-        return self.describe(item, review_existing, include_own=include_own)
-
-    def inventory(self, read, errors, *, strict=False):
-        for mr in self.api.opened():
-            if mr["draft"]:
-                continue
-            iid = mr["iid"]
-            try:
-                item = read(iid)
-            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-                if strict:
-                    raise
-                errors.append(dict(iid=iid, reference=self.api.reference(iid), error=str(exc)))
-                continue
-            if item is not None:
-                yield item
-
-    def status(self):
-        """Observe the full queue without establishing a baseline or taking a lease."""
-        def read(iid):
-            return self.scan_item(iid, summary=False, review_existing=True, include_own=True)
-
-        errors = []
-        rows = []
-        for item in self.inventory(read, errors):
-            rows.append(dict(
-                iid=item["iid"], reference=self.api.reference(item["iid"]),
-                version=(item["version"] or {}).get("id"),
-                target_branch=(item["version"] or {}).get("target_branch"),
-                reason=item["reason"],
-                action=item["action"], assignment=item["assignment"],
-                claim_expires_at=item["claim_expires_at"],
-            ))
-        return dict(project=self.api.project, merge_requests=rows, errors=errors)
-
-    def initialized(self):
-        return self.db.execute(
-            "SELECT 1 FROM initialized WHERE scope=?", (self.scope,)
-        ).fetchone() is not None
-
-    def scan(self, summary=False, review_existing=False, *, include_own=False):
-        errors = []
-        items = list(self.inventory(
-            lambda iid: self.scan_item(iid, summary, review_existing, include_own),
-            errors, strict=not self.initialized(),
-        ))
-
-        # Establish the starting point only after reading the entire inventory.
+    def release(self, iid, token):
+        """Relinquish ownership but leave the plan and all saved results for the next claim."""
         with self.db:
-            initial = (
-                self.db.execute(
-                    "INSERT OR IGNORE INTO initialized VALUES (?)", (self.scope,)
-                ).rowcount
-                == 1
+            result = self.db.execute(
+                "UPDATE claims SET token=NULL, expires=0 WHERE scope=? AND iid=? AND token=?",
+                (self.scope, iid, token),
             )
-            if initial:
-                for item in items:
-                    if item["version"] and (
-                        include_own or item["author"]["id"] != self.api.user_id
-                    ):
-                        if self.save(item, "baseline"):
-                            self.describe(item, review_existing, include_own=include_own)
-        if summary:
-            for item in items:
-                item.pop("discussions", None)
-                summarize_checkpoint(item)
-        return {
-            "project": self.api.project,
-            "initial_scan": initial,
-            "merge_requests": items,
-            "errors": errors,
-        }
-
-    def take_next(self, *, review_existing=False, include_own=False, worker=None, skip_iids=()):
-        """Claim at most one MR, leaving the rest available to other chats."""
-        if not self.initialized():
-            # Only the first poll needs a complete inventory before any claim.
-            self.scan(summary=True, review_existing=review_existing, include_own=include_own)
-
-        def take(iid):
-            if iid in skip_iids:
-                return None
-            # Another chat can be waiting for the forge under this MR's file lock.
-            return self.scan_item(iid, True, review_existing, include_own, take=True,
-                                  worker=worker, skip_locked=True)
-
-        errors = []
-        result = next(self.inventory(take, errors), None)
-        if result is None:
-            result = dict(claimed=False, reason="no_work" if not errors else "incomplete_scan",
-                          next_action="stop")
-        return dict(result, project=self.api.project, errors=errors)
+        return {"released": bool(result.rowcount)}
 
     def require_ready(self, item, version_id):
         if (
@@ -219,7 +117,7 @@ class Monitor(ReviewJournal):
         iid = item["iid"]
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            claim = self.current_claim(iid)
+            claim = self.state.current_claim(iid)
             status = self.classify(item, claim, review_existing, include_own)
             last = status["checkpoint"]
             if last and older(item, last):
@@ -312,7 +210,7 @@ class Monitor(ReviewJournal):
             raise ValueError("review version changed, release and claim again")
         if older(plan, item):
             plan["order"] = item["order"]
-            self.save_plan(item["iid"], token, plan)
+            self.state.save_plan(item["iid"], token, plan)
         return plan
 
     @mr_write
@@ -350,7 +248,7 @@ class Monitor(ReviewJournal):
             if passes:
                 self.check_scope(passes["scope"])
             if scope is not None and passes is None:
-                last = self.checkpoint(iid)
+                last = self.state.checkpoint(iid)
                 thread_ids = sorted(d["id"] for d in item["discussions"]
                                     if d["agent_created"] and d["status"] == "open")
                 changes = []
@@ -398,7 +296,7 @@ class Monitor(ReviewJournal):
                             self.db.execute("UPDATE thread_reviews SET verdict=NULL "
                                             "WHERE scope=? AND iid=? AND discussion=?",
                                             (self.scope, iid, tid))
-            self.save_plan(iid, token, plan)
+            self.state.save_plan(iid, token, plan)
             extra = {}
             if role == "threads":
                 # Re-read verdicts after binding them to the observed discussion IDs.
@@ -422,7 +320,7 @@ class Monitor(ReviewJournal):
                 raise ValueError("expected an unfinished reviewer assignment")
             published = self.findings.published_discussions(iid, item["version"])
             mr_candidates.decide(passes, decisions, discussion_evidence(item), published)
-            self.save_plan(iid, token, plan)
+            self.state.save_plan(iid, token, plan)
         return {"pending_candidates": mr_candidates.pending(passes)}
 
     @mr_write
@@ -455,7 +353,7 @@ class Monitor(ReviewJournal):
                 if not item["review_plan"].get("finished") and mr_candidates.refresh_duplicates(
                     passes, snapshots
                 ):
-                    self.save_plan(iid, token, item["review_plan"])
+                    self.state.save_plan(iid, token, item["review_plan"])
                 item["pending_candidates"] = mr_candidates.pending(passes)
         record = item.get("review_plan", {})
         if not record or record["action"] == "follow_up":
@@ -521,7 +419,7 @@ class Monitor(ReviewJournal):
             if passes and (pending := mr_candidates.pending(passes)):
                 raise ValueError("pending candidate decisions: " + ", ".join(pending))
             if plan["action"] == "follow_up":
-                passes = self.checkpoint(iid)["passes"]
+                passes = self.state.checkpoint(iid)["passes"]
             if plan["action"] != "follow_up" and item["completion_note_id"]:
                 # A repeat replaces the coverage even at the same revision. Keep
                 # publication pending until the visible summary matches this pass.
@@ -530,7 +428,7 @@ class Monitor(ReviewJournal):
                     key,
                 )
                 item["completion_note_id"] = None
-            if not self.save(item, "reviewed", since, passes):
+            if not self.state.save(item, "reviewed", since, passes):
                 raise ValueError(f"{self.api.reference(iid)} already has a newer checkpoint")
             # The code review is durable even if the status-note request is interrupted.
             self.db.execute(
