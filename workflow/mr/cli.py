@@ -14,9 +14,11 @@ import mr.queues as mr_queues
 import mr.review.passes as mr_passes
 import mr.state as mr_journal
 from mr.forge.bind import checkout_root, open_forge, projects, review_messages
+from mr.inventory import Inventory
 from mr.monitor import Monitor
 from mr.review.findings import render_thread
 from mr.review.session import Review
+from mr.table import freshness
 
 
 def status_table(status):
@@ -53,6 +55,8 @@ def status_table(status):
 
 def print_status(result):
     print(status_table(result))
+    if label := freshness(result.get("projects", [result])):
+        print(label.removeprefix(" · "))
     for error in result["errors"]:
         label = error.get("project_name", "")
         label += error.get("reference", "")
@@ -93,7 +97,8 @@ def add_commands(group, register):
     for command in (scan, take):
         command.add_argument("--review-existing", action="store_true", help="include baseline MRs")
         command.add_argument("--include-own", action="store_true", help="also review your own MRs")
-    add("status", "show coordinators and all open non-draft MRs", display=print_status)
+    status = add("status", "show coordinators and all open non-draft MRs", display=print_status)
+    status.add_argument("--refresh", action="store_true", help="refresh from the forge first")
     start = add("start", "claim the current MR and return its review context")
     start.add_argument("iid", type=int)
     start.add_argument("--version", help="require version.id from the queued review")
@@ -194,13 +199,13 @@ def journal(args):
 
 
 def dispatch(args):
+    if args.command == "status":
+        return mr_queues.status(args)
     if getattr(args, "all", False):
         registry = project_registry.load()
         with journal(args) as db:
-            if args.command == "status":
-                return mr_queues.walk(db, registry, status=True)
             return mr_queues.walk(
-                db, registry, cursor=args.cursor, worker=args.worker,
+                db, registry, database=args.database, cursor=args.cursor, worker=args.worker,
                 include_own=args.include_own, review_existing=args.review_existing,
             )
 
@@ -226,22 +231,21 @@ def dispatch(args):
     context = project.review_context() if snapshot else None
     with journal(args) as db:
         review = Review(api, db, review_messages(project), kernel_review=project.kernel_review)
-        result = review_action(review, args)
+        result = review_action(review, project, args)
     if context and (args.command == "show" or result["claimed"]):
         result.update(context)
     return result
 
 
-def review_action(review, args):
+def review_action(review, project, args):
     if args.command == "scan":
         return Monitor(review).scan(args.summary, args.review_existing,
                                     include_own=args.include_own)
     if args.command == "next":
         return Monitor(review).take_next(review_existing=args.review_existing,
-                                 include_own=args.include_own, worker=args.worker,
-                                 skip_iids=set(args.skip_iid))
-    if args.command == "status":
-        return Monitor(review).status()
+                                         include_own=args.include_own, worker=args.worker,
+                                         cache=Inventory(review.api.repo, project, args.database),
+                                         skip_iids=set(args.skip_iid))
     if args.command == "start":
         return review.start(args.iid, args.version, again=args.again, worker=args.worker)
     if args.command == "show":

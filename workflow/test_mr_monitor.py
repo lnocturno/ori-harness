@@ -17,7 +17,8 @@ import mr.review.passes as mr_passes
 from mr.cli import status_table
 from mr.forge.gitlab import GitLab, discussion_item, note_item
 from mr.forge.origin import project_from_origin
-from mr.monitor import Monitor
+from mr.inventory import fetch
+from mr.monitor import Monitor, queue_status
 from mr.review.messages import Messages
 from mr.review.session import CLAIM_SECONDS, Review
 from mr.state import digest
@@ -27,6 +28,10 @@ MESSAGES = Messages("ru")
 
 def ori_monitor(api, db):
     return Review(api, db, MESSAGES)
+
+
+def queue_view(review):
+    return queue_status(review.state, fetch(review.api, everyone=True))
 
 
 def version(number, base="a", head="b", *, target="develop"):
@@ -287,7 +292,7 @@ class InventoryTest(unittest.TestCase):
         token = self.monitor.claim(1, 20)["token"]
         submit_passes(self.monitor, token)
         fixed = dict(status="fixed", evidence="guard added", remaining=None)
-        for action in ("decide", "discard", "publish", "promote", "plan", "status"):
+        for action in ("decide", "discard", "publish", "promote", "plan", "show"):
             with self.subTest(action=action):
                 seen = self.monitor.show(1, token)["discussions"][0]["seen_at"]
                 self.monitor.update_thread(1, token, "ours", verdict=fixed, seen_at=seen)
@@ -305,8 +310,8 @@ class InventoryTest(unittest.TestCase):
                         })
                 elif action == "promote":
                     self.monitor.promote_full(1, token)
-                elif action == "status":
-                    self.queue.status()
+                elif action == "show":
+                    self.monitor.show(1)
                 else:
                     self.monitor.review_passes(1, token, scope="standard")
                 ours["notes"].pop()
@@ -1004,7 +1009,7 @@ class InventoryTest(unittest.TestCase):
                                        coverage={"reviewed": ["replica.c"]})
             peer = ori_monitor(self.api, self.db)
             now.return_value += 600
-            status = Monitor(peer).status()
+            status = queue_view(peer)
             busy, queued = status["merge_requests"]
             self.assertEqual(queued["action"], "full_review")
             self.assertEqual(busy["claim_expires_at"], 100 + CLAIM_SECONDS)
@@ -1017,13 +1022,13 @@ class InventoryTest(unittest.TestCase):
             for value in ("!1 ", "review-1", "1/4", "10m"):
                 self.assertIn(value, text)
             self.monitor.release(1, owner)
-            unowned = Monitor(peer).status()["merge_requests"][0]
+            unowned = queue_view(peer)["merge_requests"][0]
             self.assertEqual(unowned["reason"], "unfinished")
             self.assertIsNone(unowned["assignment"]["worker"])
             self.assertIsNone(unowned["assignment"]["started_at"])
             peer.start(1, worker="review-2")
             item["version"] = version(21, head="next")
-            changed = self.queue.status()
+            changed = queue_view(self.monitor)
             job = changed["merge_requests"][0]["assignment"]
             self.assertFalse(job["current"])
             self.assertEqual(job["worker"], "review-2")
@@ -1033,7 +1038,7 @@ class InventoryTest(unittest.TestCase):
     def test_status_accepts_claims_without_a_worker_label(self):
         self.api.add(1)
         self.monitor.start(1)
-        status = self.queue.status()
+        status = queue_view(self.monitor)
         self.assertIsNone(status["merge_requests"][0]["assignment"]["worker"])
         self.assertIn("plan_passes", status_table(status))
 
@@ -1870,7 +1875,7 @@ class InventoryTest(unittest.TestCase):
         thread, = item["discussions"]
         self.assertEqual(self.monitor.show(1, token)["recheck_threads"], [])
         thread["status"] = "resolved"
-        self.queue.status()  # Another chat observed the closure during an active claim.
+        self.monitor.show(1)  # Another chat observed the closure during an active claim.
         self.monitor.release(1, token)
         thread["status"] = "open"
         resumed = ori_monitor(self.api, self.db)
