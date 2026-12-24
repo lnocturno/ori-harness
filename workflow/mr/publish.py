@@ -212,7 +212,7 @@ def verify(api, plan, attempt):
 
 def publish(api, plan, title, description, *, attempt, folder, draft=None, rewrite_from=None):
     if attempt.exists():
-        raise CheckBlocked("publication already attempted, use ori mr verify with this plan")
+        raise CheckBlocked("already attempted, use ori mr publish verify with this plan")
     if not title.strip():
         raise CheckError("supply a nonempty title")
     if rewrite_from is not None and (not plan["existing"] or rewrite_from != plan["source_tip"]):
@@ -266,7 +266,8 @@ def publish(api, plan, title, description, *, attempt, folder, draft=None, rewri
         except (subprocess.SubprocessError, ValueError, OSError, KeyError, TypeError):
             row = source_mr(api, source, target)
             if not row:
-                raise CheckBlocked("creation unconfirmed, run ori mr verify --plan PLAN") from None
+                message = "creation unconfirmed, run ori mr publish verify --plan PLAN"
+                raise CheckBlocked(message) from None
             action = "recovered"
     return confirm(api, plan, request, row["iid"], action)
 
@@ -285,7 +286,7 @@ def run(args):
             fcntl.flock(stream, fcntl.LOCK_EX)
             plan = json.load(stream)
             if plan["status"] != "PASS":
-                raise CheckError("expected a successful ori mr prepare --json plan")
+                raise CheckError("expected a successful ori mr publish prepare --json plan")
             if plan["required_check"] != project.required_check:
                 raise CheckError("publication policy changed")
             attempt = args.plan.with_name(args.plan.name + ".attempt")

@@ -29,7 +29,7 @@ code and available evidence cannot settle a question, report it as unverified.
 ## Pin the requested revision
 
 Use the matching bound clone for the entire review. For a `next --all` claim,
-run Git and `ori mr monitor` in the returned `repository`. From another
+run Git, `ori mr review` and `ori mr monitor` in the returned `repository`. From another
 directory, pass `--repository PATH` after the monitor action. Identify the
 request by project and number (IID). For GitHub accept a GitHub PR URL, `#N`
 or number. Verify the destination matches `github_repository` and pass only its
@@ -39,8 +39,8 @@ decimal PR number to the CLI. Keep the claim token private to this coordinator.
   snapshot, token and assignment directly. Never call `start` again. On
   `claimed=false` end the poll without dispatching.
 - For drafts-only, historical or explicit repeat requests use
-  `ori mr monitor show IID` first. Never acquire a claim for drafts.
-- For a current MR or PR run `ori mr monitor start IID`. For a specific queue
+  `ori mr review show IID` first. Never acquire a claim for drafts.
+- For a current MR or PR run `ori mr review start IID`. For a specific queue
   entry from `scan` append `--version VERSION_ID`. Skip stale or ineligible
   queue entries. For a manually requested Draft or closed MR use the drafts
   path. Otherwise, when `claimed=false`, summarize a completed review
@@ -70,13 +70,13 @@ Skip claims, journaled review actions, external
 writes and completion.
 
 **Explicit repeats of current, eligible MRs.** If the caller explicitly requests a repeat from the last reviewed version,
-use `ori mr monitor repeat IID VERSION_ID` instead of `start`. For an active
+use `ori mr review repeat IID VERSION_ID` instead of `start`. For an active
 claim owned by this chat, pass `--token TOKEN` to `repeat` and stop superseded
 reviewers before dispatching the returned assignment. Use a full review if either repository or branch changed.
-Use `ori mr monitor start IID --version VERSION_ID --again` for an explicitly requested full repeat.
+Use `ori mr review start IID --version VERSION_ID --again` for an explicitly requested full repeat.
 To continue an unfinished review, use ordinary `start` or the next poll's claim.
 
-After `repeat` and before each subsequent round refresh with `ori mr monitor show IID --token TOKEN`.
+After `repeat` and before each subsequent round refresh with `ori mr review show IID --token TOKEN`.
 Claimed refreshes skip CI. Use unclaimed `show IID` for fresh CI evidence and
 check its revision before citing results. The monitor validates the claim,
 target and version on each write.
@@ -94,7 +94,7 @@ resume from the saved results even if the SHA is unchanged. An earlier
 interruption alone is no reason to release the claim. If a restriction or
 other blocker prevents progress now, follow [Interrupted reviews](#interrupted-reviews).
 
-- `plan_passes` — run `ori mr monitor plan-passes IID SCOPE --token TOKEN`.
+- `plan_passes` — run `ori mr review plan-passes IID SCOPE --token TOKEN`.
   Use an existing plan's scope when present. Otherwise choose `empty` for
   a verified empty comparison. Choose `kernel` only when the claim or `show`
   reports `kernel_review=true` and a full review affects production behavior
@@ -107,7 +107,7 @@ other blocker prevents progress now, follow [Interrupted reviews](#interrupted-r
 - `stop` — do not dispatch or publish.
 
 After each result arrives, run
-`ori mr monitor pass-result IID ROLE AGENT_ID --token TOKEN`.
+`ori mr review record-pass IID ROLE AGENT_ID --token TOKEN`.
 Pipe a JSON object with `findings` (an array, possibly empty) on stdin. For `threads`
 include `thread_verdicts` for every assigned ID. For all
 other roles include `coverage` with `reviewed` paths and any `skipped` paths
@@ -133,7 +133,7 @@ locally for a drafts-only review.
 For drafts only, report the interruption in chat and stop. When a reviewer
 is interrupted or the review cannot continue, stop dispatch and publication
 for that request. Collect complete reports from reviewers already running
-and save them with `pass-result`. Leave any pass without a valid report pending.
+and save them with `record-pass`. Leave any pass without a valid report pending.
 If the claim, version or target changes, stop all writes immediately.
 Stop outstanding reviewers and run `ori mr monitor release IID TOKEN`.
 Report the revision, reason, saved results and remaining work, including any
@@ -186,7 +186,7 @@ Refresh the claimed inventory. Handle authorized resolutions listed in
 `pending_resolutions`, including those from an earlier review. If a fixed or
 withdrawn finding still has unanswered questions, explain them in chat and append
 `--keep-open THREAD` for that discussion. Refresh after writes, then run
-`ori mr monitor complete IID VERSION_ID --token TOKEN --threads-at THREADS_AT`
+`ori mr review complete IID VERSION_ID --token TOKEN --threads-at THREADS_AT`
 using that inventory. If completion reports `recheck` IDs, inspect those open
 threads and record a current verdict for each. The `threads` pass result and
 claimed `show` also list them under `recheck_threads`. Retry completion with

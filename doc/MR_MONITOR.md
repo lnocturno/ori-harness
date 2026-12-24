@@ -6,14 +6,16 @@ in a bound clone and ask `$ori-mr-review #123 drafts only` on GitHub or
 on a ready request without that restriction can publish findings.
 
 The monitor tracks assignments and discussion history across chats.
-Both platforms use the same local journal. Run `ori mr monitor --help`
-for the actions below. `IID` means the decimal request number in the
+Both platforms use the same local journal. Use `ori mr monitor` for queue
+actions (`status`, `next`, `release` and `scan`) and `ori mr review` for
+individual reviews. Use `ori mr fix` for author responses and
+`ori mr publish` for branch publication. `IID` means the decimal request number in the
 selected project.
 
 | Task | Command or guide | Effect |
 | --- | --- | --- |
 | View your open work | [`ori mr status`](#view-personal-status) | Group personal and maintainer requests without updating the queue. |
-| Inspect one request | `ori mr monitor show 123` | Read the remote state and reconcile local observations. |
+| Inspect one request | `ori mr review show 123` | Read the remote state and reconcile local observations. |
 | Inspect monitored projects | `ori mr monitor status --all` | See queue status without taking work. |
 | Establish a baseline | [`scan`](#queue-selection) | Record what was already open. |
 | Take one assignment | [`next`](#take-the-next-available-mr) | Acquire a claim if work is available. |
@@ -161,7 +163,7 @@ For a smaller inventory or the full history of one MR, use
 
 ```sh
 ori mr monitor scan --summary
-ori mr monitor show 123
+ori mr review show 123
 ```
 
 ## Take the next available MR
@@ -248,7 +250,7 @@ The same absence is reported once, across revisions.
 
 ## Claim and resume a review
 
-Use `ori mr monitor start IID` for a manual review and `start IID --version VERSION_ID`
+Use `ori mr review start IID` for a manual review and `start IID --version VERSION_ID`
 for a queued entry. This returns the current snapshot, eligibility, claim and
 saved review context together. Use `show` for inspection without a claim.
 For an explicit full repeat, use `start IID --version VERSION_ID --again`.
@@ -285,7 +287,7 @@ their original range and evidence. After planning, read them from
 `review_plan.passes.carried_candidates` and decide them on the new version.
 The new assignment starts with no completed passes.
 
-For an explicit incremental review, use `ori mr monitor repeat IID VERSION_ID`.
+For an explicit incremental review, use `ori mr review repeat IID VERSION_ID`.
 Read `version.id` from `show IID`. The command acquires
 the claim and returns `previous_version` and the token for `$ori-mr-review`.
 To switch your own active pass in place, append `--token TOKEN`. Other owners
@@ -299,7 +301,7 @@ target comes from `project.github_repository`. The local origin and contributor
 forks can differ from the target. To inspect a pull request and its queue, run
 
 ```sh
-ori mr monitor show 123 --repository ../sample
+ori mr review show 123 --repository ../sample
 ori mr monitor status --repository ../sample
 ```
 
@@ -369,10 +371,10 @@ structured findings and marker retries.
 
 ## Reviewer passes and interruptions
 
-For a claimed code review, `plan-passes` selects the assignments and `pass-result`
+For a claimed code review, `plan-passes` selects the assignments and `record-pass`
 records each returned reviewer's ID, coverage or thread verdicts, and candidates. Include `--model ID`
 for each verified model that contributed to the pass. Pipe the following JSON to
-`pass-result IID ROLE AGENT --token TOKEN`:
+`record-pass IID ROLE AGENT --token TOKEN`:
 
 ```json
 {
@@ -418,12 +420,12 @@ Duplicate decisions depend on non-system messages, resolution and, when
 available, outdated state. Changes reopen affected candidates and their dependents
 until the review completes. A system-only discussion cannot support a duplicate.
 
-`pass-result` returns the next action, role progress, pending candidate IDs
+`record-pass` returns the next action, role progress, pending candidate IDs
 and coverage. When `series` becomes ready, `series_brief` contains the
 first-round candidate IDs, locations, causes, triggers and effects. Claimed
 snapshots include the same brief when resuming this round. Full evidence
 stays in `review_plan.passes.results` from `show`. For drafts, the offline
-`ori mr monitor series-brief` command accepts a pass plan on stdin.
+`ori mr review series-brief` command accepts a pass plan on stdin.
 
 Completion requires every assigned result and keeps the receipts in the checkpoint.
 In full reviews, `code`, `tests` and the optional `kernel` pass run in
@@ -454,7 +456,7 @@ coverage for this combined inventory. Outstanding paths survive later
 pushes, including empty amends, until examined or removed from the series.
 
 After any [interruption](../skills/ori-mr-review/SKILL.md#interrupted-reviews),
-the journal retains each accepted `pass-result`. Once the claim is released or
+the journal retains each accepted `record-pass`. Once the claim is released or
 expires, `start` and `next` resume an `unfinished` review of the same revision
 with its saved results and decisions. Dispatch only `ready_roles`. A pass
 without a saved report runs from the beginning. If all reports are present,

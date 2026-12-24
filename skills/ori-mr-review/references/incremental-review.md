@@ -3,7 +3,7 @@
 Take OLD_BASE and OLD from the claim's `previous_version` (merge base and
 head), and NEW_BASE and NEW from the pinned current version. If a required
 Git object is unavailable after fetching, or the new series replaces the
-reviewed feature, run `ori mr monitor promote-full IID --token TOKEN` and
+reviewed feature, run `ori mr review promote-full IID --token TOKEN` and
 follow the full review procedure. Run comparisons from the repository root.
 
 - **Same base.** Review
