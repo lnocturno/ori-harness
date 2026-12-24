@@ -8,12 +8,13 @@ import time
 from pathlib import Path
 
 from git_ops import CheckBlocked, CheckError, git
-from mr_contract import PublicationForge
-from mr_forge import open_forge
-from mr_origin import publication_origin
 from patch_history import changed_gitlinks, require_module_history, require_source_history
 from reports import check_report
 from snapshots import resolve_commit
+
+from mr.forge.bind import open_forge
+from mr.forge.origin import publication_origin
+from mr.model import PublicationForge
 
 
 def local_source(repo, source, target, head):

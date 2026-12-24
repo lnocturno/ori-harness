@@ -3,9 +3,9 @@
 import json
 import uuid
 
-import mr_passes
-from mr_contract import ReviewForge
-from mr_journal import digest
+import mr.review.passes as mr_passes
+from mr.model import ReviewForge
+from mr.state import digest
 
 
 def registered(db, scope, iid):

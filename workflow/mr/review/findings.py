@@ -3,7 +3,7 @@
 import json
 import uuid
 
-from mr_contract import DiffRefs, Finding, Identifier, ReviewForge, ReviewMessages
+from mr.model import DiffRefs, Finding, Identifier, ReviewForge, ReviewMessages
 
 
 def render_thread(

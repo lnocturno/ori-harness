@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from functools import wraps
 from pathlib import Path
 
-from mr_contract import digest, older
+from mr.model import digest, older
 
 SCHEMA = 4
 
