@@ -13,10 +13,12 @@ from pathlib import Path
 
 import delegate
 import execution
+import journal
+import project_sources as projects
 from git_ops import CheckError, git
 from task_tree import require
 
-from . import investigation, journal, projects, repair, selection, series, triage
+from . import investigation, records, repair, selection, series, triage
 
 
 def read(path):
@@ -184,7 +186,7 @@ def status(folder, *, reports=False, brief=False, plan=None):
         return combined_status(folder, plan, reports=reports, brief=brief)
     rows = passes(folder, plan, reports=reports)
     if plan["kind"] == "audit":
-        recorded = journal.recorded_rounds(projects.directory(), folder.name)
+        recorded = records.recorded_rounds(journal.directory(), folder.name)
         for name, row in rows.items():
             if row["status"] != "completed":
                 continue
@@ -232,9 +234,9 @@ def audit_status(folder, plan, info, brief, reports):
     rows = info["passes"]
     info["deadline"] = plan.get("deadline")
     if reports:
-        info["findings"] = journal.results(projects.directory(), folder.name)
+        info["findings"] = records.results(journal.directory(), folder.name)
     if not brief:
-        with journal.connect(projects.directory()) as db:
+        with journal.connect(journal.directory()) as db:
             items = journal.summaries(db, None, False, plan["id"])
         counts = dict.fromkeys(journal.ASSESSMENTS, 0)
         for item in items:
@@ -271,8 +273,8 @@ def audit_status(folder, plan, info, brief, reports):
         if row["status"] == "completed":
             continue
         if (step_dir / "observations").is_dir():
-            records, errors = observations(step_dir, plan)
-            row["checkpoints"] = len(records)
+            staged, errors = observations(step_dir, plan)
+            row["checkpoints"] = len(staged)
             if errors:
                 row["checkpoint_errors"] = errors
     return info
@@ -330,8 +332,8 @@ def persist(target, plan, name, job):
     partial = job["status"] != "completed"
     if not partial or data:
         report = target / "observations" if partial else report_path(target)
-        journal.record(
-            projects.directory(), plan, plan.get("round", 1), name, report, data, partial=partial
+        records.record(
+            journal.directory(), plan, plan.get("round", 1), name, report, data, partial=partial
         )
     if not partial:
         shutil.rmtree(target / "work", ignore_errors=True)
@@ -350,8 +352,8 @@ def step(repos, folder, plan, name, args, stdin):
             target = paths[-1]
             current = plan
             if len(paths) > 1:
-                earlier = journal.earlier_findings(
-                    projects.directory(), plan["id"], name, len(paths)
+                earlier = records.earlier_findings(
+                    journal.directory(), plan["id"], name, len(paths)
                 )
                 with report_path(paths[-2]).open() as report:
                     previous = report.read(600).partition("\n\n")[0]
@@ -377,7 +379,7 @@ def run_round(repos, target, plan, name, args, stdin):
             if audit:
                 persist(target, plan, name, job)
             elif assess:
-                retry_context = "Continue only unfinished items from ori-journal list --remaining."
+                retry_context = "Continue only unfinished items from ori journal list --remaining."
             else:
                 prior, _ = observations(target, plan, include_prior=True)
                 retry_context = repair.retry_context(prior)
@@ -456,8 +458,8 @@ def run_round(repos, target, plan, name, args, stdin):
             decisions = selection.decisions(target, plan)
             if decisions:
                 report = selection.path(target) if paused else target / "answer.txt"
-                journal.record(
-                    projects.directory(), plan, plan["group"], name, report, decisions,
+                records.record(
+                    journal.directory(), plan, plan["group"], name, report, decisions,
                     partial=paused,
                 )
             if not paused:
@@ -494,8 +496,8 @@ def finish_fix(repo, folder, plan, name, args):
             ).stdout.strip()
             == plan["base"]
         )
-        actions = journal.record(
-            projects.directory(),
+        actions = records.record(
+            journal.directory(),
             plan,
             plan.get("group", 1),
             name,

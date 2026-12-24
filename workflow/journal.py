@@ -1,4 +1,4 @@
-"""One local audit journal with project ownership and immutable finding descriptions."""
+"""Shared project findings, immutable descriptions and attributed decisions."""
 
 import json
 import re
@@ -7,31 +7,29 @@ import textwrap
 import time
 from contextlib import contextmanager
 
+import project_registry
 from task_tree import require
 
 DB = "journal.sqlite3"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 1
 TITLE_KEY = "trim(title, char(9,10,13,32))"
 ASSESSMENTS = ("pending", "accepted", "rejected")
 PRIORITIES = ("high", "normal", "low")
 SCHEMA = f"""
-CREATE TABLE audit_briefs (
-    run TEXT PRIMARY KEY, brief TEXT NOT NULL
+CREATE TABLE sources (
+    id INTEGER PRIMARY KEY, project TEXT NOT NULL, base TEXT,
+    source TEXT NOT NULL CHECK (source IN ('audit','manual','mr')),
+    kind TEXT NOT NULL, finished REAL NOT NULL, details TEXT NOT NULL,
+    reference TEXT, run TEXT, UNIQUE(project, source, reference)
 );
-CREATE TABLE passes (
-    id INTEGER PRIMARY KEY, run TEXT NOT NULL, batch INTEGER NOT NULL,
-    executor TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL,
-    base TEXT NOT NULL, kind TEXT NOT NULL,
-    finished REAL NOT NULL, report TEXT NOT NULL, context TEXT,
-    project TEXT NOT NULL, UNIQUE (run, batch, executor)
-);
+CREATE INDEX by_run ON sources(run);
 CREATE TABLE findings (
-    id INTEGER PRIMARY KEY, origin INTEGER REFERENCES passes,
+    id INTEGER PRIMARY KEY, origin INTEGER NOT NULL REFERENCES sources,
     path TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
-    closed_by INTEGER REFERENCES passes, reason TEXT, project TEXT NOT NULL
+    closed_by INTEGER REFERENCES sources, reason TEXT, project TEXT NOT NULL
 );
 CREATE TABLE notes (
-    finding INTEGER REFERENCES findings, pass INTEGER REFERENCES passes,
+    finding INTEGER REFERENCES findings, receipt INTEGER NOT NULL REFERENCES sources,
     action TEXT NOT NULL, evidence TEXT NOT NULL,
     priority TEXT CHECK (
         (action='accepted' AND priority IS NOT NULL AND priority IN ('high','normal','low'))
@@ -39,7 +37,7 @@ CREATE TABLE notes (
     )
 );
 CREATE INDEX by_finding ON notes (finding);
-CREATE INDEX by_pass ON notes (pass);
+CREATE INDEX by_receipt ON notes (receipt);
 CREATE INDEX by_path ON findings(project, path, {TITLE_KEY});
 CREATE INDEX by_origin ON findings(origin);
 CREATE TRIGGER preserve_finding
@@ -48,20 +46,8 @@ CREATE TRIGGER preserve_finding
 """
 
 
-def save_brief(db, run, plan):
-    """Keep the original question once across checkpoints, rounds and executors."""
-    brief = dict(request=plan["request"], scope=plan["scope"])
-    db.execute(
-        "INSERT INTO audit_briefs VALUES (?, ?) ON CONFLICT(run) DO NOTHING",
-        (run, json.dumps(brief, ensure_ascii=False)),
-    )
-
-
-def audit_brief(root, run):
-    with connect(root) as db:
-        row = db.execute("SELECT brief FROM audit_briefs WHERE run=?", (run,)).fetchone()
-        require(row is not None, f"missing original audit brief for {run}")
-        return json.loads(row["brief"])
+def directory(state=None):
+    return (state or project_registry.state_file().parent) / "journal"
 
 
 @contextmanager
@@ -86,9 +72,10 @@ def connect(root, *, write=False):
                 if sqlite3.complete_statement(statement):
                     db.execute(statement)
                     statement = ""
+            path.chmod(0o600)
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         else:
-            require(version == SCHEMA_VERSION, f"{path}: unsupported audit schema {version}")
+            require(version == SCHEMA_VERSION, f"{path}: unsupported journal schema {version}")
         with db:
             yield db
     finally:
@@ -108,9 +95,11 @@ def code(number):
 
 
 def provenance(row):
-    result = {k: row[k] for k in ("base", "run", "executor", "model", "effort")}
-    if row["context"]:
-        result["context"] = json.loads(row["context"])
+    result = dict(source=row["source"], **json.loads(row["details"]))
+    if row["base"]:
+        result["base"] = row["base"]
+    if row["run"]:
+        result["run"] = row["run"]
     return result
 
 
@@ -126,16 +115,6 @@ def under(path, roots):
     return any(p == "." or path == p or path.startswith(p + "/") for p in roots)
 
 
-def filters(parser):
-    parser.add_argument("--priority", choices=(*PRIORITIES, "all"))
-    parser.add_argument(
-        "--assessment",
-        choices=(*ASSESSMENTS, "all"),
-        help="default: accepted for open findings, all for closed findings",
-    )
-    parser.add_argument("--run", help="only discoveries originating in this audit")
-
-
 def select(
     root,
     selectors,
@@ -147,13 +126,14 @@ def select(
     priority=None,
     run=None,
     window=None,
+    origin=None,
 ):
     with connect(root) as db:
-        if run:
+        if run is not None:
             require(
                 db is not None
                 and db.execute(
-                    "SELECT 1 FROM passes WHERE run=? AND kind IN ('audit','checkpoint')", (run,)
+                    "SELECT 1 FROM sources WHERE run=? AND kind IN ('audit','checkpoint')", (run,)
                 ).fetchone(),
                 "unknown audit or no saved passes",
             )
@@ -161,7 +141,7 @@ def select(
         total = None
         if window and db is not None and not selectors:
             where, args = summary_filters(
-                project, closed, run, (), assessment, priority
+                project, closed, run, (), assessment, priority, origin
             )
             source = "FROM findings f"
             if assessment != "all" or priority not in (None, "all"):
@@ -170,7 +150,7 @@ def select(
             total = db.execute(f"SELECT count(*) {source} WHERE {where}", args).fetchone()[0]
         items = summaries(
             db, project, closed, run, selectors=selectors, assessment=assessment, priority=priority,
-            window=window if total is not None else None,
+            origin=origin, window=window if total is not None else None,
         )
         items = filter_items(items, selectors, db=db, project=project, closed=closed, run=run)
         if window and total is None:
@@ -234,7 +214,7 @@ def snapshot_details(root, rows, query=None):
         return []
     selected = {int(row["id"][2:]): row for row in rows}
     with connect(root) as db:
-        require(db is not None, "missing audit journal")
+        require(db is not None, "missing journal")
         records = db.execute(
             """SELECT id, title, description FROM findings
                WHERE id IN (SELECT value FROM json_each(?))""",
@@ -256,12 +236,15 @@ def snapshot_details(root, rows, query=None):
     return [matches[key] for key in selected if key in matches]
 
 
-def summary_filters(project, closed, run, selectors, assessment, priority):
+def summary_filters(project, closed, run, selectors, assessment, priority, origin):
     """Keep ID and origin lookups indexable even when the caller also specifies a project."""
     where = ["f.closed_by IS NOT NULL" if closed else "f.closed_by IS NULL"]
     args = []
+    if origin:
+        where.append("f.origin IN (SELECT id FROM sources WHERE source=?)")
+        args.append(origin)
     if run is not None:
-        where.append("f.origin IN (SELECT id FROM passes WHERE run=?)")
+        where.append("f.origin IN (SELECT id FROM sources WHERE run=?)")
         args.append(run)
     if project is not None:
         where.append("f.project=?")
@@ -305,13 +288,14 @@ LATEST_ASSESSMENT = """
 
 
 def summaries(
-    db, project, closed, run=None, *, selectors=(), assessment="all", priority=None, window=None
+    db, project, closed, run=None, *, selectors=(), assessment="all", priority=None,
+    window=None, origin=None,
 ):
     """Keep full titles and ownership for selection, without loading evidence."""
     result = []
     if db is None:
         return result
-    where, args = summary_filters(project, closed, run, selectors, assessment, priority)
+    where, args = summary_filters(project, closed, run, selectors, assessment, priority, origin)
     limit = ""
     if window:
         offset, size = window
@@ -319,6 +303,7 @@ def summaries(
         args.extend([size, offset])
     rows = db.execute(
         f"""SELECT f.id, f.path, f.title, f.project,
+                   (SELECT source FROM sources WHERE id=f.origin) AS source,
                    coalesce(a.action, 'pending') AS assessment, a.evidence AS assessment_reason,
                    a.priority
             FROM findings f {LATEST_ASSESSMENT}
@@ -330,7 +315,7 @@ def summaries(
 
 def summary(row):
     item = dict(id=code(row["id"]), project=row["project"], path=row["path"],
-                title=row["title"], assessment=row["assessment"])
+                title=row["title"], source=row["source"], assessment=row["assessment"])
     if row["assessment_reason"]:
         item["assessment_reason"] = row["assessment_reason"]
     if row["assessment"] == "accepted":
@@ -343,7 +328,7 @@ def expand(db, items, closed):
     selected = {int(item["id"][2:]): item for item in items}
     ids = json.dumps(list(selected))
     for row in db.execute(
-        """SELECT f.*, p.* FROM findings f JOIN passes p ON p.id=f.origin
+        """SELECT f.*, p.* FROM findings f JOIN sources p ON p.id=f.origin
            WHERE f.id IN (SELECT value FROM json_each(?))""",
         (ids,),
     ):
@@ -357,8 +342,8 @@ def expand(db, items, closed):
         if closed:
             item["reason"] = row["reason"]
     for row in db.execute(
-        """SELECT finding, action, evidence, priority, passes.* FROM notes
-           JOIN passes ON passes.id=notes.pass
+        """SELECT finding, action, evidence, priority, sources.* FROM notes
+           JOIN sources ON sources.id=notes.receipt
            WHERE finding IN (SELECT value FROM json_each(?)) ORDER BY finding, notes.rowid""",
         (ids,),
     ):
@@ -375,31 +360,13 @@ def expand(db, items, closed):
         )
 
 
-def selection(items, *, repair=False):
-    """Keep provenance in the journal and prior decisions out of independent assessment."""
-    keys = ("id", "project", "path", "title", "description")
-    if repair:
-        keys += ("base", "assessment_reason", "priority")
-    rows = []
-    for item in items:
-        row = {k: item[k] for k in keys if k in item}
-        evidence = [
-            n["evidence"] for n in item["notes"]
-            if n["action"] in ("found", "update") and n["evidence"]
-        ]
-        if evidence:
-            row["evidence"] = evidence
-        rows.append(row)
-    return rows
-
-
 def note(db, number, receipt, action, evidence, priority=None):
-    # A pass may already contain thousands of unrelated notes.
+    # A receipt may already contain thousands of unrelated notes.
     db.execute(
-        """INSERT INTO notes(finding,pass,action,evidence,priority)
+        """INSERT INTO notes(finding,receipt,action,evidence,priority)
            SELECT ?,?,?,?,? WHERE NOT EXISTS (
                SELECT 1 FROM notes INDEXED BY by_finding
-               WHERE finding=? AND pass=? AND action=? AND evidence=?)""",
+               WHERE finding=? AND receipt=? AND action=? AND evidence=?)""",
         (number, receipt, action, evidence, priority, number, receipt, action, evidence),
     )
 
@@ -409,7 +376,7 @@ def matching(db, project, path, title, description, receipt=None):
     rows = db.execute(
         f"""SELECT f.id, f.closed_by, f.description, n.finding FROM findings f
            LEFT JOIN notes n INDEXED BY by_finding
-           ON n.finding=f.id AND n.pass=? AND n.action='found'
+           ON n.finding=f.id AND n.receipt=? AND n.action='found'
            WHERE f.project=? AND f.path=? AND {TITLE_KEY}=?
            ORDER BY n.finding IS NOT NULL DESC""",
         (receipt, project, path, title.strip(" \t\r\n")),
@@ -422,97 +389,22 @@ def matching(db, project, path, title, description, receipt=None):
     return [row for row in rows if body(row["description"]) == expected]
 
 
-def observe(db, project, receipt, item, known_ids):
-    fields = (item["path"], item["title"], item["description"])
-    # A checkpoint may have joined another executor's finding before it closed.
-    matches = matching(db, project, *fields, receipt)
-    # An issue known at dispatch may have been closed while this audit was running.
-    if any(code(row["id"]) in known_ids for row in matches):
-        return
-    row = next((r for r in matches if r["finding"] or r["closed_by"] is None), None)
-    if row:
-        number = row["id"]
-    else:
-        number = db.execute(
-            """INSERT INTO findings (origin,project,path,title,description)
-               VALUES (?,?,?,?,?)""",
-            (receipt, project, *fields),
-        ).lastrowid
-    note(db, number, receipt, "found", item.get("evidence", ""))
+def insert(db, project, origin, item):
+    return db.execute(
+        """INSERT INTO findings (origin,project,path,title,description)
+           VALUES (?,?,?,?,?)""",
+        (origin, project, item["path"], item["title"], item["description"]),
+    ).lastrowid
 
 
-def record(root, plan, batch, name, report, data, *, finished=None, current=True, partial=False):
-    """Merge checkpoints into one pass. A finalized pass is immutable on replay."""
-    model = plan["models"][name]
-    kind = plan["kind"]
-    if partial:
-        kind = "triage-partial" if kind == "triage" else "checkpoint"
-    project = plan["repository"]
-    with connect(root, write=True) as db:
-        cursor = db.execute(
-            """INSERT INTO passes
-               (run,batch,executor,model,effort,base,kind,finished,report,context,project)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(run,batch,executor)
-               DO UPDATE SET kind=excluded.kind, finished=excluded.finished, report=excluded.report
-               WHERE passes.kind IN ('checkpoint','triage-partial') RETURNING id""",
-            (
-                plan["id"],
-                batch,
-                name,
-                model["model"],
-                model["effort"],
-                plan["base"],
-                kind,
-                finished or time.time(),
-                str(report),
-                json.dumps(plan["context"]) if plan.get("context") else None,
-                project,
-            ),
-        )
-        row = cursor.fetchone()
-        if plan["kind"] == "fix":
-            if row is None:
-                # The SQLite transaction committed before the delivery receipt was saved.
-                done = db.execute(
-                    """SELECT finding FROM notes JOIN passes ON notes.pass=passes.id
-                       WHERE run=? AND batch=? AND executor=? AND action='close'""",
-                    (plan["id"], batch, name),
-                )
-                closed = {code(n[0]) for n in done}
-                return {k: "close" if k in closed else "skipped" for k in data}
-            return close(db, plan, project, row[0], data, current)
-        if row is None:
-            return
-        receipt = row[0]
-        if plan["kind"] == "triage":
-            for item in data:
-                identity = item["id"]
-                number = int(identity[2:])
-                if db.execute(
-                    """SELECT 1 FROM findings WHERE id=? AND project=?
-                       AND closed_by IS NULL AND ?=(SELECT count(*) FROM notes WHERE finding=?)""",
-                    (number, project, plan["versions"][identity], number),
-                ).fetchone():
-                    action, reason = item["assessment"], item["reason"]
-                    priority = item.get("priority")
-                    validate_decision(action, priority, reason)
-                    note(db, number, receipt, action, reason, priority)
-            return
-        save_brief(db, plan["id"], plan)
-        known_ids = set(plan.get("known_ids", ()))
-        known_ids.update(item["id"] for item in plan.get("earlier_findings", ()))
-        for item in data:
-            observe(db, project, receipt, item, known_ids)
-
-
-def close(db, plan, project, receipt, closures, current):
+def close(db, versions, project, receipt, closures, current):
     status = {}
     for identity, why in closures.items():
         if not current:
             status[identity] = "base-changed"
             continue
         number = int(identity[2:])
-        version = plan.get("versions", {}).get(identity)
+        version = versions.get(identity)
         # A close followed by a reopen also changes the original note count.
         changed = db.execute(
             """UPDATE findings SET closed_by=?, reason=?
@@ -535,80 +427,6 @@ def priority_counts(accepted):
     return counts
 
 
-def assessed(root, plan, reports):
-    """Keep reasons out of normal status and distinguish a missing receipt from all skipped."""
-    with connect(root) as db:
-        row = db.execute(
-            "SELECT id FROM passes WHERE kind='triage' AND run=? AND batch=?",
-            (plan["id"], plan["group"]),
-        ).fetchone()
-        if not row:
-            return None
-        counts = dict.fromkeys(ASSESSMENTS, 0)
-        priorities = dict.fromkeys(PRIORITIES, 0)
-        for action, priority, count in db.execute(
-            "SELECT action,priority,count(*) FROM notes WHERE pass=? GROUP BY 1,2", (row["id"],)
-        ):
-            counts[action] += count
-            if action == "accepted":
-                priorities[priority] += count
-        result = dict(counts=counts, priorities=priorities)
-        if reports:
-            result["decisions"] = {
-                code(n): dict(assessment=action, priority=priority, reason=why)
-                for n, action, priority, why in db.execute(
-                    "SELECT finding,action,priority,evidence FROM notes WHERE pass=?", (row["id"],)
-                )
-            }
-        return result
-
-
-def recorded_rounds(root, run):
-    """Only final receipts count, even for reports without findings."""
-    with connect(root) as db:
-        if db is None:
-            return {}
-        return dict(
-            db.execute(
-                """SELECT executor, MAX(batch) FROM passes
-                   WHERE run=? AND kind='audit' GROUP BY executor""",
-                (run,),
-            )
-        )
-
-
-def earlier_findings(root, run, name, number):
-    """A continuation sees only its own earlier rounds, even in a mixed audit."""
-    with connect(root) as db:
-        rows = db.execute(
-            """SELECT DISTINCT f.id, f.path, f.title FROM findings f
-               JOIN notes n ON n.finding=f.id JOIN passes p ON p.id=n.pass
-               WHERE p.run=? AND p.executor=? AND p.batch<? AND n.action='found'
-               ORDER BY f.id""",
-            (run, name, number),
-        )
-        return [
-            index_entry(dict(id=code(row["id"]), path=row["path"], title=row["title"]))
-            for row in rows
-        ]
-
-
-def results(root, run):
-    with connect(root) as db:
-        if db is None:
-            return []
-        rows = db.execute(
-            """SELECT DISTINCT n.finding, n.action, p.executor, p.batch
-               FROM notes n JOIN passes p ON n.pass=p.id
-               WHERE p.run=? ORDER BY p.batch, p.executor, n.finding""",
-            (run,),
-        )
-        return [
-            dict(id=code(num), action=act, executor=name, batch=batch)
-            for num, act, name, batch in rows
-        ]
-
-
 def reopen(root, identity, *, project=None):
     with connect(root, write=True) as db:
         number = int(identity[2:])
@@ -623,9 +441,10 @@ def reopen(root, identity, *, project=None):
         )
         for duplicate in matching(db, *row):
             if duplicate["closed_by"] is None:
-                return dict(id=code(duplicate["id"]), status="open", already_open=True)
+                return dict(id=code(duplicate["id"]), state="open", already_open=True)
         db.execute("UPDATE findings SET closed_by=NULL, reason=NULL WHERE id=?", (number,))
-    return dict(id=identity, status="open")
+        note(db, number, receipt(db, row["project"], None, "decision"), "reopen", "")
+    return dict(id=code(number), state="open")
 
 
 def text(value):
@@ -642,3 +461,77 @@ def validate_finding(item, files):
         and text(item.get("description")),
         "expected a one-line title and Markdown description",
     )
+
+
+def thread_key(mr):
+    return json.dumps([mr["mr"], mr["thread"]])
+
+
+def receipt(db, project, base, kind, *, mr=None):
+    """Credit a direct operation to a person or a specific review thread."""
+    reference = thread_key(mr) if mr else None
+    return db.execute(
+        """INSERT INTO sources(project,base,source,kind,finished,details,reference)
+           VALUES (?,?,?,?,?,?,?)""",
+        (project, base, "mr" if mr else "manual", kind, time.time(),
+         json.dumps(mr or {}), reference),
+    ).lastrowid
+
+
+def add(root, project, base, item, priority, reason, *, mr=None):
+    """Save an approved issue once. A duplicate never overrides an existing decision."""
+    validate_decision("accepted", priority, reason)
+    with connect(root, write=True) as db:
+        if mr:
+            prior = db.execute(
+                """SELECT finding FROM notes JOIN sources ON receipt=sources.id
+                   WHERE project=? AND source='mr' AND reference=? AND action='found'""",
+                (project, thread_key(mr)),
+            ).fetchone()
+            if prior:
+                return saved(db, prior[0], created=False)
+        matches = matching(db, project, item["path"], item["title"], item["description"])
+        duplicate = next((row for row in matches if row["closed_by"] is None), None)
+        if duplicate and not mr:
+            return saved(db, duplicate["id"], created=False)
+        origin = receipt(db, project, base, "add", mr=mr)
+        if duplicate:
+            number = duplicate["id"]
+            note(db, number, origin, "found", reason)
+        else:
+            number = insert(db, project, origin, item)
+            note(db, number, origin, "found", "")
+            note(db, number, origin, "accepted", reason, priority)
+        return saved(db, number, created=not duplicate)
+
+
+def saved(db, number, *, created):
+    row = db.execute(
+        f"""SELECT f.project, s.base, f.closed_by, coalesce(a.action, 'pending') AS assessment,
+                   a.priority FROM findings f JOIN sources s ON s.id=f.origin
+            {LATEST_ASSESSMENT} WHERE f.id=?""",
+        (*ASSESSMENTS, number),
+    ).fetchone()
+    return dict(id=code(number), project=row["project"], base=row["base"], created=created,
+                state="closed" if row["closed_by"] else "open",
+                assessment=row["assessment"], priority=row["priority"])
+
+
+def decide(root, identity, action, reason, *, priority=None, project=None):
+    """Apply one explicit manual decision without a synthetic audit assignment."""
+    if action == "close":
+        require(text(reason), "explain the resolution")
+    else:
+        validate_decision(action, priority, reason)
+    with connect(root, write=True) as db:
+        number = int(identity[2:])
+        row = db.execute(
+            "SELECT project FROM findings WHERE id=? AND closed_by IS NULL", (number,),
+        ).fetchone()
+        require(row and (project is None or row["project"] == project), "no such open finding")
+        origin = receipt(db, row["project"], None, "decision")
+        if action == "close":
+            db.execute("UPDATE findings SET closed_by=?, reason=? WHERE id=?",
+                       (origin, reason, number))
+        note(db, number, origin, action, reason, priority)
+    return dict(id=code(number), action=action)

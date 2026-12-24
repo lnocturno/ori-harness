@@ -1,12 +1,14 @@
-"""Manage ORI Harness projects, branches, merge requests, snapshots and check reports."""
+"""Manage local projects, findings, branches, merge requests and check reports."""
 
 import argparse
 import json
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
 import branches
+import journal_cli
 import mr_monitor
 import mr_publication
 import mr_status
@@ -195,11 +197,24 @@ def report_commands(group):
     report.add_argument("--branch", help="also verify this local branch still points at the commit")
 
 
+def run_journal(args):
+    cwd = Path.cwd()
+    for path in (cwd, *cwd.parents):
+        if path.name == "work" and (path.parent / "job.json").is_file():
+            from audit import commands
+
+            args.display = lambda result: print(json.dumps(result, ensure_ascii=False))
+            return dict(status="PASS", **commands.dispatch(path.parent, args))
+    return dict(status="PASS", **journal_cli.dispatch(cwd, args))
+
+
 def parse_args(argv):
     parser = Parser(prog="ori", description=__doc__)
     groups = parser.add_subparsers(required=True)
     project_commands(groups.add_parser("project", help="manage local project bindings"))
     branch_commands(groups.add_parser("branch", help="deliver or integrate a topic"))
+    journal_cli.add_commands(groups.add_parser("journal", help="manage project findings"),
+                             command, run_journal)
     mr_commands(groups.add_parser("mr", help="inspect, publish and review merge or pull requests"))
     snapshot_commands(groups.add_parser("snapshot", help="verify or recover a worktree"))
     report_commands(groups.add_parser("report", help="inspect worker evidence"))
@@ -259,5 +274,5 @@ def execute(args):
         return args.handler(args)
     except CheckError as exc:
         return dict(status="FAIL", errors=[str(exc)])
-    except (CheckBlocked, OSError, ValueError, subprocess.SubprocessError) as exc:
+    except (CheckBlocked, OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
         return dict(status="BLOCKED", errors=[str(exc)])

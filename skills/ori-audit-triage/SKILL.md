@@ -15,7 +15,7 @@ for a requested second opinion. Preview with `plan`.
 
 Follow the [model and handoff protocol](../ori-audit/handoff.md).
 Use one fresh agent per project and source audit, even with the same model.
-The agent saves decisions with `ori-journal assess`. Submit its short response
+The agent saves decisions with `ori journal assess`. Submit its short response
 unchanged. Follow each waiting group until completion or interruption.
 
 Report counts by decision and priority, remaining work and skipped decisions.

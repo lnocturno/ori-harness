@@ -13,7 +13,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import execution
-from audit import cli, journal, projects, runner
+import journal
+import journal_cli
+import ori_cli
+import project_sources as projects
+from audit import cli, records, runner
 from fixture_projects import FIXTURES, bind_fixture
 from git_ops import CheckError, git
 
@@ -120,8 +124,14 @@ class Audit(unittest.TestCase):
     def full_plan(self, *args, **kw):
         return self.call("plan", "--full", *args, **kw)
 
+    def entry(self, *args, repo=None):
+        return journal_cli.dispatch(repo or self.repo, ori_cli.parse_args(["journal", *args]))
+
+    def findings(self, *args, **kw):
+        return self.entry("show", *args, **kw)["items"]
+
     def discoveries(self, *args, **kw):
-        return self.call("findings", "--assessment", "all", *args, **kw)
+        return self.findings("--assessment", "all", *args, **kw)
 
     def approve(self, result):
         plan = self.full_plan("--run", result["id"], kind="triage", *NATIVE)
@@ -130,7 +140,7 @@ class Audit(unittest.TestCase):
             dict(id=key, assessment="accepted", priority="normal", reason="confirmed")
             for key in plan["versions"]
         ]
-        journal.record(projects.directory(), plan, 1, "native", "result", decisions)
+        records.record(journal.directory(), plan, 1, "native", "result", decisions)
 
     def accepted(self, *paths):
         self.approve(self.seed(*paths))
@@ -270,7 +280,7 @@ class Audit(unittest.TestCase):
             result = self.call(*job["next_triage"][1:], kind="triage")
             self.assertEqual(result["status"], "completed")
             self.assertEqual(invoke.call_count, 3)
-            self.assertEqual(self.call("findings")[0]["id"], "F-0002")
+            self.assertEqual(self.findings()[0]["id"], "F-0002")
         with self.assertRaisesRegex(CheckError, "unknown audit"):
             self.triage("--run", result["id"])
         with self.assertRaisesRegex(CheckError, "one executor"):
@@ -283,8 +293,8 @@ class Audit(unittest.TestCase):
             run["next_triage"],
             ["ori-audit-triage", "run", "--run", run["id"], "--executor", "native"],
         )
-        self.assertEqual(self.call("findings"), [])
-        self.assertEqual(self.journal(self.repo, "list"), [])
+        self.assertEqual(self.findings(), [])
+        self.assertEqual(self.journal(self.repo, "list")["items"], [])
         self.assertEqual(self.fix("--all")["targets"], 0)
         self.assertEqual(self.fix("F-0002")["targets"], 0)
         self.git("commit", "-qm", "move branch after discovery", "--allow-empty")
@@ -319,14 +329,14 @@ class Audit(unittest.TestCase):
         status = self.call("status", run["id"])
         self.assertNotIn("next_triage", status)
         self.assertEqual(status["counts"]["pending"], 1)
-        (accepted,) = self.journal(self.repo, "show")
-        self.assertEqual(self.call("findings"), [accepted])
+        (accepted,) = self.journal(self.repo, "show")["items"]
+        self.assertEqual(self.findings(), [accepted])
         self.assertEqual(accepted["model"], "live-native")
         self.assertEqual(accepted["notes"][-1]["model"], "independent-native")
         self.assertEqual(accepted["notes"][-1]["base"], self.base)
         self.assertEqual(accepted["assessment"], "accepted")
         self.assertEqual(accepted["id"], "F-0002")
-        (rejected,) = self.call("findings", "--assessment", "rejected")
+        (rejected,) = self.findings("--assessment", "rejected")
         self.assertEqual(rejected["status"], "open")
         self.assertEqual(rejected["assessment_reason"], "evidence for F-0003")
         self.assertEqual(self.fix("F-0003")["targets"], 0)
@@ -345,7 +355,7 @@ class Audit(unittest.TestCase):
         first = self.triage("--run", run["id"])
         second = self.triage("F-0001")
         self.submit(second, self.decisions(second, "rejected"))
-        with patch.object(journal, "record", side_effect=OSError("interrupted")):
+        with patch.object(records, "record", side_effect=OSError("interrupted")):
             with self.assertRaises(OSError):
                 self.submit(first, self.decisions(first, "accepted", "accepted"))
         self.assertEqual(self.call("status", first["id"])["status"], "pending")
@@ -362,14 +372,14 @@ class Audit(unittest.TestCase):
         again = self.triage("--reassess", "F-0001")
         self.submit(again, self.decisions(again, "accepted"))
         self.assertEqual(
-            [n["action"] for n in self.call("findings")[0]["notes"]],
+            [n["action"] for n in self.findings()[0]["notes"]],
             ["found", "rejected", "accepted"],
         )
         editor = self.fix("F-0001", *NATIVE)
         again = self.triage("--reassess", "F-0001")
         self.submit(again, self.decisions(again, "rejected"))
         self.assertEqual(self.close(editor)["findings"][0]["action"], "finding-changed")
-        self.assertEqual(self.call("findings", "--closed"), [])
+        self.assertEqual(self.findings("--closed"), [])
 
     def test_triage_requires_decisions_and_preserves_partial_work(self):
         run = self.seed(TEST, SECOND)
@@ -389,7 +399,7 @@ class Audit(unittest.TestCase):
         self.decisions(job, "accepted")
         with self.assertRaisesRegex(CheckError, "read-only task"):
             self.submit(job, "Done")
-        self.assertEqual(self.call("findings"), [])
+        self.assertEqual(self.findings(), [])
 
     def test_large_triage_recovers_the_brief_and_retries_only_unfinished_items(self):
         question = "Check the parser.\nKeep this wording."
@@ -411,7 +421,7 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.call("status", first["id"])["remaining"], 327)
         paused = self.submit(first, "Interrupted", "--paused")
         self.assertEqual(paused["remaining"], 327)
-        self.assertEqual(len(self.call("findings")), 673)
+        self.assertEqual(len(self.findings()), 673)
         retry = self.call("resume", first["id"], kind="triage")
         prompt = Path(retry["passes"]["native"]["task"]["prompt"]).read_text()
         self.assertIn(question, prompt)
@@ -425,7 +435,7 @@ class Audit(unittest.TestCase):
         done = self.submit(retry, "Done")
         self.assertEqual(done["counts"], dict(accepted=673, rejected=327, pending=0))
         self.assertEqual(done["skipped"], 0)
-        self.assertEqual(len(self.call("findings")), 673)
+        self.assertEqual(len(self.findings()), 673)
         self.assertNotIn("F-0001", json.dumps(done))
         self.assertEqual(len(self.discoveries("F-0001")[0]["notes"]), 2)
 
@@ -473,7 +483,7 @@ class Audit(unittest.TestCase):
         root = Path(again["passes"]["native"]["task"]["workspace"])
         self.assertNotIn("priority", self.journal(root, "show")["items"][0])
         self.submit(again, self.decisions(again, "rejected"))
-        self.assertEqual(self.call("findings", "--priority", "high"), [])
+        self.assertEqual(self.findings("--priority", "high"), [])
         self.assertEqual(self.call("status", job["id"])["priorities"]["high"], 1)
         self.assertEqual(self.call("status", run["id"])["priorities"]["high"], 0)
 
@@ -500,7 +510,7 @@ class Audit(unittest.TestCase):
         self.assertEqual(job["selected"], 2)
         self.assertEqual(job["counts"], dict(accepted=2, rejected=0, pending=0))
         self.assertEqual(job["priorities"]["normal"], 2)
-        self.assertEqual(len(self.call("findings", "--run", a["id"], repo=harness)), 1)
+        self.assertEqual(len(self.findings("--run", a["id"], repo=harness)), 1)
         self.assertEqual(self.call("resume", job["id"], kind="triage"), job)
 
     def test_triage_keeps_questions_separate_on_the_same_revision(self):
@@ -586,10 +596,10 @@ class Audit(unittest.TestCase):
         job = self.fix(*NATIVE)
         self.assertEqual(job["selected"], ["F-0001", "F-0002"])
         self.close(job, "F-0001")
-        (closed,) = self.call("findings", "--closed")
+        (closed,) = self.findings("--closed")
         self.assertEqual(closed["project"], "app")
-        self.call("reopen", "F-0001")
-        self.assertEqual(len(self.call("findings")), 2)
+        self.entry("reopen", "F-0001")
+        self.assertEqual(len(self.findings()), 2)
 
     def test_time_is_an_investigation_deadline_without_a_file_queue(self):
         prompt = "Trace pool restore"
@@ -641,7 +651,7 @@ class Audit(unittest.TestCase):
         self.assertNotIn("Detailed evidence", assignment)
         self.assertNotIn("known.json", assignment)
         self.assertNotIn("previous.json", assignment)
-        self.assertIn("ori-journal search", assignment)
+        self.assertIn("ori journal search", assignment)
         index = self.journal(Path(task["workspace"]), "list")["items"]
         self.assertEqual([r["path"] for r in index], [SECOND, TEST])
         self.assertEqual([r["id"] for r in index], ["F-0001", "F-0002"])
@@ -725,7 +735,7 @@ class Audit(unittest.TestCase):
         resumed = self.call("resume", job["id"])
         self.assertEqual(resumed["passes"]["native"]["round"], 2)
         with patch("time.time", return_value=job["deadline"] + 1):
-            with patch.object(journal, "record", side_effect=OSError), self.assertRaises(OSError):
+            with patch.object(records, "record", side_effect=OSError), self.assertRaises(OSError):
                 self.submit(resumed, "Clean second round")
             self.assertEqual(self.call("status", job["id"])["status"], "pending")
             with patch.object(execution, "invoke", side_effect=AssertionError):
@@ -812,7 +822,7 @@ class Audit(unittest.TestCase):
         job = self.fix("--all")
         self.assertEqual(job["targets"], 0)
         self.assertEqual(sorted(job["context_only"]), ["F-0001", "F-0002"])
-        self.assertEqual(len(self.call("findings", "--all")), 2)
+        self.assertEqual(len(self.findings("--all")), 2)
 
     def harness(self):
         harness = self.home / "other"
@@ -858,12 +868,12 @@ class Audit(unittest.TestCase):
             self.approve(self.audit_reply(job, [issue("README.md")]))
         plan = self.call("plan", *TASK, "--project", "app", repo=harness)
         self.assertEqual(plan["base"], self.base)
-        first, second = self.call("findings", "--all", repo=harness)
+        first, second = self.findings("--all", repo=harness)
         self.assertEqual((first["project"], second["project"]), ("app", "ori-harness"))
-        self.assertEqual(self.call("findings", "--project", "app"), [first])
-        self.assertEqual(self.call("findings", second["id"]), [second])
+        self.assertEqual(self.findings("--project", "app"), [first])
+        self.assertEqual(self.findings(second["id"]), [second])
         self.assertEqual(
-            self.call("findings", "--project", "ori-harness"), [second]
+            self.findings("--project", "ori-harness"), [second]
         )
         with self.assertRaisesRegex(CheckError, "no matching"):
             self.fix("--project", "app", second["id"], *NATIVE)
@@ -872,11 +882,11 @@ class Audit(unittest.TestCase):
         job = self.fix(second["id"], *NATIVE)
         self.assertEqual(job["repository"], "ori-harness")
         self.close(job, second["id"])
-        self.assertEqual(self.call("findings", "--all"), [first])
+        self.assertEqual(self.findings("--all"), [first])
         with self.assertRaisesRegex(CheckError, "no such closed"):
-            self.call("reopen", "--project", "app", second["id"])
-        self.assertEqual(self.call("reopen", second["id"])["id"], second["id"])
-        self.assertEqual(len(self.call("findings", "--all")), 2)
+            self.entry("reopen", "--project", "app", second["id"])
+        self.assertEqual(self.entry("reopen", second["id"])["id"], second["id"])
+        self.assertEqual(len(self.findings("--all")), 2)
 
         job = self.fix("--all", *NATIVE)
         for key, finding in (("app", first), ("ori-harness", second)):
@@ -894,7 +904,7 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.call("projects", repo=copy)["app"]["path"], str(self.repo))
         self.call("register", "app", str(copy))
         self.assertEqual(self.call("projects")["app"]["path"], str(copy))
-        self.assertEqual(self.call("findings")[0]["id"], "F-0001")
+        self.assertEqual(self.findings()[0]["id"], "F-0001")
         work = Path(job["passes"]["native"]["task"]["workspace"])
         (work / TEST).write_text("prepared")
         done = self.commit(job, [TEST])
@@ -909,7 +919,7 @@ class Audit(unittest.TestCase):
         self.call("register", "app", str(copy))
         done = self.close(job)
         self.assertEqual(done["findings"][0]["action"], "base-changed")
-        self.assertEqual(len(self.call("findings")[0]["notes"]), 2)
+        self.assertEqual(len(self.findings()[0]["notes"]), 2)
 
     def test_first_use_outside_git_does_not_guess_a_sibling_app(self):
         harness = self.harness()
@@ -917,7 +927,7 @@ class Audit(unittest.TestCase):
             self.call("projects", repo=self.home),
             {"ori-harness": dict(path=str(harness), ref="main")},
         )
-        self.assertEqual(self.call("findings", "--all", repo=self.home), [])
+        self.assertEqual(self.findings("--all", repo=self.home), [])
         with self.assertRaisesRegex(CheckError, "ori-audit register app PATH"):
             self.call("plan", *TASK, "--project", "app", repo=harness)
         with self.assertRaisesRegex(CheckError, "--project"):
@@ -1000,9 +1010,9 @@ class Audit(unittest.TestCase):
         triage = self.triage("scripts")
         self.assertEqual(triage["selected"], 1)
         self.submit(triage, self.decisions(triage, "accepted"))
-        self.assertEqual([row["path"] for row in self.call("findings")], [script])
-        self.assertEqual([row["path"] for row in self.call("findings", repo=app)], [TEST])
-        self.assertEqual(self.call("findings", "F-0001")[0]["path"], TEST)
+        self.assertEqual([row["path"] for row in self.findings()], [script])
+        self.assertEqual([row["path"] for row in self.findings(repo=app)], [TEST])
+        self.assertEqual(self.findings("F-0001")[0]["path"], TEST)
         self.assertEqual(self.discoveries("--run", pending["id"])[0]["path"], SECOND)
         self.assertEqual(len(self.discoveries("--all")), 3)
         fix = self.fix(*NATIVE)
@@ -1065,7 +1075,7 @@ class Audit(unittest.TestCase):
         triage = self.triage("--run", job["id"])
         self.assertEqual(triage["base"], base)
         self.submit(triage, self.decisions(triage, "accepted"))
-        finding, = self.call("findings", repo=linked)
+        finding, = self.findings(repo=linked)
         self.assertEqual((finding["project"], finding["path"]), ("driver", path))
         fix = self.fix("--run", job["id"], *NATIVE)
         self.assertEqual(fix["base"], current)
@@ -1077,11 +1087,11 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.git("show", branch + ":" + path), "repaired")
         self.assertEqual(self.git("rev-parse", "master"), current)
         self.assertEqual((linked / path).read_text(), "local edits")
-        self.assertEqual(self.call("findings")[0]["status"], "open")
+        self.assertEqual(self.findings()[0]["status"], "open")
         self.git("merge", "--ff-only", branch)
         self.close(self.fix(finding["id"], *NATIVE), finding["id"])
-        self.assertEqual(self.call("findings"), [])
-        self.assertEqual([row["path"] for row in self.call("findings", repo=app)], [TEST])
+        self.assertEqual(self.findings(), [])
+        self.assertEqual([row["path"] for row in self.findings(repo=app)], [TEST])
 
     def test_export_requires_a_resolvable_binding_even_under_an_alias(self):
         self.git("config", "--unset", "harness.projectDir")
@@ -1138,22 +1148,22 @@ class Audit(unittest.TestCase):
         self.approve(self.audit_reply(job, [issue(TEST)]))
         plan = self.call("plan", "F-0001", fix=True)
         self.assertEqual((plan["repository"], plan["ref"]), ("other", "develop"))
-        self.assertEqual(self.call("findings", "--project", "app"), [])
+        self.assertEqual(self.findings("--project", "app"), [])
 
     def test_delayed_closure_respects_reopen_but_not_unrelated_local_work(self):
         self.accepted(TEST, SECOND)
         ids = ["F-0001", "F-0002"]
         delayed = self.fix(*ids, *NATIVE)
         self.close(self.fix(ids[0], *NATIVE))
-        self.call("reopen", ids[0])
+        self.entry("reopen", ids[0])
         done = self.close(delayed, *ids)
         self.assertEqual([x["action"] for x in done["findings"]], ["finding-changed", "close"])
-        self.assertEqual([x["id"] for x in self.call("findings")], ids[:1])
+        self.assertEqual([x["id"] for x in self.findings()], ids[:1])
         delayed = self.fix(*NATIVE)
         self.submit(self.fix(*NATIVE), "Leave open")
         done = self.close(delayed)
         self.assertEqual(done["findings"][0]["action"], "close")
-        self.assertFalse(self.call("findings"))
+        self.assertFalse(self.findings())
 
     def test_concurrent_first_use_and_submissions_from_linked_worktrees(self):
         linked = self.home / "linked"
@@ -1240,11 +1250,11 @@ class Audit(unittest.TestCase):
         git(harness, "commit", "-qm", "moved main", "--allow-empty")
         done = self.close(job)
         self.assertEqual(done["findings"][0]["action"], "base-changed")
-        self.assertEqual(len(self.call("findings", "--project", "ori-harness")), 1)
+        self.assertEqual(len(self.findings("--project", "ori-harness")), 1)
         job = self.fix("--project", "ori-harness", *NATIVE)
         self.git("commit", "-qm", "unrelated app change", "--allow-empty")
         self.close(job)
-        (closed,) = self.call("findings", "--project", "ori-harness", "--closed")
+        (closed,) = self.findings("--project", "ori-harness", "--closed")
         self.assertEqual(closed["reason"], "already fixed on base")
 
     def test_bad_closures_do_not_block_the_series(self):
@@ -1274,7 +1284,7 @@ class Audit(unittest.TestCase):
             (item,) = self.journal(Path(task["workspace"]), "list")["items"]
             self.assertEqual(item["project"], key)
             job = self.close(job, item["id"])
-        self.assertFalse(self.call("findings", "--all"))
+        self.assertFalse(self.findings("--all"))
         self.assertEqual(len(job["findings"]), 2)
 
     def test_all_groups_multiple_questions_into_one_series_per_project(self):
@@ -1307,7 +1317,7 @@ class Audit(unittest.TestCase):
                 job = self.call("resume", job["id"], fix=True)
         self.assertEqual(job["status"], "completed")
         self.assertEqual(job["findings"], [])
-        self.assertEqual(len(self.call("findings", "--all")), 6)
+        self.assertEqual(len(self.findings("--all")), 6)
         self.assertEqual(self.call("resume", job["id"], fix=True), job)
         with self.assertRaisesRegex(CheckError, "stale"):
             self.submit(first, "old")
@@ -1378,19 +1388,54 @@ class Audit(unittest.TestCase):
 
     def journal(self, root, *args, text="", ok=True):
         result = subprocess.run(
-            [COMMAND.with_name("ori-journal"), *args],
+            [COMMAND.with_name("ori"), "journal", *args, "--json"],
             cwd=root,
             text=True,
             capture_output=True,
             input=text,
         )
-        self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
-        return json.loads(result.stdout) if ok else result.stderr
+        self.assertEqual(result.returncode, 0 if ok else 1, (result.stderr, result.stdout))
+        data = json.loads(result.stdout)
+        self.assertEqual(data.pop("status"), "PASS" if ok else "FAIL")
+        return data if ok else "\n".join(data["errors"])
+
+    def test_direct_findings_feed_repairs_and_skip_audit_assessment(self):
+        self.journal(self.repo, "add", TEST, "--title", "Manual", text="Already present")
+        self.journal(self.repo, "add", SECOND, "--title", "Deferred", "--priority", "high",
+                     "--mr", "https://git.example/app/-/merge_requests/9", "--thread", "d1",
+                     "--head", self.base, "--base", self.base, "--reason", "Existing issue",
+                     text="Independent of this series")
+        self.assertEqual(self.call("plan", "--all", kind="triage")["targets"], 0)
+        repair = self.full_plan(fix=True)
+        self.assertEqual([row["id"] for row in repair["known"]], ["F-0002", "F-0001"])
+        self.assertEqual(len(self.full_plan(*TASK)["known"]), 2)
+        self.journal(self.repo, "assess", "F-0001", "pending", "--reason", "Check evidence")
+        source = self.seed(OTHER)
+        triage = self.full_plan(kind="triage")
+        self.assertEqual(triage["origin"], source["id"])
+        self.assertEqual(list(triage["versions"]), ["F-0003"])
+        self.assertEqual(self.findings("--run", source["id"]), [])
+        self.assertEqual(self.full_plan(fix=True)["targets"], [SECOND])
+
+    def test_manual_decision_wins_over_stale_repair_and_assessment(self):
+        self.seed(TEST)
+        job = self.triage()
+        answer = self.decisions(job, "rejected")
+        self.journal(self.repo, "assess", "F-0001", "accepted", "--priority", "high",
+                     "--reason", "Confirmed independently")
+        self.assertEqual(self.submit(job, answer)["skipped"], 1)
+        repair = self.fix(*NATIVE)
+        work = Path(repair["passes"]["native"]["task"]["workspace"])
+        self.journal(work, "reopen", "F-0001", ok=False)
+        self.journal(self.repo, "assess", "F-0001", "pending", "--reason", "Need more data")
+        self.assertEqual(self.close(repair)["findings"][0]["action"], "finding-changed")
+        self.assertEqual(self.discoveries()[0]["assessment"], "pending")
 
     def test_journal_add_and_plain_audit_report(self):
         job = self.call("run", *TASK, *NATIVE)
         work = Path(job["passes"]["native"]["task"]["workspace"])
-        self.journal(self.repo, "add", TEST, "--title", "Test", text="why", ok=False)
+        self.journal(work, "add", TEST, "--title", "Test", "--priority", "high",
+                     text="why", ok=False)
         self.journal(work, "add", "../file", "--title", "Test", text="why", ok=False)
         self.journal(work, "show", ok=False)
         title = "A full title " * 10
@@ -1399,12 +1444,12 @@ class Audit(unittest.TestCase):
         self.assertEqual(
             Path(done["passes"]["native"]["report"]).read_text(), "# Findings\nOne issue."
         )
-        (brief,) = self.journal(self.repo, "list", "--assessment", "pending", "--project", "app")
+        (brief,) = self.journal(self.repo, "list", "--assessment", "pending")["items"]
         self.assertEqual(brief["title"], title)
         self.assertEqual(brief["project"], "app")
         self.assertNotIn("profile", brief)
         self.assertNotIn("description", brief)
-        (full,) = self.journal(self.repo, "show", "--assessment", "pending", brief["id"])
+        (full,) = self.journal(self.repo, "show", "--assessment", "pending", brief["id"])["items"]
         self.assertEqual(full["description"], "**why**")
         self.assertEqual(full["base"], self.base)
 
@@ -1433,11 +1478,11 @@ class Audit(unittest.TestCase):
     def test_native_pause_preserves_observations(self):
         a = self.call("run", *TASK, *NATIVE)
         partial = self.audit_reply(a, [issue(TEST)], "--paused")
-        records = self.audit_records(partial)
-        self.assertEqual(len(records), 1)
+        saved = self.audit_records(partial)
+        self.assertEqual(len(saved), 1)
         self.assertEqual(self.discoveries()[0]["notes"][0]["kind"], "checkpoint")
         completed = self.submit(self.call("resume", a["id"]), "Assessment")
-        self.assertEqual(self.audit_records(completed), records)
+        self.assertEqual(self.audit_records(completed), saved)
 
     def test_checkpoint_survives_a_killed_process(self):
         a = self.call("run", *TASK, *NATIVE)
@@ -1486,7 +1531,7 @@ class Audit(unittest.TestCase):
         job = self.call("run", *TASK, TEST, *NATIVE)
         prompt = Path(job["passes"]["native"]["task"]["prompt"]).read_text()
         self.assertNotIn("known.json", prompt)
-        self.assertIn("ori-journal list", prompt)
+        self.assertIn("ori journal list", prompt)
         self.assertIn("Report only new findings", prompt)
         self.assertNotIn("update", prompt.lower())
         self.assertNotIn("profile", prompt)
@@ -1524,8 +1569,8 @@ class Audit(unittest.TestCase):
         self.assertEqual(saved, dict(issue(TEST), id="F-0001"))
         done = self.audit_reply(job, [issue(TEST)])
         self.assertEqual(self.audit_records(done), [])
-        self.assertEqual(self.call("findings"), [])
-        self.assertEqual(len(self.call("findings", "--closed")), 1)
+        self.assertEqual(self.findings(), [])
+        self.assertEqual(len(self.findings("--closed")), 1)
         # A later investigation can still discover a regression.
         self.assertEqual(self.audit_records(self.seed(TEST))[0]["id"], "F-0002")
 
@@ -1574,7 +1619,7 @@ class Audit(unittest.TestCase):
         findings = [issue(TEST, f"Topic {n}") for n in range(21)]
         original = self.audit_reply(self.call("run", *TASK, *NATIVE), findings)
         query = ("show", "--run", original["id"], "--assessment", "all")
-        all_rows = self.journal(self.repo, *query)
+        all_rows = self.journal(self.repo, *query)["items"]
         self.assertEqual(len(all_rows), 21)
         self.assertEqual(self.journal(self.repo, *query, "--page", "2")["items"], all_rows[5:10])
         audit = self.call("run", *TASK, *NATIVE)
@@ -1780,7 +1825,7 @@ class Audit(unittest.TestCase):
 
     def test_repeat_before_merge_does_not_consume_or_change_findings(self):
         self.accepted(TEST)
-        before = (projects.directory() / journal.DB).read_bytes()
+        before = (journal.directory() / journal.DB).read_bytes()
         for value in ("one", "two"):
             job = self.fix(*NATIVE, "--branch", value)
             work = Path(job["passes"]["native"]["task"]["workspace"])
@@ -1788,7 +1833,7 @@ class Audit(unittest.TestCase):
             (work / TEST).write_text(value)
             self.commit(job, [TEST])
             self.assertEqual(self.git("show", value + ":" + TEST), value)
-            self.assertEqual((projects.directory() / journal.DB).read_bytes(), before)
+            self.assertEqual((journal.directory() / journal.DB).read_bytes(), before)
 
     def test_resume_after_native_pause_keeps_commits_and_requires_a_fresh_close(self):
         self.accepted(TEST, SECOND)
@@ -1800,7 +1845,7 @@ class Audit(unittest.TestCase):
         head = commit_series(work, [SECOND])
         paused = self.submit(job, "Work in progress", "--paused")
         self.assertEqual(paused["status"], "paused")
-        self.assertEqual(len(self.call("findings")), 2)
+        self.assertEqual(len(self.findings()), 2)
         resumed = self.call("resume", job["id"], fix=True)
         task = resumed["passes"]["native"]["task"]
         prompt = Path(task["prompt"]).read_text()
@@ -1811,8 +1856,8 @@ class Audit(unittest.TestCase):
         self.journal(work, "close", "F-0001", "--reason", "confirmed on base")
         done = self.submit(resumed, "Done")
         self.assertEqual(done["head"], head)
-        self.assertEqual([x["id"] for x in self.call("findings")], ["F-0002"])
-        self.assertEqual(self.call("findings", "--closed")[0]["reason"], "confirmed on base")
+        self.assertEqual([x["id"] for x in self.findings()], ["F-0002"])
+        self.assertEqual(self.findings("--closed")[0]["reason"], "confirmed on base")
 
     def test_repair_timeout_does_not_close_a_finding_fixed_on_retry(self):
         def fail(root, prompt, folder, settings):
@@ -1834,7 +1879,7 @@ class Audit(unittest.TestCase):
             done = self.call("resume", job["id"], fix=True)
         self.assertFalse(done["findings"])
         self.assertEqual(self.git("show", done["head"] + ":" + TEST), "fixed during retry")
-        self.assertEqual([x["id"] for x in self.call("findings")], ["F-0001"])
+        self.assertEqual([x["id"] for x in self.findings()], ["F-0001"])
 
     def test_fix_marks_closed_only_on_develop_then_allows_reopening(self):
         self.accepted(TEST)
@@ -1842,17 +1887,17 @@ class Audit(unittest.TestCase):
         work = Path(job["passes"]["native"]["task"]["workspace"])
         (work / TEST).write_text("fixed")
         done = self.commit(job, [TEST])
-        self.assertEqual(self.call("findings")[0]["status"], "open")
+        self.assertEqual(self.findings()[0]["status"], "open")
         self.assertEqual(self.full_plan(fix=True)["targets"], [TEST])
         self.git("merge", "--ff-only", done["branch"])
         new = self.fix("F-0001", *NATIVE)
         done = self.close(new)
         self.assertNotIn("branch", done)
-        self.assertEqual(self.call("findings"), [])
-        self.assertEqual(self.call("findings", "--closed")[0]["base"], self.base)
+        self.assertEqual(self.findings(), [])
+        self.assertEqual(self.findings("--closed")[0]["base"], self.base)
         self.assertEqual(self.full_plan(*TASK, TEST)["known"], [])
-        self.call("reopen", "F-0001")
-        self.assertEqual(len(self.call("findings")), 1)
+        self.entry("reopen", "F-0001")
+        self.assertEqual(len(self.findings()), 1)
 
     def test_no_closure_on_invalid_result_or_stale_base(self):
         self.accepted(TEST)
@@ -1860,11 +1905,11 @@ class Audit(unittest.TestCase):
         work = Path(job["passes"]["native"]["task"]["workspace"])
         self.journal(work, "close", "F-0002", "--reason", "invalid", ok=False)
         self.journal(work, "add", TEST, "--title", "new", text="why", ok=False)
-        self.assertTrue(self.call("findings"))
+        self.assertTrue(self.findings())
         self.git("commit", "--allow-empty", "-qm", "move develop")
         done = self.close(job)
         self.assertEqual(done["findings"][0]["action"], "base-changed")
-        self.assertTrue(self.call("findings"))
+        self.assertTrue(self.findings())
 
     def test_editor_owns_series_including_repeated_paths_and_plain_report(self):
         self.accepted(TEST, SECOND)
@@ -1892,7 +1937,7 @@ class Audit(unittest.TestCase):
         self.assertEqual(done["passes"]["native"]["additional_files"], ["helper"])
         report = self.call("status", done["id"], "--reports", fix=True)
         self.assertEqual(report["passes"]["native"]["answer"], answer)
-        self.assertEqual(self.call("findings")[0]["notes"][0]["action"], "found")
+        self.assertEqual(self.findings()[0]["notes"][0]["action"], "found")
         self.assertFalse(work.exists())
 
     def test_uncommitted_work_is_preserved_and_reported_without_synthetic_commit(self):
@@ -1904,7 +1949,7 @@ class Audit(unittest.TestCase):
         self.assertNotIn("branch", done)
         self.assertTrue(done["warnings"])
         self.assertEqual((Path(done["workspace"]) / TEST).read_text(), "unfinished")
-        self.assertEqual(self.call("findings")[0]["status"], "open")
+        self.assertEqual(self.findings()[0]["status"], "open")
 
     def test_repair_keeps_private_stashes_with_or_without_a_series(self):
         self.accepted(TEST, SECOND)
@@ -1969,7 +2014,7 @@ class Audit(unittest.TestCase):
         self.journal(work, "close", "F-0001", "--reason", "obsolete")
         (work / SECOND).write_text("fixed")
         head = commit_series(work, [SECOND])
-        with patch.object(journal, "record", side_effect=OSError), self.assertRaises(OSError):
+        with patch.object(records, "record", side_effect=OSError), self.assertRaises(OSError):
             self.submit(job, "One change")
         result = self.call("status", job["id"], fix=True)
         self.assertEqual(result["status"], "pending")
@@ -1982,7 +2027,7 @@ class Audit(unittest.TestCase):
             done = self.call("resume", job["id"], fix=True)
         self.assertEqual(done["status"], "completed")
         self.assertFalse(work.exists())
-        self.assertEqual([f["id"] for f in self.call("findings")], ["F-0002"])
+        self.assertEqual([f["id"] for f in self.findings()], ["F-0002"])
 
     def test_journal_retry_retains_private_series_if_branch_disappeared(self):
         job, work = self.interrupted_repair()
@@ -2172,7 +2217,7 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         (item,) = self.discoveries()
         self.assertNotIn("profile", item)
         self.assertEqual(self.full_plan(*TASK)["known"][0]["id"], item["id"])
-        self.assertEqual(self.call("findings"), [])
+        self.assertEqual(self.findings(), [])
 
     def test_closed_anchor_can_also_be_edited_for_another_finding(self):
         self.accepted(TEST, SECOND)
@@ -2183,7 +2228,7 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
             (work / path).write_text("changed")
         done = self.commit(job, [TEST, SECOND])
         self.assertEqual(done["findings"][0]["action"], "close")
-        self.assertEqual([x["id"] for x in self.call("findings")], ["F-0002"])
+        self.assertEqual([x["id"] for x in self.findings()], ["F-0002"])
 
     def test_plan_rejects_retired_modes_and_invalid_time(self):
         from contextlib import redirect_stderr
@@ -2211,7 +2256,7 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
 
     def test_interruption_before_database_commit_is_pending_even_for_clean_report(self):
         job = self.call("run", *TASK, *NATIVE)
-        with patch.object(journal, "record", side_effect=OSError("interrupted")):
+        with patch.object(records, "record", side_effect=OSError("interrupted")):
             with self.assertRaises(OSError):
                 self.submit(job, "Assessment")
         saved = self.call("status", job["id"], "--reports")
@@ -2224,13 +2269,13 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
 
     def test_record_replayed_if_interrupted_after_database_commit(self):
         job = self.call("run", *TASK, TEST, *NATIVE)
-        record = journal.record
+        record = records.record
 
         def interrupted(*args, **kwargs):
             record(*args, **kwargs)
             raise OSError("interrupted")
 
-        with patch.object(journal, "record", side_effect=interrupted):
+        with patch.object(records, "record", side_effect=interrupted):
             with self.assertRaises(OSError):
                 self.audit_reply(job, [issue(TEST)])
         with patch.object(execution, "invoke", side_effect=AssertionError):
@@ -2245,7 +2290,7 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         a = self.fix("F-0001", *NATIVE)
         self.assertFalse((Path(a["passes"]["native"]["task"]["workspace"]) / TEST).exists())
         self.close(a)
-        self.assertFalse(self.call("findings"))
+        self.assertFalse(self.findings())
 
     def test_local_repair_leaves_the_original_observation_untouched(self):
         self.accepted(TEST)
@@ -2259,5 +2304,5 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         self.assertTrue(item["assessment_reason"])
         self.assertEqual(item["description"], issue(TEST)["description"])
         self.assertEqual(
-            [x["action"] for x in self.call("findings")[0]["notes"]], ["found", "accepted"]
+            [x["action"] for x in self.findings()[0]["notes"]], ["found", "accepted"]
         )

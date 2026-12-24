@@ -11,10 +11,13 @@ import uuid
 from pathlib import Path
 
 import execution
+import journal
+import project_registry
+import project_sources as projects
 from git_ops import CheckBlocked, CheckError
 from task_tree import require
 
-from . import investigation, journal, projects, repair, runner, selection, triage
+from . import investigation, repair, runner, selection, triage
 
 RUN_PAGE_SIZE = 10
 
@@ -95,16 +98,6 @@ def options(argv, *, kind="audit"):
         register.add_argument("name")
         register.add_argument("path", type=Path)
         register.add_argument("--ref", help="default local branch")
-        for name in ("findings", "reopen"):
-            sub = actions.add_parser(name, allow_abbrev=False)
-            sub.add_argument("--project")
-            if name == "reopen":
-                sub.add_argument("finding")
-            else:
-                sub.add_argument("--all", action="store_true", help="include all projects")
-                sub.add_argument("paths", nargs="*")
-                journal.filters(sub)
-                sub.add_argument("--closed", action="store_true")
     args = parser.parse_args(argv)
     if args.action in ("plan", "run"):
         execution.configure(args, kind)
@@ -138,9 +131,7 @@ def models(args):
 
 def needs_project(args):
     """Run IDs and global finding IDs already identify their projects."""
-    if args.action == "reopen":
-        return False
-    if args.kind == "audit" and args.action != "findings":
+    if args.kind == "audit":
         return True
     by_id = args.paths and all(re.fullmatch(r"F-[0-9]+", p) for p in args.paths)
     return not (args.all or args.run or by_id)
@@ -191,9 +182,12 @@ def recent_runs(run_dir, kind, page):
 
 
 def dispatch(repo, args, stdin):
-    root = projects.directory()
-    if not (root / journal.DB).exists():
-        projects.initialize(root, projects.HARNESS)
+    root = journal.directory()
+    run_dir = project_registry.state_file().parent / "audit/runs"
+    if not run_dir.is_dir():
+        project_registry.register("ori-harness", projects.HARNESS, "main")
+        run_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        run_dir.mkdir(mode=0o700, exist_ok=True)
     if args.action == "register":
         projects.register(args.name, args.path, args.ref)
         return projects.registry()
@@ -201,26 +195,12 @@ def dispatch(repo, args, stdin):
     if args.action == "projects":
         projects.discover(repo, repos)
         return repos
-    if args.action in ("findings", "plan", "run", "reopen"):
+    if args.action in ("plan", "run"):
         require(not (getattr(args, "all", False) and args.project), "choose --all or --project")
         if args.project or needs_project(args):
             args.project = projects.discover(repo, repos, args.project)
             require(args.project, "specify --project or run inside a registered project")
             projects.repository(repos, args.project)
-    run_dir = root / "runs"
-    if args.action == "findings":
-        return journal.select(
-            root,
-            args.paths,
-            project=args.project,
-            closed=args.closed,
-            assessment=args.assessment,
-            priority=args.priority,
-            run=args.run,
-        )
-    if args.action == "reopen":
-        require(re.fullmatch(r"F-[0-9]+", args.finding), "expected a finding ID")
-        return journal.reopen(root, args.finding, project=args.project)
     if args.action == "status":
         if not args.id:
             require(not args.reports, "specify a run ID for reports")

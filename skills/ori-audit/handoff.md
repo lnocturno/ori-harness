@@ -29,7 +29,7 @@ keep the CLI session alive and collect its final output.
 1. For a waiting task use a fresh native `delegate_<attempt>` agent with
    `fork_turns="none"`, exactly the task model and effort. Send only the
    workspace and prompt paths. Ask the agent to read the prompt and work
-   there, using `ori-journal` as instructed. For repairs the editor owns the
+   there, using `ori journal` as instructed. For repairs the editor owns the
    branch and commits in the private primary checkout. Reuse an active agent
    for the same attempt. If the audit deadline arrives while it is still
    investigating, ask it to finish its report with the evidence so far.

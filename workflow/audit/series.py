@@ -1,9 +1,8 @@
 """Deliver the editor's Git objects without rebuilding commits or touching the caller's index."""
 
+import project_sources as projects
 from git_ops import CheckBlocked, git, git_predicate
 from task_tree import require
-
-from . import projects
 
 
 def branch_name(repo, name):
