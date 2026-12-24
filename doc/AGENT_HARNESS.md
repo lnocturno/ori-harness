@@ -9,6 +9,12 @@ Each project owns its policies, skills, tests and guides.
 
 ## Changing a skill
 
+Codex coordinates the workflows. Keep the task and its constraints in
+the skill. For an external executor, register its name in
+[agents](../workflow/agents/__init__.py) and keep model selection,
+process setup and session checks in its adapter. Adding an executor
+does not require a separate version of each skill.
+
 Give a task its own [skill](../skills) when a user would invoke it independently.
 Describe when to use it in the frontmatter. In `SKILL.md`, state the goal and
 constraints and link to `references/` for uncommon cases. Put repeatable
@@ -46,8 +52,9 @@ commit the new submodule revision here.
 | Files | What they control |
 | --- | --- |
 | [patch_lint.py](../projects/patch_lint.py) | Parse [lint settings](PROJECTS.md#configure-worker-lint), check prerequisites and select Ruff inputs. |
-| [workflow/delegate.py](../workflow/delegate.py), [execution.py](../workflow/execution.py), [task_tree.py](../workflow/task_tree.py) | Standalone delegation, shared model adapters and private checkouts with Git history and recursive submodules. |
+| [workflow/delegate.py](../workflow/delegate.py), [execution.py](../workflow/execution.py), [task_tree.py](../workflow/task_tree.py) | Standalone delegation, shared execution and private checkouts with Git history and recursive submodules. |
 | [Codex](../workflow/agents/codex/), [chat.py](../workflow/agents/codex/chat.py), [state.py](../workflow/agents/codex/state.py) | Decode the original delegation request and read the calling thread's model and effort when a new native run needs a model. |
+| [Kimi CLI](../workflow/agents/kimi/cli.py), [session.py](../workflow/agents/kimi/session.py) | Select the Kimi model, prepare the sandbox and verify the answer and usage from the CLI session. |
 | [audit/cli.py](../workflow/audit/cli.py), [investigation.py](../workflow/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |
 | [project_sources.py](../workflow/project_sources.py) | Pin revisions and enforce export exclusions using the [shared registry](../workflow/project_registry.py). |
 | [journal_cli.py](../workflow/journal_cli.py), [journal.py](../workflow/journal.py) | Project findings, sources, lifecycle and the `ori journal` commands. |
