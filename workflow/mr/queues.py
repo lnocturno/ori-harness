@@ -1,12 +1,15 @@
 """Walk the registered MR queues one claim at a time."""
 
-import subprocess
+from pathlib import Path
 
-from git_ops import CheckBlocked
+import project_registry
 
+from mr import inventory
+from mr.forge import bind
 from mr.forge.bind import open_forge, review_messages
-from mr.monitor import Monitor
+from mr.monitor import Monitor, queue_status
 from mr.review.session import Review
+from mr.state import ReviewJournal, reader
 
 
 def remaining(names, cursor):
@@ -32,13 +35,47 @@ def remaining(names, cursor):
     return {key: skipped[key] for key in order[start:] + order[:start]}
 
 
-def walk(db, registry, *, status=False, cursor=None, worker=None,
+def status(args):
+    if args.all:
+        entries = {k: v for k, v in project_registry.load().projects.items() if v.monitor}
+        if not entries:
+            raise ValueError("no monitored projects in ori-harness/config.toml")
+    else:
+        root = bind.checkout_root(args.repository or Path.cwd())
+        project = bind.projects.select(root, capability="review")
+        entries = {project.name: project_registry.LocalProject(root)}
+
+    results = list(inventory.collect(entries, queue=True, refresh=args.refresh,
+                                     database=args.database))
+    projects = []
+    rows = []
+    errors = []
+    with reader(args.database) as db:
+        for name, result, error in results:
+            context = dict(project_name=name, repository=str(entries[name].repository))
+            if error:
+                errors.append(dict(context, error=error))
+            if not result:
+                continue
+            root, project, data = result
+            view = queue_status(ReviewJournal(db, data["scope"]), data)
+            if not args.all:
+                return dict(view, project_name=name, errors=errors + view["errors"])
+            context.update(repository=str(root), project=data["project"],
+                           kernel_review=project.kernel_review,
+                           report_language=project.report_language,
+                           review_language=project.review_language)
+            projects.append(dict(context, account=data["user_id"], **inventory.age(data)))
+            rows.extend({**context, **row} for row in view["merge_requests"])
+            errors.extend({**context, **row} for row in view["errors"])
+    return dict(projects=projects, merge_requests=rows, errors=errors)
+
+
+def walk(db, registry, *, database=None, cursor=None, worker=None,
          include_own=False, review_existing=False):
     """Keep decisions and reservations in each project's existing monitor."""
     enabled = [name for name, entry in registry.projects.items() if entry.monitor]
     errors = []
-    projects = []
-    rows = []
     visited = [cursor] if cursor else []
     for name, skipped in remaining(enabled, cursor).items():
         entry = registry.projects[name]
@@ -49,34 +86,23 @@ def walk(db, registry, *, status=False, cursor=None, worker=None,
             context.update(project=api.project, repository=str(root))
             reviewer = Review(api, db, review_messages(project),
                               kernel_review=project.kernel_review)
-            if status:
-                context.update(kernel_review=project.kernel_review,
-                               report_language=project.report_language,
-                               review_language=project.review_language)
-                result = Monitor(reviewer).status()
-            else:
-                review = project.review_context()
-                result = Monitor(reviewer).take_next(
-                    worker=worker, skip_iids=skipped,
-                    include_own=include_own or entry.include_own,
-                    review_existing=review_existing or entry.review_existing,
-                )
-        except (CheckBlocked, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            review = project.review_context()
+            result = Monitor(reviewer).take_next(
+                worker=worker, skip_iids=skipped,
+                cache=inventory.Inventory(root, project, database),
+                include_own=include_own or entry.include_own,
+                review_existing=review_existing or entry.review_existing,
+            )
+        except inventory.ERRORS as exc:
             errors.append(dict(context, error=str(exc)))
             visited.append(f"{name}:0")
             continue
         errors.extend({**context, **row} for row in result["errors"])
-        if status:
-            projects.append(context)
-            rows.extend({**context, **row} for row in result["merge_requests"])
-            continue
         if not result["claimed"]:
             visited.append(f"{name}:0")
             continue
         visited.append(f"{name}:{result['iid']}")
         return {**result, **context, **review, "errors": errors,
                 "cursor": ",".join(visited)}
-    if status:
-        return dict(projects=projects, merge_requests=rows, errors=errors)
     return dict(claimed=False, next_action="stop", errors=errors,
                 reason="incomplete_scan" if errors else "no_work")
