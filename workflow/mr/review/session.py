@@ -5,13 +5,13 @@ import subprocess
 import time
 import uuid
 
-import mr_candidates
-import mr_passes
-import mr_plan
-from mr_contract import ReviewForge, ReviewMessages, older
-from mr_findings import FindingJournal, render_thread
-from mr_journal import ReviewJournal, digest, mr_write
-from mr_threads import ThreadJournal, completion_marker, discussion_evidence
+import mr.review.candidates as mr_candidates
+import mr.review.passes as mr_passes
+import mr.review.plan as mr_plan
+from mr.model import ReviewForge, ReviewMessages, older
+from mr.review.findings import FindingJournal, render_thread
+from mr.state import ReviewJournal, digest, mr_write
+from mr.threads import ThreadJournal, completion_marker, discussion_evidence
 
 CLAIM_SECONDS = 2 * 60 * 60
 

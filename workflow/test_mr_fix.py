@@ -9,11 +9,11 @@ from contextlib import closing
 from unittest.mock import patch
 
 import journal
-import mr_journal
+import mr.state as mr_journal
 import ori_cli
 from fixture_projects import fixture
-from mr_fix import Author
-from mr_messages import signature
+from mr.fix import Author
+from mr.review.messages import signature
 from test_mr_monitor import FakeGitLab, note, register_thread
 
 
@@ -22,7 +22,8 @@ class AuthorTest(unittest.TestCase):
         home = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=home, XDG_CONFIG_HOME=home))
         self.api = FakeGitLab()
-        self.enterContext(patch("mr_forge.open_forge", return_value=(fixture("driver"), self.api)))
+        self.enterContext(patch("mr.forge.bind.open_forge",
+                                return_value=(fixture("driver"), self.api)))
         self.pin = self.enterContext(patch("project_sources.pin", return_value={"base": "main"}))
         path = mr_journal.state_file()
         path.parent.mkdir(parents=True)

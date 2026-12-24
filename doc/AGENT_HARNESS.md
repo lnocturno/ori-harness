@@ -62,27 +62,27 @@ commit the new submodule revision here.
 | [branches.py](../workflow/branches.py) | Deliver detached worktrees, replace a same-tree series and [integrate a local branch](AGENT_WORKFLOW.md#merge-a-local-series). |
 | [snapshots.py](../workflow/snapshots.py), [patch_history.py](../workflow/patch_history.py) | Validate and restore snapshots. Check source and submodule history for delivery and publication. |
 | [reports.py](../workflow/reports.py) | Verify local worker evidence for the requested commit and scope, including publication. |
-| [workflow/mr_contract.py](../workflow/mr_contract.py) | Defines the shared revision identity, diff coordinates, CI, discussion and publication interfaces. |
-| [workflow/mr_snapshot.py](../workflow/mr_snapshot.py) | Checks the target ref, diff, discussion inventory and CI evidence for both forges. |
-| [workflow/mr_messages.py](../workflow/mr_messages.py) | Renders headers, findings and completion notes in the project's public language. Adds verified model IDs to the [Codex signature](../workflow/agents/codex/__init__.py). |
-| [workflow/mr_journal.py](../workflow/mr_journal.py) | Owns the versioned SQLite schema, per-MR locks, checkpoints and saved plans. |
-| [workflow/mr_plan.py](../workflow/mr_plan.py) | Selects review actions and exposes the next dispatchable roles. |
-| [workflow/mr_status.py](../workflow/mr_status.py), [workflow/mr_table.py](../workflow/mr_table.py) | Select personal and maintainer requests, interpret live reviews on a private journal copy and display project groups for `ori mr status`. |
-| [workflow/mr_fix.py](../workflow/mr_fix.py) | Inspect agent threads as the author and guard approved replies and deferrals. [ori-mr-fix](../skills/ori-mr-fix/SKILL.md) owns investigation and plan approval. |
-| [workflow/mr_monitor.py](../workflow/mr_monitor.py) | Registers the `ori mr monitor` actions, dispatches reviews and displays queue status. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
-| [workflow/mr_queues.py](../workflow/mr_queues.py) | Rotate between registered queues and return one project-qualified claim per call. |
-| [workflow/mr_review.py](../workflow/mr_review.py) | Coordinates the queue, claims, review passes and completion. |
-| [workflow/mr_threads.py](../workflow/mr_threads.py) | Matches agent-owned threads, checks verdict freshness and handles replies and resolutions. |
-| [workflow/mr_forge.py](../workflow/mr_forge.py) | Checks the local binding and requested capability before selecting the forge adapter. Binds the public language and attribution policy independently of the adapter. |
-| [workflow/mr_publication.py](../workflow/mr_publication.py) | Pins branches, locks the saved plan, validates gitlinks and reports, pushes the SHA and verifies creation or reuse on either forge. |
-| [workflow/mr_origin.py](../workflow/mr_origin.py) | Checks fetch and push destinations in setup diagnostics and publication. |
-| [workflow/mr_github.py](../workflow/mr_github.py) | Reads PRs, forks, Git refs, checks and patches. Posts individual line or file threads and clean status notes. |
-| [workflow/mr_github_threads.py](../workflow/mr_github_threads.py) | Joins GraphQL thread state to REST comments and handles authorized replies and resolutions. |
-| [workflow/mr_gitlab.py](../workflow/mr_gitlab.py) | Resolves the server project from `origin`, reads and writes MRs and discussions via `glab`, pins inline positions and checks the published diff. |
-| [workflow/mr_passes.py](../workflow/mr_passes.py) | Selects reviewer assignments, records their results and checks that required passes completed. |
-| [workflow/mr_candidates.py](../workflow/mr_candidates.py) | Tracks candidate IDs and validates the coordinator's publication, duplicate, rejection and deferral decisions. |
-| [workflow/mr_findings.py](../workflow/mr_findings.py) | Places structured findings and confirms publication receipts, including interrupted writes. |
-| [workflow/mr_anchors.py](../workflow/mr_anchors.py) | Matches a reviewer's quoted code against pinned file contents and diff hunks for inline placement. |
+| [workflow/mr/model.py](../workflow/mr/model.py) | Defines the shared revision identity, diff coordinates, CI, discussion and publication interfaces. |
+| [workflow/mr/snapshot.py](../workflow/mr/snapshot.py) | Checks the target ref, diff, discussion inventory and CI evidence for both forges. |
+| [workflow/mr/review/messages.py](../workflow/mr/review/messages.py) | Renders headers, findings and completion notes in the project's public language. Adds verified model IDs to the [Codex signature](../workflow/agents/codex/__init__.py). |
+| [workflow/mr/state.py](../workflow/mr/state.py) | Owns the versioned SQLite schema, per-MR locks, checkpoints and saved plans. |
+| [workflow/mr/review/plan.py](../workflow/mr/review/plan.py) | Selects review actions and exposes the next dispatchable roles. |
+| [workflow/mr/status.py](../workflow/mr/status.py), [workflow/mr/table.py](../workflow/mr/table.py) | Select personal and maintainer requests, interpret live reviews on a private journal copy and display project groups for `ori mr status`. |
+| [workflow/mr/fix.py](../workflow/mr/fix.py) | Inspect agent threads as the author and guard approved replies and deferrals. [ori-mr-fix](../skills/ori-mr-fix/SKILL.md) owns investigation and plan approval. |
+| [workflow/mr/cli.py](../workflow/mr/cli.py) | Registers the `ori mr monitor` actions, dispatches reviews and displays queue status. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
+| [workflow/mr/queues.py](../workflow/mr/queues.py) | Rotate between registered queues and return one project-qualified claim per call. |
+| [workflow/mr/review/session.py](../workflow/mr/review/session.py) | Coordinates the queue, claims, review passes and completion. |
+| [workflow/mr/threads.py](../workflow/mr/threads.py) | Matches agent-owned threads, checks verdict freshness and handles replies and resolutions. |
+| [workflow/mr/forge/bind.py](../workflow/mr/forge/bind.py) | Checks the local binding and requested capability before selecting the forge adapter. Binds the public language and attribution policy independently of the adapter. |
+| [workflow/mr/publish.py](../workflow/mr/publish.py) | Pins branches, locks the saved plan, validates gitlinks and reports, pushes the SHA and verifies creation or reuse on either forge. |
+| [workflow/mr/forge/origin.py](../workflow/mr/forge/origin.py) | Checks fetch and push destinations in setup diagnostics and publication. |
+| [workflow/mr/forge/github.py](../workflow/mr/forge/github.py) | Reads PRs, forks, Git refs, checks and patches. Posts individual line or file threads and clean status notes. |
+| [workflow/mr/forge/github_threads.py](../workflow/mr/forge/github_threads.py) | Joins GraphQL thread state to REST comments and handles authorized replies and resolutions. |
+| [workflow/mr/forge/gitlab.py](../workflow/mr/forge/gitlab.py) | Resolves the server project from `origin`, reads and writes MRs and discussions via `glab`, pins inline positions and checks the published diff. |
+| [workflow/mr/review/passes.py](../workflow/mr/review/passes.py) | Selects reviewer assignments, records their results and checks that required passes completed. |
+| [workflow/mr/review/candidates.py](../workflow/mr/review/candidates.py) | Tracks candidate IDs and validates the coordinator's publication, duplicate, rejection and deferral decisions. |
+| [workflow/mr/review/findings.py](../workflow/mr/review/findings.py) | Places structured findings and confirms publication receipts, including interrupted writes. |
+| [workflow/mr/review/anchors.py](../workflow/mr/review/anchors.py) | Matches a reviewer's quoted code against pinned file contents and diff hunks for inline placement. |
 
 ## Remote validation
 
@@ -185,5 +185,5 @@ Follow the [adapter guide](PROJECTS.md) to
 add a project. Use `ori project show --require CAPABILITY` to inspect
 the binding and guide. Confirm planned jobs with `ori-check plan --ref HEAD`.
 For a new forge, implement the review and publication interfaces separately
-in [mr_forge.py](../workflow/mr_forge.py) and declare support in
+in [mr/forge/bind.py](../workflow/mr/forge/bind.py) and declare support in
 [manifest.py](../projects/manifest.py).

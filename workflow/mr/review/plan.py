@@ -1,6 +1,6 @@
 """Decide the MR action and the next reviewer round without I/O."""
 
-from mr_contract import LINEAGE, older
+from mr.model import LINEAGE, older
 
 
 def can_review_incrementally(last, item):
