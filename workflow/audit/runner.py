@@ -565,6 +565,6 @@ def advance_one(repos, folder, plan, args, stdin):
                 repo = projects.repository(repos, plan["repository"])
                 with lock(folder, wait=True):
                     finish_fix(repo, folder, plan, name, args)
-        elif job["status"] == "waiting" and "kimi" in plan["models"]:
+        elif job["status"] == "waiting" and len(plan["models"]) > 1:
             print(json.dumps(dict(id=plan["id"], task=job["task"])), file=sys.stderr, flush=True)
     return status(folder, plan=plan)
