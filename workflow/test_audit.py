@@ -1399,6 +1399,38 @@ class Audit(unittest.TestCase):
         self.assertEqual(data.pop("status"), "PASS" if ok else "FAIL")
         return data if ok else "\n".join(data["errors"])
 
+    def test_direct_findings_feed_repairs_and_skip_audit_assessment(self):
+        self.journal(self.repo, "add", TEST, "--title", "Manual", text="Already present")
+        self.journal(self.repo, "add", SECOND, "--title", "Deferred", "--priority", "high",
+                     "--mr", "https://git.example/app/-/merge_requests/9", "--thread", "d1",
+                     "--head", self.base, "--base", self.base, "--reason", "Existing issue",
+                     text="Independent of this series")
+        self.assertEqual(self.call("plan", "--all", kind="triage")["targets"], 0)
+        repair = self.full_plan(fix=True)
+        self.assertEqual([row["id"] for row in repair["known"]], ["F-0002", "F-0001"])
+        self.assertEqual(len(self.full_plan(*TASK)["known"]), 2)
+        self.journal(self.repo, "assess", "F-0001", "pending", "--reason", "Check evidence")
+        source = self.seed(OTHER)
+        triage = self.full_plan(kind="triage")
+        self.assertEqual(triage["origin"], source["id"])
+        self.assertEqual(list(triage["versions"]), ["F-0003"])
+        self.assertEqual(self.findings("--run", source["id"]), [])
+        self.assertEqual(self.full_plan(fix=True)["targets"], [SECOND])
+
+    def test_manual_decision_wins_over_stale_repair_and_assessment(self):
+        self.seed(TEST)
+        job = self.triage()
+        answer = self.decisions(job, "rejected")
+        self.journal(self.repo, "assess", "F-0001", "accepted", "--priority", "high",
+                     "--reason", "Confirmed independently")
+        self.assertEqual(self.submit(job, answer)["skipped"], 1)
+        repair = self.fix(*NATIVE)
+        work = Path(repair["passes"]["native"]["task"]["workspace"])
+        self.journal(work, "reopen", "F-0001", ok=False)
+        self.journal(self.repo, "assess", "F-0001", "pending", "--reason", "Need more data")
+        self.assertEqual(self.close(repair)["findings"][0]["action"], "finding-changed")
+        self.assertEqual(self.discoveries()[0]["assessment"], "pending")
+
     def test_journal_add_and_plain_audit_report(self):
         job = self.call("run", *TASK, *NATIVE)
         work = Path(job["passes"]["native"]["task"]["workspace"])
