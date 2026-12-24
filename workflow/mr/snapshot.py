@@ -16,7 +16,9 @@ class ReviewSnapshots:
         return self.merge_bases[pair]
 
     def observe_request(self, iid):
-        data, raw = self.read(iid)
+        return self.describe_request(*self.read(iid), self.branch_tip)
+
+    def describe_request(self, data, raw, branch_tip):
         item = {key: data[key] for key in (
             "iid", "draft", "state", "title", "description", "author", "web_url",
         )}
@@ -27,7 +29,7 @@ class ReviewSnapshots:
         if not data["source_repository"] or not data["head"]:
             return item, raw
         if data["state"] == "open":
-            item["target_tip"] = self.branch_tip(data["target_branch"])
+            item["target_tip"] = branch_tip(data["target_branch"])
             if not item["target_tip"]:
                 raise ValueError("target branch has no commit")
         refs, order = self.diff_refs(data, raw)

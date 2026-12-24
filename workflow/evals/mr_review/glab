@@ -22,7 +22,9 @@ mr = "projects/7/merge_requests/1"
 discussions = api[mr + "/discussions"]
 
 if args.method == "GET":
-    if path in api:
+    if path == "projects/7/merge_requests":
+        result = [api[mr]]
+    elif path in api:
         result = api[path]
     elif path.startswith(mr + "/discussions/"):
         result = next(d for d in discussions if d["id"] == path.split("/")[-1])

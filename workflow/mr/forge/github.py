@@ -85,12 +85,54 @@ class GitHub(ReviewSnapshots):
     def open_rows(self):
         return self.pages("pulls?state=open&sort=created&direction=asc")
 
-    def opened(self):
-        return [dict(iid=row["number"], draft=row["draft"]) for row in self.open_rows()]
-
-    def status_requests(self):
+    def list_open(self):
         return [dict(iid=row["number"], draft=row["draft"], author=author(row["user"]),
-                     title=row["title"], web_url=row["html_url"]) for row in self.open_rows()]
+                     title=row["title"], web_url=row["html_url"], raw=row)
+                for row in self.open_rows()]
+
+    def batch(self, rows, submit):
+        tips = {branch: submit(self.branch_tip, branch)
+                for branch in dict.fromkeys(r["raw"]["base"]["ref"] for r in rows)}
+
+        def revision(row):
+            raw = row["raw"]
+            data = metadata(raw, self.project, row["iid"])
+            return self.describe_request(data, raw, lambda branch: tips[branch].result())[0]
+
+        for start in range(0, len(rows), 10):
+            group = rows[start:start + 10]
+            page = submit(self.threads.batch, [r["iid"] for r in group])
+            for row in group:
+                yield row, submit(revision, row), submit(self.feedback, row, page), None
+
+    def feedback(self, row, page):
+        iid = row["iid"]
+        raw = row["raw"]
+        pr = page.result()[f"pr{iid}"]
+        if (not pr or pr["number"] != iid or pr["headRefOid"] != raw["head"]["sha"]
+                or pr["headRefName"] != raw["head"]["ref"]
+                or pr["baseRefName"] != raw["base"]["ref"]):
+            raise ValueError("PR changed during inventory")
+        if any(pr[k]["pageInfo"]["hasNextPage"] for k in ("reviews", "comments")):
+            return self.discussions(iid)
+        page = pr["reviewThreads"]
+        rows = []
+        if page["nodes"] or page["pageInfo"]["hasNextPage"]:
+            rows = self.threads.list(iid, first=page)
+        for group in ("comments", "reviews"):
+            for node in pr[group]["nodes"]:
+                user = dict(id=(node["author"] or {}).get("id", "deleted"))
+                if group == "reviews":
+                    if node["state"] == "PENDING":
+                        continue
+                    note = dict(id=node["id"], author=user, body="", review_state=node["state"])
+                else:
+                    if not node["databaseId"]:
+                        return self.discussions(iid)
+                    note = dict(id=node["databaseId"], author=user, body=node["body"],
+                                created_at=node["createdAt"])
+                rows.append(dict(id=f"{group}:{note['id']}", status="comment", notes=[note]))
+        return rows
 
     def approved(self, item):
         # Reviews arrive oldest first. A later comment leaves a decision intact.
