@@ -3,7 +3,7 @@ name: ori-audit-fix
 description: Coordinate local repairs of accepted ORI findings by project, run or ID.
 ---
 
-# Repair audit findings
+# Repair journal findings
 
 Use `ori-audit-fix run` for accepted open findings in the current project.
 By default select high and normal priorities plus explicitly named IDs.
@@ -11,8 +11,9 @@ Use `--priority high|normal|low` for a single level or `--priority all`
 to include all three levels.
 Narrow by paths, `--project NAME`, `--run AUDIT_ID` or global finding IDs.
 Use `--all` only for an explicit cross-project request. Preview with `plan`.
-Explain ineligible findings. [Assessment](../ori-audit-triage/SKILL.md)
-is a separate task.
+Include accepted findings from any source. Explain ineligible findings.
+Keep [audit assessment](../ori-audit-triage/SKILL.md) and direct decisions
+with `ori journal assess` separate from repairs.
 
 Follow the [model and handoff protocol](../ori-audit/handoff.md).
 One editor per project checks the unedited base and prepares its own

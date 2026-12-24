@@ -49,10 +49,11 @@ commit the new submodule revision here.
 | [workflow/delegate.py](../workflow/delegate.py), [execution.py](../workflow/execution.py), [task_tree.py](../workflow/task_tree.py) | Standalone delegation, shared model adapters and private checkouts with Git history and recursive submodules. |
 | [Codex](../workflow/agents/codex/), [chat.py](../workflow/agents/codex/chat.py), [state.py](../workflow/agents/codex/state.py) | Decode the original delegation request and read the calling thread's model and effort when a new native run needs a model. |
 | [audit/cli.py](../workflow/audit/cli.py), [investigation.py](../workflow/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |
-| [audit/projects.py](../workflow/audit/projects.py) | Pin revisions and enforce export exclusions using the [shared registry](../workflow/project_registry.py). |
-| [ori-journal](../workflow/ori-journal), [audit/commands.py](../workflow/audit/commands.py) | Journal queries and assignment-local operations. |
+| [project_sources.py](../workflow/project_sources.py) | Pin revisions and enforce export exclusions using the [shared registry](../workflow/project_registry.py). |
+| [journal_cli.py](../workflow/journal_cli.py), [journal.py](../workflow/journal.py) | Project findings, sources, lifecycle and the `ori journal` commands. |
+| [audit/commands.py](../workflow/audit/commands.py), [audit/records.py](../workflow/audit/records.py) | Assignment-local journal access, independent audit receipts and checkpoints. |
 | [audit/triage.py](../workflow/audit/triage.py), [selection.py](../workflow/audit/selection.py) | [Independent assessment](AUDIT.md#independent-assessment), private assignment snapshots and saved decisions. |
-| [audit/journal.py](../workflow/audit/journal.py), [repair.py](../workflow/audit/repair.py) | Journal records, selection and repair assignments. |
+| [audit/repair.py](../workflow/audit/repair.py) | Select accepted findings for repair on registered branches. |
 | [audit/runner.py](../workflow/audit/runner.py), [series.py](../workflow/audit/series.py) | Coordinate independent passes, retain reports and transfer the editor’s Git commits to a new local branch. |
 | [git_ops.py](../workflow/git_ops.py) | Shared Git operations. |
 | [project_registry.py](../workflow/project_registry.py) | Read the [workstation registry](CONFIGURATION.md#local-project-registry). Share primary checkout resolution with audits. |
