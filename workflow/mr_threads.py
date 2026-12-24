@@ -118,7 +118,8 @@ class ThreadJournal:
                 )
                 discussion["seen_at"] = seen_at
                 threads[key] = seen_at if status == "open" else status
-                if status == "open" and (discussion["verdict"] or {}).get("status") == "fixed":
+                verdict = (discussion["verdict"] or {}).get("status")
+                if status == "open" and verdict in mr_passes.RESOLVABLE:
                     if previous.get(key) == "kept:" + seen_at:
                         threads[key] = previous[key]
                     else:
@@ -206,8 +207,8 @@ class ThreadJournal:
                 self.save_verdict(iid, discussion_id, seen_at, verdict)
             return {"discussion": discussion_id, "verdict": verdict}
         if body is None:
-            if (thread["verdict"] or {}).get("status") != "fixed":
-                raise ValueError("resolution requires a current fixed verdict")
+            if (thread["verdict"] or {}).get("status") not in mr_passes.RESOLVABLE:
+                raise ValueError("resolution requires a current fixed or withdrawn verdict")
         elif not isinstance(body, str) or not body.strip():
             raise ValueError("expected a nonempty reply")
         elif not seen_at:

@@ -494,9 +494,10 @@ class Monitor(ReviewJournal):
             pending = set(item["pending_resolutions"])
             kept = set(keep_open)
             if kept - pending:
-                raise ValueError("--keep-open requires a pending fixed thread")
+                raise ValueError("--keep-open requires a pending fixed or withdrawn thread")
             if pending - kept:
-                raise ValueError("resolve fixed threads or explicitly keep them open: "
+                raise ValueError("resolve fixed threads and withdrawn findings, "
+                                 "or explicitly keep them open: "
                                  + ", ".join(sorted(pending - kept)))
             # Acknowledgement expires with this discussion snapshot, including on a new push.
             for tid in pending:
