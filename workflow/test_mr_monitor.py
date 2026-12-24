@@ -111,18 +111,18 @@ class FakeGitLab(GitLab):
         discussions.append(discussion)
         return discussion
 
-    def with_discussions(self, item):
-        return dict(item, discussions=self.discussions(item["iid"]))
+    def discussion_snapshot(self, iid):
+        return self.review_snapshot(iid)
 
-    def snapshot(self, iid, *, discussions=True, ci=True):
+    def review_snapshot(self, iid, *, pin=None):
+        return dict(pin or self.pin_revision(iid), discussions=self.discussions(iid))
+
+    def pin_revision(self, iid):
         item = copy.deepcopy(self.items[iid])
         if v := item["version"]:
             item["diff"] = dict(id=v["id"], start="s", base=v["base"], head=v["head"])
             item["order"] = v["id"]
-        if discussions:
-            item["discussions"] = self.discussions(iid)
-        else:
-            del item["discussions"]
+        del item["discussions"]
         return item
 
 
@@ -506,7 +506,8 @@ class InventoryTest(unittest.TestCase):
         self.api.add(1)
         item = self.api.add(2)
         with unittest.mock.patch.object(
-            self.api, "snapshot", side_effect=[self.api.snapshot(1), OSError("offline")]
+            self.api, "review_snapshot",
+            side_effect=[self.api.review_snapshot(1), OSError("offline")]
         ):
             with self.assertRaises(OSError):
                 self.queue.scan()
@@ -596,7 +597,7 @@ class InventoryTest(unittest.TestCase):
         register_thread(manual, 1, "ours", 1)
         self.monitor = manual
         self.finish()
-        snapshot = self.api.snapshot
+        snapshot = self.api.pin_revision
 
         def finish_during_scan(iid, **kwargs):
             if iid == 2:
@@ -607,7 +608,7 @@ class InventoryTest(unittest.TestCase):
 
         for summary in (True, False):
             with self.subTest(summary=summary):
-                with patch.object(self.api, "snapshot", side_effect=finish_during_scan):
+                with patch.object(self.api, "pin_revision", side_effect=finish_during_scan):
                     Monitor(scanner).scan(summary=summary)
                 current = manual.show(1)
                 self.assertEqual(current["reason"], "reviewed")
@@ -617,7 +618,7 @@ class InventoryTest(unittest.TestCase):
         self.api.add(1)
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "monitor.db"
         monitor = ori_monitor(self.api, self.enterContext(closing(sqlite3.connect(path))))
-        snapshot = self.api.snapshot
+        snapshot = self.api.pin_revision
 
         def check_lock(iid, **kwargs):
             self.assertFalse(monitor.db.in_transaction)
@@ -626,7 +627,7 @@ class InventoryTest(unittest.TestCase):
                     fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return snapshot(iid, **kwargs)
 
-        with patch.object(self.api, "snapshot", side_effect=check_lock):
+        with patch.object(self.api, "pin_revision", side_effect=check_lock):
             monitor.show(1)
             Monitor(monitor).scan()
 
@@ -651,7 +652,8 @@ class InventoryTest(unittest.TestCase):
                 return during_request
 
             # Use a second connection during each call, without relying on sleeps.
-            with (patch.object(self.api, "snapshot", side_effect=checked(self.api.snapshot)),
+            with (patch.object(self.api, "pin_revision",
+                               side_effect=checked(self.api.pin_revision)),
                   patch.object(self.api, "post", side_effect=checked(self.api.post)),
                   patch.object(self.api, "post_note", side_effect=checked(self.api.post_note))):
                 tid = publish(owner, token, {
@@ -905,10 +907,10 @@ class InventoryTest(unittest.TestCase):
         first = self.queue.take_next(review_existing=True)
         self.monitor.review_passes(1, first["token"], scope="standard")
         self.monitor.release(1, first["token"])
-        with patch.object(self.api, "snapshot", wraps=self.api.snapshot) as snapshot:
+        with patch.object(self.api, "pin_revision", wraps=self.api.pin_revision) as snapshot:
             third = self.queue.take_next(review_existing=True, skip_iids={1, 2})
             self.assertEqual(third["iid"], 3)
-            snapshot.assert_called_once_with(3, discussions=False)
+            snapshot.assert_called_once_with(3)
         self.assertFalse(self.queue.take_next(review_existing=True, skip_iids={1, 2})["claimed"])
         resumed = self.queue.take_next(review_existing=True)
         self.assertEqual(resumed["iid"], 1)
@@ -921,9 +923,9 @@ class InventoryTest(unittest.TestCase):
         self.api.add(4, version=None)
         self.assertFalse(self.queue.take_next(include_own=True)["claimed"])
         self.assertFalse(self.queue.take_next()["claimed"])
-        with patch.object(self.api, "snapshot", wraps=self.api.snapshot) as snapshot:
+        with patch.object(self.api, "pin_revision", wraps=self.api.pin_revision) as snapshot:
             first = self.queue.take_next(review_existing=True)
-            snapshot.assert_called_once_with(1, discussions=False)
+            snapshot.assert_called_once_with(1)
         self.assertEqual(first["iid"], 1)
         self.assertFalse(self.queue.take_next(review_existing=True)["claimed"])
         second = self.queue.take_next(review_existing=True, include_own=True)
@@ -944,7 +946,7 @@ class InventoryTest(unittest.TestCase):
     def test_next_returns_errors_and_continues_to_an_available_mr(self):
         self.api.add(1)
         self.api.add(2)
-        with patch.object(self.api, "snapshot", side_effect=TimeoutError("timeout")):
+        with patch.object(self.api, "pin_revision", side_effect=TimeoutError("timeout")):
             with self.assertRaises(TimeoutError):
                 self.queue.take_next(review_existing=True)
         self.assertFalse(self.queue.initialized())
@@ -1029,7 +1031,7 @@ class InventoryTest(unittest.TestCase):
 
     def test_start_returns_one_snapshot_and_only_the_ready_round(self):
         item = self.api.add(1)
-        with patch.object(self.api, "snapshot", wraps=self.api.snapshot) as snapshot:
+        with patch.object(self.api, "pin_revision", wraps=self.api.pin_revision) as snapshot:
             first = self.monitor.start(1)
             snapshot.assert_called_once_with(1)
         self.assertTrue(first["claimed"])
@@ -2513,10 +2515,11 @@ class InventoryTest(unittest.TestCase):
         register_thread(self.monitor, 1, "ours", 1)
         token = self.monitor.claim(1, 20)["token"]
         inspected = self.monitor.show(1, token)["threads_at"]
-        original = self.api.snapshot(1)
+        original = self.api.review_snapshot(1)
         ours["status"] = "open"
         submit_passes(self.monitor, token)
-        with patch.object(self.api, "snapshot", side_effect=[original, self.api.snapshot(1)]):
+        with patch.object(self.api, "review_snapshot",
+                          side_effect=[original, self.api.review_snapshot(1)]):
             with self.assertRaisesRegex(ValueError, "changed before posting"):
                 self.monitor.complete(1, 20, token, inspected)
         self.monitor.release(1, token)
@@ -2617,14 +2620,14 @@ class GitLabTest(unittest.TestCase):
         )
         api.branch_tip = Mock(return_value="s")
         api.get = Mock(side_effect=[mr, [gitlab_version(1)]] * 2)
-        first = api.snapshot(1, discussions=False)
+        first = api.pin_revision(1)
         self.assertEqual(first["diff"], dict(id=1, base="a", start="s", head="b"))
         self.assertEqual(first["version"]["target_branch"], "main")
         self.assertIsNone(first["description"])
         self.assertIsNone(first["ci"])
         api.get.assert_called_with("/projects/5/merge_requests/1/versions", per_page=1)
         mr["sha"] = "new-source-tip"
-        self.assertIsNone(api.snapshot(1, discussions=False)["version"])
+        self.assertIsNone(api.pin_revision(1)["version"])
 
         mr.update(
             sha="b",
@@ -2634,7 +2637,7 @@ class GitLabTest(unittest.TestCase):
             head_pipeline={"sha": "older", "status": "success", "web_url": "pipeline-url", "id": 8},
         )
         api.get = Mock(side_effect=[mr, [gitlab_version(1)], [], mr, [gitlab_version(1)]])
-        item = api.snapshot(1)
+        item = api.review_snapshot(1)
         self.assertEqual(item["description"], mr["description"])
         self.assertEqual(item["labels"], ["recovery"])
         self.assertEqual(item["milestone"], "alpha")
@@ -2655,18 +2658,18 @@ class GitLabTest(unittest.TestCase):
         )
         api.branch_tip = Mock(return_value="s")
         api.get = Mock(side_effect=[mr, [gitlab_version(5)], mr, mr])
-        item = api.snapshot(1, discussions=False)
+        item = api.pin_revision(1)
         self.assertEqual(item["version"]["source_repository"], "gitlab/host/42")
         self.assertEqual(item["version"]["target_repository"], "gitlab/host/10")
         self.assertEqual(item["ci"], dict(commit="b", state="passed",
                                           url="pipeline", current=True))
         mr["source_project_id"] = None
-        pending = api.snapshot(1, discussions=False)
+        pending = api.pin_revision(1)
         self.assertIsNone(pending["version"])
         self.assertFalse(pending["ci"]["current"])
         mr["target_project_id"] = 42
         with self.assertRaisesRegex(ValueError, "selected repository"):
-            api.snapshot(1, discussions=False)
+            api.pin_revision(1)
 
     def test_keeps_resolution_reply_and_location(self):
         root = note(11, 3, resolvable=True, resolved=True, position={"new_line": 8})

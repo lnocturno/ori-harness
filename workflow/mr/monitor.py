@@ -16,13 +16,13 @@ class Monitor:
 
     @mr_write
     def scan_item(self, iid, summary, review_existing, include_own, *, take=False, worker=None):
-        item = self.api.snapshot(iid, discussions=not summary)
+        item = self.api.pin_revision(iid) if summary else self.api.review_snapshot(iid)
         if item["state"] != "open" or item["draft"]:
             return None
         if summary:
             status = self.review.describe(item.copy(), review_existing, include_own=include_own)
             if status["reason"] == "reviewed" or (take and status["review_needed"]):
-                item = self.api.with_discussions(item)
+                item = self.api.review_snapshot(iid, pin=item)
                 if item["state"] != "open" or item["draft"] or not item["version"]:
                     return None
             elif take:

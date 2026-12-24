@@ -90,12 +90,12 @@ class SnapshotTest(unittest.TestCase):
 
     def test_target_movement_refreshes_merge_evidence_and_keeps_review(self):
         for api in (GitLabFixture(), GitHubFixture()):
-            before = api.snapshot(1)
+            before = api.review_snapshot(1)
             self.assertTrue(before["ci"]["current"])
             api.tip = "advanced"
             api.parents = ["advanced", "head"]
             api.pipeline = dict(sha="synthetic", status="success", source="merge_request_event")
-            after = api.snapshot(1)
+            after = api.review_snapshot(1)
             self.assertEqual(after["target_tip"], "advanced")
             self.assertEqual(after["version"], before["version"])
             self.assertEqual(after["synthetic_ci"]["state"], "passed")
@@ -103,7 +103,7 @@ class SnapshotTest(unittest.TestCase):
             self.assertEqual(after["synthetic_ci"]["parents"], api.parents)
             self.assertEqual(after["ci"]["current"], after["ci"]["commit"] == "head")
             api.parents = ["tip", "head"]
-            stale = api.snapshot(1)["synthetic_ci"]
+            stale = api.review_snapshot(1)["synthetic_ci"]
             self.assertEqual((stale["state"], stale["error"]), ("unknown", "unexpected parents"))
 
     def test_changed_merge_base_waits_for_matching_patch_and_invalidates_claim(self):
@@ -122,7 +122,7 @@ class SnapshotTest(unittest.TestCase):
                     api.number += 1
                 else:
                     api.pr["base"]["sha"] = "diverged"
-                item = api.snapshot(1, discussions=False)
+                item = api.pin_revision(1)
                 last = dict(kind="reviewed", version=claim["version"])
                 decision = classify(item, last, None, review_existing=True,
                                     include_own=True, user_id=1, now=0)
@@ -134,7 +134,7 @@ class SnapshotTest(unittest.TestCase):
             api.tip = "advanced"
             with (patch.object(api, "branch_tip", side_effect=["tip", api.tip]),
                   self.assertRaisesRegex(ValueError, "changed during inventory")):
-                api.snapshot(1, ci=False)
+                api.discussion_snapshot(1)
 
     def test_gitlab_diff_refresh_keeps_the_claim_and_completion_identity(self):
         api = GitLabFixture()
@@ -158,7 +158,7 @@ class SnapshotTest(unittest.TestCase):
             monitor.release(1, claim["token"])
             with db:
                 monitor.state.save(claim, "reviewed")
-            result = classify(api.snapshot(1, discussions=False), monitor.state.checkpoint(1), None,
+            result = classify(api.pin_revision(1), monitor.state.checkpoint(1), None,
                               review_existing=True, include_own=True, user_id=1, now=0)
             self.assertEqual(result["reason"], "reviewed")
             with db:

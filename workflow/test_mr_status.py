@@ -37,7 +37,7 @@ class PersonalStatusTest(unittest.TestCase):
                                      XDG_CONFIG_HOME=str(self.home)))
         self.entry = LocalProject(self.home, monitor=True, maintainer=True)
         self.api = GitLabFixture()
-        self.item = self.api.snapshot(1, ci=False)
+        self.item = self.api.discussion_snapshot(1)
         self.version = self.item["version"]
         self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
         self.monitor = Review(self.api, self.db, MESSAGES)
@@ -149,7 +149,7 @@ class PersonalStatusTest(unittest.TestCase):
             index = len(github.reviews)
             github.reviews.append(dict(id=index, node_id=str(index), commit_id="head",
                                        state=state, user=VIEWER, body="", html_url="review"))
-            self.assertEqual(github.approved(github.snapshot(1, ci=False)), expected)
+            self.assertEqual(github.approved(github.discussion_snapshot(1)), expected)
 
     def test_project_visibility_filters_before_detail_requests_and_never_fetches_ci(self):
         config = self.home / "ori-harness/config.toml"
@@ -161,7 +161,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.enterContext(patch.object(github, "commit_checks", side_effect=AssertionError))
         self.enterContext(patch.object(github, "merge_checks", side_effect=AssertionError))
         config.write_text(f'[projects.driver]\nrepository = "{self.home}"\n')
-        with patch.object(github, "snapshot", side_effect=AssertionError):
+        with patch.object(github, "discussion_snapshot", side_effect=AssertionError):
             self.assertFalse(self.invoke()["projects"][0]["merge_requests"])
         config.write_text(config.read_text() + "maintainer = true\n")
         result = self.invoke("--project", "driver")
@@ -188,7 +188,8 @@ class PersonalStatusTest(unittest.TestCase):
               patch.object(LocalProject, "checkout", return_value=self.home),
               patch("mr.forge.bind.projects.select", return_value=fixture("driver")),
               patch("mr.forge.bind.GitHub", return_value=github),
-              patch.object(github, "snapshot", side_effect=ValueError("incomplete page"))):
+              patch.object(github, "discussion_snapshot",
+                           side_effect=ValueError("incomplete page"))):
             result = self.invoke(code=2)
         self.assertEqual(result["status"], "INCOMPLETE")
         driver, app = result["projects"]
