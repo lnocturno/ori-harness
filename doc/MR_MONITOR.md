@@ -100,11 +100,20 @@ observation. It cannot confirm that a request is still open or unchanged.
 
 Use `ori mr sync` to refresh registered projects. It reports observed counts
 and errors across the full monitored or maintainer scope, including other
-authors. Add `--refresh` to either view to update and display its own rows. After switching accounts, refresh before relying on the table.
+authors. Add `--refresh` to either view to update and display its own rows.
+After switching accounts, refresh before relying on the table.
 A failed project refresh keeps its previous rows and timestamp when available
 and marks them stale. A failed detail read marks that request unknown.
 The monitor also refreshes monitored projects as it visits them. A project
 becomes stale after 60 seconds. There is no background process.
+
+Each refresh reads the project and account with the first page of open
+requests. GitHub supplies the advertised base and the current target in
+the same query. GitLab supplies the diff coordinates and approvers, and
+the adapter checks the latest diff version separately. Both adapters read
+discussions again even when the head has not moved. Within a project and
+account the inventory can reuse a known merge base for an identical pair
+of commits. Claims and writes still validate the live request independently.
 
 The disposable SQLite inventory lives in `reviews.sqlite3.inventory/` next
 to the [journal](#shared-journal). It stores request metadata, revision

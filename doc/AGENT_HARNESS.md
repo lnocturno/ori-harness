@@ -79,6 +79,7 @@ commit the new submodule revision here.
 | [workflow/mr/forge/bind.py](../workflow/mr/forge/bind.py) | Checks the local binding and requested capability before selecting the forge adapter. Binds the public language and attribution policy independently of the adapter. |
 | [workflow/mr/publish.py](../workflow/mr/publish.py) | Pins branches, locks the saved plan, validates gitlinks and reports, pushes the SHA and verifies creation or reuse on either forge. |
 | [workflow/mr/forge/origin.py](../workflow/mr/forge/origin.py) | Checks fetch and push destinations in setup diagnostics and publication. |
+| [workflow/mr/forge/pages.py](../workflow/mr/forge/pages.py) | Validate GraphQL pagination and reject duplicate requests within one listing. |
 | [workflow/mr/forge/github.py](../workflow/mr/forge/github.py) | Reads PRs, forks, Git refs, checks and patches. Posts individual line or file threads and clean status notes. |
 | [workflow/mr/forge/github_threads.py](../workflow/mr/forge/github_threads.py) | Joins GraphQL thread state to REST comments and handles authorized replies and resolutions. |
 | [workflow/mr/forge/gitlab.py](../workflow/mr/forge/gitlab.py) | Resolves the server project from `origin`, reads and writes MRs and discussions via `glab`, pins inline positions and checks the published diff. |
