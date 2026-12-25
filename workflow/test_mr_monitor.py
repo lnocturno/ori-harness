@@ -72,7 +72,7 @@ class FakeGitLab(GitLab):
         self.items[iid] = item
         return item
 
-    def batch(self, rows, submit):
+    def batch(self, rows, submit, bases):
         for row in rows:
             iid = row["iid"]
             yield row, submit(self.pin_revision, iid), submit(self.discussions, iid)
