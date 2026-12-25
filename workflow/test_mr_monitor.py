@@ -2613,6 +2613,54 @@ class GitLabTest(unittest.TestCase):
         cli.return_value = b""
         self.assertEqual(api.get("/mrs/1/discussions", paginate=True), [])
 
+    def test_retries_the_entire_read_and_discards_partial_pages(self):
+        api = object.__new__(GitLab)
+        api.repo, api.host = "/checkout", "lab"
+        for cause in (b"glab: HTTP 502", b'ERROR\nGet "https://lab": EOF.',
+                      b"read: connection reset by peer", b"glab: busy (HTTP 429)"):
+            failed = subprocess.CalledProcessError(
+                1, ["glab"], output=b'{"id":"partial"}\n', stderr=cause,
+            )
+            with (self.subTest(cause=cause), patch("mr.forge.gitlab.time.sleep") as delay,
+                  patch("mr.forge.gitlab.subprocess.check_output",
+                        side_effect=[failed, b'{"id":"complete"}\n']) as cli):
+                rows = api.get("/mrs/1/discussions", paginate=True)
+                self.assertEqual(rows, [{"id": "complete"}])
+                first, second = cli.call_args_list
+                self.assertEqual(first, second)
+                self.assertEqual(first.kwargs["stderr"], subprocess.PIPE)
+                delay.assert_called_once_with(1)
+
+    def test_permanent_and_unknown_read_failures_stop_immediately(self):
+        api = object.__new__(GitLab)
+        api.repo, api.host = "/checkout", "lab"
+        for cause, expected in (
+            (b"glab: private (HTTP 403)", "HTTP 403 Forbidden"),
+            (b"lookup private: no such host", "no such host"),
+            (b"private", "exit status 1"),
+        ):
+            failed = subprocess.CalledProcessError(1, ["glab"], stderr=cause)
+            with (self.subTest(cause=cause), patch("mr.forge.gitlab.time.sleep") as delay,
+                  patch("mr.forge.gitlab.subprocess.check_output", side_effect=failed) as cli):
+                with self.assertRaises(subprocess.SubprocessError) as error:
+                    api.get("/mrs", source_branch="private")
+                self.assertEqual(str(error.exception), f"glab mrs: {expected}")
+                cli.assert_called_once()
+                delay.assert_not_called()
+
+    def test_write_failures_never_replay_comments_or_resolutions(self):
+        api = object.__new__(GitLab)
+        api.repo, api.host, api.mrs = "/checkout", "lab", "/mrs"
+        failed = subprocess.CalledProcessError(1, ["glab"], stderr=b"glab: HTTP 503")
+        with patch("mr.forge.gitlab.subprocess.check_output", side_effect=failed) as cli:
+            with self.assertRaises(subprocess.CalledProcessError):
+                api.post_note(1, "comment")
+            cli.assert_called_once()
+            cli.reset_mock()
+            with self.assertRaises(subprocess.CalledProcessError):
+                api.resolve(1, "thread")
+            cli.assert_called_once()
+
     def test_reports_preparing_diff_without_mixing_refs(self):
         api = object.__new__(GitLab)
         api.mrs = "/projects/5/merge_requests"
