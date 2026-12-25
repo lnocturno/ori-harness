@@ -21,8 +21,13 @@ ERRORS = (CheckBlocked, CheckError, OSError, ValueError, KeyError, TypeError, sq
 MAX_AGE = 60
 
 
-def fetch(api: InventoryForge, *, everyone):
-    requests = [r for r in api.list_open() if everyone or r["author"]["id"] == api.user_id]
+def fetch(api: InventoryForge, *, everyone, previous=None):
+    rows = api.list_open()
+    # The listing authenticates the account. Preserve broader coverage only
+    # when refreshing that same account and project.
+    if previous and previous["scope"] == api.scope:
+        everyone = everyone or previous["everyone"]
+    requests = [r for r in rows if everyone or r["author"]["id"] == api.user_id]
     records = []
     with ThreadPoolExecutor(max_workers=6) as pool:
         jobs = list(api.batch(requests, pool.submit))
@@ -111,13 +116,10 @@ class Inventory:
                 return data
             api = worker
             try:
-                api = worker or bind.client(self.root, self.project)
-                # A personal refresh can also update an existing full queue without
-                # forcing the first personal lookup to read every other author's MR.
-                full = everyone or bool(data and data["everyone"] and data["scope"] == api.scope)
-                result = fetch(api, everyone=full)
+                api = worker or bind.client(self.root, self.project, inventory=True)
+                result = fetch(api, everyone=everyone, previous=data)
             except ERRORS as error:
-                if not usable(data) or (api and api.scope != data["scope"]):
+                if not usable(data) or (api and api.scope and api.scope != data["scope"]):
                     raise
                 # Preserve the last successful observation time, including on repeated failures.
                 result = dict(data, error=str(error))
@@ -181,7 +183,7 @@ def collect(entries, *, refresh=False, queue=False, sync_monitored=False, databa
         data = cache.load(everyone=everyone, refresh=refresh)
         return root, project, data
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         jobs = {name: pool.submit(read, name, entry) for name, entry in entries.items()}
         for name, job in jobs.items():
             try:

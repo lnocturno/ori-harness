@@ -54,7 +54,7 @@ class GitHubThreads:
     def query(self, document, **variables):
         result = self.client.api("graphql", payload=dict(query=document, variables=variables))
         if result.get("errors") or not result.get("data"):
-            raise ValueError(f"GitHub discussion query failed: {result.get('errors')}")
+            raise ValueError(f"GitHub query failed: {result.get('errors')}")
         return result["data"]
 
     def batch(self, numbers):

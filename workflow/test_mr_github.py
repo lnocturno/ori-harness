@@ -104,6 +104,18 @@ class Fixture(GitHub):
         raise AssertionError(path)
 
     def graphql(self, document, variables):
+        if "query OpenRequests" in document:
+            pr = self.pr
+            node = dict(iid=pr["number"], title=pr["title"], url=pr["html_url"],
+                        isDraft=pr["draft"], headRefOid=pr["head"]["sha"],
+                        headRefName=pr["head"]["ref"], baseRefName=pr["base"]["ref"],
+                        headRepository=dict(nameWithOwner=pr["head"]["repo"]["full_name"]),
+                        baseRefOid=pr["base"]["sha"],
+                        baseRef=dict(name=pr["base"]["ref"], target=dict(oid=self.tip)),
+                        author=dict(id=pr["user"]["node_id"], login=pr["user"]["login"]))
+            repo = dict(id=self.target["node_id"], nameWithOwner=self.project,
+                        pullRequests=page([node]))
+            return dict(data=dict(viewer=dict(id=VIEWER["node_id"]), repository=repo))
         if "fragment Inventory" in document:
             self.inventory_query = document
             threads = self.graphql(THREADS, {})["data"]["repository"]["pullRequest"]
