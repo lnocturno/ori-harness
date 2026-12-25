@@ -32,6 +32,19 @@ class GitLabFixture(GitLab):
         self.parents = ["tip", "head"]
         self.pipeline = dict(sha="head", status="success")
 
+    def post(self, path, payload, *, method="POST"):
+        assert path == "graphql"
+        node = dict(iid="1", title="Fix", webUrl="mr", draft=False,
+                    author=dict(id="gid://gitlab/User/2"),
+                    sourceProject=dict(id="gid://gitlab/Project/42"),
+                    targetProject=dict(id="gid://gitlab/Project/10"),
+                    sourceBranch="topic", targetBranch="release/stable", diffHeadSha="head",
+                    diffRefs=dict(baseSha=self.base, startSha=self.start, headSha="head"),
+                    approvedBy=dict(nodes=[]))
+        rows = dict(nodes=[node], pageInfo=dict(hasNextPage=False))
+        repo = dict(id="gid://gitlab/Project/10", fullPath=self.project, mergeRequests=rows)
+        return dict(data=dict(currentUser=dict(id="gid://gitlab/User/1"), project=repo))
+
     def get(self, path, **params):
         if path == self.mrs:
             return [self.get(self.mrs + "/1")]
