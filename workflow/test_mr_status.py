@@ -274,7 +274,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertEqual([(r["iid"], r["parent"]) for r in rows], [(1, None), (2, 1), (3, None)])
         group = dict(name="app", maintainer=True, errors=[], merge_requests=rows, forge="gitlab")
         plain = mr_table.table([group], width=80, now=0, color=False, links=False)
-        self.assertIn("1 ★", plain)
+        self.assertIn("★ 1", plain)
         self.assertIn("└─2", plain)
         self.assertNotIn("\033", plain)
         rich = mr_table.table([group], width=80, now=0, color=True, links=True)
@@ -327,7 +327,8 @@ class StatusOrderTest(unittest.TestCase):
         plain = mr_table.table(groups, width=80, now=0, color=False, links=False)
         header, gap, app, child, second_gap, other, _, total, empty = plain.splitlines()
         self.assertEqual((gap, second_gap), ("", ""))
-        self.assertEqual(header.split(), ["PROJECT", "MR", "TITLE", "AGENT", "HUMAN", "ROUNDS"])
+        self.assertEqual(header.split(),
+                         ["PROJECT", "MR", "CHAT", "TITLE", "AGENT", "HUMAN", "ROUNDS"])
         self.assertTrue(app.startswith("app "))
         self.assertTrue(child.startswith(" "))
         self.assertTrue(other.startswith("long-name "))
@@ -339,7 +340,7 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual(total, "3 open · 1 draft · 1 passed")
         self.assertEqual(empty, "No open requests in unused, another")
         term = mr_table.table(groups, width=80, now=0, color=False, links=True)
-        self.assertIn("\033]8;;https://example.org/301\033\\301\033]8;;\033\\ ★", term)
+        self.assertIn("★ \033]8;;https://example.org/301\033\\301\033]8;;\033\\", term)
         self.assertEqual(last["merge_requests"][0]["reference"], "#301")
 
     def test_no_header_for_empty_results_and_no_false_empty_on_failure(self):

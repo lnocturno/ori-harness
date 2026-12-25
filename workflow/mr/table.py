@@ -7,6 +7,8 @@ import time
 import unicodedata
 from typing import NamedTuple
 
+from agents import chats
+
 LABELS = {
     "passed": ("✓ Passed", "32"),
     "findings": ("● {open} open", "31"),
@@ -24,12 +26,16 @@ def clean(text):
     return "".join(char if char.isprintable() else " " for char in text)
 
 
+def cell_width(char):
+    if unicodedata.combining(char):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+
 def fit(text, width):
     used = 0
     for index, char in enumerate(text):
-        cells = 1 + (unicodedata.east_asian_width(char) in "WF")
-        if unicodedata.combining(char):
-            cells = 0
+        cells = cell_width(char)
         if used + cells > width or (used + cells == width and index + 1 < len(text)):
             return text[:index] + "…" + " " * (width - used - 1)
         used += cells
@@ -83,14 +89,20 @@ class Line(NamedTuple):
     project: str
     row: dict
     prefix: str
-    star: str
+    starred: bool
     agent: str
     style: str
     human: str
 
     @property
     def number_width(self):
-        return len(self.prefix + str(self.row["iid"]) + self.star)
+        return len(self.prefix + str(self.row["iid"]))
+
+
+def hyperlink(url, label, enabled):
+    if enabled and url.isprintable():
+        return f"\033]8;;{url}\033\\{label}\033]8;;\033\\"
+    return label
 
 
 def request_lines(groups, now):
@@ -98,9 +110,23 @@ def request_lines(groups, now):
         rows = group["merge_requests"]
         project = group["name"]
         for row, prefix in zip(rows, prefixes(rows)):
-            star = " ★" if group["maintainer"] and row["mine"] else ""
-            yield Line(project, row, prefix, star, *labels(row, now))
+            starred = group["maintainer"] and row["mine"]
+            yield Line(project, row, prefix, starred, *labels(row, now))
             project = ""
+
+
+def chat_column(data, room):
+    """Reserve 48 cells for TITLE, then share extra space between CHAT and TITLE."""
+    extra = room - 48 - 12
+    if extra < 0:
+        return 4, {}
+    refs = {ref for line in data if (ref := line.row.get("chat"))}
+    names = {ref: clean(name).strip() for ref, name in chats.names(refs).items()}
+    if not names:
+        return 4, {}
+    longest = max(sum(map(cell_width, name)) for name in names.values())
+    limit = min(34, 12 + extra // 2)
+    return min(limit, max(4, 2 + longest)), names
 
 
 def table(groups, *, width, now, color, links):
@@ -116,10 +142,13 @@ def table(groups, *, width, now, color, links):
         ref_width = max(2, *(line.number_width for line in data))
         agent_width = max(5, *(len(line.agent) for line in data))
         human_width = max(5, *(len(line.human) for line in data))
-        # Five two-space gaps and the six-column round count.
-        title_width = max(8, width - project_width - ref_width - agent_width - human_width - 16)
-        lines.append(f"{'PROJECT':<{project_width}}  {'MR':<{ref_width}}  {'TITLE':<{title_width}}"
-                     f"  {'AGENT':<{agent_width}}  {'HUMAN':<{human_width}}  ROUNDS")
+        # Six two-space gaps plus fixed widths for "★ " and "ROUNDS".
+        room = width - project_width - ref_width - agent_width - human_width - 20
+        chat_width, names = chat_column(data, room) if links and width >= 120 else (4, {})
+        title_width = max(8, room - chat_width)
+        lines.append(f"{'PROJECT':<{project_width}}    {'MR':<{ref_width}}  "
+                     f"{'CHAT':<{chat_width}}  {'TITLE':<{title_width}}  {'AGENT':<{agent_width}}  "
+                     f"{'HUMAN':<{human_width}}  ROUNDS")
         for line in data:
             if line.project:
                 lines.append("")
@@ -127,17 +156,27 @@ def table(groups, *, width, now, color, links):
             row = line.row
             ref = str(row["iid"])
             url = row["web_url"]
-            if links and url.startswith(("https://", "http://")) and url.isprintable():
-                ref = f"\033]8;;{url}\033\\{ref}\033]8;;\033\\"
+            if url.startswith(("https://", "http://")):
+                ref = hyperlink(url, ref, links)
             attention = "33" if row["human"]["open"] else line.style
-            number = paint(ref + line.star, ("1;" if line.star else "") + attention)
-            number = line.prefix + number + " " * (ref_width - line.number_width)
+            style = ("1;" if line.starred else "") + attention
+            star = paint("★", style) if line.starred else " "
+            number = line.prefix + paint(ref, style) + " " * (ref_width - line.number_width)
+            chat_ref = row.get("chat")
+            chat_url = chat_ref.url if chat_ref else None
+            icon = "↗" if chat_url else "—"
+            if names:
+                chat = fit(f"{icon} {names.get(chat_ref, '')}", chat_width)
+            else:
+                chat = icon.center(chat_width)
+            chat = paint(hyperlink(chat_url, chat, links), "36") if chat_url else paint(chat, "90")
             title = fit(clean(row["title"]), title_width)
             agent = paint(line.agent.ljust(agent_width), line.style)
             human = paint(line.human.ljust(human_width), "33" if "●" in line.human else
                           "32" if line.human == "✓" else "90")
             rounds = row["rounds"] if row["rounds"] is not None else "?"
-            lines.append(f"{project}  {number}  {title}  {agent}  {human}  {rounds:>6}")
+            lines.append(f"{project}  {star} {number}  {chat}  {title}  "
+                         f"{agent}  {human}  {rounds:>6}")
         lines.append("")
 
     errors = [f"{group['name']}  {clean(error)}" for group in groups for error in group["errors"]]
@@ -155,7 +194,7 @@ def table(groups, *, width, now, color, links):
 
 def display(result):
     terminal = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
-    width = min(shutil.get_terminal_size().columns, 140) if terminal else 110
+    width = min(shutil.get_terminal_size().columns, 170) if terminal else 110
     print(table(result["projects"], width=width, now=int(time.time()),
                 color=terminal and "NO_COLOR" not in os.environ, links=terminal))
 
