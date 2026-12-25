@@ -162,8 +162,13 @@ class Audit(unittest.TestCase):
 
     def submit(self, state, answer, *extra, name="native"):
         task = state["passes"][name]["task"]
+        kind = state["kind"]
+        command = "ori-audit" if kind == "audit" else f"ori-audit-{kind}"
+        self.assertEqual(task["submit"][:3], [command, "submit", state["id"]])
+        self.assertEqual(task["dispatch"]["task_name"], "delegate_" + task["attempt"])
+        self.assertEqual(task["dispatch"]["fork_turns"], "none")
         return self.call(
-            *task["submit"][1:], "--agent", "agent-1", *extra, text=answer, kind=state["kind"]
+            *task["submit"][1:], "--agent", "agent-1", *extra, text=answer, kind=kind
         )
 
     def commit(self, job, *groups):
@@ -2126,7 +2131,8 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         self.assertEqual(proc.returncode, 0, stderr)
         done = json.loads(stdout)
         self.assertEqual(done["status"], "completed")
-        self.assertIn(job["passes"]["native"]["task"]["attempt"], stderr)
+        handoffs = [json.loads(line) for line in stderr.splitlines() if line.startswith("{")]
+        self.assertEqual(handoffs, [dict(id=job["id"], task=job["passes"]["native"]["task"])])
         self.assertEqual(done["passes"]["kimi"]["tokens"], {"input": 10})
         self.assertEqual(done["passes"]["kimi"]["effort"], "high")
         self.assertEqual(done["passes"]["kimi"]["model"], model)
