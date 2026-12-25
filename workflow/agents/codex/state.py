@@ -1,4 +1,4 @@
-"""Read only the caller's model settings in a sandboxed Codex CLI session."""
+"""Read selected thread metadata from the current local Codex database."""
 
 import os
 import re
@@ -9,16 +9,20 @@ from pathlib import Path
 from git_ops import CheckError
 
 
-def caller(thread_id):
+def reader():
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     state = Path(os.environ.get("CODEX_SQLITE_HOME") or home)
+    # Never search old databases for a thread missing from the current one.
+    databases = {int(m[1]): path for path in state.glob("state_*.sqlite")
+                 if (m := re.fullmatch(r"state_(\d+)\.sqlite", path.name))}
+    uri = databases[max(databases)].resolve().as_uri() + "?mode=ro"
+    return closing(sqlite3.connect(uri, uri=True, timeout=1))
+
+
+def caller(thread_id):
     error = "cannot read the current Codex model, set ORI_CALLER_MODEL or pass --model"
     try:
-        # Never search old databases for a thread missing from the current one.
-        databases = {int(m[1]): path for path in state.glob("state_*.sqlite")
-                     if (m := re.fullmatch(r"state_(\d+)\.sqlite", path.name))}
-        uri = databases[max(databases)].resolve().as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+        with reader() as db:
             row = db.execute("SELECT model,reasoning_effort FROM threads WHERE id=?",
                              (thread_id,)).fetchone()
     except (OSError, ValueError, sqlite3.Error) as exc:
