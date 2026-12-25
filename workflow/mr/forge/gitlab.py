@@ -12,7 +12,7 @@ from git_ops import CheckError
 from mr.forge.origin import project_from_origin
 from mr.model import CheckResult, DiffRefs, Discussion, Finding, Note, Patch
 from mr.review.anchors import locate
-from mr.snapshot import ReviewSnapshots
+from mr.snapshot import ReviewSnapshots, describe_request
 
 
 class GitLab(ReviewSnapshots):
@@ -86,7 +86,8 @@ class GitLab(ReviewSnapshots):
                 data, raw = self.metadata(iid, row["raw"])
             else:
                 data, raw = self.read(iid)
-            return self.describe_request(data, raw, lambda branch: tips[branch].result())[0]
+            return describe_request(data, lambda branch: tips[branch].result(),
+                                    lambda: self.diff_refs(data, raw), self.merge_base)
 
         for row in rows:
             yield (row, submit(revision, row), submit(self.discussions, row["iid"]),
