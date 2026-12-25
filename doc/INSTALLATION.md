@@ -170,6 +170,8 @@ access and API authentication are separate. See [how to preview a review](AGENT_
 ## Connect GitLab
 
 Install `glab` with support for `glab api --paginate --output ndjson`.
+The MR inventory uses GitLab GraphQL for open requests, diff references
+and approvers. The same account needs REST access to versions and discussions.
 Replace `gitlab.example.com` with the host of the bound clone's `origin`.
 
 ```sh
