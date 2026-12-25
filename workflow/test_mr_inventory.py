@@ -12,12 +12,14 @@ from unittest.mock import patch
 
 from fixture_projects import fixture
 from git_ops import git
+from mr.forge.bind import client
 from mr.inventory import MAX_AGE, Inventory, age, fetch
 from mr.monitor import Monitor
 from mr.review.session import Review
 from mr.threads import completion_marker
 from test_mr_github import MESSAGES, VIEWER, Fixture, page
 from test_mr_monitor import FakeGitLab, note, version
+from test_mr_snapshot import GitLabFixture
 
 
 class InventoryTest(unittest.TestCase):
@@ -149,3 +151,108 @@ class InventoryTest(unittest.TestCase):
             row, = fetch(api, everyone=True)["requests"]
         self.assertNotIn("error", row)
         complete.assert_called_once_with(1)
+
+    def test_inventory_connection_reads_identity_with_the_first_page(self):
+        git(self.home, "remote", "add", "origin", "https://lab/group/driver.git")
+        for name, calls in (("app", "post"), ("driver", "api")):
+            with self.subTest(name=name):
+                project = fixture(name)
+                with patch("mr.forge.gitlab.shutil.which", return_value="glab"):
+                    api = client(self.home, project, inventory=True)
+                if name == "app":
+                    result = GitLabFixture().post("graphql", {})
+                    result["data"]["project"]["mergeRequests"]["nodes"] = []
+                else:
+                    repo = dict(id="target", nameWithOwner="example/driver", pullRequests=page([]))
+                    result = dict(data=dict(viewer=dict(id="me"), repository=repo))
+                with patch.object(api, calls, return_value=result) as remote:
+                    listing = fetch(api, everyone=True)
+                self.assertEqual(listing["requests"], [])
+                self.assertTrue(listing["scope"])
+                remote.assert_called_once()
+                self.assertEqual(remote.call_args.args[0], "graphql")
+
+    def test_listing_rejects_repeated_pages_and_account_changes(self):
+        api = Fixture()
+        first = api.graphql("query OpenRequests", {})
+        listing = first["data"]["repository"]["pullRequests"]
+        listing["pageInfo"].update(hasNextPage=True, endCursor="next")
+        second = api.graphql("query OpenRequests", {})
+        with patch.object(api, "graphql", side_effect=[first, second]):
+            with self.assertRaisesRegex(ValueError, "duplicate request"):
+                api.list_open()
+        second["data"]["viewer"]["id"] = "another"
+        with patch.object(api, "graphql", side_effect=[first, second]):
+            with self.assertRaisesRegex(ValueError, "account changed"):
+                api.list_open()
+
+    def test_github_checks_both_bases_in_parallel_before_crediting_the_diff(self):
+        api = Fixture()
+        api.tip = "advanced"
+        barrier = threading.Barrier(2)
+
+        def compare(tip, head):
+            self.assertEqual(head, "head")
+            barrier.wait(timeout=5)
+            return "different" if tip == "advanced" else "base"
+
+        with patch.object(api, "compare", side_effect=compare) as read:
+            row, = fetch(api, everyone=True)["requests"]
+        self.assertNotIn("error", row)
+        self.assertIsNone(row["version"])
+        self.assertEqual(read.call_count, 2)
+
+    def test_unchanged_pair_reuses_only_the_base_and_keeps_live_review_independent(self):
+        api = Fixture()
+        before = fetch(api, everyone=True)
+        with (patch.object(api, "compare", wraps=api.compare) as compare,
+              patch.object(api, "feedback", wraps=api.feedback) as feedback):
+            after = fetch(api, everyone=True, previous=before)
+            self.assertEqual(after["requests"], before["requests"])
+            feedback.assert_called_once()
+            compare.assert_not_called()
+            api.pin_revision(1)
+            compare.assert_called_once_with("tip", "head")
+            compare.reset_mock()
+            fetch(api, everyone=True, previous=dict(before, scope="other"))
+            compare.assert_called_once_with("tip", "head")
+            compare.reset_mock()
+            api.pr["head"]["sha"] = "changed"
+            fetch(api, everyone=True, previous=before)
+            compare.assert_called_once_with("tip", "changed")
+
+    def test_gitlab_refresh_observes_new_approvals_and_changed_target(self):
+        api = GitLabFixture()
+        api.tip = "advanced"
+        first = fetch(api, everyone=True)
+        response = api.post("graphql", {})
+        node, = response["data"]["project"]["mergeRequests"]["nodes"]
+        node["approvedBy"]["nodes"].append(dict(id="gid://gitlab/User/1"))
+        with (patch.object(api, "post", return_value=response),
+              patch.object(api, "compare", wraps=api.compare) as compare,
+              patch.object(api, "discussions", wraps=api.discussions) as notes):
+            row, = fetch(api, everyone=True, previous=first)["requests"]
+            self.assertFalse(first["requests"][0]["approved"])
+            self.assertTrue(row["approved"])
+            notes.assert_called_once_with(1)
+            compare.assert_not_called()
+            api.tip = "diverged"
+            row, = fetch(api, everyone=True, previous=first)["requests"]
+            self.assertIsNone(row["version"])
+            compare.assert_called_once_with("diverged", "head")
+
+    def test_gitlab_requires_the_current_diff_version_and_keeps_approval_failures_local(self):
+        api = GitLabFixture()
+        response = api.post("graphql", {})
+        node, = response["data"]["project"]["mergeRequests"]["nodes"]
+        node.update(approvedBy=None, diffHeadSha="moved")
+        with patch.object(api, "post", return_value=response):
+            row, = fetch(api, everyone=True)["requests"]
+        self.assertIsNone(row["version"])
+        self.assertIsNone(row["approved"])
+        self.assertIn("approvals", row["warning"])
+        node["approvedBy"] = dict(nodes=[dict(id=None)])
+        with patch.object(api, "post", return_value=response):
+            row, = fetch(api, everyone=True)["requests"]
+        self.assertIsNone(row["approved"])
+        self.assertIn("invalid GitLab User ID", row["warning"])
