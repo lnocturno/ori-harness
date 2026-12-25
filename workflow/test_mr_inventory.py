@@ -154,13 +154,13 @@ class InventoryTest(unittest.TestCase):
 
     def test_inventory_connection_reads_identity_with_the_first_page(self):
         git(self.home, "remote", "add", "origin", "https://lab/group/driver.git")
-        for name, calls in (("app", "post"), ("driver", "api")):
+        for name, calls in (("app", "read_api"), ("driver", "api")):
             with self.subTest(name=name):
                 project = fixture(name)
                 with patch("mr.forge.gitlab.shutil.which", return_value="glab"):
                     api = client(self.home, project, inventory=True)
                 if name == "app":
-                    result = GitLabFixture().post("graphql", {})
+                    result = GitLabFixture().read_api("graphql")
                     result["data"]["project"]["mergeRequests"]["nodes"] = []
                 else:
                     repo = dict(id="target", nameWithOwner="example/driver", pullRequests=page([]))
@@ -225,10 +225,10 @@ class InventoryTest(unittest.TestCase):
         api = GitLabFixture()
         api.tip = "advanced"
         first = fetch(api, everyone=True)
-        response = api.post("graphql", {})
+        response = api.read_api("graphql")
         node, = response["data"]["project"]["mergeRequests"]["nodes"]
         node["approvedBy"]["nodes"].append(dict(id="gid://gitlab/User/1"))
-        with (patch.object(api, "post", return_value=response),
+        with (patch.object(api, "read_api", return_value=response),
               patch.object(api, "compare", wraps=api.compare) as compare,
               patch.object(api, "discussions", wraps=api.discussions) as notes):
             row, = fetch(api, everyone=True, previous=first)["requests"]
@@ -243,16 +243,16 @@ class InventoryTest(unittest.TestCase):
 
     def test_gitlab_requires_the_current_diff_version_and_keeps_approval_failures_local(self):
         api = GitLabFixture()
-        response = api.post("graphql", {})
+        response = api.read_api("graphql")
         node, = response["data"]["project"]["mergeRequests"]["nodes"]
         node.update(approvedBy=None, diffHeadSha="moved")
-        with patch.object(api, "post", return_value=response):
+        with patch.object(api, "read_api", return_value=response):
             row, = fetch(api, everyone=True)["requests"]
         self.assertIsNone(row["version"])
         self.assertIsNone(row["approved"])
         self.assertIn("approvals", row["warning"])
         node["approvedBy"] = dict(nodes=[dict(id=None)])
-        with patch.object(api, "post", return_value=response):
+        with patch.object(api, "read_api", return_value=response):
             row, = fetch(api, everyone=True)["requests"]
         self.assertIsNone(row["approved"])
         self.assertIn("invalid GitLab User ID", row["warning"])

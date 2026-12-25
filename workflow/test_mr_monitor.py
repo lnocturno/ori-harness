@@ -2607,7 +2607,7 @@ class GitLabTest(unittest.TestCase):
         self.assertEqual(cli.call_args.kwargs["cwd"], api.repo)
 
         cli.side_effect = subprocess.CalledProcessError(1, args, output=cli.return_value)
-        with self.assertRaises(subprocess.CalledProcessError):
+        with self.assertRaisesRegex(subprocess.SubprocessError, "exit status 1"):
             api.get("/mrs/1/discussions", paginate=True)
         cli.side_effect = None
         cli.return_value = b""
