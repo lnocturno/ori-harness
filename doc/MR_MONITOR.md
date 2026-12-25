@@ -130,6 +130,17 @@ and marks them stale. A failed detail read marks that request unknown.
 The monitor also refreshes monitored projects as it visits them. A project
 becomes stale after 60 seconds. There is no background process.
 
+For GitLab, the harness retries a REST read or an open request query once
+after a one-second delay on timeouts, temporary connection failures and
+HTTP 408, 429, 500, 502, 503 or 504. A paginated read restarts from the
+first page. Writes stay outside this retry policy.
+
+If a read still fails, the inventory records the endpoint and the HTTP
+status, a recognized connection error or the `glab` exit code. Raw command
+output stays out of the cached diagnostic. Use
+`ori mr status --project sample --refresh` to replace a cached error
+after the service recovers.
+
 Each refresh reads the project and account with the first page of open
 requests. GitHub supplies the advertised base and the current target in
 the same query. GitLab supplies the diff coordinates and approvers, and
