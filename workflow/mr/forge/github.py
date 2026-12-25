@@ -139,12 +139,14 @@ class GitHub(ReviewSnapshots):
 
         return [listed(pr, self.project) for pr in requests(page)]
 
-    def batch(self, rows, submit):
+    def batch(self, rows, submit, bases):
         # The advertised base and the live ref can differ. Compare both to
         # the same head concurrently, once per distinct pair.
         pairs = {}
 
         def merge_base(tip, head):
+            if (tip, head) in bases:
+                return bases[tip, head]
             return pairs[tip, head].result()
 
         def revision(row):
@@ -164,7 +166,7 @@ class GitHub(ReviewSnapshots):
                 head = row["head"]
                 if row["source_repository"] and head:
                     for tip in (row["advertised"], row["tip"]):
-                        if tip and (tip, head) not in pairs:
+                        if tip and (tip, head) not in bases and (tip, head) not in pairs:
                             pairs[tip, head] = submit(self.compare, tip, head)
             for row in group:
                 yield row, submit(revision, row), submit(self.feedback, row, page)
