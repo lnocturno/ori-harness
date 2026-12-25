@@ -33,3 +33,10 @@ def native_settings(model, effort, *, resolve):
         if effort is None:
             effort = caller_effort
     return model, "xhigh" if effort is None else effort
+
+
+def native_dispatch(attempt, model, effort):
+    """Prepare spawn_agent arguments for a fresh child with the pinned settings."""
+    return dict(
+        task_name=f"delegate_{attempt}", fork_turns="none", model=model, reasoning_effort=effort
+    )

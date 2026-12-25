@@ -26,18 +26,17 @@ For mixed audits start with a short yield. The CLI emits the native handoff
 on stderr before running Kimi in the foreground. Launch the native agent immediately,
 keep the CLI session alive and collect its final output.
 
-1. For a waiting task use a fresh native `delegate_<attempt>` agent with
-   `fork_turns="none"`, exactly the task model and effort. Send only the
-   workspace and prompt paths. Ask the agent to read the prompt and work
-   there, using `ori journal` as instructed. For repairs the editor owns the
-   branch and commits in the private primary checkout. Reuse an active agent
-   for the same attempt. If the audit deadline arrives while it is still
-   investigating, ask it to finish its report with the evidence so far.
-2. Pipe the complete unmodified native response on literal stdin to
-   `COMMAND submit ID --attempt ATTEMPT --agent AGENT_ID --model MODEL --effort LEVEL`.
-   Use `--paused` with the partial response on interruption. Supply
-   `--tokens JSON` and `--execution-seconds N` only for measured counters
-   and measured agent lifetime. Never use standalone delegate submission.
+1. Reuse an active agent for the same attempt. Otherwise call `spawn_agent`
+   with `task.dispatch` unchanged. Send only the absolute paths and ask the
+   child to read `task.prompt` and work in `task.workspace`. Leave the prompt
+   and journal instructions to the child. The repair agent owns the branch
+   and commits in the private primary checkout. At the audit deadline ask
+   the agent to finish its report with the evidence so far.
+2. Use `task.submit` directly. It already contains all fixed arguments.
+   Append `--agent` with the child handle returned by `spawn_agent` and pipe
+   the complete response verbatim on stdin. Stop on a model or effort
+   mismatch. On interruption add `--paused` with the partial response.
+   Include `--tokens JSON` and `--execution-seconds N` only when measured.
 3. Inspect each submission immediately. On a timed audit, dispatch the next
    waiting native attempt as soon as it appears, even while Kimi is running.
    Use the same run ID and deadline. Kimi continues automatically. A repair

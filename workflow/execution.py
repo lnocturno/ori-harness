@@ -44,23 +44,35 @@ def configure(args, kind):
         args.triage = config.get("triage", "native")
 
 
+def write_prompt(folder, prompt):
+    folder.mkdir(mode=0o700, parents=True)
+    path = folder / "prompt.txt"
+    path.write_text(prompt)
+    return path
+
+
+def native_task(root, prompt, folder, settings, submit):
+    """Prepare a fresh child and route its reply to the owning run."""
+    from agents import codex
+
+    path = write_prompt(folder, prompt)
+    attempt = folder.parent.name
+    model, effort = settings["model"], settings["effort"]
+    return dict(
+        attempt=attempt,
+        workspace=str(root),
+        prompt=str(path),
+        dispatch=codex.native_dispatch(attempt, model, effort),
+        submit=[*submit, "--attempt", attempt, "--model", model, "--effort", effort],
+    )
+
+
 def invoke(root, prompt, folder, settings):
     """Retain private logs outside the source tree, including interrupted requests."""
     model, effort = settings["model"], settings["effort"]
-    folder.mkdir(mode=0o700, parents=True)
-    (folder / "prompt.txt").write_text(prompt)
+    write_prompt(folder, prompt)
     output = folder / "output.jsonl"
     executable = settings["executor"]
-    if executable == "native":
-        raise Handoff(
-            dict(
-                workspace=str(root),
-                prompt=str(folder / "prompt.txt"),
-                model=model,
-                effort=effort,
-                attempt=folder.parent.name,
-            )
-        )
     cli = cli_executor(executable)
     if cli:
         command, stdin, read_response = cli.prepare(root, prompt, folder, settings)
@@ -107,10 +119,6 @@ def invoke(root, prompt, folder, settings):
     if not isinstance(answer, str) or not answer.strip():
         raise CheckError(f"missing task response in {folder}")
     return answer, usage
-
-
-class Handoff(Exception):
-    """The chat must dispatch a native assignment after saving this checkpoint."""
 
 
 def arguments(parser):
@@ -174,10 +182,16 @@ def valid_tokens(counts):
     )
 
 
-def native_result(task, args, answer):
-    require(task and task["attempt"] == args.attempt, "stale or unknown assignment")
+def native_result(job, args, answer):
     require(
-        (args.model, args.effort) == (task["model"], task["effort"]),
+        job["status"] == "waiting"
+        and job.get("history")
+        and job["history"][-1]["id"] == args.attempt == job["task"]["attempt"],
+        "stale or unknown assignment",
+    )
+    settings = job["settings"]
+    require(
+        (args.model, args.effort) == (settings["model"], settings["effort"]),
         "unexpected native model or effort",
     )
     require(args.agent.strip() and answer.strip(), "missing agent or response")

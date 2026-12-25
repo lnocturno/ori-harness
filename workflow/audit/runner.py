@@ -20,6 +20,8 @@ from task_tree import require
 
 from . import investigation, records, repair, selection, series, triage
 
+COMMANDS = {"audit": "ori-audit", "triage": "ori-audit-triage", "fix": "ori-audit-fix"}
+
 
 def read(path):
     return json.loads(path.read_bytes())
@@ -260,7 +262,7 @@ def audit_status(folder, plan, info, brief, reports):
             )
         ):
             info["next_triage"] = [
-                "ori-audit-triage",
+                COMMANDS["triage"],
                 "run",
                 "--run",
                 plan["id"],
@@ -445,6 +447,7 @@ def run_round(repos, target, plan, name, args, stdin):
             job,
             args,
             stdin,
+            submit=[COMMANDS[plan["kind"]], "submit", plan["id"]],
             retry_context=retry_context,
             validate_report=validate,
         )
