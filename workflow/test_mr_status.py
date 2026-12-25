@@ -140,10 +140,10 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_approval_decisions_on_both_forges(self):
-        with patch.object(self.api, "get", return_value=dict(approved=True, approved_by=[])):
-            self.assertFalse(self.api.approved(self.item))
-        with patch.object(self.api, "get", return_value=dict(approved_by=[dict(user=dict(id=1))])):
-            self.assertTrue(self.api.approved(self.item))
+        approval = dict(nodes=[dict(id="gid://gitlab/User/2")])
+        self.assertFalse(self.api.approved(dict(self.item, approvals=approval)))
+        approval["nodes"].append(dict(id="gid://gitlab/User/1"))
+        self.assertTrue(self.api.approved(dict(self.item, approvals=approval)))
         github = Fixture()
         for state, expected in (("APPROVED", True), ("COMMENTED", True),
                                 ("CHANGES_REQUESTED", False), ("APPROVED", True),

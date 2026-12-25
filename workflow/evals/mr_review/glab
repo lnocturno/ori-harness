@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve the local review fixture. Historical code-review cases accept only GET."""
+"""Serve the local review fixture. Historical cases allow only read operations."""
 
 import argparse
 import json
@@ -21,7 +21,24 @@ path = args.path.partition("?")[0]
 mr = "projects/7/merge_requests/1"
 discussions = api[mr + "/discussions"]
 
-if args.method == "GET":
+if path == "graphql" and args.method == "POST":
+    query = json.load(sys.stdin)
+    if not query["query"].strip().startswith("query Inventory("):
+        sys.exit("Unexpected fixture query")
+    row = api[mr]
+    refs = row["diff_refs"]
+    node = dict(iid="1", title=row["title"], webUrl=row["web_url"], draft=row["draft"],
+                author=dict(id="gid://gitlab/User/2"),
+                sourceProject=dict(id="gid://gitlab/Project/7"),
+                targetProject=dict(id="gid://gitlab/Project/7"),
+                sourceBranch=row["source_branch"], targetBranch=row["target_branch"],
+                diffHeadSha=row["sha"], approvedBy=dict(nodes=[]),
+                diffRefs=dict(baseSha=refs["base_sha"], startSha=refs["start_sha"],
+                              headSha=refs["head_sha"]))
+    rows = dict(nodes=[node], pageInfo=dict(hasNextPage=False))
+    project = dict(id="gid://gitlab/Project/7", fullPath="review/app", mergeRequests=rows)
+    result = dict(data=dict(project=project, currentUser=dict(id="gid://gitlab/User/1")))
+elif args.method == "GET":
     if path == "projects/7/merge_requests":
         result = [api[mr]]
     elif path in api:
@@ -32,7 +49,7 @@ if args.method == "GET":
         sys.exit(f"Unknown fixture endpoint: {path}")
 else:
     if not (root / "allow-fixture-writes").exists():
-        sys.exit("The historical review fixture accepts only GET")
+        sys.exit("The historical review fixture is read-only")
     data = json.load(sys.stdin)
     note_id = 1 + max((n["id"] for d in discussions for n in d["notes"]), default=0)
     if args.method == "POST":

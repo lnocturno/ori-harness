@@ -29,9 +29,9 @@ def fetch(api: InventoryForge, *, everyone, previous=None):
         everyone = everyone or previous["everyone"]
     requests = [r for r in rows if everyone or r["author"]["id"] == api.user_id]
     records = []
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=10) as pool:
         jobs = list(api.batch(requests, pool.submit))
-        for listed, pin, notes, approval in jobs:
+        for listed, pin, notes in jobs:
             record = {k: listed[k] for k in ("iid", "author", "draft", "title", "web_url")}
             record.update(reference=api.reference(listed["iid"]), approved=None)
             try:
@@ -43,7 +43,7 @@ def fetch(api: InventoryForge, *, everyone, previous=None):
                 item["discussions"] = notes.result()
                 record.update(compact(item))
                 try:
-                    record["approved"] = approval.result() if approval else api.approved(item)
+                    record["approved"] = api.approved(item)
                 except ERRORS as error:
                     record["warning"] = f"approvals: {error}"
             except ERRORS as error:
