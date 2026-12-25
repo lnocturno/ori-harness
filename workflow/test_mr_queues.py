@@ -44,7 +44,7 @@ class RegisteredQueuesTest(unittest.TestCase):
             api.add(1, target_branch=project.base_branch, author={"id": api.user_id})
             self.apis[repo] = api
         self.forge = self.enterContext(patch("mr.forge.bind.GitLab",
-                                             side_effect=self.apis.__getitem__))
+                                             side_effect=lambda repo, **kw: self.apis[repo]))
         self.app, self.library, self.kit = self.apis.values()
         self.config.write_text(f"""
 [monitor]
@@ -279,7 +279,7 @@ review_existing = false
         self.config.write_text(self.config.read_text().replace(
             str(self.app.repo), str(self.library.repo)))
         result = self.cli("next", "--all")
-        self.forge.assert_called_once_with(self.library.repo)
+        self.forge.assert_called_once_with(self.library.repo, inventory=False)
         self.assertEqual(result["project_name"], "lib")
         self.assertIn("expected 'app'", result["errors"][0]["error"])
 
