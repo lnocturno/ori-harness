@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from contextlib import closing, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import mr.state as mr_journal
 import mr.status as mr_status
@@ -16,6 +16,7 @@ import mr.table as mr_table
 import ori_cli
 import project_registry
 from fixture_projects import fixture
+from mr import chats
 from mr.inventory import fetch
 from mr.model import digest
 from mr.observations import compact
@@ -27,10 +28,19 @@ from test_mr_github import MESSAGES, VIEWER, Fixture
 from test_mr_monitor import FakeGitLab
 from test_mr_snapshot import GitLabFixture
 
+from agents.chats import ChatRef
+
 
 def thread(tid, author, body, state="open"):
     return dict(id=str(tid), status=state,
                 notes=[dict(id=tid, author=dict(id=author), body=body)])
+
+
+def chat_provider(test):
+    provider = Mock()
+    provider.url.side_effect = lambda tid: "example://chat/" + tid
+    test.enterContext(patch.dict("agents.chats.PROVIDERS", example=provider))
+    return provider
 
 
 class PersonalStatusTest(unittest.TestCase):
@@ -185,6 +195,38 @@ class PersonalStatusTest(unittest.TestCase):
             self.assertEqual(ori_cli.main(["mr", "status", "--json", *args]), code)
         return json.loads(out.getvalue())
 
+    def test_only_the_saved_development_chat_appears_in_status(self):
+        github = Fixture()
+        registry = project_registry.Registry(dict(driver=self.entry))
+        self.enterContext(patch("mr.inventory.project_registry.load", return_value=registry))
+        self.enterContext(patch.object(LocalProject, "checkout", return_value=self.home))
+        self.enterContext(patch("mr.forge.bind.projects.select", return_value=fixture("driver")))
+        self.enterContext(patch("mr.forge.bind.GitHub", return_value=github))
+        provider = chat_provider(self)
+        provider.names.return_value = {"author": "Patch work"}
+
+        def request():
+            return self.invoke()["projects"][0]["merge_requests"][0]
+
+        self.assertIsNone(request()["chat_url"])
+        self.assertFalse(chats.database().exists())
+        other = dict(scope=github.scope, provider="example", thread_id="review")
+        chats.remember(dict(other, scope="different account"), 1)
+        chats.remember(other, 2)
+        self.assertIsNone(request()["chat_url"])
+        chats.remember(dict(other, thread_id="author"), 1)
+        row = request()
+        self.assertEqual(row["chat_url"], "example://chat/author")
+        self.assertNotIn("chat", row)
+        self.assertNotIn("Patch work", json.dumps(row))
+        provider.names.assert_not_called()
+        result = ori_cli.execute(ori_cli.parse_args(["mr", "status"]))
+        wide = mr_table.table(result["projects"], width=140, now=0, color=False, links=True)
+        self.assertIn("↗ Patch work", wide)
+        provider.names.assert_called_once_with({"author"})
+        chats.database().write_bytes(b"not a database")
+        self.assertIsNone(request()["chat_url"])
+
     def test_leaving_draft_reorders_requests_but_keeps_registry_order(self):
         driver = Fixture()
         driver.pr["draft"] = True
@@ -294,6 +336,74 @@ class StatusOrderTest(unittest.TestCase):
 
     def group(self, name, *rows):
         return dict(name=name, maintainer=False, errors=[], merge_requests=list(rows))
+
+    def test_chat_cell_and_ownership_marker_align_across_stacks(self):
+        chat_provider(self)
+        chat = ChatRef("example", "development")
+        parent = self.row(1, "pending")
+        child = dict(self.row(2, "passed"), mine=True, parent=1, chat=chat)
+        other = dict(self.row(301, "draft"), mine=True)
+        groups = [dict(self.group("app", parent, child, other), maintainer=True)]
+        plain = mr_table.table(groups, width=80, now=0, color=False, links=False)
+        header, _, first, second, third, _, _ = plain.splitlines()
+        self.assertIn("★ └─2", second)
+        self.assertIn("★ 301", third)
+        self.assertEqual(second.index("★"), third.index("★"))
+        self.assertEqual(first.index("1"), header.index("MR"))
+        start = header.index("CHAT")
+        for line, cell in [(first, " —  "), (second, " ↗  "), (third, " —  ")]:
+            self.assertEqual(line[start:start + 4], cell)
+            self.assertEqual(line.index("Change"), header.index("TITLE"))
+            self.assertEqual(len(line), 80)
+        self.assertNotIn("\033", plain)
+        self.assertNotIn(chat.url, plain)
+        rich = mr_table.table(groups, width=80, now=0, color=True, links=True)
+        self.assertIn("\033]8;;https://example.org/2\033\\2\033]8;;\033\\", rich)
+        cell = f"\033]8;;{chat.url}\033\\ ↗  \033]8;;\033\\"
+        self.assertIn(f"\033[36m{cell}\033[0m", rich)
+        self.assertEqual(rich.count("example://"), 1)
+        mono = mr_table.table(groups, width=80, now=0, color=False, links=True)
+        self.assertIn(cell, mono)
+        self.assertNotIn("\033[", mono)
+
+    def test_only_wide_terminals_request_names_for_visible_ids(self):
+        provider = chat_provider(self)
+        ref = ChatRef("example", "topic")
+        groups = [self.group("app", *(dict(self.row(i, "pending"), chat=ref) for i in (1, 2)))]
+
+        def display(width=140, links=True):
+            return mr_table.table(groups, width=width, now=0, color=False, links=links)
+
+        arrow = f"\033]8;;{ref.url}\033\\ ↗  \033]8;;\033\\"
+        self.assertEqual(display(119).count(arrow), 2)
+        self.assertNotIn(ref.url, display(links=False))
+        provider.names.assert_not_called()
+        provider.names.return_value = {"topic": "First name"}
+        self.assertEqual(display(120).count("↗ First name"), 2)
+        provider.names.assert_called_once_with({"topic"})
+        provider.names.return_value = {"topic": "New\nname\033"}
+        self.assertEqual(display().count("↗ New name\033]8;;"), 2)
+        provider.names.return_value = {}
+        self.assertEqual(display().count(arrow), 2)
+
+    def test_wide_chat_cells_clip_names_and_keep_padding_inside_the_link(self):
+        provider = chat_provider(self)
+        first = ChatRef("example", "long")
+        second = ChatRef("example", "short")
+        groups = [self.group("app", dict(self.row(1, "pending"), chat=first),
+                             dict(self.row(2, "passed"), chat=second), self.row(3, "draft"))]
+        provider.names.return_value = {"long": "界" * 50, "short": "Dev"}
+        for width in (120, 140, 170):
+            rich = mr_table.table(groups, width=width, now=0, color=True, links=True)
+            header = rich.splitlines()[0]
+            size = header.index("TITLE") - header.index("CHAT") - 2
+            self.assertGreaterEqual(size, 12)
+            self.assertLessEqual(size, 34)
+            self.assertIn(f"\033]8;;{second.url}\033\\{'↗ Dev':<{size}}\033]8;;\033\\", rich)
+            label = rich.split(f"\033]8;;{first.url}\033\\")[1].split("\033]8;;")[0]
+            self.assertTrue(label.rstrip().endswith("…"))
+            self.assertEqual(len(label) + label.count("界"), size)
+            self.assertEqual(rich.count("example://"), 2)
 
     def test_passed_before_findings_and_waiting_with_drafts_last(self):
         rows = [
