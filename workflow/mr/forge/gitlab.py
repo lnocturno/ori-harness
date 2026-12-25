@@ -130,16 +130,19 @@ class GitLab(ReviewSnapshots):
 
         return [listed(row, self.host, self.project_id) for row in requests(page)]
 
-    def batch(self, rows, submit):
+    def batch(self, rows, submit, bases):
         tips = {branch: submit(self.branch_tip, branch)
                 for branch in dict.fromkeys(r["target_branch"] for r in rows)}
+
+        def merge_base(tip, head):
+            return bases.get((tip, head)) or self.merge_base(tip, head)
 
         def revision(row):
             refs = row["refs"] or {}
             mr = dict(iid=row["iid"], diff_refs={k + "_sha": refs.get(k + "Sha")
                                                  for k in ("base", "head", "start")})
             item = describe_request(row, lambda branch: tips[branch].result(),
-                                    lambda: self.diff_refs(row, mr), self.merge_base)
+                                    lambda: self.diff_refs(row, mr), merge_base)
             item["approvals"] = row["approvals"]
             return item
 
