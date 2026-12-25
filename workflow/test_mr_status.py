@@ -24,6 +24,7 @@ from mr.review.session import Review
 from mr.threads import completion_marker
 from project_registry import LocalProject
 from test_mr_github import MESSAGES, VIEWER, Fixture
+from test_mr_monitor import FakeGitLab
 from test_mr_snapshot import GitLabFixture
 
 
@@ -183,6 +184,28 @@ class PersonalStatusTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(ori_cli.main(["mr", "status", "--json", *args]), code)
         return json.loads(out.getvalue())
+
+    def test_leaving_draft_reorders_requests_but_keeps_registry_order(self):
+        driver = Fixture()
+        driver.pr["draft"] = True
+        app = FakeGitLab()
+        first = app.add(1, draft=True)
+        app.add(2, draft=True)
+        clients = dict(driver=driver, app=app)
+        registry = project_registry.Registry(dict(driver=self.entry, app=self.entry))
+
+        def collect(entries, **kwargs):
+            for name in entries:
+                data = fetch(clients[name], everyone=True)
+                yield name, (self.home, fixture(name), data), None
+
+        with (patch("mr.inventory.project_registry.load", return_value=registry),
+              patch("mr.inventory.collect", collect)):
+            for draft, order in ((True, [2, 1]), (False, [1, 2])):
+                first["draft"] = draft
+                groups = self.invoke()["projects"]
+                self.assertEqual([g["name"] for g in groups], ["driver", "app"])
+                self.assertEqual([r["iid"] for r in groups[1]["merge_requests"]], order)
 
     def test_sync_reports_errors_for_requests_outside_the_personal_view(self):
         entry = LocalProject(self.home, monitor=True)
