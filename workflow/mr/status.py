@@ -8,6 +8,7 @@ from git_ops import CheckBlocked
 
 import mr.inventory as inventory
 import mr.state as mr_journal
+from mr import chats
 from mr.observations import assess
 
 
@@ -128,12 +129,12 @@ def stack(rows):
     return ordered
 
 
-def fill(group, state, data, entry, mine):
+def fill(group, state, data, entry, args, links):
     rows = []
     user = data["user_id"]
     for item in data["requests"]:
         own = item["author"]["id"] == user
-        if not own and (mine or not entry.maintainer):
+        if not own and (args.mine or not entry.maintainer):
             continue
         ref = item["reference"]
         if item.get("warning"):
@@ -145,6 +146,11 @@ def fill(group, state, data, entry, mine):
                        human=dict(approved=None, open=None))
         else:
             row = summarize(state, item, entry, user, ref, item["approved"])
+        chat = links.get((data["scope"], row["iid"]))
+        if args.json:
+            row["chat_url"] = chat.url if chat else None
+        else:
+            row["chat"] = chat
         rows.append(row)
     group["merge_requests"] = stack(sorted(rows, key=request_order))
 
@@ -153,6 +159,7 @@ def status(args):
     entries = inventory.registered(args.project)
     # Never hold a SQLite transaction across a network request.
     results = list(inventory.collect(entries, refresh=args.refresh, required=bool(args.project)))
+    links = chats.links()
     groups = []
     try:
         with mr_journal.reader() as db:
@@ -166,7 +173,7 @@ def status(args):
                     group.update(forge=project.forge, account=data["user_id"],
                                  **inventory.age(data))
                     state = mr_journal.ReviewJournal(db, data["scope"])
-                    fill(group, state, data, entry, args.mine)
+                    fill(group, state, data, entry, args, links)
     except sqlite3.Error as error:
         raise CheckBlocked(f"cannot read MR state: {error}") from error
     incomplete = any(group["errors"] for group in groups)
