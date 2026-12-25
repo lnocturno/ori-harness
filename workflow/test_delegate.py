@@ -49,6 +49,13 @@ class Delegate(unittest.TestCase):
         )
         return result.stdout
 
+    def assert_dispatch(self, task, model, effort):
+        self.assertEqual(
+            task["dispatch"],
+            dict(task_name="delegate_" + task["attempt"], fork_turns="none",
+                 model=model, reasoning_effort=effort),
+        )
+
     def test_chat_transfers_original_task_to_configured_kimi_once(self):
         body = "  \r\n  Сравни 'x' и \"$HOME\".  \r\n\r\n    $(exit 1) \\n \t\n🙂\n"
         self.catalog("k3.9", "k3.10-pro", "k4-highspeed")
@@ -110,20 +117,7 @@ class Delegate(unittest.TestCase):
         self.assertTrue(Path(task["prompt"]).read_bytes().endswith(body.encode()))
         answer = "    Готово ✓  \r\n\r\n"
         receipt = self.cli(
-            "submit",
-            waiting["id"],
-            "--compact",
-            "--agent",
-            "a",
-            "--attempt",
-            task["attempt"],
-            "--model",
-            "live",
-            "--effort",
-            task["effort"],
-            "--tokens",
-            '{"output":3}',
-            text=answer,
+            *task["submit"][1:], "--agent", "a", "--tokens", '{"output":3}', text=answer
         )
         self.assertIn("Готово ✓".encode(), receipt)
         self.assertEqual(
@@ -146,7 +140,7 @@ class Delegate(unittest.TestCase):
                     text="$ori-delegate " + prefix + body,
                 )
                 task = job["task"]
-                self.assertEqual((task["model"], task["effort"]), ("caller", "xhigh"))
+                self.assert_dispatch(task, "caller", "xhigh")
                 prompt = Path(task["prompt"]).read_bytes()
                 self.assertEqual(prompt.partition(b"User request:\n")[2], body.encode())
 
@@ -293,19 +287,7 @@ class Delegate(unittest.TestCase):
         job = execute("run", "--executor", "native", "--model", "live", "--no-repo", text="example")
         task = job["task"]
         self.assertEqual(execute("status")[0]["id"], job["id"])
-        done = execute(
-            "submit",
-            job["id"],
-            "--model",
-            task["model"],
-            "--effort",
-            task["effort"],
-            "--attempt",
-            task["attempt"],
-            "--agent",
-            "fixture",
-            text="example result",
-        )
+        done = execute(*task["submit"][1:], "--agent", "fixture", text="example result")
         self.assertEqual(done["answer"], "example result")
         self.assertEqual(execute("status"), [])
 
@@ -333,8 +315,7 @@ class Delegate(unittest.TestCase):
         job = self.call(*args, "--model", "selected-native")
         self.assertEqual(job["settings"]["profile"], "native")
         self.assertEqual(job["settings"]["executor"], "native")
-        self.assertEqual(job["task"]["model"], "selected-native")
-        self.assertEqual(job["task"]["effort"], "xhigh")
+        self.assert_dispatch(job["task"], "selected-native", "xhigh")
 
     def codex_state(self):
         path = self.root / "state_5.sqlite"
@@ -354,7 +335,7 @@ class Delegate(unittest.TestCase):
             receipt = json.loads(self.cli("run", "--chat", "--no-repo",
                                           text="$ori-delegate native\r\n" + body))
             task = receipt["task"]
-            self.assertEqual((task["model"], task["effort"]), ("chat-cli", "medium"))
+            self.assert_dispatch(task, "chat-cli", "medium")
             self.assertTrue(Path(task["prompt"]).read_bytes().endswith(body.encode()))
             job = self.call("status", receipt["id"])
             self.submit(job, "--paused")
@@ -371,7 +352,7 @@ class Delegate(unittest.TestCase):
                         CODEX_SQLITE_HOME=str(self.root)):
             job = self.call("run", "--no-repo", "--effort", "high", text=body)
         task = job["task"]
-        self.assertEqual((task["model"], task["effort"]), ("chat-cli", "high"))
+        self.assert_dispatch(task, "chat-cli", "high")
         prompt = Path(task["prompt"]).read_bytes()
         self.assertEqual(prompt.partition(b"User request:\n")[2], body.encode())
 
@@ -386,7 +367,7 @@ class Delegate(unittest.TestCase):
                     self.call("run", "--chat", "--no-repo", text=text)
             self.assertFalse((self.root / "ori-delegate").exists())
             explicit = self.call("run", "--no-repo", "--model", "chosen")
-            self.assertEqual(explicit["task"]["model"], "chosen")
+            self.assertEqual(explicit["task"]["dispatch"]["model"], "chosen")
 
     def test_cli_fails_closed_on_missing_state_and_incompatible_schema(self):
         self.config.unlink()
@@ -410,7 +391,7 @@ class Delegate(unittest.TestCase):
             job = self.call("run", "--chat", "--no-repo", text=message)
         task = job["task"]
         self.assertEqual(job["settings"]["executor"], "native")
-        self.assertEqual((task["model"], task["effort"]), ("chat-a", "medium"))
+        self.assert_dispatch(task, "chat-a", "medium")
         self.config.write_text('delegate = "kimi"\n')
         self.submit(job, "--paused")
         with patch.dict(os.environ, ORI_CALLER_MODEL="chat-b", ORI_CALLER_EFFORT="low"):
@@ -425,9 +406,9 @@ class Delegate(unittest.TestCase):
         with patch.dict(os.environ, ORI_CALLER_MODEL="caller", ORI_CALLER_EFFORT="low"):
             args = ("run", "--executor", "native", "--no-repo")
             task = self.call(*args)["task"]
-            self.assertEqual((task["model"], task["effort"]), ("preferred", "high"))
+            self.assert_dispatch(task, "preferred", "high")
             task = self.call(*args, "--model", "explicit", "--effort", "medium")["task"]
-            self.assertEqual((task["model"], task["effort"]), ("explicit", "medium"))
+            self.assert_dispatch(task, "explicit", "medium")
 
     def test_bad_preferences_block_new_work_only(self):
         job = self.call("run", "--executor", "native", "--model", "chat", "--no-repo")
@@ -641,41 +622,16 @@ class Delegate(unittest.TestCase):
         task = job["task"]
         self.assertIn("the task", Path(task["prompt"]).read_text())
         self.assertEqual(self.call("resume", job["id"]), job)
-        submit = [
-            "submit",
-            job["id"],
-            "--model",
-            task["model"],
-            "--agent",
-            "a",
-            "--attempt",
-            task["attempt"],
-            "--effort",
-        ]
         with self.assertRaisesRegex(CheckError, "model or effort"):
-            self.call(*submit, "low")
-        done = self.call(*submit, "high", text="response")
+            self.submit(job, "--effort", "low")
+        done = self.submit(job)
         self.assertTrue(done["usage_incomplete"])
         self.assertEqual(self.call("status", job["id"])["answer"], "response")
         with self.assertRaisesRegex(CheckError, "stale"):
-            self.call(*submit, "high")
+            self.submit(job)
 
     def submit(self, job, *args, text="response"):
-        task = job["task"]
-        return self.call(
-            "submit",
-            job["id"],
-            "--model",
-            task["model"],
-            "--effort",
-            task["effort"],
-            "--attempt",
-            task["attempt"],
-            "--agent",
-            "agent",
-            *args,
-            text=text,
-        )
+        return self.call(*job["task"]["submit"][1:], "--agent", "agent", *args, text=text)
 
     def test_native_resume_pins_settings_and_totals_multiple_attempts(self):
         self.assertEqual(self.call("status"), [])

@@ -351,21 +351,18 @@ def begin(folder, job):
     return prompt, folder / attempt / "executor"
 
 
-def run(folder, job, args, stdin, *, validate_report=None, retry_context=""):
+def run(folder, job, args, stdin, *, submit, validate_report=None, retry_context=""):
     series = job["settings"].get("git_series")
     submitting = args.action == "submit"
     if submitting:
         # A stale receipt must not change the current assignment.
-        answer, usage = execution.native_result(job.get("task"), args, stdin.read())
+        answer, usage = execution.native_result(job, args, stdin.read())
         if args.execution_seconds is not None:
             require(
-                job.get("history")
-                and 0 <= args.execution_seconds <= time.time() - job["history"][-1]["started"],
+                0 <= args.execution_seconds <= time.time() - job["history"][-1]["started"],
                 "execution seconds must be within the current attempt",
             )
             usage["execution_seconds"] = args.execution_seconds
-        if "history" not in job:  # Existing waiting job from before attempt accounting.
-            job["history"] = [dict(id=args.attempt, started=time.time())]
     elif job["status"] in ("waiting", "completed"):
         return report(job)
     else:
@@ -378,6 +375,11 @@ def run(folder, job, args, stdin, *, validate_report=None, retry_context=""):
         usage = {}
     try:
         if not submitting:
+            if job["settings"]["executor"] == "native":
+                task = execution.native_task(folder / "work", prompt, log, job["settings"], submit)
+                job.update(status="waiting", task=task)
+                save(folder, job)
+                return report(job)
             answer, usage = execution.invoke(folder / "work", prompt, log, job["settings"])
         if submitting or series or validate_report:
             attempt = job["history"][-1]
@@ -391,10 +393,6 @@ def run(folder, job, args, stdin, *, validate_report=None, retry_context=""):
         if validate_report and not paused:
             validate_report(answer)
         return finish(folder, job, "paused" if paused else "completed", usage, answer=answer)
-    except execution.Handoff as request:
-        job.update(status="waiting", task=request.args[0])
-        save(folder, job)
-        return report(job)
     except (Exception, KeyboardInterrupt) as exc:
         finish(folder, job, "paused", usage, error=str(exc) or "interrupted")
         raise
@@ -429,7 +427,8 @@ def dispatch(args, stdin):
             job = start(folder, args, text, settings)
         else:
             job = json.loads((folder / "job.json").read_text())
-        return run(folder, job, args, stdin)
+        submit = ["ori-delegate", "submit", identity, "--compact"]
+        return run(folder, job, args, stdin, submit=submit)
 
 
 def main(argv):

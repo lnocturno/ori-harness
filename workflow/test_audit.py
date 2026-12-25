@@ -163,19 +163,7 @@ class Audit(unittest.TestCase):
     def submit(self, state, answer, *extra, name="native"):
         task = state["passes"][name]["task"]
         return self.call(
-            "submit",
-            state["id"],
-            "--agent",
-            "agent-1",
-            "--attempt",
-            task["attempt"],
-            "--model",
-            task["model"],
-            "--effort",
-            task["effort"],
-            *extra,
-            text=answer,
-            kind=state["kind"],
+            *task["submit"][1:], "--agent", "agent-1", *extra, text=answer, kind=state["kind"]
         )
 
     def commit(self, job, *groups):
@@ -213,8 +201,10 @@ class Audit(unittest.TestCase):
         self.assertEqual(plan["triage"], "native")
         with patch.dict(os.environ, ORI_CALLER_MODEL="author", ORI_CALLER_EFFORT="medium"):
             job = self.call("run", *TASK)
-            task = job["passes"]["native"]["task"]
-            self.assertEqual((task["model"], task["effort"]), ("author", "medium"))
+            launch = job["passes"]["native"]["task"]["dispatch"]
+            self.assertEqual(
+                (launch["model"], launch["reasoning_effort"]), ("author", "medium")
+            )
             audit = self.audit_reply(job, [issue(TEST)])
         with patch.dict(os.environ, ORI_CALLER_MODEL="reviewer", ORI_CALLER_EFFORT="high"):
             review = self.call(*audit["next_triage"][1:], kind="triage")
@@ -222,8 +212,10 @@ class Audit(unittest.TestCase):
             self.submit(review, self.decisions(review, "accepted"))
         with patch.dict(os.environ, ORI_CALLER_MODEL="editor", ORI_CALLER_EFFORT="low"):
             fix = self.fix()
-            task = fix["passes"]["native"]["task"]
-            self.assertEqual((task["model"], task["effort"]), ("editor", "low"))
+            launch = fix["passes"]["native"]["task"]["dispatch"]
+            self.assertEqual(
+                (launch["model"], launch["reasoning_effort"]), ("editor", "low")
+            )
 
     def test_cli_uses_current_thread_only_when_starting_a_native_assignment(self):
         self.config.unlink()
@@ -233,8 +225,10 @@ class Audit(unittest.TestCase):
             self.assertIsNone(self.call("plan", *TASK)["models"]["native"]["model"])
             caller.assert_not_called()
             job = self.call("run", *TASK)
-            task = job["passes"]["native"]["task"]
-            self.assertEqual((task["model"], task["effort"]), ("chat-cli", "medium"))
+            launch = job["passes"]["native"]["task"]["dispatch"]
+            self.assertEqual(
+                (launch["model"], launch["reasoning_effort"]), ("chat-cli", "medium")
+            )
             self.audit_reply(job, [])
             self.call("status", job["id"])
             caller.assert_called_once_with("active")
@@ -301,7 +295,7 @@ class Audit(unittest.TestCase):
         job = self.triage("--run", run["id"])
         self.assertEqual(job["selected"], 3)
         task = job["passes"]["native"]["task"]
-        self.assertEqual(task["effort"], "xhigh")
+        self.assertEqual(task["dispatch"]["reasoning_effort"], "xhigh")
         work = Path(task["workspace"])
         self.assertEqual(git(work, "rev-parse", "HEAD").stdout.strip(), self.base)
         rows = self.journal(work, "show")["items"]
@@ -1184,20 +1178,7 @@ class Audit(unittest.TestCase):
         def finish(job, repo):
             task = job["passes"]["native"]["task"]
             record_findings(Path(task["workspace"]), issue(TEST), issue(SECOND, job["id"]))
-            return command(
-                repo,
-                "submit",
-                job["id"],
-                "--model",
-                task["model"],
-                "--effort",
-                task["effort"],
-                "--attempt",
-                task["attempt"],
-                "--agent",
-                job["id"],
-                text="Assessment",
-            )
+            return command(repo, *task["submit"][1:], "--agent", job["id"], text="Assessment")
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             jobs = list(pool.map(lambda p: command(p, "run", *TASK, *NATIVE), (linked, self.repo)))
@@ -1673,7 +1654,7 @@ class Audit(unittest.TestCase):
             self.assertTrue(prompt.endswith(request.encode()))
             self.assertIn(self.base.encode(), prompt)
             self.assertNotIn(GUI.encode(), prompt)
-            self.assertEqual(task["effort"], "xhigh")
+            self.assertEqual(task["dispatch"]["reasoning_effort"], "xhigh")
             self.assertEqual(self.call("resume", job["id"]), job)
             done = self.submit(job, "Assessment")
             self.assertEqual(done["status"], "completed")
@@ -1743,7 +1724,7 @@ class Audit(unittest.TestCase):
     def test_pause_resume_and_stale_assignment(self):
         first = self.call("run", *TASK, *NATIVE, "--effort", "ultra")
         task = first["passes"]["native"]["task"]
-        self.assertEqual(task["effort"], "ultra")
+        self.assertEqual(task["dispatch"]["reasoning_effort"], "ultra")
         with self.assertRaisesRegex(CheckError, "model or effort"):
             self.submit(first, "wrong", "--model", "another")
         paused = self.submit(first, "Partial result", "--paused")
