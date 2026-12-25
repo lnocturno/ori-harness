@@ -32,7 +32,7 @@ class GitLabFixture(GitLab):
         self.parents = ["tip", "head"]
         self.pipeline = dict(sha="head", status="success")
 
-    def post(self, path, payload, *, method="POST"):
+    def read_api(self, path, *, variables=None):
         assert path == "graphql"
         node = dict(iid="1", title="Fix", webUrl="mr", draft=False,
                     author=dict(id="gid://gitlab/User/2"),
