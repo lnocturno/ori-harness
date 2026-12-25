@@ -57,10 +57,31 @@ as review states change. Projects listed in `config.toml` appear in the
 order of their sections, followed by other registered projects by name.
 The default scope is the authenticated author's requests.
 Set `maintainer = true` on a project to include other
-authors there. A star marks your requests in those projects. Use `--mine`
-to narrow the view. The MR column links directly to the request on either
-forge. The footer counts open requests, drafts and successful agent reviews,
-then lists projects with no matching requests. Failed queries appear separately.
+authors there. A `★` to the left of the MR column marks your requests in
+those projects. Use `--mine` to narrow the view. The footer counts open
+requests, drafts and successful agent reviews, then lists projects with
+no matching requests. Failed queries appear separately.
+
+Click the request number to open GitHub or GitLab. When the CHAT column
+shows `↗`, click anywhere in that cell to open the development chat.
+A dash (`—`) means there is no available link.
+
+On terminals at least 120 columns wide, CHAT adds the current display
+name when there is room for at least 48 columns of TITLE and 12 of CHAT.
+Long names end in an ellipsis. Narrow terminals and requests with an
+unavailable name keep the clickable arrow.
+
+The first confirmed [publication](AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
+from a supported chat records its provider and thread ID locally. Later
+publications, reviews and executor choices leave the link in place.
+Redirected output and JSON omit names. JSON includes the local `chat_url`
+or `null`. The URL contains a private thread ID and stays off the forge.
+
+Codex is the current chat provider. It identifies the publishing chat
+through `CODEX_THREAD_ID` and reads display names from the local Codex
+database only for saved IDs in visible rows. Opening a chat in ChatGPT
+Desktop requires a terminal that supports
+[`codex://` links](https://learn.chatgpt.com/docs/app/commands#deep-links).
 
 Within each project, agent-reviewed requests with no remaining agent work
 come first. Approved changes without open human threads lead, followed by

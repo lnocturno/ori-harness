@@ -15,6 +15,12 @@ the skill. For an external executor, register its name in
 process setup and session checks in its adapter. Adding an executor
 does not require a separate version of each skill.
 
+The calling chat belongs to the coordinator. Keep chat providers separate
+from execution settings. Register a provider in [agents/chats.py](../workflow/agents/chats.py).
+Its adapter identifies the current thread, builds a link for a valid ID
+and resolves display names for a batch of IDs. A saved reference selects
+its own provider even when another agent runs `ori mr status`.
+
 Give a task its own [skill](../skills) when a user would invoke it independently.
 Describe when to use it in the frontmatter. In `SKILL.md`, state the goal and
 constraints and link to `references/` for uncommon cases. Put repeatable
@@ -53,7 +59,8 @@ commit the new submodule revision here.
 | --- | --- |
 | [patch_lint.py](../projects/patch_lint.py) | Parse [lint settings](PROJECTS.md#configure-worker-lint), check prerequisites and select Ruff inputs. |
 | [workflow/delegate.py](../workflow/delegate.py), [execution.py](../workflow/execution.py), [task_tree.py](../workflow/task_tree.py) | Standalone delegation, shared execution and private checkouts with Git history and recursive submodules. |
-| [Codex](../workflow/agents/codex/), [chat.py](../workflow/agents/codex/chat.py), [state.py](../workflow/agents/codex/state.py) | Decode the original delegation request and read the calling thread's model and effort when a new native run needs a model. |
+| [Codex](../workflow/agents/codex/), [chat.py](../workflow/agents/codex/chat.py), [state.py](../workflow/agents/codex/state.py) | Decode delegation requests, read the caller's model and effort for new native runs and open the current local state database read-only. |
+| [Chat providers](../workflow/agents/chats.py), [Codex threads](../workflow/agents/codex/threads.py) | Identify the calling chat and resolve saved references to links and optional names. |
 | [Kimi CLI](../workflow/agents/kimi/cli.py), [session.py](../workflow/agents/kimi/session.py) | Select the Kimi model, prepare the sandbox and verify the answer and usage from the CLI session. |
 | [audit/cli.py](../workflow/audit/cli.py), [investigation.py](../workflow/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |
 | [project_sources.py](../workflow/project_sources.py) | Pin revisions and enforce export exclusions using the [shared registry](../workflow/project_registry.py). |
@@ -75,6 +82,7 @@ commit the new submodule revision here.
 | [workflow/mr/state.py](../workflow/mr/state.py) | Owns the versioned SQLite schema, per-MR locks, checkpoints and saved plans. |
 | [workflow/mr/review/plan.py](../workflow/mr/review/plan.py) | Selects review actions and exposes the next dispatchable roles. |
 | [workflow/mr/status.py](../workflow/mr/status.py), [workflow/mr/table.py](../workflow/mr/table.py) | Select personal and maintainer requests, combine observations with current journal receipts and display project groups for `ori mr status`. |
+| [workflow/mr/chats.py](../workflow/mr/chats.py) | Record one local development chat per account and request after confirmed publication. |
 | [workflow/mr/fix.py](../workflow/mr/fix.py) | Inspect agent threads as the author and guard approved replies and deferrals. [ori-mr-fix](../skills/ori-mr-fix/SKILL.md) owns investigation and plan approval. |
 | [workflow/mr/cli.py](../workflow/mr/cli.py) | Registers the `ori mr` command tree, dispatches reviews and displays queue status. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
 | [workflow/mr/inventory.py](../workflow/mr/inventory.py) | Refresh compact forge observations, bound concurrency and share the disposable SQLite inventory between processes. |
