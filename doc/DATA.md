@@ -91,6 +91,7 @@ Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 | Path | Contents |
 | --- | --- |
 | `ori-harness/projects.sqlite3` | Project names, checkout locations and branches |
+| `ori-harness/mr-chats.sqlite3` | One development chat (provider and thread ID) per forge account, repository and request number |
 | `ori-delegate/ID/` | Original request, prompt, attempt records, workspace, answers and possible patch |
 | `ori-harness/journal/journal.sqlite3` | Findings, evidence, decisions, review references, audit questions and receipts |
 | `ori-harness/audit/runs/` | Audit, assessment and repair plans, reports and unfinished workspaces |

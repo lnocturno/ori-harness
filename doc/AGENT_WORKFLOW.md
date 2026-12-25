@@ -198,6 +198,14 @@ the second one in a new file. A successful preparation only pins the plan.
 A successful `submit` confirms the remote request and reports its URL,
 revision and action (`created`, `reused` or `recovered`).
 
+When a chat provider identifies the calling conversation, `submit` saves
+the provider, thread ID and forge account scope in the private attempt
+file. The choice of task executor does not affect the chat. Confirmation links
+the request to that chat for [personal status](MR_MONITOR.md#view-personal-status).
+Recovery with `verify` uses the submitting chat. Later publications leave
+the first link in place. A `chat_warning` reports a local write failure
+after a successful publication.
+
 A non-fast-forward update requires explicit authorization and
 `--rewrite-from SHA` matching the pinned previous remote tip. A moved
 remote requires reassessment. If creation was interrupted, keep both
