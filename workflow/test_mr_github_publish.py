@@ -15,8 +15,11 @@ import mr.publish as publisher
 import ori_cli
 from fixture_projects import bind_fixture, fixture
 from git_ops import git
+from mr import chats
 from test_mr_github import Fixture
 from tests.driver_reports import DriverReports
+
+from agents.chats import ChatRef
 
 UPSTREAM = "https://github.com/example/driver.git"
 DRIVER = "https://github.com/example/sdk.git"
@@ -338,7 +341,9 @@ class GitHubPublicationTest(Publication):
     def test_inconclusive_post_allows_only_readback_of_recorded_request(self):
         self.prepare()
         self.api.delay = self.api.lose_response = True
-        result = self.publish("--draft", status="BLOCKED")
+        original = ChatRef("editor", "submitting-chat")
+        with patch("agents.chats.current", return_value=original):
+            result = self.publish("--draft", status="BLOCKED")
         self.assertIn("creation unconfirmed", result["errors"][0])
         self.assertIn("already attempted", self.publish(status="BLOCKED")["errors"][0])
         self.assertIn("cannot confirm", self.verify(status="FAIL")["errors"][0])
@@ -347,8 +352,12 @@ class GitHubPublicationTest(Publication):
         self.api.pr.update(draft=True, body="different")
         self.body.write_text("different")
         self.assertIn("description", self.verify(status="FAIL")["errors"][0])
+        self.assertFalse(chats.database().exists())
         self.api.pr["body"] = "intent"
-        self.assertTrue(self.verify()["draft"])
+        with patch("agents.chats.current", return_value=ChatRef("other", "recovery")):
+            self.assertTrue(self.verify()["draft"])
+        self.assertEqual(chats.links(), {(self.api.scope, 1): original})
+        self.assertNotIn(original.thread_id, json.dumps(self.api.writes))
         self.assertEqual((len(self.api.writes), len(self.pushes)), (1, 1))
         self.gitlinks.assert_called_once()
 

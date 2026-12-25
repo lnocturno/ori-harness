@@ -13,8 +13,11 @@ from unittest.mock import patch
 import ori_cli
 from fixture_projects import bind_fixture
 from git_ops import CheckBlocked, CheckError, git
+from mr import chats
 from mr.forge.gitlab import GitLab
 from mr.publish import prepare, publish, verify, verify_commit_gitlinks
+
+from agents.chats import ChatRef
 
 
 class Project(GitLab):
@@ -98,6 +101,29 @@ class PublicationFixture(unittest.TestCase):
 
 
 class PublicationTest(PublicationFixture):
+    def test_subsequent_publications_never_replace_the_first_chat(self):
+        first = ChatRef("editor", "project/topic")
+        with patch("agents.chats.current", return_value=first):
+            self.publish(self.plan, "Feature", "body")
+        self.assertNotIn(first.thread_id, json.dumps(self.api.rows))
+        plan = prepare(self.api, "topic", "develop")
+        with patch("agents.chats.current", return_value=ChatRef("other", "update")):
+            self.publish(plan, "Feature", "body")
+            self.publish(plan, "Feature", "body")
+        self.assertEqual(chats.links(), {(self.api.scope, 1): first})
+
+    def test_publication_without_a_calling_chat_creates_no_link(self):
+        with patch("agents.chats.current", return_value=None):
+            self.publish(self.plan, "Feature", "body")
+        self.assertFalse(chats.database().exists())
+
+    def test_local_chat_failure_does_not_invalidate_publication(self):
+        with (patch("agents.chats.current", return_value=ChatRef("editor", "local")),
+              patch("mr.chats.remember", side_effect=OSError("read-only"))):
+            result = self.publish(self.plan, "Feature", "body")
+        self.assertEqual(result["status"], "PASS")
+        self.assertIn("read-only", result["chat_warning"])
+
     def test_library_publication_uses_main_and_honors_a_required_report(self):
         self.exercise_publication("lib", "required project checks failed")
 
