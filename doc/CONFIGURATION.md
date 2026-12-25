@@ -99,6 +99,13 @@ Offline plans and resumed jobs skip the lookup.
 `waiting`. An active coordinator must dispatch the agent and submit its
 answer. A model ID alone cannot complete that handoff. Prefer the
 [chat examples](AGENT_WORKFLOW.md#delegate-a-task) for native work.
+
+The waiting `task` contains `dispatch` arguments for a fresh child and a
+`submit` argument list for its response. The coordinator supplies the
+workspace and prompt paths in the child message, then adds the actual
+child ID to the submission and sends the answer on stdin. Each new
+attempt has its own arguments. Use the latest task from the owning run.
+
 For an unattended shell run choose a configured CLI executor. Only
 `ori-delegate run` also accepts a trusted executable via `--executor PATH`
 with explicit `--model` and `--effort`.
