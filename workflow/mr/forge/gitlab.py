@@ -10,15 +10,58 @@ from urllib.parse import quote, urlencode, urlsplit
 from git_ops import CheckError
 
 from mr.forge.origin import project_from_origin
+from mr.forge.pages import requests
 from mr.model import CheckResult, DiffRefs, Discussion, Finding, Note, Patch
 from mr.review.anchors import locate
 from mr.snapshot import ReviewSnapshots, describe_request
+
+OPEN_REQUESTS = """
+query Inventory($path: ID!, $after: String) {
+  currentUser { id }
+  project(fullPath: $path) {
+    id fullPath
+    mergeRequests(first: 30, after: $after, state: opened, sort: CREATED_ASC) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        iid title webUrl draft author { id username name }
+        sourceProject { id } targetProject { id } sourceBranch targetBranch
+        diffHeadSha diffRefs { baseSha startSha headSha }
+        approvedBy(first: 2) { nodes { id } }
+      }
+    }
+  }
+}
+"""
+
+
+def numeric_id(node, kind):
+    prefix = f"gid://gitlab/{kind}/"
+    value = node["id"]
+    if (not isinstance(value, str) or not value.startswith(prefix)
+            or not value[len(prefix):].isdecimal()):
+        raise ValueError(f"invalid GitLab {kind} ID")
+    return int(value[len(prefix):])
+
+
+def listed(row, host, project_id):
+    if numeric_id(row["targetProject"], "Project") != project_id:
+        raise ValueError("unexpected GitLab target project")
+    source = row["sourceProject"]
+    author = dict(row["author"], id=numeric_id(row["author"], "User"))
+    return dict(
+        iid=int(row["iid"]), title=row["title"], web_url=row["webUrl"], draft=row["draft"],
+        author=author, state="open", description=None,
+        source_repository=(f"gitlab/{host}/{numeric_id(source, 'Project')}" if source else None),
+        target_repository=f"gitlab/{host}/{project_id}",
+        source_branch=row["sourceBranch"], target_branch=row["targetBranch"],
+        head=row["diffHeadSha"], refs=row["diffRefs"], approvals=row.get("approvedBy"),
+    )
 
 
 class GitLab(ReviewSnapshots):
     diff_wait = 30
 
-    def __init__(self, repo):
+    def __init__(self, repo, *, inventory=False):
         url = subprocess.check_output(
             ["git", "-C", repo, "remote", "get-url", "origin"], text=True
         ).strip()
@@ -27,12 +70,20 @@ class GitLab(ReviewSnapshots):
         self.merge_bases = {}
         if not shutil.which("glab"):
             raise ValueError("install the GitLab CLI (glab) to read merge requests")
-        project = self.get("/projects/" + quote(self.project, safe=""))
-        self.project_id = project["id"]
-        self.squash_option = project.get("squash_option")
-        self.mrs = f"/projects/{self.project_id}/merge_requests"
-        self.user_id = self.get("/user")["id"]
-        self.scope = f"gitlab/{self.host}/{project['id']}/{self.user_id}"
+        self.scope = None
+        if not inventory:
+            project = self.get("/projects/" + quote(self.project, safe=""))
+            self.squash_option = project.get("squash_option")
+            self.identify(project["id"], self.get("/user")["id"])
+
+    def identify(self, project_id, user_id):
+        scope = f"gitlab/{self.host}/{project_id}/{user_id}"
+        if self.scope and self.scope != scope:
+            raise ValueError("GitLab project or account changed during inventory")
+        self.scope = scope
+        self.project_id = project_id
+        self.user_id = user_id
+        self.mrs = f"/projects/{project_id}/merge_requests"
 
     def environment(self):
         # glab keys credentials by hostname and configures the API port separately.
@@ -64,39 +115,43 @@ class GitLab(ReviewSnapshots):
     def reference(self, iid):
         return f"!{iid}"
 
-    def open_rows(self):
-        return self.get(
-            self.mrs, paginate=True, state="opened", scope="all", order_by="created_at", sort="asc"
-        )
-
     def list_open(self):
-        return [dict(iid=row["iid"], draft=row["draft"], author=author_item(row["author"]),
-                     title=row["title"], web_url=row["web_url"], raw=row)
-                for row in self.open_rows()]
+        def page(cursor):
+            result = self.post("graphql", dict(query=OPEN_REQUESTS,
+                                                variables=dict(path=self.project, after=cursor)))
+            if result.get("errors") or not result.get("data"):
+                raise ValueError(f"GitLab inventory query failed: {result.get('errors')}")
+            data = result["data"]
+            project = data["project"]
+            if not project or project["fullPath"].lower() != self.project.lower():
+                raise ValueError("unexpected GitLab repository")
+            self.identify(numeric_id(project, "Project"), numeric_id(data["currentUser"], "User"))
+            return project["mergeRequests"]
+
+        return [listed(row, self.host, self.project_id) for row in requests(page)]
 
     def batch(self, rows, submit):
-        # A GitLab list may omit diff refs. Load those once, without the second
-        # metadata round trip required for a live review.
         tips = {branch: submit(self.branch_tip, branch)
-                for branch in dict.fromkeys(r["raw"]["target_branch"] for r in rows)}
+                for branch in dict.fromkeys(r["target_branch"] for r in rows)}
 
         def revision(row):
-            iid = row["iid"]
-            if row["raw"].get("diff_refs"):
-                data, raw = self.metadata(iid, row["raw"])
-            else:
-                data, raw = self.read(iid)
-            return describe_request(data, lambda branch: tips[branch].result(),
-                                    lambda: self.diff_refs(data, raw), self.merge_base)
+            refs = row["refs"] or {}
+            mr = dict(iid=row["iid"], diff_refs={k + "_sha": refs.get(k + "Sha")
+                                                 for k in ("base", "head", "start")})
+            item = describe_request(row, lambda branch: tips[branch].result(),
+                                    lambda: self.diff_refs(row, mr), self.merge_base)
+            item["approvals"] = row["approvals"]
+            return item
 
         for row in rows:
-            yield (row, submit(revision, row), submit(self.discussions, row["iid"]),
-                   submit(self.approved, row))
+            yield row, submit(revision, row), submit(self.discussions, row["iid"])
 
     def approved(self, item):
-        approvals = self.get(f"{self.mrs}/{item['iid']}/approvals")
-        return any(entry["user"]["id"] != item["author"]["id"]
-                   for entry in approvals["approved_by"])
+        # Two distinct approvers suffice even if the request author is one of them.
+        approvers = item["approvals"]
+        if not approvers or not isinstance(approvers.get("nodes"), list):
+            raise ValueError("GitLab omitted approvers")
+        return any(numeric_id(user, "User") != item["author"]["id"] for user in approvers["nodes"])
 
     def discussion_path(self, iid, discussion_id):
         return f"{self.mrs}/{iid}/discussions/{quote(discussion_id, safe='')}"

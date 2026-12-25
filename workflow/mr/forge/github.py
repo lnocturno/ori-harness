@@ -167,7 +167,7 @@ class GitHub(ReviewSnapshots):
                         if tip and (tip, head) not in pairs:
                             pairs[tip, head] = submit(self.compare, tip, head)
             for row in group:
-                yield row, submit(revision, row), submit(self.feedback, row, page), None
+                yield row, submit(revision, row), submit(self.feedback, row, page)
 
     def feedback(self, row, page):
         iid = row["iid"]

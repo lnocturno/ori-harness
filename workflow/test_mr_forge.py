@@ -194,7 +194,7 @@ required_submodules = []
                   patch.object(mr_publication, "prepare",
                                return_value={"target": target}) as prepare):
                 self.assertEqual(ori_cli.main(argv), 0, out.getvalue())
-            self.adapter.assert_called_with(self.root)
+            self.adapter.assert_called_with(self.root, inventory=False)
             prepare.assert_called_once_with(self.adapter.return_value, None, target, None)
             plan = json.loads(out.getvalue())
             self.assertEqual(plan["target"], target)
