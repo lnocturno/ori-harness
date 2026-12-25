@@ -4,6 +4,7 @@ import io
 import json
 import os
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from contextlib import closing, redirect_stdout
@@ -17,6 +18,7 @@ import ori_cli
 import project_registry
 from fixture_projects import fixture
 from mr import chats
+from mr.forge.gitlab import GitLab
 from mr.inventory import fetch
 from mr.model import digest
 from mr.observations import compact
@@ -282,6 +284,36 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertIn("expected", app["errors"][0])
         self.assertIn("incomplete page", driver["errors"][0])
         self.assertEqual(driver["merge_requests"][0]["agent"]["state"], "unknown")
+
+    def test_failed_discussions_keep_a_safe_reason_until_refresh(self):
+        registry = project_registry.Registry(dict(app=self.entry))
+        live = object.__new__(GitLab)
+        live.repo, live.host, live.mrs = self.home, self.api.host, self.api.mrs
+        failed = subprocess.CalledProcessError(
+            1, ["glab"], output=b"private partial page", stderr=b"glab: private (HTTP 503)",
+        )
+        with (patch("mr.inventory.project_registry.load", return_value=registry),
+              patch.object(LocalProject, "checkout", return_value=self.home),
+              patch("mr.forge.bind.projects.select", return_value=fixture("app")),
+              patch("mr.forge.bind.GitLab", return_value=self.api),
+              patch.object(self.api, "discussions", live.discussions),
+              patch("mr.forge.gitlab.time.sleep") as delay,
+              patch("mr.forge.gitlab.subprocess.check_output",
+                    side_effect=[failed, failed, b""]) as cli):
+            result = self.invoke("--refresh", code=2)
+            self.assertEqual(result["status"], "INCOMPLETE")
+            cached = self.invoke(code=2)
+            self.assertEqual(cli.call_count, 2)
+            delay.assert_called_once()
+            self.assertNotIn("private", json.dumps(cached))
+            project, = cached["projects"]
+            self.assertIn("HTTP 503", project["errors"][0])
+            self.assertIn("discussions", project["errors"][0])
+            self.assertEqual(project["merge_requests"][0]["agent"]["state"], "unknown")
+            current = self.invoke("--refresh")
+            self.assertEqual(current["status"], "PASS")
+            self.assertFalse(current["projects"][0]["errors"])
+            self.assertEqual(cli.call_count, 3)
 
     def test_missing_approval_does_not_hide_thread_counts(self):
         with patch.object(self.api, "approved", side_effect=ValueError("not available")):

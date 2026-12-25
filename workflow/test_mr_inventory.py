@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -171,6 +172,25 @@ class InventoryTest(unittest.TestCase):
                 self.assertTrue(listing["scope"])
                 remote.assert_called_once()
                 self.assertEqual(remote.call_args.args[0], "graphql")
+
+    def test_gitlab_listing_repeats_the_same_query_after_timeout(self):
+        git(self.home, "remote", "add", "origin", "https://lab/group/driver.git")
+        with patch("mr.forge.gitlab.shutil.which", return_value="glab"):
+            api = client(self.home, fixture("app"), inventory=True)
+        page = GitLabFixture().read_api("graphql")
+        timeout = subprocess.TimeoutExpired("glab", 30)
+        with (patch("mr.forge.gitlab.time.sleep") as delay,
+              patch("mr.forge.gitlab.subprocess.check_output",
+                    side_effect=[timeout, json.dumps(page).encode()]) as cli):
+            row, = api.list_open()
+        self.assertEqual(row["iid"], 1)
+        first, second = cli.call_args_list
+        self.assertEqual(first, second)
+        self.assertEqual(first.args[0][-4:], ["POST", "graphql", "--input", "-"])
+        payload = json.loads(first.kwargs["input"])
+        self.assertIn("query Inventory", payload["query"])
+        self.assertEqual(payload["variables"], dict(path="group/driver", after=None))
+        delay.assert_called_once()
 
     def test_listing_rejects_repeated_pages_and_account_changes(self):
         api = Fixture()
