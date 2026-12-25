@@ -5,6 +5,35 @@ import subprocess
 from mr.model import CI, MergeCI, Snapshot, revision
 
 
+def describe_request(data, branch_tip, diff_refs, merge_base):
+    """Apply the same revision checks to live reads and independent inventory jobs."""
+    item = {key: data[key] for key in (
+        "iid", "draft", "state", "title", "description", "author", "web_url",
+    )}
+    for key in ("labels", "milestone"):
+        if data.get(key):
+            item[key] = data[key]
+    item.update(version=None, ci=None)
+    if not data["source_repository"] or not data["head"]:
+        return item
+    if data["state"] == "open":
+        item["target_tip"] = branch_tip(data["target_branch"])
+        if not item["target_tip"]:
+            raise ValueError("target branch has no commit")
+    refs, order = diff_refs()
+    if not refs or not refs["base"] or refs["head"] != data["head"]:
+        return item
+    # A closed request can outlive its branch. Preserve its historical endpoints.
+    tip = item.get("target_tip")
+    if tip and tip != refs.get("start") and merge_base(tip, data["head"]) != refs["base"]:
+        return item
+    version = revision(data, refs["base"])
+    item.update(version=version, diff={"id": version["id"], **refs})
+    if order is not None:
+        item["order"] = order
+    return item
+
+
 class ReviewSnapshots:
     """Adapters supply request metadata, native diff coordinates and Git object IDs."""
 
@@ -16,33 +45,9 @@ class ReviewSnapshots:
         return self.merge_bases[pair]
 
     def observe_request(self, iid):
-        return self.describe_request(*self.read(iid), self.branch_tip)
-
-    def describe_request(self, data, raw, branch_tip):
-        item = {key: data[key] for key in (
-            "iid", "draft", "state", "title", "description", "author", "web_url",
-        )}
-        for key in ("labels", "milestone"):
-            if data.get(key):
-                item[key] = data[key]
-        item.update(version=None, ci=None)
-        if not data["source_repository"] or not data["head"]:
-            return item, raw
-        if data["state"] == "open":
-            item["target_tip"] = branch_tip(data["target_branch"])
-            if not item["target_tip"]:
-                raise ValueError("target branch has no commit")
-        refs, order = self.diff_refs(data, raw)
-        if not refs or not refs["base"] or refs["head"] != data["head"]:
-            return item, raw
-        # A closed request can outlive its branch. Preserve its historical endpoints.
-        tip = item.get("target_tip")
-        if tip and tip != refs.get("start") and self.merge_base(tip, data["head"]) != refs["base"]:
-            return item, raw
-        version = revision(data, refs["base"])
-        item.update(version=version, diff={"id": version["id"], **refs})
-        if order is not None:
-            item["order"] = order
+        data, raw = self.read(iid)
+        item = describe_request(data, self.branch_tip, lambda: self.diff_refs(data, raw),
+                                self.merge_base)
         return item, raw
 
     def load_ci(self, item, raw, *, summary):
