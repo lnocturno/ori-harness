@@ -35,5 +35,5 @@ def client(root, project, *, inventory=False):
     if project.forge == "github":
         return GitHub(root, project.github_repository, inventory=inventory)
     if project.forge == "gitlab":
-        return GitLab(root)
+        return GitLab(root, inventory=inventory)
     raise ValueError(f"{project.name}: unsupported MR forge {project.forge!r}")
