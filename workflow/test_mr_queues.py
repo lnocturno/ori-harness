@@ -115,7 +115,7 @@ include_own = false
 review_existing = false
 """)
             status = self.cli("status", "--all")
-            github.assert_called_once_with(repo, "example/driver")
+            github.assert_called_once_with(repo, "example/driver", inventory=True)
             self.assertEqual(status["errors"], [])
             self.assertEqual([r["reference"] for r in status["merge_requests"]],
                              ["!1", "!1", "#1"])

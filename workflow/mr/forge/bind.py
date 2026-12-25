@@ -31,9 +31,9 @@ def open_forge(path, capability, *, expected=None):
     return project, client(root, project)
 
 
-def client(root, project):
+def client(root, project, *, inventory=False):
     if project.forge == "github":
-        return GitHub(root, project.github_repository)
+        return GitHub(root, project.github_repository, inventory=inventory)
     if project.forge == "gitlab":
         return GitLab(root)
     raise ValueError(f"{project.name}: unsupported MR forge {project.forge!r}")

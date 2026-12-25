@@ -8,9 +8,28 @@ from git_ops import CheckError
 
 from mr.forge.github_threads import GitHubThreads, author
 from mr.forge.origin import github_project
+from mr.forge.pages import requests
 from mr.model import CheckResult, Patch
 from mr.review.anchors import locate
 from mr.snapshot import ReviewSnapshots, describe_request
+
+OPEN_REQUESTS = """
+query OpenRequests($owner: String!, $name: String!, $after: String) {
+  viewer { id }
+  repository(owner: $owner, name: $name) {
+    id nameWithOwner
+    pullRequests(states: OPEN, first: 50, after: $after,
+                 orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        iid: number title url isDraft author { login ... on Node { id } }
+        baseRefName baseRefOid baseRef { name target { oid } }
+        headRefName headRefOid headRepository { nameWithOwner }
+      }
+    }
+  }
+}
+"""
 
 
 def branch_request(pr):
@@ -37,6 +56,24 @@ def metadata(pr, project, iid):
     )
 
 
+def listed(pr, project):
+    source = pr["headRepository"]
+    branch = pr["baseRef"]
+    if branch and branch["name"] != pr["baseRefName"]:
+        raise ValueError("unexpected GitHub branch reference")
+    user = pr["author"]
+    return dict(
+        iid=pr["iid"], title=pr["title"], web_url=pr["url"], draft=pr["isDraft"],
+        author=dict(id=user["id"], username=user["login"]) if user else dict(id="deleted"),
+        state="open", description=None,
+        source_repository="github.com/" + source["nameWithOwner"].lower() if source else None,
+        target_repository="github.com/" + project.lower(),
+        source_branch=pr["headRefName"], target_branch=pr["baseRefName"],
+        head=pr["headRefOid"], advertised=pr["baseRefOid"],
+        tip=branch["target"]["oid"] if branch else None,
+    )
+
+
 def public_note(row):
     return dict(id=row["id"], author=author(row["user"]), body=row["body"] or "",
                 url=row["html_url"], created_at=row.get("submitted_at", row.get("created_at")),
@@ -47,18 +84,25 @@ class GitHub(ReviewSnapshots):
     host = "github.com"
     diff_wait = 0
 
-    def __init__(self, repo, project):
+    def __init__(self, repo, project, *, inventory=False):
         self.repo = repo
         self.project = project
         self.prefix = f"repos/{project}"
-        target = self.api(self.prefix)
-        if target["full_name"].lower() != project.lower():
-            raise ValueError("GitHub repository differs from the configured target")
-        self.target = target
-        self.user_id = self.api("user")["node_id"]
-        self.scope = f"github/github.com/{target['node_id']}/{self.user_id}"
         self.threads = GitHubThreads(self)
         self.merge_bases = {}
+        self.scope = None
+        if not inventory:
+            self.target = self.api(self.prefix)
+            if self.target["full_name"].lower() != project.lower():
+                raise ValueError("GitHub repository differs from the configured target")
+            self.identify(self.target["node_id"], self.api("user")["node_id"])
+
+    def identify(self, repo_id, viewer):
+        scope = f"github/github.com/{repo_id}/{viewer}"
+        if not repo_id or not viewer or (self.scope and self.scope != scope):
+            raise ValueError("GitHub repository or account changed during inventory")
+        self.scope = scope
+        self.user_id = viewer
 
     def api(self, path, *, payload=None, paginate=False, method="POST"):
         command = ["gh", "api", "--hostname", "github.com", path]
@@ -82,37 +126,55 @@ class GitHub(ReviewSnapshots):
     def reference(self, iid):
         return f"#{iid}"
 
-    def open_rows(self):
-        return self.pages("pulls?state=open&sort=created&direction=asc")
-
     def list_open(self):
-        return [dict(iid=row["number"], draft=row["draft"], author=author(row["user"]),
-                     title=row["title"], web_url=row["html_url"], raw=row)
-                for row in self.open_rows()]
+        owner, name = self.project.split("/")
+
+        def page(cursor):
+            result = self.threads.query(OPEN_REQUESTS, owner=owner, name=name, after=cursor)
+            repo = result["repository"]
+            if not repo or repo["nameWithOwner"].lower() != self.project.lower():
+                raise ValueError("unexpected GitHub repository")
+            self.identify(repo["id"], result["viewer"]["id"])
+            return repo["pullRequests"]
+
+        return [listed(pr, self.project) for pr in requests(page)]
 
     def batch(self, rows, submit):
-        tips = {branch: submit(self.branch_tip, branch)
-                for branch in dict.fromkeys(r["raw"]["base"]["ref"] for r in rows)}
+        # The advertised base and the live ref can differ. Compare both to
+        # the same head concurrently, once per distinct pair.
+        pairs = {}
+
+        def merge_base(tip, head):
+            return pairs[tip, head].result()
 
         def revision(row):
-            raw = row["raw"]
-            data = metadata(raw, self.project, row["iid"])
-            return describe_request(data, lambda branch: tips[branch].result(),
-                                    lambda: self.diff_refs(data, raw), self.merge_base)
+            def refs():
+                base = row["advertised"]
+                head = row["head"]
+                if not base:
+                    return None, None
+                return dict(base=merge_base(base, head), head=head), None
+
+            return describe_request(row, lambda branch: row["tip"], refs, merge_base)
 
         for start in range(0, len(rows), 10):
             group = rows[start:start + 10]
             page = submit(self.threads.batch, [r["iid"] for r in group])
             for row in group:
+                head = row["head"]
+                if row["source_repository"] and head:
+                    for tip in (row["advertised"], row["tip"]):
+                        if tip and (tip, head) not in pairs:
+                            pairs[tip, head] = submit(self.compare, tip, head)
+            for row in group:
                 yield row, submit(revision, row), submit(self.feedback, row, page), None
 
     def feedback(self, row, page):
         iid = row["iid"]
-        raw = row["raw"]
         pr = page.result()[f"pr{iid}"]
-        if (not pr or pr["number"] != iid or pr["headRefOid"] != raw["head"]["sha"]
-                or pr["headRefName"] != raw["head"]["ref"]
-                or pr["baseRefName"] != raw["base"]["ref"]):
+        if (not pr or pr["number"] != iid or pr["headRefOid"] != row["head"]
+                or pr["headRefName"] != row["source_branch"]
+                or pr["baseRefName"] != row["target_branch"]):
             raise ValueError("PR changed during inventory")
         if any(pr[k]["pageInfo"]["hasNextPage"] for k in ("reviews", "comments")):
             return self.discussions(iid)
