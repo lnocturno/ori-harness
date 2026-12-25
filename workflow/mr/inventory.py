@@ -25,12 +25,18 @@ def fetch(api: InventoryForge, *, everyone, previous=None):
     rows = api.list_open()
     # The listing authenticates the account. Preserve broader coverage only
     # when refreshing that same account and project.
+    bases = {}
     if previous and previous["scope"] == api.scope:
         everyone = everyone or previous["everyone"]
+        for row in previous["requests"]:
+            if (version := row.get("version")) and row.get("target_tip"):
+                bases[row["target_tip"], version["head"]] = version["base"]
     requests = [r for r in rows if everyone or r["author"]["id"] == api.user_id]
     records = []
     with ThreadPoolExecutor(max_workers=10) as pool:
-        jobs = list(api.batch(requests, pool.submit))
+        # Only the inventory may consult previous results. Never seed the
+        # review client's live merge-base cache from the disposable store.
+        jobs = list(api.batch(requests, pool.submit, bases))
         for listed, pin, notes in jobs:
             record = {k: listed[k] for k in ("iid", "author", "draft", "title", "web_url")}
             record.update(reference=api.reference(listed["iid"]), approved=None)
