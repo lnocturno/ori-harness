@@ -111,7 +111,8 @@ class InventoryTest(unittest.TestCase):
 
     def test_github_batches_prs_and_shares_target_ref(self):
         api = Fixture()
-        prs = [dict(api.pr, number=n) for n in (1, 2)]
+        row, = api.list_open()
+        prs = [dict(row, iid=n) for n in (1, 2)]
 
         def response(document, variables):
             for n in (1, 2):
@@ -122,15 +123,16 @@ class InventoryTest(unittest.TestCase):
             return dict(data=dict(repository=dict(pr1=dict(pr, number=1),
                                                   pr2=dict(pr, number=2, headRefOid="moved"))))
 
-        with (patch.object(api, "open_rows", return_value=prs),
+        with (patch.object(api, "list_open", return_value=prs),
               patch.object(api, "graphql", side_effect=response) as graphql,
-              patch.object(api, "branch_tip", wraps=api.branch_tip) as tip,
+              patch.object(api, "branch_tip", side_effect=AssertionError),
+              patch.object(api, "compare", wraps=api.compare) as compare,
               patch.object(api, "read", side_effect=AssertionError)):
             first, moved = fetch(api, everyone=True)["requests"]
         self.assertTrue(first["approved"])
         self.assertIn("changed", moved["error"])
         graphql.assert_called_once()
-        tip.assert_called_once_with("master")
+        compare.assert_called_once_with("tip", "head")
 
     def test_truncated_github_feedback_loads_the_complete_history(self):
         api = Fixture()
