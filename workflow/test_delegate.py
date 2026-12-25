@@ -114,6 +114,9 @@ class Delegate(unittest.TestCase):
         )
         task = waiting["task"]
         self.assertEqual(waiting["status"], "waiting")
+        self.assert_dispatch(task, "live", "xhigh")
+        self.assertEqual(task["submit"][:4], ["ori-delegate", "submit", waiting["id"], "--compact"])
+        self.assertEqual(json.loads(self.cli("status", waiting["id"]))["task"], task)
         self.assertTrue(Path(task["prompt"]).read_bytes().endswith(body.encode()))
         answer = "    Готово ✓  \r\n\r\n"
         receipt = self.cli(
@@ -633,6 +636,18 @@ class Delegate(unittest.TestCase):
     def submit(self, job, *args, text="response"):
         return self.call(*job["task"]["submit"][1:], "--agent", "agent", *args, text=text)
 
+    def test_native_submit_requires_the_current_recorded_attempt(self):
+        job = self.call("run", "--executor", "native", "--model", "chosen", "--no-repo")
+        receipt = Path(job["workspace"]).parent / "job.json"
+        saved = json.loads(receipt.read_bytes())
+        for history in ([], [dict(id="another")]):
+            with self.subTest(history=history):
+                receipt.write_text(json.dumps(dict(saved, history=history)))
+                before = receipt.read_bytes()
+                with self.assertRaisesRegex(CheckError, "stale"):
+                    self.submit(job)
+                self.assertEqual(receipt.read_bytes(), before)
+
     def test_native_resume_pins_settings_and_totals_multiple_attempts(self):
         self.assertEqual(self.call("status"), [])
         job = self.call(
@@ -672,6 +687,8 @@ class Delegate(unittest.TestCase):
         self.assertEqual(path.read_text(), "first edit")
         self.assertIn("private partial", Path(resumed["task"]["prompt"]).read_text())
         self.assertNotEqual(job["task"]["attempt"], resumed["task"]["attempt"])
+        self.assert_dispatch(resumed["task"], "chosen", "xhigh")
+        self.assertNotEqual(job["task"]["submit"], resumed["task"]["submit"])
         with self.assertRaisesRegex(CheckError, "stale"):
             self.submit(job)
         path.write_text("both edits")
