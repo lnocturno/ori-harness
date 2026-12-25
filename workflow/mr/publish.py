@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -12,6 +13,7 @@ from patch_history import changed_gitlinks, require_module_history, require_sour
 from reports import check_report
 from snapshots import resolve_commit
 
+from mr import chats
 from mr.forge.bind import open_forge
 from mr.forge.origin import publication_origin
 from mr.model import PublicationForge
@@ -195,6 +197,11 @@ def confirm(api, plan, request, iid, action, *, read_only=False):
         result["checked_head"] = checked["checked_head"]
     if action != "reused" and not (result["title_matches"] and result["description_matches"]):
         raise CheckError(f"{row['web_url']}: created title or description differs from request")
+    if chat := request.get("chat"):
+        try:
+            chats.remember(chat, iid)
+        except (OSError, sqlite3.Error) as exc:
+            result["chat_warning"] = f"could not save the local chat link: {exc}"
     return result
 
 
@@ -233,6 +240,8 @@ def publish(api, plan, title, description, *, attempt, folder, draft=None, rewri
     verify_remote_gitlinks(repo, plan["base"], head, origin)
     request = dict(title=title, description=description, ready=draft is False,
                    folder=str(folder.resolve()))
+    if chat := chats.publication_chat(api.scope):
+        request["chat"] = chat
 
     def ready(expected):
         evidence(api, plan, request)

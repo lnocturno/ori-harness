@@ -174,6 +174,7 @@ class PublishedRequest(BranchRequest):
 
 class PublicationForge(Protocol):
     repo: Path
+    scope: str
     host: str
     project: str
     project_id: Identifier

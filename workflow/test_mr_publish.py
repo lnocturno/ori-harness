@@ -19,6 +19,7 @@ from mr.publish import prepare, publish, verify, verify_commit_gitlinks
 
 class Project(GitLab):
     host = "gitlab.test"
+    scope = "gitlab/gitlab.test/7/1"
     project = "team/app"
     project_id = 7
     squash_option = "default_on"
@@ -59,6 +60,7 @@ class PublicationFixture(unittest.TestCase):
 
     def setUp(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(tmp / "state")))
         self.report = self.enterContext(patch("mr.publish.check_report",
                                              return_value=dict(status="PASS", report="ok")))
         self.repo = tmp / "app"
