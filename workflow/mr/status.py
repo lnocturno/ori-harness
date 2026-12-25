@@ -92,12 +92,6 @@ def request_order(row):
     return readiness(row), since is None, since, -row["iid"]
 
 
-def project_order(group):
-    # The first root controls the project rank. Keep registry order for ties.
-    rows = group["merge_requests"]
-    return readiness(rows[0]) if rows else 9
-
-
 def stack(rows):
     """Nest unique branch matches within the visible set, including forks."""
     sources = defaultdict(list)
@@ -176,5 +170,4 @@ def status(args):
     except sqlite3.Error as error:
         raise CheckBlocked(f"cannot read MR state: {error}") from error
     incomplete = any(group["errors"] for group in groups)
-    groups.sort(key=project_order)
     return dict(status="INCOMPLETE" if incomplete else "PASS", projects=groups)

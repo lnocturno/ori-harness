@@ -212,8 +212,8 @@ class PersonalStatusTest(unittest.TestCase):
                            side_effect=ValueError("incomplete page"))):
             result = self.invoke(code=2)
         self.assertEqual(result["status"], "INCOMPLETE")
-        driver, app = result["projects"]
-        self.assertEqual([driver["name"], app["name"]], ["driver", "app"])
+        app, driver = result["projects"]
+        self.assertEqual([app["name"], driver["name"]], ["app", "driver"])
         self.assertIn("expected", app["errors"][0])
         self.assertIn("incomplete page", driver["errors"][0])
         self.assertEqual(driver["merge_requests"][0]["agent"]["state"], "unknown")
@@ -289,16 +289,12 @@ class StatusOrderTest(unittest.TestCase):
                 self.row(2, "pending", since=20), self.row(4, "pending")]
         self.assertEqual(sorted(reversed(rows), key=mr_status.request_order), rows)
 
-    def test_ready_child_stays_below_parent_and_cannot_promote_the_project(self):
+    def test_ready_child_stays_below_parent(self):
         rows = [self.row(1, "pending"), self.row(2, "findings", target="1"),
                 self.row(3, "passed", target="1", approved=True), self.row(4, "recheck")]
         stacked = mr_status.stack(sorted(rows, key=mr_status.request_order))
         self.assertEqual([(r["iid"], r["parent"]) for r in stacked],
                          [(4, None), (1, None), (3, 1), (2, 1)])
-        projects = [self.group("empty"), self.group("stack", *stacked),
-                    self.group("ready", self.row(5, "passed"))]
-        self.assertEqual([g["name"] for g in sorted(projects, key=mr_status.project_order)],
-                         ["ready", "stack", "empty"])
 
     def test_common_columns_numeric_links_and_one_empty_project_summary(self):
         first = self.group("app", self.row(1, "passed"), self.row(2, "draft"))
