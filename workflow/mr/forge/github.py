@@ -10,7 +10,7 @@ from mr.forge.github_threads import GitHubThreads, author
 from mr.forge.origin import github_project
 from mr.model import CheckResult, Patch
 from mr.review.anchors import locate
-from mr.snapshot import ReviewSnapshots
+from mr.snapshot import ReviewSnapshots, describe_request
 
 
 def branch_request(pr):
@@ -97,7 +97,8 @@ class GitHub(ReviewSnapshots):
         def revision(row):
             raw = row["raw"]
             data = metadata(raw, self.project, row["iid"])
-            return self.describe_request(data, raw, lambda branch: tips[branch].result())[0]
+            return describe_request(data, lambda branch: tips[branch].result(),
+                                    lambda: self.diff_refs(data, raw), self.merge_base)
 
         for start in range(0, len(rows), 10):
             group = rows[start:start + 10]

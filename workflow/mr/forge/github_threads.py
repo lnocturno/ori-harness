@@ -1,5 +1,7 @@
 """Join GitHub thread state to the full paginated inventory of inline comments."""
 
+from mr.forge.pages import nodes
+
 PAGE = "pageInfo { hasNextPage endCursor }"
 THREADS = """
 query($owner:String!, $name:String!, $number:Int!, $cursor:String) {
@@ -42,22 +44,6 @@ def comment(row):
             note["position"].update(side=row.get("side"), line=row.get("original_line"))
         note["current_line"] = row.get("line")
     return note
-
-
-def nodes(page, fetch):
-    seen = set()
-    while True:
-        if not page or not isinstance(page.get("nodes"), list) or not all(page["nodes"]):
-            raise ValueError("incomplete GitHub discussion page")
-        yield from page["nodes"]
-        info = page["pageInfo"]
-        if not info["hasNextPage"]:
-            return
-        cursor = info["endCursor"]
-        if not cursor or cursor in seen:
-            raise ValueError("incomplete GitHub pagination")
-        seen.add(cursor)
-        page = fetch(cursor)
 
 
 class GitHubThreads:
