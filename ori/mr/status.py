@@ -8,7 +8,7 @@ import ori.mr.inventory as inventory
 import ori.mr.state as mr_journal
 from ori.common.git import CheckBlocked
 from ori.mr import chats
-from ori.mr.observations import assess
+from ori.mr.observations import assess, needs_rebase
 
 
 def open_threads(item, user_id):
@@ -149,9 +149,8 @@ def fill(group, state, data, entry, args, links):
                        human=dict(approved=None, open=None))
         else:
             row = summarize(state, item, entry, user, ref, item["approved"])
-        version, target = row["version"], item.get("target_tip")
-        row.update(target_tip=target,
-                   needs_rebase=version["base"] != target if version and target else None,
+        target = item.get("target_tip")
+        row.update(target_tip=target, needs_rebase=needs_rebase(row["version"], target),
                    ci=item.get("ci"), synthetic_ci=item.get("synthetic_ci"))
         chat = links.get((data["scope"], row["iid"]))
         if args.json:

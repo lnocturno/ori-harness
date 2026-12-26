@@ -7,6 +7,13 @@ from ori.mr.review.plan import classify
 from ori.mr.threads import completion_marker, fingerprint, summarize_threads
 
 
+def needs_rebase(version, target_tip):
+    """Does the request lack commits from its direct target?"""
+    if not version or not target_tip:
+        return None
+    return version["base"] != target_tip
+
+
 def compact(item):
     """Keep only summary fields, excluding bodies, patches, job details and errors."""
     row = {k: item[k] for k in ("iid", "author", "draft", "title", "web_url", "state",
