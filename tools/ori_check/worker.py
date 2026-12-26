@@ -12,13 +12,14 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from pathlib import Path
 
 from integrations.osa_k import cli, compilation, discovery
 from integrations.osa_k import reports as kit_reports
 
 from . import analyzers, kunit, lint
+from .activity import Activity
 from .capabilities import managed_path
 from .commands import WARN, build_warnings
 from .common import HERE, dump, git, oid, read_object, say
@@ -27,12 +28,10 @@ from .plan import Executor
 from .project import assigned_project
 from .report import stage_passed, successful_execution
 from .resources import (
-    SLICE,
     build_memory_gib,
     execute,
     reserve_memory,
     run_slice,
-    sampled_memory,
     slice_name,
     stage_scope,
     stage_usage,
@@ -88,13 +87,13 @@ def worker(run):
     reports.mkdir()
     stop = threading.Event()
 
-    scopes = ()
-    sampled_peak = 0
+    activity = Activity(run, cfg, worker_start)
 
     def watch_client():
-        nonlocal sampled_peak
         while not stop.is_set():
-            sampled_peak = max(sampled_peak, sampled_memory(scopes))
+            # A missing counter or unwritable monitor file must not disable cancellation.
+            with suppress(OSError, ValueError, KeyError, IndexError, OverflowError):
+                activity.sample()
             if (run / "cancel").exists() or select.select([0], [], [], 1)[0]:
                 stop.set()
                 return
@@ -114,8 +113,6 @@ def worker(run):
     assignment = plan.resolve(a.only)
     if tasks != assignment.tasks or cfg["plan"] != assignment.describe():
         raise ValueError("assignment does not match the checkout inventory")
-    scopes = tuple(SLICE / stage_scope(reports / name / "console.log")
-                   for name in assignment.stages)
     shared = assignment.shared
     context_task = shared.producer if shared else None
     outputs = {job.name: job.outputs for job in assignment.jobs}
@@ -154,6 +151,7 @@ def worker(run):
             if row["name"] in results:
                 raise RuntimeError(f"duplicate stage result: {row['name']}")
             results[row["name"]] = row
+            activity.finish(row)
             say("@ori-check " + json.dumps(row))
             dump(reports / "progress.json", {"stages": list(results.values())})
 
@@ -198,6 +196,7 @@ def worker(run):
                 wait_seconds = round(run_start - started, 3)
                 fields["jobs"] = jobs
                 fields["started_after_seconds"] = round(run_start - worker_start, 3)
+                activity.begin(name, jobs, run_start)
                 say(f"RUN   {name}  jobs={jobs}")
                 try:
                     command = cmd
@@ -433,7 +432,7 @@ def worker(run):
                 setup_seconds=round(scheduled - worker_start, 3),
                 guest_cpus=guest.cpus if guest else None,
                 seconds=round(time.monotonic() - worker_start, 3),
-                sampled_peak_memory_bytes=sampled_peak or None,
+                sampled_peak_memory_bytes=activity.peak or None,
             ),
         )
         return int(state != "PASS")
