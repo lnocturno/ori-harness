@@ -192,6 +192,9 @@ ori host config
 ori host config --profile shared --extended
 ori host doctor
 ori host doctor primary --extended
+ori host doctor --project scst --profile shared
+ori host doctor --osak
+ori host doctor primary --osak --project scst
 ori host status
 ori host status primary --watch
 ori host status primary --json
@@ -217,12 +220,29 @@ profile. Use `--profile NAME` to see just its routes and hosts.
   command options and available memory may reduce
   what a run can use.
 
-`doctor` checks SSH access, Python and rsync on all configured targets
-or one selected host. It shows online logical CPUs, total and available
-RAM, the running kernel and KVM access. An online host can still have
-a failed inspection. Use `--extended` for the CPU model, architecture,
-OS, Python version, CPU affinity, cgroups and host tools. Each run probes
-the selected project's requirements before transferring sources.
+`doctor` opens one SSH connection per distinct target in parallel. The
+default table evaluates the full `ori check` plan of each locally registered
+check project. **RUNTIME** covers the common worker tools, writable workspace,
+cgroup limits and minimum memory budget. **ANALYZERS** counts ready OSA-K
+tools separately. The `osa-k tests` column refers to the kit's own test suite.
+
+Use `--project NAME` for individual jobs, including the guest resource limits
+for KUnit. By default the command uses the host settings. `--profile NAME`
+applies that profile's route overrides and order. The summary describes
+each candidate independently. A profile can run with just one ready host.
+
+`--osak` shows installed analyzer versions across hosts. Add `--project NAME`
+to use the registered checkout's enabled analyzers, executable overrides,
+variants and shared build requirements. `--extended` adds executable paths,
+hardware, the running kernel, GiB free and total on the filesystem backing
+`/var/tmp` and the last local full PASS for each matching project and target.
+Disk space and prior results are informational.
+
+**READY** means the observed prerequisites passed. A known missing requirement
+gives **BLOCKED** and exit code 1. **UNKNOWN** means inspection was incomplete,
+for example after a connection timeout or unreadable local project. No
+checkout is transferred, build started or guest booted. The runner repeats
+admission and checks checkout-specific prerequisites on the actual snapshot.
 
 `config`, `doctor` and `status` accept `--config FILE` and `--json`.
 A failed inspection gives `INCOMPLETE` and exit code 2 while keeping

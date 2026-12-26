@@ -233,5 +233,6 @@ a machine and edit the [example](../tools/profiles/config.example.toml).
 with `check`. It cannot confirm SSH access, host capacity or installed
 tools on the host. Use [`ori host config`](ORI_CHECK.md#check-profile-limits-and-access)
 to inspect all routes and limits offline. Run `ori host doctor` to check
-access and compare machines over SSH. A [local plan](ORI_CHECK.md#run-your-first-check) shows the
+project readiness over SSH. Use `--profile NAME` for the configured limits
+and `--osak` for installed analyzer versions. A [local plan](ORI_CHECK.md#run-your-first-check) shows the
 jobs before you select a host.

@@ -338,8 +338,13 @@ express. Add `extensions = ["checks", "lint"]` under `[project]` and
 supply the corresponding packages. Enable only the packages you provide.
 
 - `checks/__init__.py` exports `CHECKS`, a
-  [ProjectChecks](../ori/check/project.py) instance. Hooks can probe
-  prerequisites, collect artifacts and verify results. See the
+  [ProjectChecks](../ori/check/project.py) instance. Declare executable names
+  in the manifest and map package groups to pkg-config modules in `packages`.
+  Attach groups to command stages with `CommandHooks.packages`. A command or
+  KUnit `probe(caps)` reads host facts and raises `ValueError` with a reason
+  when a requirement fails. The controller and `ori host doctor` run these
+  hooks locally. Reserve `checkout_probe` for checks requiring remote sources.
+  Hooks can also collect artifacts and verify results. See the
   [OSA-K self-test adapter](../projects/osa-k/checks/__init__.py) for
   verification of a structured result and resource digests.
 - For kernel tests use [`KernelCheckPlanner`](../ori/check/checks.py) with the
