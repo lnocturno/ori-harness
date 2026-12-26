@@ -82,6 +82,8 @@ class QuotePlacementTest(unittest.TestCase):
         self.read.assert_not_called()
 
     def test_mismatched_pin_fails_before_publication(self):
-        self.version["head_commit_sha"] = "other"
-        with self.assertRaisesRegex(ValueError, "pinned diff"):
-            self.render("new.h", "b")
+        for field in ("base_commit_sha", "start_commit_sha", "head_commit_sha"):
+            with self.subTest(field=field), patch.dict(self.version, {field: "other"}):
+                with self.assertRaisesRegex(ValueError, "pinned diff"):
+                    self.render("new.h", "b")
+        self.read.assert_not_called()
