@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from ori.check.cli import local
 from ori.check.common import dump, git, oid, read_object
-from ori.check.history import lookup, report_directory, verify_collected
+from ori.check.history import lookup, report_directory, validate_manifest, verify_collected
 from ori.check.report import SCHEMA, input_id, outcome, runner_digest
 from ori.check.rewrites import directory, record_rewrite
 from ori.check.snapshot import Source
@@ -136,6 +136,14 @@ class CheckHistory(unittest.TestCase):
         del manifest["schema"]
         dump(path, manifest)
         self.fresh("--reuse")
+
+    def test_receipt_host_identity_contains_only_the_target_and_limits(self):
+        manifest = read_object(self.save() / "input.json")
+        host, = manifest["configured_hosts"]
+        self.assertEqual(set(host), {"target", "cpus", "ram_gib", "guest_cpus", "memory"})
+        host["image"] = None
+        with self.assertRaisesRegex(ValueError, "invalid configured host"):
+            validate_manifest(manifest, self.project)
 
     def test_other_schema_cannot_supersede_a_current_result(self):
         current = self.save()

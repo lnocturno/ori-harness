@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -71,6 +72,25 @@ class TransportDeadlines(unittest.TestCase):
                     os.environ[key] = "after"
                     self.assertEqual(plain, fingerprint())
                     self.assertNotEqual(selected, fingerprint(extra_env=scope, tree_env=tree))
+
+    def test_worker_and_identity_use_the_same_remote_python(self):
+        host = Host("vm", 4, 8, 2, 2048)
+        node = Node(host, Path("."), "/work", {})
+        checks = fixture("sdk").checks
+        self.assertEqual(node.command("_probe", "sdk")[-2:],
+                         ["vm", "python3 /work/ori-check _probe sdk"])
+        with patch.object(transport, "bounded", return_value=b"a" * 64) as run:
+            self.assertEqual(transport.environment_key(host, checks), "a" * 64)
+            command, _, timeout = run.call_args.args
+            self.assertEqual(timeout, transport.SETUP_TIMEOUT)
+            self.assertEqual(command[-2], "vm")
+            python, option, script = shlex.split(command[-1])
+            self.assertEqual((python, option), ("python3", "-c"))
+            inputs = checks.worker_tools, checks.worker_env, checks.kernel_tree_env
+            self.assertIn(f"fingerprint(*{inputs!r})", script)
+            run.return_value = b"invalid"
+            with self.assertRaisesRegex(ValueError, "invalid worker identity"):
+                transport.environment_key(host, checks)
 
     def test_managed_tool_identity_includes_entry_name_and_executability(self):
         with (tempfile.TemporaryDirectory() as tmp,

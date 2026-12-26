@@ -239,6 +239,15 @@ hosts = [{host = "one", cpus = 4, ram_gib = 6, guest_mib = 4096}]
         self.assertEqual(len(partial["issues"]), 2)
         self.assertEqual(len(partial["profiles"]), 2)
 
+    def test_invalid_host_settings_stop_before_contacting_the_machine(self):
+        text = self.config.read_text()
+        self.config.write_text(text.replace("[hosts.one]", '[hosts.one]\nimage = "other"'))
+        with patch.object(doctor, "inspect_hosts") as inspect:
+            for args in (("config", "--extended"), ("doctor",)):
+                response = self.command(*args, code=2)
+                self.assertIn("image", response["errors"][0])
+            inspect.assert_not_called()
+
     def test_doctor_distinguishes_ssh_errors_from_probe_failures(self):
         with patch.object(doctor.subprocess, "run") as run:
             self.command("doctor", "outside", code=1)
