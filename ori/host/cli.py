@@ -5,7 +5,7 @@ from pathlib import Path
 from ori.check.profile import config_path
 from ori.common.cli import command
 
-from . import config, doctor, live, stats, table
+from . import config, doctor, live, stats
 
 
 def add_commands(group):
@@ -14,7 +14,7 @@ def add_commands(group):
     show.add_argument("--config", type=Path, default=config_path(), help="host configuration")
     show.add_argument("--profile", help="limit the view to one profile and its hosts")
     show.add_argument("--extended", action="store_true", help="query live capacity over SSH")
-    show.set_defaults(display=config.display)
+    show.set_defaults(view="ori.host.table.display_config")
 
     inspect = command(actions, "doctor", "Check project and OSA-K readiness", doctor.doctor)
     inspect.add_argument("host", nargs="?", help="configured name or SSH target")
@@ -31,8 +31,9 @@ def add_commands(group):
     status.add_argument("host", nargs="?", help="show stages for a configured name or SSH target")
     status.add_argument("--config", type=Path, default=config_path(), help="host configuration")
     status.add_argument("--watch", action="store_true", help="refresh every two seconds")
-    status.set_defaults(display=table.display_status)
+    status.set_defaults(view="ori.host.table.display_status")
 
     report = command(actions, "stats", "Summarize local check and scan reports", stats.stats)
+    report.set_defaults(view="ori.host.table.display_stats")
     report.add_argument("--since", default="7d", help="time window, e.g. 30m, 24h, 7d (default)")
     report.add_argument("--hourly", action="store_true", help="show host samples by hour")

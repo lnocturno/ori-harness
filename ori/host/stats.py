@@ -5,6 +5,7 @@ import math
 import re
 import time
 from collections import Counter, defaultdict
+from functools import partial
 from statistics import mean, median
 
 from ori.check.common import read_object
@@ -12,7 +13,6 @@ from ori.check.report import SCHEMA
 from ori.common.git import CheckError
 
 from .history import folders
-from .table import display_stats
 
 
 def window(value):
@@ -196,7 +196,8 @@ def host_stats(target, rows):
 
 
 def stats(args):
-    args.display = lambda result: display_stats(result, args.hourly)
+    if not args.json:
+        args.display = partial(args.display, hourly=args.hourly)
     now = time.time()
     since = now - window(args.since)
     hosts = defaultdict(list)
@@ -213,6 +214,6 @@ def stats(args):
         except (AttributeError, KeyError, TypeError, ValueError, ArithmeticError, OSError):
             skipped += 1
     results = [host_stats(k, v) for k, v in sorted(hosts.items())]
-    partial = skipped or any(r["damaged_samples"] for r in results)
-    return dict(status="INCOMPLETE" if partial else "PASS", since=since, until=now,
+    incomplete = skipped or any(r["damaged_samples"] for r in results)
+    return dict(status="INCOMPLETE" if incomplete else "PASS", since=since, until=now,
                 skipped=skipped, hosts=results)

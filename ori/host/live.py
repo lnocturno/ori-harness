@@ -3,7 +3,6 @@
 import asyncio
 import contextlib
 import json
-import sys
 import time
 import tomllib
 from importlib.resources import files
@@ -94,13 +93,13 @@ async def monitor(names, args):
         for target in names:
             group.create_task(observe(target, args.watch, latest))
         if args.watch:
+            from .table import watch
+
             await asyncio.sleep(0.8)
-            while True:
-                if sys.stdout.isatty():
-                    print("\033[H\033[2J", end="")
-                args.display(frame(names, latest, bool(args.host)))
-                sys.stdout.flush()
-                await asyncio.sleep(2)
+            with watch() as update:
+                while True:
+                    update(frame(names, latest, bool(args.host)))
+                    await asyncio.sleep(2)
     return frame(names, latest, bool(args.host))
 
 
