@@ -13,10 +13,13 @@ from unittest.mock import patch
 from ori.check.bundle import build_runner
 from ori.check.capabilities import managed_path
 from ori.check.common import git, oid
+from ori.check.history import verify_artifacts
 from ori.check.project import ProjectChecks
 from ori.check.worker import stage_environment
+from ori.osak import analyzers
 from projects import Project
 from tests.check.check_fixtures import (
+    KIT,
     fixture,
     osa_k_result,
     scan_only_validation,
@@ -237,6 +240,72 @@ else:
             self.assertEqual(row["state"], "INCOMPLETE")
             self.assertIn(f"{tool}/invocation/partial.stderr", row["reports"])
         self.assertIsNone(summary["guest_cpus"])
+
+    def test_worker_checks_each_policy_on_the_same_diff(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        src, runner = root / "src", root / "ori-check"
+        init(src)
+        for profile in ("sample", "tools"):
+            rules = src / "rules" / profile
+            (rules / "checkpatch").mkdir(parents=True)
+            (rules / "project.json").write_text(json.dumps(dict(
+                version=1, name=profile, analyzers=["checkpatch"], scopes=dict(src=[profile]))))
+            (rules / "checkpatch/config.json").write_text(json.dumps(dict(
+                scope="src", coverage="Sample sources", strict=True, max_line_length=100)))
+            (src / profile).mkdir()
+            (src / profile / "module.c").write_text("// SPDX-License-Identifier: GPL-2.0\n")
+        git(src, "add", ".")
+        git(src, "commit", "-qm", "base")
+        base = oid(src)
+        (src / "tools/module.c").write_text("// SPDX-License-Identifier: GPL-2.0\nint x=1;\n")
+        git(src, "commit", "-qam", "tools spacing")
+        manifest = root / "project.toml"
+        manifest.write_text("""
+[project]
+name = "sample"
+forge = "local"
+base_branch = "main"
+capabilities = ["check"]
+[repository]
+required_files = []
+required_submodules = []
+[check.checkpatch]
+sample = "rules/sample"
+tools = "rules/tools"
+[check.commands.build-sample]
+component = "build"
+argv = ["true"]
+""")
+        project = Project.load(manifest, directory=root)
+        build_runner(runner, project)
+        (root / "drivers").mkdir()
+        (root / "drivers/src").symlink_to(KIT)
+        probes = project.checks.checkout_probes
+        observations = json.loads(subprocess.check_output(
+            [sys.executable, "-I", runner, "_probe_checkout", root, "sample", *probes]))
+        plan = project.checks.plan("sample").resolve(None)
+        cfg = dict(project="sample", binding="sample", head=oid(src), snapshot=oid(src),
+                   tree=git(src, "rev-parse", "HEAD^{tree}").decode().strip(),
+                   harness_sha256=hashlib.sha256(runner.read_bytes()).hexdigest(),
+                   base=base, plan=plan.describe(), assigned=plan.tasks, osa_k=oid(KIT),
+                   checkout_probe=observations,
+                   options=dict(jobs=4, ram_gib=12, reserve_gib=0, parallel=4,
+                                timeout=30, only=None))
+        (root / "input.json").write_text(json.dumps(cfg))
+        summary = self.run_worker(root, runner, failed=True)
+        rows = {r["name"]: r for r in summary["stages"]}
+        self.assertEqual(rows["checkpatch"]["state"], "PASS")
+        finding = rows["checkpatch-tools"]
+        self.assertEqual(finding["state"], "FAIL", finding)
+        self.assertIn("SPACING", str(finding["examples"]))
+        self.assertEqual(finding["jobs"], 1)
+        drivers = analyzers.analyzer_source()
+        selected = [rows[name] for name in probes]
+        verify_artifacts(src, root / "reports", selected, cfg, project, plan, drivers=drivers)
+        for change in (dict(base=oid(src)), dict(osa_k="0" * 40), dict(checkout_probe={})):
+            with self.subTest(change=change), self.assertRaises((ValueError, KeyError)):
+                verify_artifacts(src, root / "reports", selected, dict(cfg, **change),
+                                 project, plan, drivers=drivers)
 
     def test_unittest_worker_distinguishes_failure_from_interruption(self):
         for status, footer, expected in ((1, "FAILED (failures=1)", "FAIL"),

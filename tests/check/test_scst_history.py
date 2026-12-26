@@ -41,6 +41,7 @@ class SCSTHistory(unittest.TestCase):
             (f"kunit-run/guest/ktap/{SUITE}.ktap", "kunit-run"),
             ("kunit-run/guest/result.json", "kunit-run"),
             ("lint/result.json", "lint"),
+            ("checkpatch/invocation.tar.zst", "checkpatch"),
         ):
             with self.subTest(path=path):
                 full = self.reports.save()
