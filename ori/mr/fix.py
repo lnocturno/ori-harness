@@ -21,7 +21,7 @@ from ori.project import sources as project_sources
 
 
 def add_commands(actions, print_payload):
-    stacks = command(actions, "stacks", "Find reviewed stacks with findings or pending rebases",
+    stacks = command(actions, "stacks", "Find reviewed stacks with findings, failed CI or rebases",
                      mr_stacks.discover)
     stacks.add_argument("--project", help="only this registered project")
     stacks.set_defaults(display=print_payload)

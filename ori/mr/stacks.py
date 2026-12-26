@@ -5,8 +5,21 @@ from ori.mr import state as mr_journal
 from ori.mr.observations import assess, needs_rebase
 
 
+def failed_ci(item):
+    """Point the executor to failures on the assigned head and its test merge."""
+    failed = {}
+    head = item["ci"]
+    if head and head["current"] and head["state"] == "failed":
+        failed["head"] = dict(commit=head["commit"], url=head["url"])
+    # Only head checks use current. attach_ci leaves unverified merges unknown.
+    merge = item["synthetic_ci"]
+    if merge and merge["state"] == "failed":
+        failed["merge"] = dict(commit=merge["commit"], url=merge["url"])
+    return failed
+
+
 def assignments(state, data):
-    """Keep the author's ready tree together for both findings and rebases."""
+    """Keep the author's ready tree together for a single pass."""
     user = data["user_id"]
     rows = []
     for item in data["requests"]:
@@ -25,7 +38,7 @@ def assignments(state, data):
         threads = [d["id"] for d in item["discussions"]
                    if d["agent_created"] and d["status"] == "open" and not d["mixed"]]
         rows.append(dict(iid=item["iid"], web_url=item["web_url"], version=version,
-                         target_tip=target, needs_rebase=rebase,
+                         target_tip=target, needs_rebase=rebase, failed_ci=failed_ci(item),
                          threads=threads, reason=item["reason"]))
 
     groups = []
@@ -39,7 +52,7 @@ def assignments(state, data):
         heads[row["iid"]] = row["version"]["head"]
         groups[-1].append(row)
     for group in groups:
-        if any(row["threads"] or row["needs_rebase"] for row in group):
+        if any(row["threads"] or row["needs_rebase"] or row["failed_ci"] for row in group):
             yield group
 
 

@@ -77,7 +77,7 @@ def add_commands(group):
         parser = actions.add_parser(name, help=help_text)
         return parser.add_subparsers(dest="command", required=True)
 
-    mr_fix.add_commands(subgroup("fix", "address agent findings and plan stack rebases"),
+    mr_fix.add_commands(subgroup("fix", "address review findings, CI failures and rebases"),
                         print_payload)
     monitor = subgroup("monitor", "inspect and coordinate review queues")
     review = subgroup("review", "review a specific merge or pull request")
