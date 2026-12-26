@@ -227,6 +227,8 @@ def publish(api, plan, title, description, *, attempt, folder, draft=None, rewri
         raise CheckError("supply a nonempty title")
     if fix_snapshot is not None and (not plan["existing"] or draft is not None):
         raise CheckError("author fixes require an existing request without draft changes")
+    if fix_snapshot is not None and plan["base"] != plan["target_tip"]:
+        raise CheckError("rebase the author update onto the pinned target before publishing")
     if rewrite_from is not None and (not plan["existing"] or rewrite_from != plan["source_tip"]):
         raise CheckError("rewrite requires the pinned source tip of an open request")
     repo = api.repo
