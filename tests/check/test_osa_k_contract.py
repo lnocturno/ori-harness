@@ -74,6 +74,7 @@ class Discovery(unittest.TestCase):
         tools = dict.fromkeys(("git", "python3", "gcc", "sparse", "smatch",
                                "make"), True)
         caps = dict(tools=tools, python_zstd=True, kernel_devel="matching",
+                    analyzers={name: dict(state="READY") for name in full.scans},
                     private_mounts=False)
         self.assertFalse(plan.host_issues(caps, full.tasks))
         self.assertFalse(plan.host_issues(dict(caps, kernel_devel=None), full.tasks))

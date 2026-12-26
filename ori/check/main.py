@@ -7,6 +7,7 @@ from pathlib import Path
 
 from integrations.osa_k import discovery
 from ori.osak.analyzers import consume_database, shared_build
+from ori.osak.inventory import inventory
 
 from . import lint
 from .capabilities import capabilities, managed_path
@@ -45,12 +46,18 @@ def worker_main():
         if len(sys.argv) >= 3 and sys.argv[1] == "_probe":
             checks = assigned_project(sys.argv[2]).checks
             options = sys.argv[3:]
+            scans = None
+            if options[-2:-1] == ["scans"]:
+                scans = json.loads(options[-1])
+                options = options[:-2]
             if options not in ([], ["kunit"], ["shared"], ["guest"], ["guest", "shared"]):
                 raise ValueError("invalid probe options")
             env = dict(os.environ, PATH=managed_path())
             caps = capabilities(env, packages=checks.packages, tools=checks.required_tools,
                                 kunit_only="kunit" in options,
                                 guest="guest" in options, shared="shared" in options)
+            if scans:
+                caps["analyzers"] = inventory(env, scans, versions=False)
             print(json.dumps(caps))
             return
         if len(sys.argv) >= 5 and sys.argv[1] == "_probe_checkout":

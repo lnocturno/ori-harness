@@ -211,10 +211,6 @@ def version(executable):
     lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
     if not lines:
         raise RuntimeError(f"{executable} --version returned no output")
-    if executable.name in ("checkpatch.pl", "clang-tidy"):
-        for line in lines:
-            if re.search(r"\bversion:?\s+\d", line, re.IGNORECASE):
-                return line
     return lines[0]
 
 
@@ -309,10 +305,6 @@ def inventory(details=False):
             need_path = True
         lookup = actual if not active else "active"
         value = version(binary)
-        value = re.sub(r"^(?:Cppcheck |Version: |(?:spatch|clang|LLVM) version )", "", value,
-                       flags=re.I)
-        if name == "clang":
-            value = value.split(" (")[0]
         print(f"{name:13} {value.split(' compiled with ')[0]:27} {origin:25} {lookup or 'missing'}")
         if details:
             print_details(name, binary, src, revision, owner, value)

@@ -104,7 +104,10 @@ class OsaKPlan:
                 issues["analyzer-build"] = export
         # ProjectOps can select a build tree unrelated to the running kernel.
         for name in sorted(self.scans.intersection(tasks)):
+            tool = caps["analyzers"][name]
+            if tool["state"] != "READY":
+                issues[name] = [tool["error"]]
             if self.resolved["checks"][name]["family"] == "kbuild":
                 if absent := missing(caps, ("make",)):
-                    issues[name] = absent
+                    issues.setdefault(name, []).extend(absent)
         return issues
