@@ -1,0 +1,144 @@
+"""Plan author work across registered projects without claiming a review."""
+
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+import mr.state as mr_journal
+import ori_cli
+from fixture_projects import fixture
+from mr.inventory import fetch
+from mr.model import digest
+from mr.review.messages import signature
+from mr.review.session import Review
+from mr.threads import completion_marker
+from test_mr_github import MESSAGES, VIEWER, Fixture
+from test_mr_monitor import FakeGitLab, note, register_thread, version
+
+
+class StackTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home)))
+        path = mr_journal.state_file()
+        path.parent.mkdir()
+        self.db = self.enterContext(closing(sqlite3.connect(path)))
+        self.lab = FakeGitLab()
+        self.projects = {"app": self.lab}
+        self.errors = {}
+
+    def record(self, api, iid, tid=None, root=None):
+        review = Review(api, self.db, MESSAGES)
+        if tid:
+            register_thread(review, iid, tid, root)
+        item = api.discussion_snapshot(iid)
+        seen = review.observe(item)
+        with self.db:
+            review.state.save(item, "reviewed")
+            self.db.execute("INSERT INTO followups VALUES (?, ?, ?, ?, ?)",
+                            (api.scope, iid, digest(item["version"]), json.dumps(seen),
+                             None if tid else 42))
+
+    def add(self, iid, source, target="main", *, clean=False, **fields):
+        v = dict(version(iid, base=target, head=source, target=target), source_branch=source)
+        item = self.lab.add(iid, version=v, target_tip=target, author={"id": 1})
+        item.update(fields)
+        if clean:
+            item["discussions"].append(dict(id="summary", status="comment",
+                                            notes=[note(42, 1, body=completion_marker(v))]))
+            self.record(self.lab, iid)
+        else:
+            item["discussions"].append(dict(id="one", status="open", notes=[note(1, 1)]))
+            self.record(self.lab, iid, "one", 1)
+        return item
+
+    def discover(self, *args):
+        def collect(entries, *, refresh, required):
+            self.assertTrue(refresh)
+            self.assertEqual(required, bool(args))
+            for name, api in entries.items():
+                result = self.home, fixture(name), fetch(api, everyone=True)
+                yield name, result, self.errors.get(name)
+
+        with (patch("mr.inventory.registered", return_value=self.projects),
+              patch("mr.inventory.collect", collect)):
+            return ori_cli.execute(ori_cli.parse_args(["mr", "fix", "stacks", "--json", *args]))
+
+    def test_one_executor_gets_the_whole_tree_in_dependency_order(self):
+        self.add(3, "leaf", "child", clean=True)
+        self.add(2, "child", "parent")
+        self.add(4, "sibling", "parent")
+        self.add(1, "parent", clean=True)
+        self.add(5, "independent")
+        self.add(6, "draft", "parent", draft=True)
+        self.add(7, "colleague", "parent", author={"id": 2})
+        self.add(8, "clean", clean=True)
+        before = list(self.db.iterdump())
+        result = self.discover("--project", "app")
+        self.assertEqual(result["status"], "PASS")
+        first, second = result["stacks"]
+        self.assertEqual(first["repository"], str(self.home))
+        self.assertEqual(first["account"], 1)
+        self.assertEqual([(r["iid"], r["parent"], r["threads"]) for r in first["requests"]],
+                         [(1, None, []), (2, 1, ["one"]), (3, 2, []), (4, 1, ["one"])])
+        self.assertEqual([r["iid"] for r in second["requests"]], [5])
+        self.assertEqual(list(self.db.iterdump()), before)
+
+    def test_active_changed_or_unreviewed_members_hold_only_their_stack(self):
+        self.add(1, "parent")
+        child = self.add(2, "child", "parent")
+        self.add(3, "other")
+        plan = dict(worker="review", version=child["version"], action="full_review", started_at=1)
+        with self.db:
+            self.db.execute("INSERT INTO claims VALUES (?, 2, 'private', 9999999999, ?)",
+                            (self.lab.scope, json.dumps(plan)))
+        result = self.discover()
+        self.assertNotIn("private", json.dumps(result))
+        self.assertEqual(result["waiting"][0]["pending"], {"2": "in_progress"})
+        self.assertEqual([s["requests"][0]["iid"] for s in result["stacks"]], [3])
+        with self.db:
+            self.db.execute("DELETE FROM claims")
+        child["target_tip"] = "moved"
+        self.assertEqual(self.discover()["waiting"][0]["pending"], {"2": "target_moved"})
+        child["target_tip"] = "parent"
+        child["version"]["head"] = "changed"
+        self.assertEqual(self.discover()["waiting"][0]["pending"], {"2": "changed"})
+
+    def test_mixed_and_unregistered_findings_cannot_trigger_work(self):
+        item = self.add(1, "topic")
+        item["discussions"][0]["notes"].append(note(2, 2))
+        item["discussions"].append(dict(id="unsigned", status="open",
+                                        notes=[note(3, 1, body=signature([]))]))
+        self.assertFalse(self.discover()["stacks"])
+
+    def test_unknown_topology_or_failed_refresh_keeps_other_forges_available(self):
+        github = Fixture()
+        github.pr["user"] = VIEWER
+        github.pr["head"]["repo"] = github.target
+        github.api(github.prefix + "/pulls/1/comments", payload=dict(commit_id="head", body="x"))
+        self.record(github, 1, "t", 10)
+        self.projects["driver"] = github
+        self.add(1, "a", "b")
+        other = self.add(2, "b", "a")
+        for reason in ("cyclic", "multiple", "offline", "unknown revision"):
+            with self.subTest(reason=reason):
+                if reason == "multiple":
+                    other["version"]["source_branch"] = "a"
+                if reason == "offline":
+                    other["version"]["source_branch"] = "b"
+                    other["version"]["target_branch"] = "main"
+                    self.errors["app"] = "offline"
+                if reason == "unknown revision":
+                    self.errors.clear()
+                    other["version"] = None
+                result = self.discover()
+                self.assertEqual(result["status"], "INCOMPLETE")
+                self.assertIn(reason, result["errors"][0]["error"])
+                stack, = result["stacks"]
+                self.assertEqual(stack["project"], "driver")
+                self.assertEqual(stack["requests"][0]["threads"], ["t"])
