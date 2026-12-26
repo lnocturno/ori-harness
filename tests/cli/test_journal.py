@@ -105,16 +105,39 @@ class ProjectJournal(unittest.TestCase):
         self.assertEqual(sum(r["created"] for r in attempts), 1)
         key = attempts[0]["id"]
         self.assertEqual(attempts[1]["id"], key)
-        retry = self.review(MR + "/", title="Reworded", head=self.commit("later.c"))
-        self.assertEqual(retry["id"], key)
+        head = self.commit("later.c")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            retries = list(pool.map(lambda _: self.review(MR + "/", title="Reworded", head=head),
+                                    range(2)))
+        self.assertEqual(retries, [dict(attempts[0], created=False)] * 2)
+        self.assertEqual(self.review()["id"], key)
         item, = self.cli("show", "--source", "mr")["items"]
         self.assertEqual((item["base"], item["head"]), (self.base, self.head))
         self.assertEqual((item["mr"], item["thread"]), (MR, "T1"))
         self.assertEqual(item["assessment_reason"], "Present on develop")
-        self.assertEqual(len(item["notes"]), 3)
+        self.assertEqual([(n["action"], n["head"]) for n in item["notes"]],
+                         [("found", self.head), ("accepted", self.head), ("found", head)])
+        self.assertEqual(item["notes"][-1]["evidence"], "Present on develop")
         self.cli("close", key, "--reason", "Fixed upstream")
-        self.assertEqual(self.review()["state"], "closed")
+        self.assertEqual(self.review(head=self.commit("closed.c"))["state"], "closed")
+        closed, = self.cli("show", "--closed", key)["items"]
+        self.assertEqual(closed["notes"][:-1], item["notes"])
         self.assertEqual(self.cli("list")["total"], 0)
+
+    def test_rechecks_are_specific_to_the_thread_and_keep_the_latest_decision(self):
+        key = self.review()["id"]
+        self.cli("assess", key, "accepted", "--priority", "high", "--reason", "Common path")
+        head = self.commit("next.c")
+        self.assertEqual(self.review(PR, head=head)["id"], key)
+        self.assertEqual(self.review(head=head)["priority"], "high")
+        item, = self.cli("show", key)["items"]
+        self.assertEqual([(n["mr"], n["head"]) for n in item["notes"] if n["action"] == "found"],
+                         [(MR, self.head), (PR, head), (MR, head)])
+        for action in ("pending", "rejected"):
+            self.cli("assess", key, action, "--reason", "Needs investigation")
+            self.assertEqual(self.review(head=self.commit(action))["assessment"], action)
+            saved, = self.cli("show", "--assessment", "all", key)["items"]
+            self.assertEqual(saved["notes"][-1]["action"], action)
 
     def test_external_evidence_keeps_the_first_source_and_existing_decision(self):
         first = self.cli("add", "main.c", "--title", "Missed wakeup",

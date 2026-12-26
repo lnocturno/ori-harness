@@ -130,6 +130,35 @@ class AuthorTest(unittest.TestCase):
             self.cli("defer", *args, status="FAIL")
         self.assertEqual(len(self.notes), 1)
 
+    def test_defer_after_registered_base_moves_requires_fresh_evidence(self):
+        identity = self.save()
+        args = ("one", "--snapshot", self.snapshot(), "--finding", identity)
+        self.pin.return_value = {"base": "advanced"}
+        self.cli("defer", *args, status="FAIL")
+        self.assertEqual(len(self.notes), 1)
+        self.assertEqual(self.save(base="advanced"), identity)
+        self.assertEqual(self.save(base="advanced"), identity)
+        self.assertTrue(self.cli("defer", *args)["resolved"])
+        item, = journal.select(journal.directory(), [identity])
+        self.assertEqual([n["base"] for n in item["notes"] if n["action"] == "found"],
+                         ["main", "advanced"])
+
+    def test_interrupted_defer_across_push_reuses_reply_only_after_recheck(self):
+        identity = self.save()
+        original = self.snapshot()
+        args = ("one", "--snapshot", original, "--finding", identity)
+        with patch.object(self.api, "resolve", side_effect=TimeoutError):
+            self.cli("defer", *args, status="BLOCKED")
+        self.item["version"].update(id=21, head="new")
+        fresh = ("one", "--snapshot", self.snapshot(), "--finding", identity)
+        self.cli("defer", *fresh, status="FAIL")
+        self.assertEqual(self.save(head="new"), identity)
+        self.cli("defer", *args, status="FAIL")
+        result = self.cli("defer", *fresh)
+        self.assertTrue(result["resolved"])
+        self.assertEqual(len(self.notes), 2)
+        self.assertEqual(result["reply"], self.notes[-1]["id"])
+
     def test_defer_can_finish_an_interrupted_reply_once(self):
         identity = self.save()
         args = ("one", "--snapshot", self.snapshot(), "--finding", identity)
