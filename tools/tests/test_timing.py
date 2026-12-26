@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ori_check import resources, timing
+from ori_check.activity import Activity
 
 
 class ScopeUsage(unittest.TestCase):
@@ -42,8 +43,18 @@ class ScopeUsage(unittest.TestCase):
         for scope, current in ((self.scope, 42), (other, 88)):
             (scope / "memory.current").write_text(str(current))
             (scope / "memory.peak").write_text("900")
-        self.assertEqual(resources.sampled_memory([self.scope, self.scope / "gone"]), 42)
-        self.assertEqual(resources.sampled_memory([self.scope, other]), 130)
+        run = self.log.parents[2]
+        cfg = dict(project="app", binding="app", snapshot="a" * 40, options=dict(jobs=2),
+                   plan=[{}, {}])
+        activity = Activity(run, cfg, 0)
+        self.enterContext(patch.object(activity.host, "sample", return_value={"busy_cpus": None}))
+        activity.begin("scan", 2, 0)
+        activity.begin("gone", 1, 0)
+        activity.sample()
+        self.assertEqual(activity.peak, 42)
+        activity.finish(dict(name="scan", state="PASS"))
+        activity.sample()
+        self.assertEqual(activity.peak, 42)
 
 
 class Timings(unittest.TestCase):

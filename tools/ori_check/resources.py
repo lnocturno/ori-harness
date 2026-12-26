@@ -64,12 +64,22 @@ def scope_command(parent, memory, *, jobs=1):
     return cmd
 
 
+def cpu_seconds(scope):
+    with contextlib.suppress(OSError, KeyError, ValueError, OverflowError):
+        cpu = dict(line.split() for line in (scope / "cpu.stat").read_text().splitlines())
+        return int(cpu["usage_usec"]) / 1_000_000
+
+
+def current_memory(scope):
+    with contextlib.suppress(OSError, ValueError):
+        return int((scope / "memory.current").read_text())
+
+
 def scope_usage(scope):
     """Read each optional cgroup v2 counter independently."""
     usage = {}
-    with contextlib.suppress(OSError, KeyError, ValueError, OverflowError):
-        cpu = dict(line.split() for line in (scope / "cpu.stat").read_text().splitlines())
-        usage["cpu_seconds"] = int(cpu["usage_usec"]) / 1_000_000
+    if (seconds := cpu_seconds(scope)) is not None:
+        usage["cpu_seconds"] = seconds
     with contextlib.suppress(OSError, ValueError):
         usage["peak_memory_bytes"] = int((scope / "memory.peak").read_text())
     return usage
@@ -94,14 +104,6 @@ def stage_usage(log):
         return {key: data[key] for key in ("cpu_seconds", "peak_memory_bytes")
                 if type(data.get(key)) in (int, float) and data[key] >= 0}
     return {}
-
-
-def sampled_memory(scopes):
-    total = 0
-    for scope in scopes:
-        with contextlib.suppress(OSError, ValueError):
-            total += int((scope / "memory.current").read_text())
-    return total
 
 
 def unspent_kib(locks):
