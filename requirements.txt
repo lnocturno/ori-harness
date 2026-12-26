@@ -1,0 +1,2 @@
+# Workstation terminal output and its regression tests.
+rich>=13.7,<16

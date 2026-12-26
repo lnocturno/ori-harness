@@ -23,8 +23,8 @@ required_files = ["bin/ori", "doc/AGENT_HARNESS.md"]
 executables = ["bin/ori"]
 
 [check.commands.python]
-argv = ["python3", "run_tests.py"]
-tools = ["make", "perl", "diff"]
+argv = ["make", "test"]
+tools = ["uv", "perl", "diff"]
 
 [lint.scripts]
 harness_lint = "bin/harness_lint"

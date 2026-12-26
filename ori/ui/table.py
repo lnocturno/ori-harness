@@ -1,0 +1,61 @@
+"""Shared tables and ordered comparisons across narrow screens."""
+
+from dataclasses import dataclass
+
+from rich import box
+from rich.table import Table
+from rich.text import Text
+
+from .console import text
+
+
+def table(*headers):
+    return Table(*headers, box=box.SIMPLE, show_edge=False, pad_edge=False,
+                 header_style="heading", border_style="muted", padding=(0, 1),
+                 highlight=False)
+
+
+@dataclass(frozen=True)
+class Row:
+    label: str
+    cells: list[Text]
+    total: Text | None = None
+    section: bool = False
+
+
+def comparison(out, heading, names, rows, *, summary=None):
+    """Keep row labels and machine order fixed when a wide table needs several blocks."""
+    labels = [text(row.label, "label") for row in rows]
+    # SIMPLE has one separator cell between columns, plus padding on both sides.
+    gap = 3
+    fixed = max([len(heading), *(label.cell_len for label in labels)])
+    if summary:
+        fixed += gap + max([len(summary), *(row.total.cell_len for row in rows if row.total)])
+    headers = [text(name) for name in names]
+    start = 0
+    while start < len(names):
+        used = fixed
+        stop = start
+        while stop < len(names):
+            size = max([headers[stop].cell_len, *(row.cells[stop].cell_len for row in rows)])
+            if stop > start and used + gap + size > out.width:
+                break
+            used += gap + size
+            stop += 1
+        view = table()
+        view.add_column(heading)
+        for header in headers[start:stop]:
+            view.add_column(header, justify="center")
+        if summary:
+            view.add_column(summary, justify="right")
+        for label, row in zip(labels, rows):
+            if row.section:
+                view.add_section()
+            values = row.cells[start:stop]
+            if summary:
+                values.append(row.total or Text())
+            view.add_row(label, *values)
+        if start:
+            out.print()
+        out.print(view)
+        start = stop
