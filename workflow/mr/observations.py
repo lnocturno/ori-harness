@@ -24,6 +24,7 @@ def compact(item):
         status = discussion["status"]
         row["discussions"].append(dict(
             id=discussion["id"], status=status, signed=signed_finding(root["body"]),
+            mixed=any(n["author"]["id"] != root["author"]["id"] for n in notes),
             fingerprint=fingerprint(item["version"], status, notes, discussion.get("outdated")),
             notes=[dict(id=root["id"], author=root["author"], system=root.get("system"),
                         body=marker if completed else "", created_at=root.get("created_at"))],

@@ -13,6 +13,7 @@ from git_ops import CheckError
 from task_tree import require
 
 import mr.forge.bind as mr_forge
+import mr.stacks as mr_stacks
 import mr.state as mr_journal
 import mr.threads as mr_threads
 from mr.model import digest
@@ -20,6 +21,10 @@ from mr.review.messages import signed_finding
 
 
 def add_commands(actions, command, print_payload):
+    stacks = command(actions, "stacks", "Find reviewed stacks with open author work",
+                     mr_stacks.discover)
+    stacks.add_argument("--project", help="only this registered project")
+    stacks.set_defaults(display=print_payload)
     for name, description in (
         ("threads", "Inspect open agent findings on your request"),
         ("decline", "Reply to a contested agent finding and leave it open"),

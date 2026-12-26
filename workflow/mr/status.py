@@ -93,18 +93,20 @@ def request_order(row):
     return readiness(row), since is None, since, -row["iid"]
 
 
-def stack(rows):
-    """Nest unique branch matches within the visible set, including forks."""
+def stack(rows, *, strict=False):
+    """Keep ambiguous rows visible in status, but never assign them for editing."""
     sources = defaultdict(list)
     for row in rows:
         if version := row.get("version"):
             sources[version["source_repository"], version["source_branch"]].append(row["iid"])
+    if strict and any(len(ids) > 1 for ids in sources.values()):
+        raise ValueError("multiple open requests for one source branch")
     children = defaultdict(list)
     for row in rows:
         parent = None
         if version := row.get("version"):
             matches = sources[version["target_repository"], version["target_branch"]]
-            if len(matches) == 1 and matches[0] != row["iid"]:
+            if len(matches) == 1 and (strict or matches[0] != row["iid"]):
                 parent = matches[0]
         row["parent"] = parent
         children[parent].append(row)
@@ -124,6 +126,8 @@ def stack(rows):
         visit(row)
     for row in rows:
         if row["iid"] not in seen:  # Break a cycle without losing requests.
+            if strict:
+                raise ValueError("cyclic request dependencies")
             row["parent"] = None
             visit(row)
     return ordered
