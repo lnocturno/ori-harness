@@ -402,14 +402,15 @@ executables = ["run"]
     def test_setup_restores_missing_skills_and_commands(self):
         self.installer("setup").check_returncode()
         skills = self.home / ".agents/skills"
-        for name in ("ori-series-finish", "ori-mr-publish", "ori-mr-fix", "ori-series-osak"):
+        for name in ("ori-series-finish", "ori-mr-publish", "ori-mr-fix", "ori-mr-autofix",
+                     "ori-series-osak"):
             (skills / name).unlink()
         for name in ("ori", "ori-osak"):
             (self.bin / name).unlink()
 
         self.installer("setup").check_returncode()
         for name in ("ori-dev", "ori-series", "ori-series-finish", "ori-series-osak",
-                     "ori-mr-publish", "ori-mr-fix"):
+                     "ori-mr-publish", "ori-mr-fix", "ori-mr-autofix"):
             self.assertEqual((skills / name).resolve(strict=True), self.harness / "skills" / name)
         self.assertFalse((skills / "ori-osak").is_symlink())
         for name, option in (("ori-osak", "--only"), ("ori-check", "--base"), ("ori", "mr")):
@@ -426,6 +427,7 @@ executables = ["run"]
         self.assertNotIn("ori-mr-publish", os.listdir(self.bin))
         self.assertFalse(HARNESS_ENTRY_POINTS["ori-mr-publish"])
         self.assertFalse(HARNESS_ENTRY_POINTS["ori-mr-fix"])
+        self.assertFalse(HARNESS_ENTRY_POINTS["ori-mr-autofix"])
         help_text = subprocess.check_output(
             [self.bin / "ori", "mr", "--help"], cwd=self.home, env=self.env, text=True
         )
@@ -617,12 +619,14 @@ executables = ["run"]
         self.assertIn(str(self.bin / "ori-check"), str(machine["readiness"]["check"]["errors"]))
         self.cli("setup").check_returncode()
 
-        skill = self.home / ".agents/skills/ori-mr-publish"
-        skill.unlink()
-        machine = self.ori("project", "doctor", cwd=self.worktree, status="BLOCKED")
-        self.assertIn(str(skill), str(machine["readiness"]["publish"]["errors"]))
-        self.assertNotIn(str(skill), str(machine["readiness"]["review"]["errors"]))
-        self.cli("setup").check_returncode()
+        for name in ("ori-mr-publish", "ori-mr-autofix"):
+            with self.subTest(missing=name):
+                skill = self.home / ".agents/skills" / name
+                skill.unlink()
+                machine = self.ori("project", "doctor", cwd=self.worktree, status="BLOCKED")
+                self.assertIn(str(skill), str(machine["readiness"]["publish"]["errors"]))
+                self.assertNotIn(str(skill), str(machine["readiness"]["review"]["errors"]))
+                self.cli("setup").check_returncode()
 
         shadow = self.home / "shadow"
         shadow.mkdir()
