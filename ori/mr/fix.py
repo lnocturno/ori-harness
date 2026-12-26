@@ -69,9 +69,9 @@ def require_deferral(project, item, tid, identity):
             "finding lacks evidence for this thread, reviewed head and registered base")
 
 
-def marked_reply(body, snapshot_id, finding):
+def marked_reply(body, identity):
     # A reviewer reply can preserve a verdict. An author reply must prompt a fresh look.
-    key = digest([snapshot_id, finding, body])
+    key = digest([identity, body])
     return f"{body}\n\n<!-- ori-mr-author:{key} -->"
 
 
@@ -139,13 +139,13 @@ class Author:
                 "request or discussions changed before publication")
         send()
 
-    def checked(self, iid, tid, expected, body, finding):
+    def checked(self, iid, tid, expected, body, deferral):
         item = self.inspect(iid)
         thread = next((t for t in item["threads"] if t["id"] == tid), None)
         require(thread, "expected an open registered agent thread without other participants")
         notes = thread["notes"]
         prior = snapshot(self.scope, item, thread, notes[:-1])
-        sent = len(notes) > 1 and notes[-1]["body"] == marked_reply(body, prior, finding)
+        sent = len(notes) > 1 and notes[-1]["body"] == marked_reply(body, deferral or prior)
         require(thread["snapshot"] == expected or (sent and prior == expected),
                 "request or discussion changed, inspect it again")
         return item, notes[0]["id"], notes[-1]["id"] if sent else None
@@ -153,11 +153,14 @@ class Author:
     @mr_journal.mr_write
     def respond(self, iid, tid, expected, body, project, finding=None):
         require(not self.review_active(iid), "reviewer is active, retry after release")
-        item, root, reply = self.checked(iid, tid, expected, body, finding)
+        # A rechecked deferral can reuse the same explanation after a push.
+        # The snapshot and journal evidence must still match the live revision.
+        deferral = [self.scope, iid, tid, finding] if finding is not None else None
+        item, root, reply = self.checked(iid, tid, expected, body, deferral)
         if finding is not None:
             require_deferral(project, item, tid, finding)
         if not reply:
-            marked = marked_reply(body, expected, finding)
+            marked = marked_reply(body, deferral or expected)
             response = self.api.reply(iid, tid, marked)
             require(response.get("id") and not response.get("system")
                     and response["author"]["id"] == self.api.user_id and response["body"] == marked,
@@ -166,7 +169,7 @@ class Author:
         result = dict(iid=iid, thread=tid, reply=reply, resolved=False)
         if finding is not None:
             # The post may race a push, a new participant or a change to the journal.
-            fresh, _, last = self.checked(iid, tid, expected, body, finding)
+            fresh, _, last = self.checked(iid, tid, expected, body, deferral)
             require(last == reply, "expected the approved reply at the end of the discussion")
             require_deferral(project, fresh, tid, finding)
             resolved = self.api.resolve(iid, tid)
