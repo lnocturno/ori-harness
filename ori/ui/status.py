@@ -7,6 +7,8 @@ STATES = {
     "OFFLINE": ("●", "blocked"),
     "FAILED": ("✗", "blocked"),
     "PASSED": ("✓", "ready"),
+    "SKIPPED": ("⊘", "muted"),
+    "CANCELLED": ("⊘", "muted"),
     "PENDING": ("◷", "warning"),
     "RUNNING": ("↻", "running"),
     "READY": ("✓", "ready"),
@@ -23,3 +25,9 @@ def mark(state, *, full=False):
 def ratio(count, total):
     style = "ready" if count == total else "warning" if count else "blocked"
     return text(f"{count}/{total}", style)
+
+
+def outcome(value):
+    state = {"PASS": "PASSED", "FAIL": "FAILED", "INCOMPLETE": "UNKNOWN"}.get(value, value)
+    symbol, style = STATES.get(state, ("?", "muted"))
+    return text(f"{symbol} {value}", style)

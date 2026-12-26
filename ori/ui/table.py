@@ -9,9 +9,10 @@ from rich.text import Text
 from .console import text
 
 
-def table(*headers):
-    return Table(*headers, box=box.SIMPLE, show_edge=False, pad_edge=False,
-                 header_style="heading", border_style="muted", padding=(0, 1),
+def table(*headers, compact=False):
+    """Fit columns to their contents and leave unused space after the table."""
+    return Table(*headers, box=box.SIMPLE, expand=False, show_edge=False, pad_edge=False,
+                 header_style="heading", border_style="muted", padding=(0, 0 if compact else 1),
                  highlight=False)
 
 
@@ -59,3 +60,17 @@ def comparison(out, heading, names, rows, *, summary=None):
             out.print()
         out.print(view)
         start = stop
+
+
+def grid(headers, rows, *, right=(), width=None):
+    """Keep numeric columns aligned and use small gaps before wrapping values."""
+    cells = [[value if isinstance(value, Text) else text(value, "label" if i == 0 else "")
+              for i, value in enumerate(row)] for row in rows]
+    natural = sum(max([len(header), *(row[i].cell_len for row in cells)])
+                  for i, header in enumerate(headers)) + 3 * (len(headers) - 1)
+    view = table(compact=width is not None and natural > width)
+    for i, header in enumerate(headers):
+        view.add_column(header, justify="right" if i in right else "left")
+    for row in cells:
+        view.add_row(*row)
+    return view

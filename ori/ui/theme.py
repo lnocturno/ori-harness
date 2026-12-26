@@ -2,7 +2,7 @@
 
 from rich.theme import Theme
 
-PALETTE = Theme({
+COLORS = {
     "heading": "bold cyan",
     "label": "bold",
     "running": "blue",
@@ -11,4 +11,7 @@ PALETTE = Theme({
     "blocked": "bold red",
     "warning": "yellow",
     "muted": "dim",
-})
+}
+
+PALETTE = Theme(COLORS)
+MONOCHROME = Theme(dict.fromkeys(COLORS, "none"))
