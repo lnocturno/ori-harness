@@ -6,7 +6,7 @@ from ori.check.profile import configured_host, routes
 from ori.common.git import CheckError
 from ori.common.table import table
 
-from . import doctor, history, live
+from . import history, inspection, live
 
 
 def describe(name, host):
@@ -39,7 +39,7 @@ def config(args):
     if not args.profile:
         targets.update({target: name for name, target in names.items()})
     if args.extended:
-        live_hosts = doctor.inspect_hosts(targets)
+        live_hosts = inspection.inspect_hosts(targets)
         facts = {target: row["machine"] for target, row in live_hosts.items() if "machine" in row}
         issues = [f"{target}: {row['error']}" for target, row in live_hosts.items()
                   if "error" in row]

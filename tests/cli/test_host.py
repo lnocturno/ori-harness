@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from ori import cli as ori_cli
 from ori.check.report import SCHEMA
-from ori.host import config, doctor, history, live, probe, table
+from ori.host import config, history, inspection, live, probe, table
 
 
 class HostCommands(unittest.TestCase):
@@ -205,7 +205,7 @@ hosts = [{host = "one", cpus = 4, ram_gib = 6, guest_mib = 4096}]
         observed = {"user@one": dict(cpus=12, ram_gib=64)}
         (folder / "summary.json").write_text(json.dumps(report))
         (folder / "hosts.json").write_text(json.dumps(dict(available=observed)))
-        with patch.object(doctor, "inspect_hosts") as inspect:
+        with patch.object(inspection, "inspect_hosts") as inspect:
             result = self.command("config")
             self.command("config", "--profile", "unknown", "--extended", code=1)
         inspect.assert_not_called()
@@ -227,7 +227,7 @@ hosts = [{host = "one", cpus = 4, ram_gib = 6, guest_mib = 4096}]
 
     def test_extended_routes_probe_only_selected_hosts_and_bound_limits(self):
         machine = dict(cpus=2, ram_gib=7, kernel="demo")
-        with patch.object(doctor, "inspect_host", return_value=dict(machine=machine)) as probe:
+        with patch.object(inspection, "inspect_host", return_value=dict(machine=machine)) as probe:
             result = self.command("config", "--profile", "shared", "--extended")
             probe.assert_called_once_with("user@one")
             probe.return_value = dict(error="offline")
@@ -242,22 +242,22 @@ hosts = [{host = "one", cpus = 4, ram_gib = 6, guest_mib = 4096}]
     def test_invalid_host_settings_stop_before_contacting_the_machine(self):
         text = self.config.read_text()
         self.config.write_text(text.replace("[hosts.one]", '[hosts.one]\nimage = "other"'))
-        with patch.object(doctor, "inspect_hosts") as inspect:
+        with patch.object(inspection, "inspect_hosts") as inspect:
             for args in (("config", "--extended"), ("doctor",)):
                 response = self.command(*args, code=2)
                 self.assertIn("image", response["errors"][0])
             inspect.assert_not_called()
 
     def test_doctor_distinguishes_ssh_errors_from_probe_failures(self):
-        with patch.object(doctor.subprocess, "run") as run:
+        with patch.object(inspection.subprocess, "run") as run:
             self.command("doctor", "outside", code=1)
             run.assert_not_called()
-            run.return_value = Mock(returncode=255, stderr="timeout")
-            host, = self.command("doctor", "one", code=2)["hosts"]
-            self.assertFalse(host["online"])
-            run.return_value = Mock(returncode=127, stderr="missing Python")
-            host, = self.command("doctor", "user@one", code=2)["hosts"]
-            self.assertTrue(host["online"])
+            run.return_value = Mock(returncode=255, stderr=b"timeout")
+            host, = self.command("doctor", "one", "--osak", code=2)["hosts"]
+            self.assertEqual(host["access"], "failed")
+            run.return_value = Mock(returncode=127, stderr=b"missing Python")
+            host, = self.command("doctor", "user@one", "--osak", code=2)["hosts"]
+            self.assertEqual(host["access"], "online")
             run.return_value = Mock(returncode=0, stdout='{"tools": {}}')
-            response = self.command("doctor", code=2)
+            response = self.command("doctor", "--osak", code=2)
             self.assertIn("invalid", response["hosts"][0]["error"])
