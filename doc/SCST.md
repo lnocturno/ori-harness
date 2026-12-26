@@ -100,8 +100,10 @@ confirms the resolution on the registered base.
 
 The worker checks SCS style, Conform messages and changed sources.
 It also builds the core, transport modules and userspace in production
-configuration. A separate KUnit build includes the paired QLogic driver.
-The guest runs the complete native `ALL` inventory. Use `ori-osak` for
+configuration. The worker runs `make kunit-build` in a separate checkout.
+The guest runs `make kunit-run KUNIT_LABEL=ALL`. SCST selects and loads
+its modules. The adapter checks the reported suites against the KTAP
+files and checks teardown and kernel diagnostics. Use `ori-osak` for
 a separate analyzer run. See the [acceptance procedure](SCST_ACCEPTANCE.md)
 when maintaining the adapter.
 

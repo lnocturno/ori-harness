@@ -343,7 +343,12 @@ supply the corresponding packages. Enable only the packages you provide.
   [OSA-K self-test adapter](../projects/osa-k/checks/__init__.py) for
   verification of a structured result and resource digests.
 - For kernel tests use [`KernelCheckPlanner`](../tools/ori_check/checks.py) with the
-  [KUnit interface](../tools/ori_check/kunit.py). For standalone analyzer
+  [KUnit interface](../tools/ori_check/kunit.py). The worker builds in a
+  private checkout. The guest sees that checkout read-only and runs
+  `make kunit-run`. The command hook receives the report directory.
+  Leave module selection and loading to the project. Verify the native
+  result and raw evidence on the worker and support offline verification
+  during collection and reuse. For standalone analyzer
   scans export a separate `OSAK` instance and set `check.config_dir` if
   the policy lives outside `scripts/analyzers`. Track additional
   environment inputs in `fingerprint_env`. For kernel overrides set
