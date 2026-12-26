@@ -1,10 +1,9 @@
-"""Public OSA-K contracts exercised without native analyzers."""
+"""Public OSA-K contracts exercised with the pinned kit."""
 
 import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -115,7 +114,7 @@ class Environment(unittest.TestCase):
         invalid = dict(kind="configuration", state="invalid", name="project", message="broken")
         with self.assertRaisesRegex(ValueError, "configuration/invalid"):
             discovery.verify_probe(dict(data, errors=[invalid], analyzers={}, project=None),
-                               ["csa"], validation(), 2, optional=True)
+                                   ["csa"], validation(), 2)
         for version in (True, 1.0, 2):
             with self.assertRaises(ValueError):
                 discovery.verify_probe(dict(data, schema_version=version), ["csa"], validation())
@@ -219,25 +218,19 @@ class Environment(unittest.TestCase):
         dump(rules / "checkpatch/config.json", dict(scope="src", coverage="All sample sources",
                                                    strict=True, max_line_length=100))
         (root / "src").mkdir()
-        (root / "src/sample.c").write_text("int  x;\n")
+        (root / "src/sample.c").write_text("// SPDX-License-Identifier: GPL-2.0\nint x=1;\n")
         git(root, "add", ".")
         git(root, "commit", "-qm", "source")
         cfg = dict(project="sample", snapshot=oid(root), osa_k=oid(KIT))
-        tool = stage / "checkpatch.pl"
-        warning = ("WARNING:SPACING: diagnostic\n#1: FILE: src/sample.c:1:\n+int  x;\n\n"
-                   "total: 0 errors, 1 warnings, 0 checks, 1 lines checked\n"
-                   "src/sample.c has no obvious style problems and is ready for submission.")
-        tool.write_text(f"#!{sys.executable}\nprint({warning!r})\nraise SystemExit(1)\n")
-        tool.chmod(0o755)
         cmd = cli.command(KIT, "sample", "checkpatch", stage / "invocation")
-        proc = subprocess.run(cmd, cwd=root, env=dict(os.environ, CHECKPATCH_PATH=str(stage)),
-                              capture_output=True, timeout=30)
+        proc = subprocess.run(cmd, cwd=root, capture_output=True, timeout=30)
         self.assertEqual(proc.returncode, 1, proc.stderr)
         evidence.pack(KIT, stage)
         moved = (stage / evidence.ARCHIVE).rename(stage / "moved.tar.zst")
         report = evidence.verify_report(KIT, moved, "checkpatch", cfg, status=1)
         text, = evidence.examples(report["diagnostics"])
-        self.assertIn("diagnostic", text)
+        self.assertIn("src/sample.c:2", text)
+        self.assertIn("SPACING", text)
         for wrong in (dict(snapshot="0" * 40), dict(osa_k="0" * 40)):
             with self.assertRaises(ValueError):
                 evidence.verify_report(KIT, moved, "checkpatch", dict(cfg, **wrong), status=1)

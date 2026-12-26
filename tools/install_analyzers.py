@@ -44,7 +44,7 @@ URLS = {
 FEDORA_REPOS = ["--repo=fedora", "--repo=updates"]
 DEPS = """
 git make gcc pkgconf-pkg-config sqlite sqlite-devel openssl-devel perl
-perl-DBD-SQLite perl-Try-Tiny autoconf automake libtool chrpath diffutils
+perl-JSON-PP perl-DBD-SQLite perl-Try-Tiny autoconf automake libtool chrpath diffutils
 ocaml ocaml-findlib-devel ocaml-ocamldoc ocaml-menhir ocaml-num-devel
 ocaml-parmap-devel ocaml-stdcompat-devel ocaml-pyml-devel pcre2-devel python3-devel
 python3-pyyaml
@@ -166,16 +166,6 @@ def output(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
-def kernel_script():
-    for tree in (Path("/lib/modules") / KERNEL / "build",
-                 Path("/lib/modules") / KERNEL / "source",
-                 Path("/usr/src/kernels") / KERNEL):
-        script = tree / "scripts/checkpatch.pl"
-        if script.is_file() and os.access(script, os.X_OK):
-            return script.resolve()
-    return None
-
-
 def master_commit(name):
     result = output("git", "ls-remote", "--exit-code", URLS[name], "refs/heads/master")
     sha, ref = result.split()
@@ -270,8 +260,6 @@ def tool_origin(name, binary):
     revision = output("git", "-C", src, "rev-parse", "HEAD") if src else ""
     owner = None if src else rpm_owner(binary.resolve())
     origin = f"Git master {revision[:12]}" if src else "Fedora RPM" if owner else "system"
-    if name == "checkpatch.pl" and binary.resolve() == kernel_script():
-        origin = "running kernel"
     return origin, src, revision, owner
 
 
@@ -289,11 +277,10 @@ def inventory(details=False):
     print(f"\n{platform.node()}  |  kernel {KERNEL}\nManaged tools: {BIN}")
     print(f"\n{'TOOL':13} {'VERSION':27} {'SOURCE':25} SHELL LOOKUP")
     need_path = False
-    for name in (*URLS, *RPM_PACKAGES, "checkpatch.pl"):
+    for name in (*URLS, *RPM_PACKAGES):
         selected = BIN / name
         actual = shutil.which(name)
-        fallback = kernel_script() if name == "checkpatch.pl" else None
-        binary = selected if selected.is_file() else Path(actual) if actual else fallback
+        binary = selected if selected.is_file() else Path(actual) if actual else None
         if not binary:
             print(f"{name:13} {'missing':27} {'-':25} -")
             continue
@@ -330,10 +317,6 @@ def check_updates(details=False):
         else:
             state, detail = "not managed", f"master {tip} available"
         print(f"{name:13} {state:17} {detail}", flush=True)
-    desired = kernel_script()
-    selected = (BIN / "checkpatch.pl").resolve()
-    state = "missing" if not desired else "current" if desired == selected else "install needed"
-    print(f"{'checkpatch.pl':13} {state:17} kernel {KERNEL}", flush=True)
     query = "check-upgrade" if shutil.which("dnf5") else "check-update"
     for index, (name, package) in enumerate(RPM_PACKAGES.items()):
         dnf = ["dnf", "-q", *FEDORA_REPOS]
@@ -359,19 +342,13 @@ def install(force, jobs, log):
     sudo = [] if os.geteuid() == 0 else ["sudo"]
     dnf = [*sudo, "dnf", "-y", *FEDORA_REPOS]
     packages = [*DEPS, *RPM_SPECS.values()]
-    if not kernel_script():
-        packages.append(f"kernel-devel-uname-r = {KERNEL}")
     log.step("Fedora dependencies", *dnf, "--refresh", "install", *packages)
     log.step("Fedora analyzers", *dnf, "upgrade", *RPM_PACKAGES.values())
     log.step("clang-tidy PyYAML", sys.executable, "-P", "-c", "from yaml import CSafeLoader")
-    script = kernel_script()
-    if not script:
-        raise RuntimeError(f"No scripts/checkpatch.pl in the installed kernel tree for {KERNEL}")
     BIN.mkdir(parents=True, exist_ok=True)
     BUILDS.mkdir(parents=True, exist_ok=True)
-    binaries = {name: RPM_BIN / name for name in RPM_PACKAGES}
-    binaries["checkpatch.pl"] = script
-    for name, binary in binaries.items():
+    for name in RPM_PACKAGES:
+        binary = RPM_BIN / name
         print(f"{name}: {version(binary)}")
         link(name, binary)
     for name in URLS:

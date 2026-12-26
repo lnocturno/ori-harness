@@ -1,8 +1,6 @@
 """Discover checks without launching the project and probe their prerequisites."""
 
-import json
 import re
-import subprocess as sp
 
 from . import cli
 from .cli import DEFAULT_CONFIG, config_args, project_response, version_check
@@ -75,8 +73,8 @@ def require_observation(name, row):
         raise ValueError(f"{name}: missing OSA-K observation")
 
 
-def verify_probe(data, scans, inventory, status=0, *, supplied=False, optional=False):
-    """Only explicit absence of all blocking tool prerequisites permits a local skip."""
+def verify_probe(data, scans, inventory, status=0, *, supplied=False):
+    """Require a successful OSA-K observation for every requested analyzer."""
     project = inventory["project"]
     version_check(data)
     rows, errors = data.get("analyzers"), data.get("errors")
@@ -93,15 +91,6 @@ def verify_probe(data, scans, inventory, status=0, *, supplied=False, optional=F
             raise ValueError("malformed OSA-K probe error")
         reason = "; ".join(f"{e['kind']}/{e['state']} {e['name']}: {e['message']}"
                            for e in problems)
-        if (optional and status == 2 and data.get("project") == project
-                and rows.keys() == set(scans)
-                and all(row["errors"] and row.get("deferred") == []
-                        and "observed_sha256" in row and row["observed_sha256"] is None
-                        for row in rows.values())
-                and all(
-                    e["kind"] in {"analyzer", "tool_dependency"} and e["state"] == "missing"
-                    for e in problems)):
-            return reason
         raise ValueError(reason)
     if status or data.get("project") != project or rows.keys() != set(scans):
         raise ValueError("inconsistent OSA-K probe status or selection")
@@ -112,16 +101,6 @@ def verify_probe(data, scans, inventory, status=0, *, supplied=False, optional=F
         if ("plan" in inventory
                 and row.get("operations") != inventory["plan"]["checks"][name]["operations"]):
             raise ValueError(f"{name}: probe operations differ from plan")
-    return None
-
-
-def checkpatch_skip(kit, root, project, config_dir, *, optional, env=None):
-    cmd = project_command(kit.cli, "probe", root, project, ["checkpatch"], config_dir)
-    proc = sp.run([*cmd, "--format", "json"], cwd=root, env=env, capture_output=True, timeout=60)
-    if not proc.stdout:
-        raise ValueError(proc.stderr.decode(errors="replace").strip() or "missing Checkpatch probe")
-    return verify_probe(json.loads(proc.stdout), {"checkpatch"}, {"project": project},
-                        proc.returncode, optional=optional)
 
 
 def names_valid(values):

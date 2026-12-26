@@ -1,8 +1,7 @@
-"""Inspect native analyzer binaries in the worker's search path, without a checkout."""
+"""Inspect analyzer prerequisites on the worker before transferring any checkout."""
 
 import hashlib
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -13,8 +12,7 @@ from ori.check.fingerprint import managed_bin
 
 # The standalone view covers the full kit. A project supplies its own selection
 # and executable overrides through the pinned CLI's public capability inventory.
-TOOLS = {
-    "checkpatch": ("checkpatch.pl", "CHECKPATCH_PATH"),
+EXTERNAL = {
     "csa": ("clang", "CSA_CLANG"),
     "clang-tidy": ("clang-tidy", "CLANG_TIDY"),
     "cppcheck": ("cppcheck", None),
@@ -22,6 +20,9 @@ TOOLS = {
     "sparse": ("sparse", None),
     "smatch": ("smatch", None),
 }
+CHECKPATCH_RUNTIME = ("git", "perl", "diff")
+TOOLS = ("checkpatch", *EXTERNAL)
+HOST_EXECUTABLES = set(CHECKPATCH_RUNTIME) | {binary for binary, _ in EXTERNAL.values()}
 
 
 def selection(checks, inventory, names, root):
@@ -43,30 +44,10 @@ def variant_directory(name, digest):
     return directory
 
 
-def checkpatch(env):
-    if override := env.get("CHECKPATCH_PATH"):
-        script = Path(override) / "checkpatch.pl"
-        if not script.is_file():
-            raise ValueError(f"{script} missing")
-        return script
-    release = env.get("TARGET_KERNEL_RELEASE") or platform.release()
-    root = Path("/lib/modules") / release
-    trees = [root / "build", root / "source", Path("/usr/src/kernels") / release]
-    if env.get("KERNEL_BUILD"):
-        trees.insert(0, Path(env["KERNEL_BUILD"]))
-    for tree in trees:
-        script = tree / "scripts/checkpatch.pl"
-        if script.is_file() and os.access(script, os.X_OK):
-            return script
-    raise ValueError(f"checkpatch.pl missing for {release}")
-
-
 def locate(name, spec, env):
-    if name == "checkpatch":
-        return checkpatch(env)
     if digest := spec.get("variant"):
         return variant_directory(name, digest) / name
-    binary, override = TOOLS.get(name, (name, None))
+    binary, override = EXTERNAL.get(name, (name, None))
     binary = spec.get("binary", binary)
     override = spec.get("override", override)
     selected = env.get(override, binary) if override else binary
@@ -77,8 +58,7 @@ def locate(name, spec, env):
 
 
 def version(name, binary, env):
-    command = ["perl", binary] if name == "checkpatch" else [binary]
-    result = subprocess.run([*command, "--version"], env=env, stdin=subprocess.DEVNULL,
+    result = subprocess.run([binary, "--version"], env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, errors="replace", timeout=3, check=True)
     lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
@@ -130,16 +110,16 @@ def inventory(env, selection, *, versions=True):
         spec = selection[name]
         result = dict(state="BLOCKED", version=None, path=None, revision=None)
         try:
-            path = locate(name, spec, env)
-            binary = path.resolve()
-            result["path"] = str(binary)
-            helpers = spec.get("executables", ["perl"] if name == "checkpatch" else [])
-            for tool in helpers:
+            bundled = name == "checkpatch"
+            if not bundled:
+                path = locate(name, spec, env)
+                binary = path.resolve()
+                result["path"] = str(binary)
+            for tool in spec.get("executables", CHECKPATCH_RUNTIME if bundled else ()):
                 if not shutil.which(tool, path=env["PATH"]):
                     raise ValueError(f"missing {tool}")
-            # A real scan delegates the full version and resource check to
-            # the pinned project's probe after transferring the sources.
-            if versions:
+            # Only the transferred kit can probe its bundled script and resources.
+            if versions and not bundled:
                 result["version"] = version(name, path, env)
                 result["revision"] = source_revision(binary)
                 resources(name, binary, env)

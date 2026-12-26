@@ -584,11 +584,10 @@ executables = ["run"]
             path.parent.mkdir(parents=True)
             path.write_text("#!/bin/sh\nexit 42\n")
             path.chmod(0o755)
-        for name in ("uv", "uvx", "perl", "checkpatch.pl"):
+        for name in ("uv", "uvx", "perl"):
             path = self.bin / name
             path.write_text("#!/bin/sh\necho fixture\n")
             path.chmod(0o755)
-        self.env["CHECKPATCH_PATH"] = str(self.bin)
         policy = self.worktree / "scripts/analyzers"
         (policy / "checkpatch").mkdir(parents=True)
         (policy / "project.json").write_text(json.dumps(dict(
