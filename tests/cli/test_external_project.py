@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.fixture_projects import stub_check
+
 MANIFEST = """\
 [project]
 name = "sample"
@@ -126,7 +128,7 @@ class ExternalProject(unittest.TestCase):
 
     def test_registry_collision_precedes_git_changes(self):
         self.command(sys.executable, self.install, "setup")
-        self.command("ori-audit", "register", "other", self.repo, "--ref", "trunk")
+        self.command("ori", "audit", "register", "other", self.repo, "--ref", "trunk")
         failure = self.ori("project", "bind", self.directory, status=2)
         self.assertIn("unbind other", failure["errors"][0])
         self.assertNotIn("harness.", self.git("config", "--local", "--list"))
@@ -142,15 +144,15 @@ class ExternalProject(unittest.TestCase):
         embedded = parent / "nested"
         self.ori("project", "bind", self.directory, cwd=embedded)
         self.assertEqual(self.ori("project", "show", cwd=embedded)["project"], "sample")
-        self.assertNotIn("sample", json.loads(self.command("ori-audit", "projects").stdout))
-        result = subprocess.run(["ori-audit", "plan", "--prompt", "Check title"], cwd=embedded,
+        self.assertNotIn("sample", json.loads(self.command("ori", "audit", "projects").stdout))
+        result = subprocess.run(["ori", "audit", "plan", "--prompt", "Check title"], cwd=embedded,
                                 env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unregistered project: sample", result.stderr)
         self.ori("project", "bind", self.directory)
-        registry = json.loads(self.command("ori-audit", "projects", cwd=embedded).stdout)
+        registry = json.loads(self.command("ori", "audit", "projects", cwd=embedded).stdout)
         self.assertEqual(registry["sample"]["path"], str(self.repo))
-        plan = self.command("ori-audit", "plan", "--prompt", "Check title", cwd=embedded)
+        plan = self.command("ori", "audit", "plan", "--prompt", "Check title", cwd=embedded)
         self.assertEqual(json.loads(plan.stdout)["base"], self.base)
 
     def test_external_guides_delivery_and_series_in_linked_worktrees(self):
@@ -203,14 +205,7 @@ class ExternalProject(unittest.TestCase):
     def test_merge_requires_opt_in_and_targets_the_declared_branch(self):
         self.command(sys.executable, self.install, "setup", "--project", self.directory)
         self.ori("project", "show", "--require", "merge", status=2)
-        runner = self.home / ".local/bin/ori-check"
-        runner.unlink()
-        runner.write_text('#!/bin/sh\nset -eu\n'
-                          'test "$1" = --reuse && test "$2" = --base && test "$4" = --ref\n'
-                          'test "$(git rev-parse HEAD)" = "$5"\n'
-                          'printf "%s %s" "$3" "$5" > "$HOME/checked-range"\n'
-                          'exit "${ORI_CHECK_STATUS:-0}"\n')
-        runner.chmod(0o755)
+        stub_check(self.home)
         self.manifest.write_text(MANIFEST.replace('"lint"', '"lint", "merge", "check"')
                                  + '\n[check.commands.python]\nargv=["make", "test"]\n')
         self.assertEqual(self.ori("project", "show", "--require", "merge")["base_branch"], "trunk")
@@ -296,9 +291,9 @@ include = ["tools/cli-*"]
         self.ori("project", "bind", self.directory)
         self.assertIn(str(self.directory),
                       self.command(sys.executable, self.install, "check-setup").stdout)
-        registry = json.loads(self.command("ori-audit", "projects").stdout)
+        registry = json.loads(self.command("ori", "audit", "projects").stdout)
         self.assertEqual(registry["sample"], dict(path=str(self.repo), ref="trunk"))
-        plan = ("ori-audit", "plan", "--project", "sample", "--prompt", "Read the documentation")
+        plan = ("ori", "audit", "plan", "--project", "sample", "--prompt", "Read the documentation")
         self.assertEqual(json.loads(self.command(*plan).stdout)["base"], self.base)
         self.git("rm", "-q", "README.md")
         self.git("commit", "-qm", "remove marker")

@@ -11,9 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-import ori_cli
-from git_ops import git
-
+from ori import cli as ori_cli
+from ori.common.git import git
 from tests.cli.test_mr_github import VIEWER, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab
 from tests.fixture_projects import bind_fixture, fixture
@@ -44,7 +43,7 @@ class RegisteredQueuesTest(unittest.TestCase):
             api.scope = f"host/{name}/1"
             api.add(1, target_branch=project.base_branch, author={"id": api.user_id})
             self.apis[repo] = api
-        self.forge = self.enterContext(patch("mr.forge.bind.GitLab",
+        self.forge = self.enterContext(patch("ori.mr.forge.bind.GitLab",
                                              side_effect=lambda repo, **kw: self.apis[repo]))
         self.app, self.library, self.kit = self.apis.values()
         self.config.write_text(f"""
@@ -101,7 +100,7 @@ repository = "/missing"
 [projects.driver]
 repository = "{repo}"
 """
-        with patch("mr.forge.bind.GitHub", return_value=api) as github:
+        with patch("ori.mr.forge.bind.GitHub", return_value=api) as github:
             self.config.write_text(registry + "monitor = false\n")
             self.cli("status", "--all")
             self.assertEqual(self.cli("next", "--all")["project_name"], "app")
@@ -146,7 +145,7 @@ review_existing = false
         with self.config.open("a") as stream:
             stream.write(f'[projects.sdk]\nrepository = "{self.kit.repo}"\nmonitor = true\n')
         api = Fixture(self.kit.repo, "example/sdk")
-        self.enterContext(patch("mr.forge.bind.GitHub", return_value=api))
+        self.enterContext(patch("ori.mr.forge.bind.GitHub", return_value=api))
         status = self.cli("status", "--all")
         self.assertEqual(status["errors"], [])
         policies = {"app": True, "lib": True, "sdk": False}
@@ -162,7 +161,7 @@ review_existing = false
         repo = ("--repository", str(self.kit.repo))
         token = claim["token"]
         self.assertIs(self.cli("show", "1", *repo)["kernel_review"], False)
-        with patch("mr.review.passes.changed_files",
+        with patch("ori.mr.review.passes.changed_files",
                    return_value=[("driver.py", "driver.py")]) as changes:
             self.cli("plan-passes", "1", "kernel", "--token", token, *repo, status="FAIL")
             changes.assert_not_called()
@@ -232,7 +231,7 @@ review_existing = false
         first = self.cli("next", "--all")
         repo = ("--repository", first["repository"])
         token = first["token"]
-        with patch("mr.review.passes.changed_files", return_value=[("app.c", "app.c")]):
+        with patch("ori.mr.review.passes.changed_files", return_value=[("app.c", "app.c")]):
             self.cli("plan-passes", "1", "standard", "--token", token, *repo)
         # A failed report leaves its role pending. A sibling can still finish.
         with patch.object(sys, "stdin", io.StringIO('{"findings":[]}')):

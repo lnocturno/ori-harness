@@ -85,19 +85,19 @@ against the final tip. A blocker leaves the work local with a diagnostic.
 ### Check without an agent
 
 ```sh
-ori-check plan --ref alice/empty-config
-ori-check --ref alice/empty-config
+ori check plan --ref alice/empty-config
+ori check --ref alice/empty-config
 ```
 
 Planning is local. The second command needs a [checking host](ORI_CHECK.md)
-and writes a report. A bare `ori-check` targets the **current worktree**,
+and writes a report. A bare `ori check` targets the **current worktree**,
 including uncommitted changes. A passing dirty snapshot cannot authorize
 publication. See [recovering a failed snapshot](ORI_CHECK.md#verify-or-recover-a-snapshot).
 
 ### Run standalone analysis
 
-For a project with an `OSAK` adapter, `ori-osak plan --ref HEAD` previews
-the analyzers. `ori-osak --ref HEAD` produces a report. The
+For a project with an `OSAK` adapter, `ori osak plan --ref HEAD` previews
+the analyzers. `ori osak --ref HEAD` produces a report. The
 [`$ori-series-osak` skill](../skills/ori-series-osak/SKILL.md) resolves all
 active findings in local commits and reruns the same selection until PASS.
 It then prepares the series once and verifies the original report against
@@ -137,7 +137,7 @@ commits that become empty. Only for a requested squash, append
 `--squash MESSAGE_FILE` with the desired message and attribution. The
 single commit must have the replayed series' final tree.
 
-Once `ori-check` passes, the helper fast-forwards the target. An initialized
+Once `ori check` passes, the helper fast-forwards the target. An initialized
 submodule whose pin changes must have a detached HEAD and the new object
 available locally. The helper moves it to the recorded revision. New or
 uninitialized submodules stay uninitialized. The helper verifies the
@@ -173,7 +173,7 @@ $ori-mr-publish alice/empty-config
 
 [Publication](../skills/ori-mr-publish/SKILL.md) pins the target and prior
 remote tip, finalizes the branch and verifies the origin, source history,
-submodule revisions and the `ori-check` report for the final base and head.
+submodule revisions and the `ori check` report for the final base and head.
 You can go directly from development to this step.
 
 New requests are ready by default. Reuse preserves the existing title,
@@ -389,7 +389,7 @@ workspace. The default is read-only. `--mode edit` allows edits in the
 private repository. Start a separate task at a submodule to edit it.
 Inspect a returned patch against `base` before applying it.
 
-In Codex, `ori-delegate run --chat` accepts the current user message
+In Codex, `ori delegate run --chat` accepts the current user message
 content array from the desktop app or the complete `$ori-delegate`
 invocation on stdin. It removes the invocation, optional executor and
 separator. Ambiguous input or an executor mismatch stops dispatch. If the
@@ -402,8 +402,8 @@ For a plain UTF-8 task, omit `--chat` and pass the exact prompt on stdin.
 With Kimi configured, try either command.
 
 ```sh
-printf '%s\n' 'Explain how the parser handles missing values.' | ori-delegate run --executor kimi --compact
-ori-delegate run --executor kimi --compact --no-repo < task.txt
+printf '%s\n' 'Explain how the parser handles missing values.' | ori delegate run --executor kimi --compact
+ori delegate run --executor kimi --compact --no-repo < task.txt
 ```
 
 A custom executable receives `--model`, `--effort` and the prompt on stdin.
@@ -414,10 +414,10 @@ and optional integer counters in `tokens`. Review
 ### Inspect or resume a job
 
 ```sh
-ori-delegate status
-ori-delegate status --all
-ori-delegate status ID
-ori-delegate resume ID
+ori delegate status
+ori delegate status --all
+ori delegate status ID
+ori delegate resume ID
 ```
 
 `status` lists open jobs without prompts or answers. `--all` includes
@@ -479,7 +479,7 @@ scans. `ori host stats --since 24h` summarizes local reports across projects.
 Both commands work outside a bound checkout.
 
 Use `ori report verify DIR --head SHA --base BASE` to verify an
-`ori-check` report. Supply `--branch BRANCH` to check that its local tip
+`ori check` report. Supply `--branch BRANCH` to check that its local tip
 still matches, or `--require osak` for separate analyzer evidence. Repeat
 the original `--only` list for a named analyzer selection. In JSON, compare
 `checked_head` with `head` to see whether the series was rewritten.
@@ -487,7 +487,7 @@ the original `--only` list for a named analyzer selection. In JSON, compare
 ## Lint the harness
 
 From the harness root use `make lint` for instruction checks and Ruff.
-Run `./workflow/harness_lint` alone for a JSON verdict. It inspects
+Run `./bin/harness_lint` alone for a JSON verdict. It inspects
 tracked working files including unstaged edits. Stage new files so it
 can discover them. Use `--repository PATH` to select another checkout.
 

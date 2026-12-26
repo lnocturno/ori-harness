@@ -10,7 +10,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from unittest.mock import patch
 
-from git_ops import git
+from ori.common.git import git
 
 SCRIPT = Path(__file__).resolve().parents[2] / "projects/scst/skills/ori-scst-kernel-update/scripts"
 spec = spec_from_file_location("upstream_candidates", SCRIPT / "upstream_candidates.py")

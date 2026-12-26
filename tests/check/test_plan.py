@@ -49,7 +49,7 @@ class CheckPlanTest(unittest.TestCase):
                     self.assertEqual(assignment_key(drivers), "osak:" + name)
                     self.assertTrue(drivers.checks.plan(name).needs_drivers(None))
                 else:
-                    with self.assertRaisesRegex(ValueError, "does not support ori-osak"):
+                    with self.assertRaisesRegex(ValueError, "does not support ori osak"):
                         project.for_osak()
 
     def test_unittest_evidence_may_precede_buffered_stdout(self):

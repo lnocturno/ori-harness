@@ -147,7 +147,7 @@ class Project:
     def for_osak(self):
         """Keep repository identity and use only its OSA-K contract."""
         if not self.supports_osak:
-            raise ValueError(f"{self.name} does not support ori-osak")
+            raise ValueError(f"{self.name} does not support ori osak")
         return replace(self, osak_only=True,
                        check={"analyzers": True, "config_dir": self.config_dir})
 
@@ -179,7 +179,7 @@ class Project:
     @cached_property
     def chat_language(self):
         """Apply the workstation preference only when reporting to the user."""
-        from workflow.project_registry import settings
+        from ori.project.registry import settings
 
         _, data = settings()
         return data.get("report_language", self.report_language)
@@ -386,7 +386,7 @@ def bind(root, project, args):
         raise ValueError(f"{root}: local harness.projectDir changed during setup")
     if current and current != project.name:
         raise ValueError(f"{root}: local harness.project changed to {current!r} during setup")
-    from workflow.project_registry import binding as register_binding
+    from ori.project.registry import binding as register_binding
 
     if subprocess.check_output(
         ["git", "-C", root, "rev-parse", "--show-superproject-working-tree"]

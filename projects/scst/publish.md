@@ -11,4 +11,4 @@ on SCST. Explain the decision that changes the behavior. For an internal
 refactor, explain what moved or became simpler and what stayed the same.
 
 Publish from a topic branch of `SCST-project/scst`. Use a passing
-`ori-check` report for the exact merge base and source SHA.
+`ori check` report for the exact merge base and source SHA.

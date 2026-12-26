@@ -18,7 +18,7 @@ const caller = [
   thread.reasoningEffort && "ORI_CALLER_EFFORT=" + quote(thread.reasoningEffort)
 ].filter(Boolean).join(" ")
 try {
-  text(await tools.exec_command({cmd:`printf %s '${data}' | ${caller} ori-delegate run --chat`,yield_time_ms:30000,max_output_tokens:64000}))
+  text(await tools.exec_command({cmd:`printf %s '${data}' | ${caller} ori delegate run --chat`,yield_time_ms:30000,max_output_tokens:64000}))
 } catch (error) {
   if (error?.code === "E2BIG" || /\bE2BIG\b|argument list too long|\bos error 7\b/i.test(String(error)))
     throw Error("Delegation failed (E2BIG). The request exceeded the shell command size limit. No task started.")

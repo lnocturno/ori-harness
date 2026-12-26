@@ -30,6 +30,7 @@ def runtime_files():
         digest = hashlib.sha256()
         for name in ("cli", "controller", "history", "profile", "rewrites", "transport"):
             digest.update(hashlib.sha256(resources.pop(f"ori/check/{name}.py")).digest())
+        digest.update(hashlib.sha256(resources.pop("ori/osak/cli.py")).digest())
         digest.update((files("ori.common") / "ssh.py").read_bytes())
         resources[identity] = digest.hexdigest().encode()
     resources.update(sources(files("integrations"), "integrations"))
@@ -38,7 +39,7 @@ def runtime_files():
         resources["projects/" + name] = (shared / name).read_bytes()
     config = shared / "ruff.toml"
     if not config.is_file():
-        config = shared.parent / "workflow" / "ruff.toml"
+        config = shared.parent / "ruff.toml"
     resources["projects/ruff.toml"] = config.read_bytes()
     return resources
 

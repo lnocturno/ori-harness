@@ -12,7 +12,7 @@ For status, resume or failure use [recovery](references/recovery.md).
 
 ## Pass the task
 
-For a complete `$ori-delegate` invocation use `ori-delegate run --chat`.
+For a complete `$ori-delegate` invocation use `ori delegate run --chat`.
 If the invocation names `native` or `kimi`, add the matching `--executor`.
 
 - With `functions.exec`, `read_thread` and `CODEX_THREAD_ID`, use the
@@ -21,7 +21,7 @@ If the invocation names `native` or `kimi`, add the matching `--executor`.
   including the skill name, as literal stdin. Preserve whitespace with
   `printf '%s'` and shell quoting. Stop if the text is incomplete, ambiguous
   or accompanied by unsupported content.
-- For a supplied task file use `ori-delegate run --compact < FILE`.
+- For a supplied task file use `ori delegate run --compact < FILE`.
   For an authorized excerpt pass just the excerpt to `run --compact`.
 
 Never guess missing text. Use `--no-repo` for standalone work. Repository tasks include the

@@ -30,7 +30,7 @@ class CheckPlanner:
 
     def validate_selection(self, selected, *, pending=False):
         if selected is not None:
-            raise ValueError("ori-check requires the entire project plan")
+            raise ValueError("ori check requires the entire project plan")
 
     def resolve(self, selected):
         self.validate_selection(selected)

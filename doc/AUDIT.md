@@ -38,17 +38,17 @@ another request.
 These commands start no model. Use `--full` for the entire selection.
 
 ```sh
-ori-audit projects
-ori-audit plan --project ori-harness --prompt 'Trace local setup.' workflow
-ori-audit plan --project ori-harness --executor native,kimi --prompt 'Assess the installation tests.'
-ori-audit status
+ori audit projects
+ori audit plan --project ori-harness --prompt 'Trace local setup.' ori/project
+ori audit plan --project ori-harness --executor native,kimi --prompt 'Assess the installation tests.'
+ori audit status
 ```
 
 For an unattended investigation with [Kimi configured](CONFIGURATION.md#how-a-new-run-chooses-a-model),
 run the following from the registered checkout.
 
 ```sh
-ori-audit run --executor kimi --prompt - < question.txt
+ori audit run --executor kimi --prompt - < question.txt
 ```
 
 The CLI returns the assessment handoff to the caller. A native run needs
@@ -70,9 +70,9 @@ limits each CLI executor attempt in seconds, including the report.
 For each stage, `status` lists the ten most recent runs. Use `status --page N`
 to continue. Status queries never dispatch work.
 
-Use `ori-audit status ID --reports` for answers, timing, available token
+Use `ori audit status ID --reports` for answers, timing, available token
 counts and checkpoint errors. For `controller=missing` check that the
-previous executor has stopped. Use `ori-audit resume ID` to continue at
+previous executor has stopped. Use `ori audit resume ID` to continue at
 the original revisions with the same question, settings and deadline.
 Triage and repair each have their own run ID, `status` and `resume`.
 
@@ -81,8 +81,8 @@ Triage and repair each have their own run ID, `status` and `resume`.
 Registration supports all three stages. Choose a local branch.
 
 ```sh
-ori-audit register my-project /path/to/checkout --ref stable
-ori-audit plan --project my-project --prompt 'Assess the build scripts.'
+ori audit register my-project /path/to/checkout --ref stable
+ori audit plan --project my-project --prompt 'Assess the build scripts.'
 ```
 
 Run `ori project doctor --all` to verify the standalone entry.
@@ -135,9 +135,9 @@ to assess the audit ID. The shell example uses a configured Kimi executor.
 Set `AUDIT_ID` to the source audit and `TRIAGE_ID` to the returned assessment ID.
 
 ```sh
-ori-audit-triage plan --run "$AUDIT_ID"
-ori-audit-triage run --run "$AUDIT_ID" --executor kimi
-ori-audit-triage status "$TRIAGE_ID" --reports
+ori audit triage plan --run "$AUDIT_ID"
+ori audit triage run --run "$AUDIT_ID" --executor kimi
+ori audit triage status "$TRIAGE_ID" --reports
 ```
 
 A fresh assessor checks the selected claims against the original question,
@@ -191,10 +191,10 @@ For a shell run with Kimi, inspect the selection and then use the returned
 repair ID for status.
 
 ```sh
-ori-audit-fix plan --project sample
-ori-audit-fix plan --project sample --priority high
-ori-audit-fix run --run "$AUDIT_ID" --executor kimi
-ori-audit-fix status "$FIX_ID" --reports
+ori audit fix plan --project sample
+ori audit fix plan --project sample --priority high
+ori audit fix run --run "$AUDIT_ID" --executor kimi
+ori audit fix status "$FIX_ID" --reports
 ```
 
 The editor checks `ori journal show` against the current registered base
@@ -209,7 +209,7 @@ The successful attempt's closures apply if the base, registration and
 finding still match. Inspect `findings` for actual outcomes.
 
 Use `--branch NAME` for one project. On a name conflict, retry delivery with
-`ori-audit-fix resume ID --branch FREE_NAME`. This reuses the saved commits.
+`ori audit fix resume ID --branch FREE_NAME`. This reuses the saved commits.
 Check each group's warnings and retained workspace for undelivered work.
 
 ## Storage and recovery

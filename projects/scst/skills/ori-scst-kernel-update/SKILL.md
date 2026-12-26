@@ -84,7 +84,7 @@ untested combinations separately.
   with Bash and jq. Check unique resolutions, version changes, unchanged
   distribution identities and the intended set of RPM targets. Run builds,
   tests and other extra checks only as requested.
-- Deliver through `ori-dev` once. When `ori-check` runs, worker lint checks
+- Deliver through `ori-dev` once. When `ori check` runs, worker lint checks
   changed sourced configurations and their matrix consumer. Preserve the
   existing ignore policy.
   Report the branch, base, head, changes, sources, unresolved entries and

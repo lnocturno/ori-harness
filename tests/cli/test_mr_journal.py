@@ -7,13 +7,12 @@ import unittest
 from contextlib import closing
 from unittest.mock import Mock
 
-from mr.model import digest
-from mr.monitor import Monitor
-from mr.review.findings import FindingJournal
-from mr.review.session import Review
-from mr.state import SCHEMA, initialize
-from mr.threads import completion_marker, reply_marker
-
+from ori.mr.model import digest
+from ori.mr.monitor import Monitor
+from ori.mr.review.findings import FindingJournal
+from ori.mr.review.session import Review
+from ori.mr.state import SCHEMA, initialize
+from ori.mr.threads import completion_marker, reply_marker
 from tests.cli.test_mr_github import MESSAGES
 from tests.cli.test_mr_snapshot import GitLabFixture
 

@@ -7,9 +7,9 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-import journal
-from audit import records
-from git_ops import CheckError
+from ori.audit import records
+from ori.common.git import CheckError
+from ori.journal import store as journal
 
 
 class Journal(unittest.TestCase):

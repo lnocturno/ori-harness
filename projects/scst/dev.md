@@ -12,4 +12,4 @@ component guidance for KUnit and Ginkgo. Running tests or building SCST
 requires an explicit request.
 
 Follow the [series rules](series.md) for individual commits.
-`ori-check` runs SCS and validates the diff and all non-merge commit messages.
+`ori check` runs SCS and validates the diff and all non-merge commit messages.

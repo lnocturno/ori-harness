@@ -10,7 +10,7 @@ link back to that checkout.
 | Use `ori` locally | Python 3.11+, Git 2.45+ with `--no-lazy-fetch` and a Git identity for commits |
 | Use skills on a local project | The prerequisites for `ori` and a [coding agent](#choose-an-agent) with access to the checkout |
 | Develop ori-harness | The full checkout with both submodules, GNU Make and `uvx` for lint. See [test prerequisites](../CONTRIBUTING.md#check-a-change). |
-| Run `ori-check` | rsync, OpenSSH and a [host](ORI_CHECK.md#prepare-the-hosts) |
+| Run `ori check` | rsync, OpenSSH and a [host](ORI_CHECK.md#prepare-the-hosts) |
 | Review or publish | [GitHub](#connect-github) or [GitLab](#connect-gitlab) CLI access. Publication also requires passing project checks. |
 | Analyze a supported project | Pinned OSA-K, Python 3.14+ with `compression.zstd` and the [host analyzers](ORI_CHECK.md#install-the-analyzers) |
 
@@ -71,7 +71,7 @@ smaller installation from the harness checkout instead.
 ```sh
 python3 install.py setup-delegate
 export PATH="$HOME/.local/bin:$PATH"
-ori-delegate status
+ori delegate status
 ```
 
 This installs only the delegation command and skill. The status query
@@ -114,7 +114,7 @@ From the checkout serving the installed links, run
 ```sh
 ori project bind ori-harness . --branch-prefix alice
 ori project show --require dev
-ori-check plan --ref HEAD
+ori check plan --ref HEAD
 ```
 
 Expect `project` to be `ori-harness`, `base_branch` to be `main` and
@@ -139,13 +139,13 @@ sibling clone at `../osa-k`, run
 ```sh
 ori project bind osa-k ../osa-k --branch-prefix alice
 ori project show --repository ../osa-k --require dev
-ori-check plan --repo ../osa-k --ref HEAD
+ori check plan --repo ../osa-k --ref HEAD
 ```
 
-Keep the primary clone on `main`. For `ori-check`, install `uvx`, Python 3.14+
+Keep the primary clone on `main`. For `ori check`, install `uvx`, Python 3.14+
 with `compression.zstd` and the
 [self-test dependencies](https://github.com/lnocturno/osa-k/blob/main/CONTRIBUTING.md#check-a-change)
-on the host. From the standalone clone, `ori-check --ref main` runs
+on the host. From the standalone clone, `ori check --ref main` runs
 lint and the selected checkout's `./osa-k self-test`. The adapter probes
 the resources and checks `python/result.json` against the reported status,
 counts and individual problems. A pass requires at least one test and no skips.
@@ -210,7 +210,7 @@ test logins or contact hosts.
 **Example.** A new harness clone with no host configuration can show `dev: PASS`
 and `check: BLOCKED`. Local development works. Configure the
 [host profile](ORI_CHECK.md#install-on-the-workstation) before running
-`ori-check`. The same missing prerequisite blocks `merge` and, for projects
+`ori check`. The same missing prerequisite blocks `merge` and, for projects
 that support it, `publish`.
 
 | Symptom | What to inspect |

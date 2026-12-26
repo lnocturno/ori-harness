@@ -8,15 +8,14 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from agents.chats import ChatRef
-
-from agents import chats
+from ori.agents import chats
+from ori.agents.chats import ChatRef
 
 
 class ChatTest(unittest.TestCase):
     def test_codex_caller_and_stored_links_do_not_need_an_executor(self):
         tid = "01990000-0000-7000-8000-000000000001"
-        with patch.dict(os.environ, CODEX_THREAD_ID=tid), patch("agents.CLI_EXECUTORS", {}):
+        with patch.dict(os.environ, CODEX_THREAD_ID=tid), patch("ori.agents.CLI_EXECUTORS", {}):
             ref = chats.current()
         self.assertEqual(ref, ChatRef("codex", tid))
         with patch.dict(os.environ):
@@ -25,7 +24,7 @@ class ChatTest(unittest.TestCase):
             self.assertEqual(ref.url, "codex://threads/" + tid)
         with patch.dict(os.environ, CODEX_THREAD_ID="new"):
             self.assertIsNone(chats.current())
-        with patch("agents.codex.state.reader", side_effect=AssertionError):
+        with patch("ori.agents.codex.state.reader", side_effect=AssertionError):
             for unknown in (ChatRef("unknown", tid), ChatRef("codex", "invalid")):
                 self.assertIsNone(unknown.url)
                 self.assertEqual(chats.names({unknown}), {})

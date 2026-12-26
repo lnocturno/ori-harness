@@ -30,7 +30,7 @@ python3 install.py setup
 export PATH="$HOME/.local/bin:$PATH"
 ori project bind ori-harness . --branch-prefix alice
 ori project show --require dev
-ori-check plan --ref HEAD
+ori check plan --ref HEAD
 ```
 
 Replace `alice` with your preferred branch prefix. The last two commands

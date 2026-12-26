@@ -63,7 +63,7 @@ head -1 "$3" >> "$CALLS"
 
     def project(self, *args, cwd=None, status=0):
         result = subprocess.run(
-            [sys.executable, "-B", HARNESS / "workflow/ori", "project", *args, "--json"],
+            [sys.executable, "-B", HARNESS / "bin/ori", "project", *args, "--json"],
             cwd=cwd or self.root, env=self.env, capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
@@ -95,7 +95,7 @@ head -1 "$3" >> "$CALLS"
 
         # Plan through the installed launcher without contacting a worker.
         plan = json.loads(subprocess.check_output(
-            [bindir / "ori-check", "plan", "--ref", "HEAD", "--format", "json"],
+            [bindir / "ori", "check", "plan", "--ref", "HEAD", "--format", "json"],
             env=env, cwd=self.root / "scst",
         ))
         self.assertEqual((plan["project"], plan["snapshot"], plan["scope"]),

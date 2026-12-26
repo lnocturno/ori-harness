@@ -10,7 +10,7 @@ Keep upstream qla2xxx imports separate, retaining the original author, date,
 attribution and upstream commit markers. Keep SCST adaptations and merge
 resolutions distinct. Never squash these boundaries to simplify the series.
 
-Local series preparation preserves the final tree. During `ori-check` the
+Local series preparation preserves the final tree. During `ori check` the
 worker runs Conform on every non-merge message in the series. A failure
 blocks publication.
 

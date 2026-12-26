@@ -6,7 +6,7 @@ description: Coordinate a read-only Git project audit from the user's question. 
 # Static ORI audit
 
 Use the [model and handoff protocol](handoff.md). Run
-`ori-audit run --prompt - [PATH ...]` with the user's exact question.
+`ori audit run --prompt - [PATH ...]` with the user's exact question.
 Ask what to assess if it is missing. Supply only paths the user selected.
 Related sources remain available. Keep the audit read-only.
 

@@ -8,12 +8,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import mr.review.passes as mr_passes
+import ori.mr.review.passes as mr_passes
 
 TESTS = Path(__file__).resolve().parents[1]
 FIXTURE = TESTS / "evals/mr_review/two_versions.py"
 MR = "projects/7/merge_requests/1"
-MR_CLI = [sys.executable, "-B", TESTS.parent / "workflow/ori", "mr"]
+MR_CLI = [sys.executable, "-B", TESTS.parent / "bin/ori", "mr"]
 
 
 class TwoVersionReview(unittest.TestCase):

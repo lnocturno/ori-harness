@@ -11,7 +11,7 @@ or a checking host may still process source while producing it.
   scripts, worker commands and skills. Only bind directories you trust.
   Changing a linked adapter can change the next run.
 - Check the destination with `ori project show`. Use
-  `ori-check plan --ref HEAD` to inspect the committed jobs locally.
+  `ori check plan --ref HEAD` to inspect the committed jobs locally.
   Planning can load adapter code. It does not select a host.
 - Choose a model provider and host authorized to process the repository,
   including its history and submodules. Keep credentials out of prompts,
@@ -64,7 +64,7 @@ on how the executor runs.
 
 ## Worker inputs
 
-`ori-check --ref HEAD` sends the committed snapshot. Without `--ref`,
+`ori check --ref HEAD` sends the committed snapshot. Without `--ref`,
 the runner can also include tracked edits, deletions, nonignored new files
 and edits in initialized submodules. Inspect `git status --short` and
 submodule changes before a worktree run. See [snapshot selection](ORI_CHECK.md#run-your-first-check).

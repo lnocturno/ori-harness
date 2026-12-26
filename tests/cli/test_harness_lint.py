@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import harness_lint
-from git_ops import git
+from ori import harness_lint
+from ori.common.git import git
 
 
 class InstructionCheckTest(unittest.TestCase):
@@ -17,7 +17,7 @@ class InstructionCheckTest(unittest.TestCase):
 
     def cli(self, cwd, *args, status):
         result = subprocess.run(
-            [self.repository / "workflow/harness_lint", *args], cwd=cwd,
+            [self.repository / "bin/harness_lint", *args], cwd=cwd,
             text=True, capture_output=True, timeout=15,
         )
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)

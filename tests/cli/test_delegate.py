@@ -12,8 +12,9 @@ from contextlib import chdir, closing
 from pathlib import Path
 from unittest.mock import patch
 
-import delegate
-from git_ops import CheckError, git
+from ori.cli import parse_args
+from ori.common.git import CheckError, git
+from ori.delegate import jobs as delegate
 
 
 class Delegate(unittest.TestCase):
@@ -40,12 +41,13 @@ class Delegate(unittest.TestCase):
         )
 
     def call(self, *args, text="the task"):
-        return delegate.dispatch(delegate.options(args), io.StringIO(text))
+        return delegate.dispatch(parse_args(["delegate", *args]), io.StringIO(text))
 
     def cli(self, *args, text=""):
-        command = Path(__file__).resolve().parents[2] / "workflow/ori-delegate"
+        command = Path(__file__).resolve().parents[2] / "bin/ori"
         result = subprocess.run(
-            [command, *args], input=text.encode(), capture_output=True, cwd=self.root, check=True
+            [command, "delegate", *args], input=text.encode(), capture_output=True,
+            cwd=self.root, check=True
         )
         return result.stdout
 
@@ -115,12 +117,13 @@ class Delegate(unittest.TestCase):
         task = waiting["task"]
         self.assertEqual(waiting["status"], "waiting")
         self.assert_dispatch(task, "live", "xhigh")
-        self.assertEqual(task["submit"][:4], ["ori-delegate", "submit", waiting["id"], "--compact"])
+        self.assertEqual(task["submit"][:5],
+                         ["ori", "delegate", "submit", waiting["id"], "--compact"])
         self.assertEqual(json.loads(self.cli("status", waiting["id"]))["task"], task)
         self.assertTrue(Path(task["prompt"]).read_bytes().endswith(body.encode()))
         answer = "    Готово ✓  \r\n\r\n"
         receipt = self.cli(
-            *task["submit"][1:], "--agent", "a", "--tokens", '{"output":3}', text=answer
+            *task["submit"][2:], "--agent", "a", "--tokens", '{"output":3}', text=answer
         )
         self.assertIn("Готово ✓".encode(), receipt)
         self.assertEqual(
@@ -135,7 +138,7 @@ class Delegate(unittest.TestCase):
 
     def test_native_chat_does_not_load_the_external_executor(self):
         self.config.unlink()
-        with patch.dict(sys.modules, {"agents.kimi.cli": None}):
+        with patch.dict(sys.modules, {"ori.agents.kimi.cli": None}):
             for prefix in ("", "native "):
                 body = "kimi-code is part of the task.  \n"
                 job = self.call(
@@ -259,7 +262,7 @@ class Delegate(unittest.TestCase):
         home, codex = self.root, self.root / "codex"
         env = dict(os.environ, HOME=str(home), CODEX_HOME=str(codex))
         setup = [sys.executable, "-B", harness / "install.py", "setup-delegate"]
-        cli = home / ".local/bin/ori-delegate"
+        cli = home / ".local/bin/ori"
         skill = home / ".agents/skills/ori-delegate"
         skill.mkdir(parents=True)
         failed = subprocess.run(setup, cwd=home, env=env, capture_output=True, text=True)
@@ -270,14 +273,14 @@ class Delegate(unittest.TestCase):
         for _ in range(2):
             subprocess.run(setup, cwd=home, env=env, capture_output=True, check=True)
         self.assertFalse((codex / "skills").exists())
-        for directory in (home / ".agents/skills", cli.parent):
-            self.assertEqual([p.name for p in directory.iterdir()], ["ori-delegate"])
+        self.assertEqual(list(skill.parent.iterdir()), [skill])
+        self.assertEqual(list(cli.parent.iterdir()), [cli])
         self.assertFalse((codex / "agents").exists())
         self.assertEqual(skill.resolve(), harness / "skills/ori-delegate")
 
         def execute(*args, text="", cwd=home):
             result = subprocess.run(
-                [cli, *args],
+                [cli, "delegate", *args],
                 cwd=cwd,
                 env=env,
                 input=text,
@@ -290,7 +293,7 @@ class Delegate(unittest.TestCase):
         job = execute("run", "--executor", "native", "--model", "live", "--no-repo", text="example")
         task = job["task"]
         self.assertEqual(execute("status")[0]["id"], job["id"])
-        done = execute(*task["submit"][1:], "--agent", "fixture", text="example result")
+        done = execute(*task["submit"][2:], "--agent", "fixture", text="example result")
         self.assertEqual(done["answer"], "example result")
         self.assertEqual(execute("status"), [])
 
@@ -439,14 +442,17 @@ class Delegate(unittest.TestCase):
         self.catalog("kimi-for-coding", "k4-highspeed")
         with self.assertRaisesRegex(CheckError, "specify --model"):
             self.call("run", "--no-repo")
-        explicit = delegate.options(["run", "--model", "kimi-code/k4-highspeed"])
+        explicit = parse_args(["delegate", "run", "--model", "kimi-code/k4-highspeed"])
+        delegate.execution.configure(explicit, "delegate")
         self.assertEqual(delegate.execution.settings(explicit)["model"], explicit.model)
 
     def test_latest_kimi_cannot_silently_change_effort_or_fall_back(self):
         self.catalog("k3", "k4")
         config = self.root / "config.toml"
         config.write_text(config.read_text() + '[thinking]\neffort="max"\n')
-        settings = delegate.execution.settings(delegate.options(["run"]))
+        args = parse_args(["delegate", "run"])
+        delegate.execution.configure(args, "delegate")
+        settings = delegate.execution.settings(args)
         self.assertEqual(settings["model"], "kimi-code/k4")
         with patch.object(subprocess, "run") as run:
             with self.assertRaisesRegex(CheckError, "effort high"):
@@ -456,7 +462,9 @@ class Delegate(unittest.TestCase):
             run.assert_not_called()
 
     def test_kimi_requires_usage_from_the_selected_model_in_the_reported_session(self):
-        settings = delegate.execution.settings(delegate.options(["run"]))
+        args = parse_args(["delegate", "run"])
+        delegate.execution.configure(args, "delegate")
+        settings = delegate.execution.settings(args)
         model = settings["model"]
         wire = self.root / "sessions/example/session_test/agents/main/wire.jsonl"
         wire.parent.mkdir(parents=True)
@@ -634,7 +642,7 @@ class Delegate(unittest.TestCase):
             self.submit(job)
 
     def submit(self, job, *args, text="response"):
-        return self.call(*job["task"]["submit"][1:], "--agent", "agent", *args, text=text)
+        return self.call(*job["task"]["submit"][2:], "--agent", "agent", *args, text=text)
 
     def test_native_submit_requires_the_current_recorded_attempt(self):
         job = self.call("run", "--executor", "native", "--model", "chosen", "--no-repo")

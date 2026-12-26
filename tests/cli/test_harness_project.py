@@ -10,6 +10,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from tests.fixture_projects import stub_check
+
 
 class HarnessProject(unittest.TestCase):
     def setUp(self):
@@ -32,14 +34,7 @@ class HarnessProject(unittest.TestCase):
         uvx = bindir / "uvx"
         uvx.write_text('#!/bin/sh\necho "$@" > "$HOME/ruff"\nexit "${RUFF_STATUS:-0}"\n')
         uvx.chmod(0o755)
-        runner = self.home / ".local/bin/ori-check"
-        runner.unlink()
-        runner.write_text('#!/bin/sh\nset -eu\n'
-                          'test "$1" = --reuse && test "$2" = --base && test "$4" = --ref\n'
-                          'test "$(git rev-parse HEAD)" = "$5"\n'
-                          'printf "%s %s" "$3" "$5" > "$HOME/checked-range"\n'
-                          'exit "${ORI_CHECK_STATUS:-0}"\n')
-        runner.chmod(0o755)
+        (self.home / ".agents/skills/ori-series-finish").unlink()
         self.ori("project", "bind", "ori-harness", ".", "--branch-prefix", "alice")
 
     def command(self, *args, cwd=None, status=0):
@@ -79,7 +74,7 @@ class HarnessProject(unittest.TestCase):
         self.assertIn(f"Guide: {data['guide']}", text.splitlines())
         self.assertIn("Branch prefix: alice", text.splitlines())
 
-        # The fixture replaces ori-check. Surface the same problem outside any clone.
+        # The check skill is missing. Surface the same problem outside any clone.
         text = self.command("ori", "project", "doctor", "--all", cwd=self.home, status=2).stdout
         data = self.ori("project", "doctor", "--all", cwd=self.home, status=2)
         row = data["projects"]["ori-harness"]
@@ -100,7 +95,7 @@ class HarnessProject(unittest.TestCase):
         self.git("init", "-q", "-b", "stable", str(repo))
         self.git("-c", "user.name=Test", "-c", "user.email=t@example.org",
                  "commit", "--allow-empty", "-qm", "base", cwd=repo)
-        self.command("ori-audit", "register", "sample", repo, "--ref", "stable")
+        self.command("ori", "audit", "register", "sample", repo, "--ref", "stable")
         self.ori("project", "unbind", "ori-harness")
         row = self.ori("project", "doctor", "--all")["projects"]["sample"]
         self.assertTrue(row["audit_only"])
@@ -132,7 +127,7 @@ class HarnessProject(unittest.TestCase):
         self.assertEqual(current["checkout"]["harness"], updated)
         self.assertEqual(current["projects"]["ori-harness"]["readiness"], harness["readiness"])
 
-    def test_single_and_all_agree_on_missing_runner(self):
+    def test_single_and_all_agree_on_missing_check_skill(self):
         row = self.ori("project", "doctor", "--all", status=2)["projects"]["ori-harness"]
         single = self.ori("project", "doctor", "--repository", self.root, status=2)
         self.assertEqual(row, single)
@@ -180,9 +175,9 @@ class HarnessProject(unittest.TestCase):
                              self.root / "projects/ori-harness" / f"{capability}.md")
         self.ori("project", "show", "--require", "check", cwd=docs)
 
-        (code / "workflow/example.py").write_text("EXAMPLE = True\n")
+        (code / "ori/example.py").write_text("EXAMPLE = True\n")
         for entry in ("harness_lint",):
-            with (code / "workflow" / entry).open("a") as script:
+            with (code / "bin" / entry).open("a") as script:
                 script.write("# fixture\n")
         with (docs / "README.md").open("a") as readme:
             readme.write("Documentation change.\n")
@@ -207,6 +202,7 @@ class HarnessProject(unittest.TestCase):
         head = self.commit(task)
         self.git("branch", "alice/guide", head)
         self.git("branch", "other", head)
+        stub_check(self.home)
         result = self.ori("branch", "merge", "--worktree", task, "--branch", "alice/guide",
                                "--base", self.base, "--head", head)
         self.assertEqual(result["head"], head)
@@ -238,6 +234,7 @@ class HarnessProject(unittest.TestCase):
         self.git("commit", "-qm", "update", cwd=task)
         head = self.git("rev-parse", "HEAD", cwd=task)
         self.git("branch", "alice/update", head)
+        stub_check(self.home)
         args = ("branch", "merge", "--worktree", task, "--branch", "alice/update",
                 "--base", self.base, "--head", head)
         self.ori(*args, status=1)

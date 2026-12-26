@@ -12,11 +12,11 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from ori.check import capabilities, controller, kunit, resources
-from ori.check.cli import parser
 from ori.check.plan import Coverage, RunPlan
 from ori.check.profile import Host, load_profile
 from ori.check.schedule import run_tasks
 from ori.check.snapshot import Source
+from ori.cli import parse_args
 from ori.osak import analyzers
 from tests.check.check_fixtures import fixture, validation
 
@@ -105,7 +105,7 @@ class Profiles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "config.toml"
             config.write_text(example.read_text().replace('"rsync"', '"treesend"'))
-            args = parser().parse_args(["--config", str(config), "--profile", "vms"])
+            args = parse_args(["check", "--config", str(config), "--profile", "vms"])
             with self.assertRaisesRegex(ValueError, "unknown transport 'treesend'"):
                 load_profile(args)
 
@@ -116,7 +116,7 @@ class Profiles(unittest.TestCase):
                 'default="ci"\n[hosts.vm]\nssh="vm"\ncpus=8\nram_gib=10\n'
                 '[profiles.ci]\nparallel=2\nhosts=[{host="vm"}]\n'
             )
-            args = parser().parse_args(["--config", str(config)])
+            args = parse_args(["check", "--config", str(config)])
             _, (host,), _ = load_profile(args)
             first, second = node("vm"), node("guest")
             first.host = host
@@ -417,8 +417,9 @@ class Profiles(unittest.TestCase):
 
     def test_guest_overrides_use_only_selected_hosts(self):
         example = Path(__file__).parent / "fixtures/vms.toml"
-        args = parser().parse_args(
+        args = parse_args(
             [
+                "check",
                 "--config",
                 str(example),
                 "--profile",

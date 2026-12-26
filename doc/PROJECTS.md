@@ -129,12 +129,12 @@ argv = ["python3", "-m", "unittest"]
 
 ```sh
 ori project show --require check
-ori-check plan --ref HEAD
+ori check plan --ref HEAD
 ```
 
 Expect `lint` and `python` on the same host. Planning works
 before SSH setup. To run the plan, [configure a host](ORI_CHECK.md#install-on-the-workstation),
-then run `ori-check --ref HEAD` or `ori-check --ref alice/readme`.
+then run `ori check --ref HEAD` or `ori check --ref alice/readme`.
 Inspect the printed `report.txt` for the snapshot, stage verdicts and
 test count. Add `"merge"` to the capability list if this project also
 uses [local integration](AGENT_WORKFLOW.md#merge-a-local-series).
@@ -171,7 +171,7 @@ capabilities = ["dev", "series", "lint", "check", "publish"]
 Run `ori project show --require publish` to inspect the target and
 guide. Try `$ori-mr-publish alice/readme text only` on a nonempty topic to
 preview the title and description. An explicit [publication request](AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
-runs finalization and requires a passing `ori-check` report for the final
+runs finalization and requires a passing `ori check` report for the final
 range before pushing.
 
 For GitLab, use `forge = "gitlab"`, omit `github_repository` and
@@ -274,7 +274,7 @@ config = "ruff.toml"
 include = ["bin/my-tool"]
 ```
 
-`ori-check` always runs `git diff --check` over the selected range. Independent
+`ori check` always runs `git diff --check` over the selected range. Independent
 linters run concurrently in a private checkout on the same host as the
 builds and tests. Declare extra programs on the worker PATH in `lint.tools`.
 The worker probe and reuse fingerprint include these programs and add
@@ -285,7 +285,7 @@ under `diff_scripts` receive the base SHA. Give each check a distinct name.
 
 `[lint.ruff]` uses `uvx` on changed Python files that still exist.
 `include` adds whole repository-relative paths matched with Python
-`fnmatchcase`. Omit `config` for the [shared settings](../workflow/ruff.toml).
+`fnmatchcase`. Omit `config` for the [shared settings](../ruff.toml).
 Set `version` to pin a different Ruff release.
 
 ### Declare remote checks

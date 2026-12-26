@@ -25,7 +25,7 @@ Start a fresh chat in the bound clone.
 
 1. Inspect `ori project doctor --json`, including the `review`, `publish` and
    `check` entries under `readiness`. Check the branch prefix and SCS wrapper. Confirm
-   `ori-audit projects` points to the intended primary checkout and branch.
+   `ori audit projects` points to the intended primary checkout and branch.
 2. Use `$ori-dev` and `$ori-series` for a local change. Confirm the
    prepared tree matches the delivered tree, the branch points to the
    prepared head and the caller's edits are intact. Save the new head
@@ -38,8 +38,8 @@ Start a fresh chat in the bound clone.
 ```sh
 head=$(git rev-parse --verify "refs/heads/$branch^{commit}")
 base=$(git merge-base master "$head")
-ori-check plan --ref "$head" --base "$base" --format json
-ori-check --fresh --ref "$head" --base "$base" --profile "$profile"
+ori check plan --ref "$head" --base "$base" --format json
+ori check --fresh --ref "$head" --base "$base" --profile "$profile"
 ```
 
 Save the directory as `report`. Inspect the SCST stages,
@@ -48,10 +48,10 @@ and teardown. Confirm that all stages name the same worker. Confirm the saved ve
 
 ```sh
 ori report verify "$report" --branch "$branch" --head "$head" --base "$base"
-ori-check --reuse --base "$base" --ref "$head" --profile "$profile"
+ori check --reuse --base "$base" --ref "$head" --profile "$profile"
 ```
 
-Exercise `ori-osak` separately when validating analyzer changes.
+Exercise `ori osak` separately when validating analyzer changes.
 Inspect the shared compiler export and native reports.
 
 ## Check integrations

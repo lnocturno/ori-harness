@@ -22,7 +22,7 @@ verification, repeat reviews and thread follow-up. Read the pinned source,
 test assertions and build definitions without executing or importing code
 from the reviewed change. Neither the coordinator nor any
 reviewer may build code or tests, run tests, or trigger these actions through
-`ori-check`, CI or a remote host. This includes compile-only test commands
+`ori check`, CI or a remote host. This includes compile-only test commands
 such as `go test -c`. Existing CI logs may be cited with their SHA. If the
 code and available evidence cannot settle a question, report it as unverified.
 

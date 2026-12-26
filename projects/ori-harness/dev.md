@@ -10,5 +10,5 @@ the task worktree. Isolate installation, Git bindings and audit state in
 a temporary home and clone when testing setup or delivery.
 
 Add focused regression coverage for behavior changes.
-Run `ori-check` on the final series during integration. Use `make lint`
+Run `ori check` on the final series during integration. Use `make lint`
 and `make test` for explicit standalone checks.

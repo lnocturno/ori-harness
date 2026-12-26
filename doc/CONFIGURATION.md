@@ -125,7 +125,7 @@ child ID to the submission and sends the answer on stdin. Each new
 attempt has its own arguments. Use the latest task from the owning run.
 
 For an unattended shell run choose a configured CLI executor. Only
-`ori-delegate run` also accepts a trusted executable via `--executor PATH`
+`ori delegate run` also accepts a trusted executable via `--executor PATH`
 with explicit `--model` and `--effort`.
 
 **Kimi prerequisites.** Install `kimi` and `bwrap`, sign in and configure
@@ -178,7 +178,7 @@ maintainer = true
 
 ```sh
 ori project doctor --all --json
-ori-audit projects
+ori audit projects
 ori mr monitor status --all
 ```
 
@@ -198,7 +198,7 @@ binding or missing branch blocks the inventory.
 After moving a bound clone, repeat `ori project bind PROJECT NEW_PATH`.
 When the old path is gone, the registration follows the move and retains
 its branch. Binding a second clone leaves the first live registration in
-place. Use `ori-audit register NAME NEW_PATH` to choose another primary
+place. Use `ori audit register NAME NEW_PATH` to choose another primary
 checkout explicitly or to move a standalone audit. Update explicit paths
 in `config.toml` yourself.
 

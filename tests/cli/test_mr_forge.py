@@ -9,12 +9,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-import mr.publish as mr_publication
-import ori_cli
-from git_ops import git
-from mr.forge.bind import open_forge, projects
-from mr.forge.gitlab import GitLab
-
+import ori.mr.publish as mr_publication
+from ori import cli as ori_cli
+from ori.common.git import git
+from ori.mr.forge.bind import open_forge, projects
+from ori.mr.forge.gitlab import GitLab
 from tests.cli.test_mr_monitor import FakeGitLab
 from tests.fixture_projects import FIXTURES, bind_fixture, fixture
 
@@ -27,7 +26,7 @@ class BoundMRTest(unittest.TestCase):
         (self.checkout / "Makefile").touch()
         git(self.root, "init", "-q")
         git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{'1'*40},app/lib")
-        self.adapter = self.enterContext(patch("mr.forge.bind.GitLab"))
+        self.adapter = self.enterContext(patch("ori.mr.forge.bind.GitLab"))
 
     def monitor(self, *args, repo=None, status="PASS"):
         group = "monitor" if args[0] in {"scan", "next", "status", "release"} else "review"
@@ -131,7 +130,7 @@ required_submodules = []
             self.assertTrue(claim["claimed"])
             self.assertNotIn("guide", claim)
             self.assertNotIn("guide", monitor("show", "1"))
-        with patch("mr.review.passes.changed_files", return_value=[("shared.c", "shared.c")]):
+        with patch("ori.mr.review.passes.changed_files", return_value=[("shared.c", "shared.c")]):
             plan = monitor("plan-passes", "1", "kernel", "--token", claim["token"])
         self.assertEqual(plan["ready_roles"], ["code", "tests", "kernel"])
         self.assertEqual(plan["required"], ["code", "tests", "kernel", "series"])
@@ -154,7 +153,7 @@ required_submodules = []
             bind_fixture(repo, name)
             git(repo, "remote", "add", "origin", f"https://gitlab.test/team/{name}.git")
             api = FakeGitLab()
-            with (patch("mr.forge.gitlab.shutil.which", return_value="glab"),
+            with (patch("ori.mr.forge.gitlab.shutil.which", return_value="glab"),
                   patch.object(api, "get", side_effect=[{"id": project_id}, {"id": 8}])):
                 GitLab.__init__(api, repo)
             api.add(1, target_branch=target)
@@ -177,7 +176,7 @@ required_submodules = []
         self.assertNotIn("guide", monitor(lib_api, "show", "1"))
         for api in (app, lib_api):
             self.assertFalse(monitor(api, "start", "1")["claimed"])
-        with patch("mr.review.passes.changed_files", return_value=[("codec/x.c", "codec/x.c")]):
+        with patch("ori.mr.review.passes.changed_files", return_value=[("codec/x.c", "codec/x.c")]):
             plan = monitor(lib_api, "plan-passes", "1", "kernel", "--token", second["token"])
         self.assertEqual(plan["required"], ["code", "tests", "kernel", "series"])
         monitor(lib_api, "release", "1", second["token"])

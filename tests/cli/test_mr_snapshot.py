@@ -5,13 +5,12 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from git_ops import CheckError
-from mr.forge.gitlab import GitLab
-from mr.model import digest
-from mr.publish import read_pinned_mr, source_mr
-from mr.review.plan import classify
-from mr.review.session import Review
-
+from ori.common.git import CheckError
+from ori.mr.forge.gitlab import GitLab
+from ori.mr.model import digest
+from ori.mr.publish import read_pinned_mr, source_mr
+from ori.mr.review.plan import classify
+from ori.mr.review.session import Review
 from tests.cli.test_mr_github import MESSAGES, Fixture
 
 

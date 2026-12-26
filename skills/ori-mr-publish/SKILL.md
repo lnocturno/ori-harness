@@ -51,7 +51,7 @@ complex interactions or trade-offs enough space.
 For wording alone, return the title and description in separate copyable
 blocks with the labels outside. Omit greetings, review requests, per-commit
 summaries, template headings and lists of checks from the description. Keep
-`ori-check` results in the chat report. Do not add a `Validation` section.
+`ori check` results in the chat report. Do not add a `Validation` section.
 
 ## Publish and verify
 
@@ -59,7 +59,7 @@ Honor any text supplied by the user. Save the description verbatim as
 `BODY` alongside the plan. Omit chat labels.
 
 Run `ori mr publish submit --json --plan PLAN --report-dir REPORT --title TITLE --description-file BODY`.
-Use the original `ori-check` report verified for the pinned base and final
+Use the original `ori check` report verified for the pinned base and final
 SHA, including after a recorded same-tree rewrite. Report both SHAs when
 they differ. New requests default to ready. Reuse preserves title, description and draft state.
 Use `--draft` or `--ready` only when requested. Keep GitLab squash disabled.
@@ -79,7 +79,7 @@ Never force a different branch.
 After an interrupted create use `ori mr publish verify --json --plan PLAN` with the
 original attempt file. Avoid a duplicate create. Require PASS from publication
 or readback before reporting a confirmed request. In chat, report the URL,
-action, verified SHA, base, draft state, `ori-check` result, report path and
+action, verified SHA, base, draft state, `ori check` result, report path and
 any text mismatch. If asked for the published text, return the verified
 description verbatim. On reuse, read back the current description if it
 differs from the draft.

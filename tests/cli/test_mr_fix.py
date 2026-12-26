@@ -8,12 +8,11 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-import journal
-import mr.state as mr_journal
-import ori_cli
-from mr.fix import Author
-from mr.review.messages import signature
-
+import ori.mr.state as mr_journal
+from ori import cli as ori_cli
+from ori.journal import store as journal
+from ori.mr.fix import Author
+from ori.mr.review.messages import signature
 from tests.cli.test_mr_monitor import FakeGitLab, note, register_thread
 from tests.fixture_projects import fixture
 
@@ -23,9 +22,10 @@ class AuthorTest(unittest.TestCase):
         home = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=home, XDG_CONFIG_HOME=home))
         self.api = FakeGitLab()
-        self.enterContext(patch("mr.forge.bind.open_forge",
+        self.enterContext(patch("ori.mr.forge.bind.open_forge",
                                 return_value=(fixture("driver"), self.api)))
-        self.pin = self.enterContext(patch("project_sources.pin", return_value={"base": "main"}))
+        self.pin = self.enterContext(patch("ori.project.sources.pin",
+                                     return_value={"base": "main"}))
         path = mr_journal.state_file()
         path.parent.mkdir(parents=True)
         self.db = self.enterContext(closing(sqlite3.connect(path)))

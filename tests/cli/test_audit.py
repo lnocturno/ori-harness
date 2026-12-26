@@ -12,14 +12,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-import execution
-import journal
-import journal_cli
-import ori_cli
-import project_sources as projects
-from audit import cli, records, runner
-from git_ops import CheckError, git
-
+from ori import cli as ori_cli
+from ori.agents import execution
+from ori.audit import cli, records, runner
+from ori.common.git import CheckError, git
+from ori.journal import cli as journal_cli
+from ori.journal import store as journal
+from ori.project import sources as projects
 from tests.fixture_projects import FIXTURES, bind_fixture
 
 TEST = "app/parser/tests/test_counter.c"
@@ -33,7 +32,7 @@ TASK = ("--prompt", "Assess the existing tests.")
 NATIVE = ("--executor", "native", "--model", "live-native")
 BOTH = ("--executor", "kimi,native", "--model", "native=live-native")
 
-COMMAND = Path(__file__).resolve().parents[2] / "workflow/ori-audit"
+COMMAND = Path(__file__).resolve().parents[2] / "bin/ori"
 
 
 def record_findings(workspace, *items):
@@ -118,9 +117,10 @@ class Audit(unittest.TestCase):
         return git(self.repo, *args).stdout.strip()
 
     def call(self, *args, text="", repo=None, fix=False, kind="audit"):
-        return cli.dispatch(
-            repo or self.repo, cli.options(args, kind="fix" if fix else kind), io.StringIO(text)
-        )
+        kind = "fix" if fix else kind
+        prefix = ["audit"] if kind == "audit" else ["audit", kind]
+        options = ori_cli.parse_args([*prefix, *args])
+        return cli.dispatch(repo or self.repo, options, io.StringIO(text))
 
     def full_plan(self, *args, **kw):
         return self.call("plan", "--full", *args, **kw)
@@ -164,12 +164,12 @@ class Audit(unittest.TestCase):
     def submit(self, state, answer, *extra, name="native"):
         task = state["passes"][name]["task"]
         kind = state["kind"]
-        command = "ori-audit" if kind == "audit" else f"ori-audit-{kind}"
-        self.assertEqual(task["submit"][:3], [command, "submit", state["id"]])
+        command = ["ori", "audit"] if kind == "audit" else ["ori", "audit", kind]
+        self.assertEqual(task["submit"][:len(command) + 2], [*command, "submit", state["id"]])
         self.assertEqual(task["dispatch"]["task_name"], "delegate_" + task["attempt"])
         self.assertEqual(task["dispatch"]["fork_turns"], "none")
         return self.call(
-            *task["submit"][1:], "--agent", "agent-1", *extra, text=answer, kind=kind
+            *task["submit"][len(command):], "--agent", "agent-1", *extra, text=answer, kind=kind
         )
 
     def commit(self, job, *groups):
@@ -213,7 +213,7 @@ class Audit(unittest.TestCase):
             )
             audit = self.audit_reply(job, [issue(TEST)])
         with patch.dict(os.environ, ORI_CALLER_MODEL="reviewer", ORI_CALLER_EFFORT="high"):
-            review = self.call(*audit["next_triage"][1:], kind="triage")
+            review = self.call(*audit["next_triage"][3:], kind="triage")
             self.assertEqual(review["passes"]["native"]["model"], "reviewer")
             self.submit(review, self.decisions(review, "accepted"))
         with patch.dict(os.environ, ORI_CALLER_MODEL="editor", ORI_CALLER_EFFORT="low"):
@@ -226,7 +226,7 @@ class Audit(unittest.TestCase):
     def test_cli_uses_current_thread_only_when_starting_a_native_assignment(self):
         self.config.unlink()
         with patch.dict(os.environ, CODEX_THREAD_ID="active"), patch(
-            "agents.codex.state.caller", return_value=("chat-cli", "medium")
+            "ori.agents.codex.state.caller", return_value=("chat-cli", "medium")
         ) as caller:
             self.assertIsNone(self.call("plan", *TASK)["models"]["native"]["model"])
             caller.assert_not_called()
@@ -277,7 +277,7 @@ class Audit(unittest.TestCase):
             self.assertEqual(len(self.discoveries()), 1)
             job = self.call("run", "--triage", "kimi", "--prompt", "new")
             self.assertEqual(invoke.call_count, 2)
-            result = self.call(*job["next_triage"][1:], kind="triage")
+            result = self.call(*job["next_triage"][3:], kind="triage")
             self.assertEqual(result["status"], "completed")
             self.assertEqual(invoke.call_count, 3)
             self.assertEqual(self.findings()[0]["id"], "F-0002")
@@ -291,7 +291,7 @@ class Audit(unittest.TestCase):
         run = self.seed(TEST, SECOND, SOURCE)
         self.assertEqual(
             run["next_triage"],
-            ["ori-audit-triage", "run", "--run", run["id"], "--executor", "native"],
+            ["ori", "audit", "triage", "run", "--run", run["id"], "--executor", "native"],
         )
         self.assertEqual(self.findings(), [])
         self.assertEqual(self.journal(self.repo, "list")["items"], [])
@@ -722,7 +722,7 @@ class Audit(unittest.TestCase):
             self.assertEqual(done["status"], "completed")
             self.assertEqual(len(self.audit_records(done)), 2)
             self.assertNotIn("next_triage", job)
-            self.assertEqual(done["next_triage"][3], done["id"])
+            self.assertEqual(done["next_triage"][5], done["id"])
         assessment = self.triage("--run", done["id"])
         self.assertEqual(assessment["selected"], 2)
         self.submit(assessment, self.decisions(assessment, "accepted", "rejected"))
@@ -832,7 +832,7 @@ class Audit(unittest.TestCase):
         git(harness, "config", "user.email", "test@example.com")
         for p in (
             "script",
-            "workflow/ori",
+            "bin/ori",
             "AGENTS.md",
             "README.md",
             "doc/AGENT_HARNESS.md",
@@ -937,7 +937,7 @@ class Audit(unittest.TestCase):
             {"ori-harness": dict(path=str(harness), ref="main")},
         )
         self.assertEqual(self.findings("--all", repo=self.home), [])
-        with self.assertRaisesRegex(CheckError, "ori-audit register app PATH"):
+        with self.assertRaisesRegex(CheckError, "ori audit register app PATH"):
             self.call("plan", *TASK, "--project", "app", repo=harness)
         with self.assertRaisesRegex(CheckError, "--project"):
             self.call("plan", *TASK, repo=self.home)
@@ -1054,7 +1054,7 @@ class Audit(unittest.TestCase):
         task = self.home / "linked"
         self.git("worktree", "add", "-q", "--detach", str(task))
         subprocess.run(
-            [sys.executable, "-B", COMMAND.with_name("ori"), "project", "bind", FIXTURES / "driver",
+            [sys.executable, "-B", COMMAND, "project", "bind", FIXTURES / "driver",
              "--branch-prefix", "release/alice"],
             cwd=task, check=True, capture_output=True,
             env=dict(os.environ, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / "config")),
@@ -1181,7 +1181,7 @@ class Audit(unittest.TestCase):
         def command(repo, *args, text=""):
             return json.loads(
                 subprocess.run(
-                    [COMMAND, *args],
+                    [COMMAND, "audit", *args],
                     input=text,
                     capture_output=True,
                     text=True,
@@ -1193,7 +1193,7 @@ class Audit(unittest.TestCase):
         def finish(job, repo):
             task = job["passes"]["native"]["task"]
             record_findings(Path(task["workspace"]), issue(TEST), issue(SECOND, job["id"]))
-            return command(repo, *task["submit"][1:], "--agent", job["id"], text="Assessment")
+            return command(repo, *task["submit"][2:], "--agent", job["id"], text="Assessment")
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             jobs = list(pool.map(lambda p: command(p, "run", *TASK, *NATIVE), (linked, self.repo)))
@@ -1330,15 +1330,13 @@ class Audit(unittest.TestCase):
             self.assertEqual(len(row["selected"]), 4 if project == "app" else 1)
 
     def test_all_empty_and_conflicting_selection(self):
-        from contextlib import redirect_stderr
-
         with patch.object(execution, "invoke", side_effect=AssertionError):
             self.assertEqual(self.fix("--all")["targets"], 0)
             with self.assertRaisesRegex(CheckError, "choose --all or --project"):
                 self.fix("--all", "--project", "app")
             with self.assertRaisesRegex(CheckError, "branch"):
                 self.fix("--all", "--branch", "mine")
-            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            with self.assertRaises(CheckError):
                 self.fix("--all", "--profile", "kunit")
 
     def test_all_kimi_resume_after_cross_repository_branch_collision(self):
@@ -1374,7 +1372,7 @@ class Audit(unittest.TestCase):
         self.assertEqual(calls, ["app", "harness"])
 
     def test_pre_dispatch_interruption_does_not_block_resume(self):
-        with patch("delegate.save", side_effect=OSError("interrupted")):
+        with patch("ori.delegate.jobs.save", side_effect=OSError("interrupted")):
             with self.assertRaisesRegex(OSError, "interrupted"):
                 self.call("run", *TASK, *NATIVE)
         (job,) = self.call("status")["runs"]
@@ -1384,7 +1382,7 @@ class Audit(unittest.TestCase):
 
     def journal(self, root, *args, text="", ok=True):
         result = subprocess.run(
-            [COMMAND.with_name("ori"), "journal", *args, "--json"],
+            [COMMAND, "journal", *args, "--json"],
             cwd=root,
             text=True,
             capture_output=True,
@@ -1725,11 +1723,11 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.call("status", first["id"]), first)
         folder = Path(first["folder"]) / "native"
         started = json.loads((folder / "job.json").read_text())["history"][-1]["started"]
-        with patch("delegate.time.time", return_value=started + 6):
+        with patch("ori.delegate.jobs.time.time", return_value=started + 6):
             self.submit(first, "partial", "--paused", key, "4.5")
         resumed = self.call("resume", first["id"])
         started = json.loads((folder / "job.json").read_text())["history"][-1]["started"]
-        with patch("delegate.time.time", return_value=started + 4):
+        with patch("ori.delegate.jobs.time.time", return_value=started + 4):
             self.submit(resumed, "Assessment", key, "2")
         row = self.call("status", first["id"])["passes"]["native"]
         self.assertEqual(row["elapsed_seconds"], 10)
@@ -2116,7 +2114,7 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         wrapper.chmod(0o700)
         env = dict(os.environ, PATH=str(self.home) + os.pathsep + os.environ["PATH"])
         with subprocess.Popen(
-            [COMMAND, "run", *TASK, TEST, *BOTH],
+            [COMMAND, "audit", "run", *TASK, TEST, *BOTH],
             cwd=self.repo,
             env=env,
             stdout=subprocess.PIPE,
@@ -2228,10 +2226,8 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         self.assertEqual([x["id"] for x in self.findings()], ["F-0002"])
 
     def test_plan_rejects_retired_modes_and_invalid_time(self):
-        from contextlib import redirect_stderr
-
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            cli.options(["run", "kunit"])
+        with self.assertRaises(CheckError):
+            ori_cli.parse_args(["audit", "run", "kunit"])
         for args in [
             ["--profile", "kunit"],
             ["--context-ref", "main"],
@@ -2246,10 +2242,9 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         ]:
             with (
                 self.subTest(args=args),
-                redirect_stderr(io.StringIO()),
-                self.assertRaises(SystemExit),
+                self.assertRaises(CheckError),
             ):
-                cli.options(["run", *TASK, *args])
+                ori_cli.parse_args(["audit", "run", *TASK, *args])
 
     def test_interruption_before_database_commit_is_pending_even_for_clean_report(self):
         job = self.call("run", *TASK, *NATIVE)

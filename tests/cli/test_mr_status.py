@@ -11,22 +11,21 @@ from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import mr.state as mr_journal
-import mr.status as mr_status
-import mr.table as mr_table
-import ori_cli
-import project_registry
-from agents.chats import ChatRef
-from mr import chats
-from mr.forge.gitlab import GitLab
-from mr.inventory import fetch
-from mr.model import digest
-from mr.observations import compact
-from mr.review.messages import signature
-from mr.review.session import Review
-from mr.threads import completion_marker
-from project_registry import LocalProject
-
+import ori.mr.state as mr_journal
+import ori.mr.status as mr_status
+import ori.mr.table as mr_table
+from ori import cli as ori_cli
+from ori.agents.chats import ChatRef
+from ori.mr import chats
+from ori.mr.forge.gitlab import GitLab
+from ori.mr.inventory import fetch
+from ori.mr.model import digest
+from ori.mr.observations import compact
+from ori.mr.review.messages import signature
+from ori.mr.review.session import Review
+from ori.mr.threads import completion_marker
+from ori.project import registry as project_registry
+from ori.project.registry import LocalProject
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab
 from tests.cli.test_mr_snapshot import GitLabFixture
@@ -41,7 +40,7 @@ def thread(tid, author, body, state="open"):
 def chat_provider(test):
     provider = Mock()
     provider.url.side_effect = lambda tid: "example://chat/" + tid
-    test.enterContext(patch.dict("agents.chats.PROVIDERS", example=provider))
+    test.enterContext(patch.dict("ori.agents.chats.PROVIDERS", example=provider))
     return provider
 
 
@@ -170,9 +169,10 @@ class PersonalStatusTest(unittest.TestCase):
         config = self.home / "ori-harness/config.toml"
         config.parent.mkdir()
         github = Fixture()
-        self.enterContext(patch("mr.forge.bind.GitHub", return_value=github))
+        self.enterContext(patch("ori.mr.forge.bind.GitHub", return_value=github))
         self.enterContext(patch.object(LocalProject, "checkout", return_value=self.home))
-        self.enterContext(patch("mr.forge.bind.projects.select", return_value=fixture("driver")))
+        self.enterContext(patch("ori.mr.forge.bind.projects.select",
+                                     return_value=fixture("driver")))
         self.enterContext(patch.object(github, "commit_checks", side_effect=AssertionError))
         self.enterContext(patch.object(github, "merge_checks", side_effect=AssertionError))
         config.write_text(f'[projects.driver]\nrepository = "{self.home}"\nmonitor = true\n')
@@ -200,10 +200,11 @@ class PersonalStatusTest(unittest.TestCase):
     def test_only_the_saved_development_chat_appears_in_status(self):
         github = Fixture()
         registry = project_registry.Registry(dict(driver=self.entry))
-        self.enterContext(patch("mr.inventory.project_registry.load", return_value=registry))
+        self.enterContext(patch("ori.mr.inventory.project_registry.load", return_value=registry))
         self.enterContext(patch.object(LocalProject, "checkout", return_value=self.home))
-        self.enterContext(patch("mr.forge.bind.projects.select", return_value=fixture("driver")))
-        self.enterContext(patch("mr.forge.bind.GitHub", return_value=github))
+        self.enterContext(patch("ori.mr.forge.bind.projects.select",
+                                     return_value=fixture("driver")))
+        self.enterContext(patch("ori.mr.forge.bind.GitHub", return_value=github))
         provider = chat_provider(self)
         provider.names.return_value = {"author": "Patch work"}
 
@@ -243,8 +244,8 @@ class PersonalStatusTest(unittest.TestCase):
                 data = fetch(clients[name], everyone=True)
                 yield name, (self.home, fixture(name), data), None
 
-        with (patch("mr.inventory.project_registry.load", return_value=registry),
-              patch("mr.inventory.collect", collect)):
+        with (patch("ori.mr.inventory.project_registry.load", return_value=registry),
+              patch("ori.mr.inventory.collect", collect)):
             for draft, order in ((True, [2, 1]), (False, [1, 2])):
                 first["draft"] = draft
                 groups = self.invoke()["projects"]
@@ -254,10 +255,10 @@ class PersonalStatusTest(unittest.TestCase):
     def test_sync_reports_errors_for_requests_outside_the_personal_view(self):
         entry = LocalProject(self.home, monitor=True)
         registry = project_registry.Registry(dict(driver=entry))
-        with (patch("mr.inventory.project_registry.load", return_value=registry),
+        with (patch("ori.mr.inventory.project_registry.load", return_value=registry),
               patch.object(LocalProject, "checkout", return_value=self.home),
-              patch("mr.forge.bind.projects.select", return_value=fixture("driver")),
-              patch("mr.forge.bind.GitHub", return_value=Fixture()) as client,
+              patch("ori.mr.forge.bind.projects.select", return_value=fixture("driver")),
+              patch("ori.mr.forge.bind.GitHub", return_value=Fixture()) as client,
               patch.object(Fixture, "feedback", side_effect=ValueError("incomplete page")),
               redirect_stdout(io.StringIO()) as out):
             self.assertEqual(ori_cli.main(["mr", "sync", "--json"]), 2)
@@ -271,10 +272,10 @@ class PersonalStatusTest(unittest.TestCase):
     def test_partial_failures_keep_the_request_and_other_projects(self):
         registry = project_registry.Registry(dict(app=self.entry, driver=self.entry))
         github = Fixture()
-        with (patch("mr.inventory.project_registry.load", return_value=registry),
+        with (patch("ori.mr.inventory.project_registry.load", return_value=registry),
               patch.object(LocalProject, "checkout", return_value=self.home),
-              patch("mr.forge.bind.projects.select", return_value=fixture("driver")),
-              patch("mr.forge.bind.GitHub", return_value=github),
+              patch("ori.mr.forge.bind.projects.select", return_value=fixture("driver")),
+              patch("ori.mr.forge.bind.GitHub", return_value=github),
               patch.object(github, "feedback",
                            side_effect=ValueError("incomplete page"))):
             result = self.invoke(code=2)
@@ -292,13 +293,13 @@ class PersonalStatusTest(unittest.TestCase):
         failed = subprocess.CalledProcessError(
             1, ["glab"], output=b"private partial page", stderr=b"glab: private (HTTP 503)",
         )
-        with (patch("mr.inventory.project_registry.load", return_value=registry),
+        with (patch("ori.mr.inventory.project_registry.load", return_value=registry),
               patch.object(LocalProject, "checkout", return_value=self.home),
-              patch("mr.forge.bind.projects.select", return_value=fixture("app")),
-              patch("mr.forge.bind.GitLab", return_value=self.api),
+              patch("ori.mr.forge.bind.projects.select", return_value=fixture("app")),
+              patch("ori.mr.forge.bind.GitLab", return_value=self.api),
               patch.object(self.api, "discussions", live.discussions),
-              patch("mr.forge.gitlab.time.sleep") as delay,
-              patch("mr.forge.gitlab.subprocess.check_output",
+              patch("ori.mr.forge.gitlab.time.sleep") as delay,
+              patch("ori.mr.forge.gitlab.subprocess.check_output",
                     side_effect=[failed, failed, b""]) as cli):
             result = self.invoke("--refresh", code=2)
             self.assertEqual(result["status"], "INCOMPLETE")

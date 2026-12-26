@@ -11,22 +11,14 @@ import tempfile
 from pathlib import Path
 
 import projects
-from workflow.agents import codex
-from workflow.entry_points import HARNESS_ENTRY_POINTS
+from ori.agents import codex
+from ori.entry_points import HARNESS_ENTRY_POINTS
 
 ROOT = Path(__file__).resolve().parent
 
 
 def personal_links(home, bindir):
-    links = [
-        (ROOT / "workflow/ori", bindir / "ori"),
-        (ROOT / "tools/ori-check", bindir / "ori-check"),
-        (ROOT / "tools/ori-osak", bindir / "ori-osak"),
-        (ROOT / "workflow/ori-delegate", bindir / "ori-delegate"),
-        (ROOT / "workflow/ori-audit", bindir / "ori-audit"),
-        (ROOT / "workflow/ori-audit-fix", bindir / "ori-audit-fix"),
-        (ROOT / "workflow/ori-audit-triage", bindir / "ori-audit-triage"),
-    ]
+    links = [(ROOT / "bin/ori", bindir / "ori")]
     for name in sorted(HARNESS_ENTRY_POINTS):
         skill = ROOT / "skills" / name
         links.append((skill, home / ".agents/skills" / name))
@@ -124,7 +116,6 @@ def revisions():
 
 LINK_CAPABILITIES = {
     "ori-series-finish": "check", "ori-series-osak": "check",
-    "ori-check": "check", "ori-osak": "check",
     "ori-dev": "dev",
     "ori-series": "series",
     "ori-mr-autofix": "publish",
@@ -252,12 +243,11 @@ def main():
             parser.error(str(exc))
         if args.command == "setup-delegate":
             links = personal_links(home, bindir)
-            install_links([(src, dst) for src, dst in links if dst.name == "ori-delegate"])
-            print(f"Installed the ori-delegate skill and command. Add {bindir} to PATH.")
+            install_links([(src, dst) for src, dst in links if dst.name in {"ori", "ori-delegate"}])
+            print(f"Installed the ori-delegate skill and ori command. Add {bindir} to PATH.")
             return
         if args.command == "check-setup":
-            sys.path[:0] = [str(ROOT / "workflow"), str(ROOT), str(ROOT / "tools")]
-            from readiness import diagnose
+            from ori.project.readiness import diagnose
 
             return print_setup(diagnose(root, project, bindir))
         links = list(project_links(home, project))

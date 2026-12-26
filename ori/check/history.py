@@ -265,7 +265,7 @@ def validate_receipt(repo, folder, manifest, summary, project):
         raise ValueError("missing stage inventory")
     planner = project.checks.plan(project.name, manifest.get("osa_k_project"))
     if not project.osak_only and not re.fullmatch(r"[a-f0-9]{40,64}", manifest.get("base", "")):
-        raise ValueError("ori-check requires a series base")
+        raise ValueError("ori check requires a series base")
     run = planner.resolve(options["only"])
     stages = summary.get("stages")
     if (manifest.get("plan") != run.describe() or not run.matches(stages)
@@ -290,7 +290,7 @@ def validate_receipt(repo, folder, manifest, summary, project):
     ):
         raise ValueError("invalid stage status or issue in report")
     if (folder / "harness-error.json").exists():
-        raise ValueError("ori-check recorded a harness error")
+        raise ValueError("ori check recorded a harness error")
 
     calculated = outcome(run, stages, summary["scope"], issues)
     if "issues" in summary or any(summary.get(k) != v for k, v in calculated.items()):
