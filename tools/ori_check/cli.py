@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .common import dump, git, read_object, say
 from .history import lookup, report_directory, same_run_settings
-from .profile import host_settings, load_profile
+from .profile import config_path, host_settings, load_profile
 from .project import bound_project
 from .snapshot import input_revision, reject_private_inputs, select_source, series_base
 from .timing import Timeline
@@ -58,8 +58,7 @@ def parser(*, preview=False, osak=False):
     p.add_argument(
         "--config",
         type=Path,
-        default=Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-        / "ori-check/config.toml",
+        default=config_path(),
     )
     p.add_argument("--target", action="append", help="select an allowed SSH target (repeatable)")
     p.add_argument(

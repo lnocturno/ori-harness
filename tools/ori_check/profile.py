@@ -1,5 +1,6 @@
 """Resolve only user-configured SSH targets and bound every per-host allocation."""
 
+import os
 import re
 import tomllib
 from dataclasses import dataclass, replace
@@ -59,48 +60,69 @@ def host_settings(hosts):
     return settings
 
 
-def load_profile(args):
-    data = tomllib.loads(args.config.expanduser().read_text())
-    name = args.profile or data.get("default")
-    requested = set(args.target or ())
+def config_path():
+    root = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return root / "ori-check/config.toml"
+
+
+def ssh_target(spec):
+    target = spec["ssh"]
+    if not isinstance(target, str) or not re.fullmatch(r"[a-zA-Z0-9_][\w.@-]*", target):
+        raise ValueError(f"invalid SSH target {target!r}")
+    return target
+
+
+def configured_host(spec, *, jobs=None, osak=False, guest_cpus=None, memory=None):
+    target = ssh_target(spec)
+    cpus = None if spec["cpus"] == "auto" else number(spec, "cpus")
+    ram = None if spec["ram_gib"] == "auto" else number(spec, "ram_gib")
+    if jobs:
+        cpus = min(jobs, cpus or jobs)
+    image = Path(spec["image"]).expanduser() if "image" in spec else None
+    if osak:
+        return Host(target, cpus, ram, None, None, image)
+    if guest_cpus is None and "guest_cpus" in spec:
+        guest_cpus = number(spec, "guest_cpus")
+        if cpus is not None:
+            guest_cpus = min(guest_cpus, cpus)
+    mib = memory or (number(spec, "guest_mib") if "guest_mib" in spec else None)
+    return Host(target, cpus, ram, guest_cpus, mib, image)
+
+
+def routes(data, name, *, targets=None, **overrides):
+    """Resolve named candidates in admission order with the runner's profile limits."""
+    requested = set(targets or ())
     allowed = set()
+    hosts = []
     try:
         profile = data["profiles"][name]
         transport = profile.get("transport", "rsync")
         if transport != "rsync":
             raise ValueError(f"unknown transport {transport!r} in profile {name!r}")
         parallel = number(profile, "parallel")
-        hosts = []
         for entry in profile["hosts"]:
-            spec = {**data["hosts"][entry["host"]], **entry}
-            target = spec["ssh"]
-            if not re.fullmatch(r"[a-zA-Z0-9_][\w.@-]*", target):
-                raise ValueError(f"invalid SSH target {target!r}")
+            label = entry["host"]
+            spec = {**data["hosts"][label], **entry}
+            target = ssh_target(spec)
             if target in allowed:
                 raise ValueError(f"duplicate host {target!r} in profile {name!r}")
             allowed.add(target)
-            if requested and target not in requested:
-                continue
-            cpus = None if spec["cpus"] == "auto" else number(spec, "cpus")
-            ram = None if spec["ram_gib"] == "auto" else number(spec, "ram_gib")
-            if args.jobs:
-                cpus = min(args.jobs, cpus or args.jobs)
-            image = Path(spec["image"]).expanduser() if "image" in spec else None
-            if args.osak:
-                hosts.append(Host(target, cpus, ram, None, None, image))
-                continue
-            guest = args.guest_cpus
-            if guest is None and "guest_cpus" in spec:
-                guest = number(spec, "guest_cpus")
-            if guest and cpus is not None and args.guest_cpus is None:
-                guest = min(guest, cpus)
-            mib = args.memory or (number(spec, "guest_mib") if "guest_mib" in spec else None)
-            hosts.append(Host(target, cpus, ram, guest, mib, image))
-    except (KeyError, TypeError) as exc:
-        raise ValueError(f"invalid profile {name!r} in {args.config}: {exc}") from exc
+            if not requested or target in requested:
+                hosts.append((label, configured_host(spec, **overrides)))
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise ValueError(f"invalid profile {name!r}: {exc}") from exc
     extra = requested - allowed
     if extra:
         raise ValueError(f"target outside profile {name!r}: {sorted(extra)}")
     if not hosts:
-        raise ValueError(f"no allowed hosts for profile {name!r} and target {args.target!r}")
-    return name, hosts, min(parallel, args.parallel or parallel)
+        raise ValueError(f"no allowed hosts for profile {name!r} and target {targets!r}")
+    return hosts, parallel
+
+
+def load_profile(args):
+    data = tomllib.loads(args.config.expanduser().read_text())
+    name = args.profile or data.get("default")
+    guest = {} if args.osak else dict(guest_cpus=args.guest_cpus, memory=args.memory)
+    hosts, parallel = routes(data, name, targets=args.target, jobs=args.jobs, osak=args.osak,
+                             **guest)
+    return name, [host for _, host in hosts], min(parallel, args.parallel or parallel)

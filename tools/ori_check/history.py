@@ -27,10 +27,13 @@ from .report import (
 from .rewrites import report_heads
 
 
-def report_directory(project, head):
+def report_root(osak):
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    runner = "ori-osak" if project.osak_only else "ori-check"
-    return state / runner / project.name / head
+    return state / ("ori-osak" if osak else "ori-check")
+
+
+def report_directory(project, head):
+    return report_root(project.osak_only) / project.name / head
 
 
 def same_run_settings(reference, manifest):
