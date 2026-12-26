@@ -1,11 +1,14 @@
 """Synthetic SCST reports for the adapter and its native evidence checks."""
 
+import subprocess
 from unittest.mock import Mock, patch
 
+from integrations.osa_k import discovery, reports
 from ori.check.common import dump, git, oid
 from ori.check.history import verify_collected
 from ori.check.kunit import BUILD, RUN, Guest
 from ori.check.report import SCHEMA, input_id, outcome, runner_digest
+from ori.osak import analyzers
 from projects import description
 
 PROJECT = description("scst")
@@ -91,6 +94,25 @@ class ReportFixture:
         self.root.mkdir()
         self.base = git(repo, "rev-parse", "HEAD^").decode().strip()
 
+        self.kit = analyzers.analyzer_source()
+
+    def patch_row(self, folder, manifest):
+        kit = self.kit.repo
+        manifest["osa_k"] = self.kit.commit
+        manifest["checkout_probe"] = dict(checkpatch=discovery.probe_checkpatch(
+            kit / "osa-k", self.repo, *CHECKS.patches["checkpatch"], None))
+        directory = folder / "checkpatch"
+        directory.mkdir()
+        cmd = analyzers.diff_command(PROJECT, "checkpatch", kit, folder, self.base)
+        with (directory / "console.log").open("wb") as log:
+            subprocess.run(cmd, cwd=self.repo, stdout=log, stderr=subprocess.STDOUT,
+                           check=True, timeout=30)
+        digest = reports.pack(kit, directory)
+        result = analyzers.verify_native_report(PROJECT, "checkpatch", directory, manifest,
+                                                drivers=kit, database_stage=None, work=self.repo)
+        return dict(name="checkpatch", state="PASS", exit_code=0, warnings=0,
+                    archive_sha256=digest, invocation_id=result["invocation_id"])
+
     def save(self, failed=None):
         stamp = len(list(self.root.iterdir())) + 1
         folder = self.root / str(stamp)
@@ -109,6 +131,7 @@ class ReportFixture:
         run = planner.resolve(None)
         manifest["plan"] = run.describe()
         rows = [command_row(folder, n, self.head) for n in run.commands]
+        rows.append(self.patch_row(folder, manifest))
         if run.guest:
             options["kunit_backend"] = "qemu"
             guest = GuestFixture()
@@ -128,7 +151,7 @@ class ReportFixture:
         scope = run.coverage.scope(None)
         summary = dict(**identity, stages=rows, expected=run.stages, scope=scope,
                        input_sha256=input_id(manifest), **outcome(run, rows, scope, []))
-        verify_collected(self.repo, folder, summary, project=PROJECT)
+        verify_collected(self.repo, folder, summary, project=PROJECT, drivers=self.kit)
         lost = [r["reason"] for r in rows if r.get("evidence_lost")]
         if lost:
             raise AssertionError(f"unverified SCST fixture evidence: {lost}")

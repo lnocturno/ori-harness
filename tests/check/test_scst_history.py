@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ori.check.common import git, read_object
+from ori.check.common import dump, git, read_object
 from ori.check.history import lookup, verify_collected
 from tests.check.scst_fixtures import PROJECT, SUITE, ReportFixture
 
@@ -17,7 +17,16 @@ class SCSTHistory(unittest.TestCase):
         git(self.repo, "init", "-q")
         git(self.repo, "config", "user.name", "Test")
         git(self.repo, "config", "user.email", "test@example.org")
-        git(self.repo, "commit", "-qm", "base", "--allow-empty")
+        rules = self.repo / "scripts/policy"
+        (rules / "checkpatch").mkdir(parents=True)
+        dump(rules / "project.json", dict(version=1, name="scst", analyzers=["checkpatch"],
+                                          scopes=dict(src=["scst/src"])))
+        dump(rules / "checkpatch/config.json", dict(scope="src", coverage="Core sources",
+                                                   strict=True, max_line_length=100))
+        (self.repo / "scst/src").mkdir(parents=True)
+        (self.repo / "scst/src/scst_main.c").write_text("int scst;\n")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-qm", "base")
         git(self.repo, "commit", "-qm", "snapshot", "--allow-empty")
         self.reports = ReportFixture(self.repo, tmp / "reports")
 
@@ -40,6 +49,7 @@ class SCSTHistory(unittest.TestCase):
                     lookup(self.repo, self.reports.root, self.reports.head, "check",
                            project=PROJECT)
                 summary = read_object(full / "summary.json")
-                verify_collected(self.repo, full, summary, project=PROJECT)
+                verify_collected(self.repo, full, summary, project=PROJECT,
+                                 drivers=self.reports.kit)
                 lost = [r["name"] for r in summary["stages"] if r.get("evidence_lost")]
                 self.assertEqual(lost, [stage])

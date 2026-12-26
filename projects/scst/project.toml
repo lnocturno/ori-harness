@@ -25,8 +25,8 @@ tools = ["bash", "sh", "shellcheck", "gofmt", "perl", "uv", "conform"]
 [lint.scripts]
 scs_lint = "scripts/scs_lint/run_scs_lint.sh"
 
-[check]
-config_dir = "scripts/policy"
+[check.checkpatch]
+scst = "scripts/policy"
 
 [check.commands.userspace]
 component = "build"
