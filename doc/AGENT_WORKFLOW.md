@@ -177,7 +177,8 @@ You can go directly from development to this step.
 
 New requests are ready by default. Reuse preserves the existing title,
 description and draft state. Ask for the published text to get the verified
-body. The chat report uses `project.report_language` and distinguishes
+body. The chat report uses the [effective report language](CONFIGURATION.md#personal-report-language)
+and distinguishes
 a pushed branch from a confirmed request.
 
 ### Inspect the publication sequence
@@ -231,8 +232,7 @@ need separate or standing authorization. Approval and merging stay with humans.
 [Reviewers](../skills/ori-mr-review/SKILL.md) work statically. They can cite
 existing CI evidence for the revision but do not execute the change.
 Public feedback and drafts use `review.language`. The coordinator reports
-scope, evidence and limits in `project.report_language`. Both settings
-come from the [project](PROJECTS.md#choose-the-language-for-each-audience).
+scope, evidence and limits in the [effective report language](PROJECTS.md#choose-the-language-for-each-audience).
 
 ### What the review covers
 

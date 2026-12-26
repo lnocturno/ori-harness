@@ -8,6 +8,7 @@ Create the files below as you enable features.
 | I want to change | Where to change it |
 | --- | --- |
 | The local branch prefix or adapter for a clone | [Git settings](#clone-settings) |
+| The language of reports in chat | [Personal report language](#personal-report-language) |
 | The model for delegation, audit, assessment or repair | [`ori-harness/execution.toml`](#executors) |
 | The checkout used for audits or the review queue | [`ori-harness/config.toml`](#local-project-registry) |
 | The machines that run tests and scans | [`ori-check/config.toml`](#workers) |
@@ -29,10 +30,27 @@ git config --local --get-regexp '^harness\.'
 
 Git shares the binding across linked worktrees. `harness.project` identifies
 the manifest. `harness.projectDir` holds the absolute path for an external
-adapter. Built-in projects resolve by name. `harness.branchPrefix` supplies
+adapter. Bundled projects resolve by name. `harness.branchPrefix` supplies
 an optional prefix for local results. For example, `alice` allows a chat
 to choose `alice/fix-parser`. To change it, repeat the original bind command
 with `--branch-prefix NEW_PREFIX`.
+
+## Personal report language
+
+To receive chat reports in Russian for all projects on this workstation,
+put this line **before the first table** in `~/.config/ori-harness/config.toml`
+(or the corresponding XDG path).
+
+```toml
+report_language = "ru"
+```
+
+Choose `"en"` for English or omit the key to use each project's default.
+All bundled projects default to English. Run
+`ori project show --require review --json` in a bound clone to see the
+effective `report_language` alongside the public `review_language`.
+The preference leaves review drafts, published comments, PR descriptions
+and worker inputs unchanged.
 
 ## Executors
 

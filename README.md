@@ -100,13 +100,22 @@ which operations are available, what to run and how to write for the
 project's audience. Your [workstation settings](doc/CONFIGURATION.md)
 choose the models and machines.
 
-| Operation | [ori-harness](projects/ori-harness/project.toml) | [OSA-K](projects/osa-k/project.toml) | [Your project](doc/PROJECTS.md) |
-| --- | --- | --- | --- |
-| Development and commit preparation | Yes | Yes | `dev` and `series` |
-| Project checks | Lint and Python tests | Lint and kit self-tests | Lint and declared commands |
-| Local integration | Yes | Yes | `merge` |
-| Publication and review | [GitHub](doc/INSTALLATION.md#develop-the-harness) | [GitHub](doc/INSTALLATION.md#develop-osa-k) | GitHub or GitLab |
-| Standalone source scans | No | No | Adapter with `OSAK` |
+### Bundled projects
+
+These adapters ship with the harness. Choose a clone to bind by name.
+Project skills require project setup. Review monitoring requires an explicit
+[configuration entry](doc/CONFIGURATION.md#local-project-registry).
+Each worker receives only the adapter for its assignment.
+
+| Project | Project checks | Other workflows |
+| --- | --- | --- |
+| [ori-harness](doc/INSTALLATION.md#develop-the-harness) | Lint and Python tests | Local integration, GitHub review and publication |
+| [OSA-K](doc/INSTALLATION.md#develop-osa-k) | Lint and kit self-tests | Local integration, GitHub review and publication |
+| [SCST](doc/SCST.md) | Lint, kernel and userspace builds, KUnit in QEMU | Standalone OSA-K analysis, GitHub review and publication, kernel and QLogic updates |
+
+All three support development and commit preparation. For another repository,
+[create an external adapter](doc/PROJECTS.md) and bind its directory.
+The same manifest format and extension interfaces apply to both kinds.
 
 The [OSA-K clone](doc/INSTALLATION.md#develop-osa-k) is for developing
 the analyzer kit itself. The pinned kit under `vendor/osa-k` scans other

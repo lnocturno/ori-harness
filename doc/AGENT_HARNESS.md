@@ -1,9 +1,10 @@
 # Repository map and maintenance
 
 Keep shared operations in `workflow/`, the remote runner in `tools/` and
-the project contract in `projects/`. The built-in definitions for
-[ori-harness](../projects/ori-harness/project.toml) and
-[OSA-K](../projects/osa-k/project.toml) use the same interface as
+the project contract in `projects/`. The bundled adapters for
+[ori-harness](../projects/ori-harness/project.toml),
+[OSA-K](../projects/osa-k/project.toml) and [SCST](../projects/scst/project.toml)
+use the same interface as
 [external project directories](PROJECTS.md).
 Each project owns its policies, skills, tests and guides.
 
@@ -42,6 +43,7 @@ installed links change.
 | [projects/](../projects/__init__.py) | [Clone binding](INSTALLATION.md#project-binding), revision markers and audit registration. |
 | [ori-harness](../projects/ori-harness/project.toml) | Candidate worktree lint, [development](../projects/ori-harness/dev.md), [series](../projects/ori-harness/series.md), [review](../projects/ori-harness/review.md) and [publication](../projects/ori-harness/publish.md). |
 | [osa-k](../projects/osa-k/project.toml) | Standalone [development](../projects/osa-k/dev.md), [self-test checks](../projects/osa-k/checks/__init__.py), [series](../projects/osa-k/series.md), [review](../projects/osa-k/review.md) and [publication](../projects/osa-k/publish.md). |
+| [scst](../projects/scst/project.toml) | [Worker checks](../projects/scst/checks), [lint](../projects/scst/lint), [maintenance skills](../projects/scst/skills) and [acceptance](SCST_ACCEPTANCE.md). |
 | [tools/ori-check](../tools/ori-check) and [tools/ori-osak](../tools/ori-osak) | Local entry points for project checks and OSA-K analysis. |
 | [Read-only reviewer](../agents/ori_personal_reviewer.toml) | Evidence for [full](../skills/ori-mr-review/references/full-review.md) and [incremental](../skills/ori-mr-review/references/incremental-review.md) reviews. The coordinator handles [publication](../skills/ori-mr-review/references/publication.md). |
 | [vendor/osa-k](../vendor/osa-k) | Pinned public CLI used by Checkpatch and source scans. See [updating the pin](../CONTRIBUTING.md#update-the-pinned-osa-k). |
@@ -144,7 +146,7 @@ point](../run_tests.py) runs both workflow and runner suites and rejects skips.
 installation nor testing requires an external adapter repository.
 
 Exercise setup and delivery in isolated homes and Git clones. Run `ori-check`
-on the final series for integration. Keep tests for built-in projects
+on the final series for integration. Keep tests for bundled projects
 in the harness and tests for external adapters with their projects.
 
 Use a synthetic project when the same assertion should hold for any adapter.
@@ -182,7 +184,8 @@ should allow the old PASS to authorize publication.
 
 ### Check publication wording
 
-Use disposable clones bound to GitLab and GitHub. Give one adapter
+Use disposable clones bound to GitLab and GitHub. Start without a personal
+language preference. Give one adapter
 `report_language = "ru"` and an English `publish.md` policy. Give the
 other the opposite combination. Ask `$ori-mr-publish` for text only on a
 change that fixes a bug and adds a regression test. Supply a passing
@@ -197,6 +200,8 @@ the project's report language. Verify that neither branch nor forge changed.
 For a separate review exercise choose different `review.language` and
 `project.report_language` values. Inspect `ori project show --require review`
 and check that drafts and chat reports follow their respective settings.
+Set a [personal report language](CONFIGURATION.md#personal-report-language)
+and verify that only the chat language changes.
 
 ## Adapting the local workflow
 

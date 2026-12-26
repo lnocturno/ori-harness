@@ -79,12 +79,16 @@ use the full installation.
 ## Project binding
 
 A binding connects one Git clone and all its linked worktrees to a project
-definition. Choose **one** of these targets per clone.
+definition. Bundled projects resolve by name. External projects use an
+adapter directory. Running `python3 install.py setup` without arguments
+installs the shared commands and skills and leaves clone bindings alone.
+Choose **one** of these targets per clone.
 
 | Target | Next step |
 | --- | --- |
 | This checkout | [Develop the harness](#develop-the-harness) |
 | A standalone OSA-K clone | [Develop OSA-K](#develop-osa-k) |
+| An SCST clone | [Set up SCST and its maintenance skills](SCST.md) |
 | Your own repository | [Create a small adapter](PROJECTS.md) and bind its directory |
 
 From the harness checkout, the command for a prepared external adapter is

@@ -90,8 +90,9 @@ To remove it, run [`ori project unbind my-project`](CONFIGURATION.md#move-or-rem
 This preserves the journal and saved runs.
 
 Binding a bundled or [external project](PROJECTS.md)
-registers its primary checkout. The manifest can specify audit file
-markers. To move a project, register its new path under the same name.
+registers its primary checkout. An empty registry stays empty until you
+bind a clone, configure a path or register an audit source. The manifest
+can specify file markers to check on the selected commit. To move a project, register its new path under the same name.
 Existing runs keep their saved paths. A match for `repository.private_paths`
 blocks export of the selected history, including when a matching file was
 deleted. A repair starts from the registered branch.

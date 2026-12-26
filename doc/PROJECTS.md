@@ -8,8 +8,9 @@ your team. Each developer chooses their own workers and model preferences.
 This walkthrough adds one capability at a time to a Python project called
 `sample`. Stop after any step. The first two need only the
 [installed commands](INSTALLATION.md#install-the-commands) and a Git clone.
-For the complete built-in examples see [ori-harness](../projects/ori-harness)
-and [OSA-K](../projects/osa-k).
+For complete bundled adapters see [ori-harness](../projects/ori-harness),
+[OSA-K](../projects/osa-k) and [SCST](../projects/scst). SCST demonstrates
+custom lint, guest checks and [project-specific skills](SCST.md).
 
 ## 1. Deliver a local patch
 
@@ -207,7 +208,7 @@ after choosing which queues and actions to authorize.
 
 | Audience | Source | Example |
 | --- | --- | --- |
-| Chat reports about reviews and publication | `[project].report_language`, defaults to `"en"` | `"ru"` for the team following a review |
+| Chat reports about reviews and publication | [Personal preference](CONFIGURATION.md#personal-report-language), then `[project].report_language`, then `"en"` | `"ru"` for the team following a review |
 | Public findings, drafts and completion notes | `[review].language`, required for review | `"en"` for contributors |
 | MR or PR title and description | `publish.md` | English title and a body in the project's chosen language |
 
@@ -227,8 +228,9 @@ before deleting the directory. If you already deleted it, the same command
 ## Manifest reference
 
 Use a unique `project.name` beginning with a lowercase ASCII letter,
-followed by lowercase letters, digits or hyphens. `ori-harness` and `osa-k`
-are reserved. Choose a local branch for `base_branch`. External bindings
+followed by lowercase letters, digits or hyphens. Bundled project names
+(`ori-harness`, `osa-k`, `scst`) are reserved. Choose a local branch for
+`base_branch`. External bindings
 pin the adapter's absolute path and declared name.
 
 | Capability | Required inputs |
