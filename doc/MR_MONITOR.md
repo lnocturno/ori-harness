@@ -63,7 +63,8 @@ those projects. Use `--mine` to narrow the view. The footer counts open
 requests, drafts and successful agent reviews, then lists projects with
 no matching requests. Failed queries appear separately.
 
-Click the request number to open GitHub or GitLab. When the CHAT column
+Click the request number to open GitHub or GitLab. Click a CI symbol to
+open the corresponding checks or pipeline. When the CHAT column
 shows `↗`, click anywhere in that cell to open the development chat.
 A dash (`—`) means there is no available link.
 
@@ -96,6 +97,16 @@ visible match nests. Each stack stays with its root, even if a child would
 otherwise sort earlier. JSON preserves the same ordering, empty projects
 and native forge references.
 
+- **CI** shows the head result. A second result prefixed with `M` belongs
+  to a proposed merge of the observed target and head. For example,
+  `✓ M✗` means the head passed and the proposed merge failed. The other
+  symbols are `◷` pending, `↻` running, `⊘` cancelled or skipped, `—` no
+  reported checks and `?` unknown or for a different revision.
+- **REBASE** shows `↑ Yes` whenever the merge base differs from the tip of
+  this request's target branch, even for a clean merge. A child compares
+  against its direct parent. A dash means the branch includes the target
+  tip and `?` means the comparison is unavailable. Neither CI nor REBASE
+  changes the review decision or ordering.
 - **AGENT** shows `Pending`, `Reviewing` or `Recheck` while work is outstanding.
   Counts in parentheses include still-open threads from prior revisions.
   `Passed` requires a completed review of the current revision, its visible
@@ -117,7 +128,7 @@ and native forge references.
 `ori mr status` and `ori mr monitor status` share a local inventory. The first
 read of a project fetches the requested scope. Later reads use the last
 observation, even offline, and read current assignments and receipts directly
-from the journal. Neither view changes the journal or queries CI. The table
+from the journal. Neither view changes the journal. The table
 shows the oldest sync age. JSON includes `account`, `updated_at` (Unix time),
 `age_seconds` and `stale` per project. A stale result describes the last
 observation. It cannot confirm that a request is still open or unchanged.
@@ -150,16 +161,26 @@ discussions again even when the head has not moved. Within a project and
 account the inventory can reuse a known merge base for an identical pair
 of commits. Claims and writes still validate the live request independently.
 
+The list query includes the GitHub commit check rollup or the GitLab head
+pipeline. A GitLab merged result needs a separate commit read to verify
+its parents. GitHub supplies the proposed merge parents in the same page.
+Use `ori mr status --refresh` to update the summaries after a rerun or
+an installation update. Use `ori mr review show IID` for live review evidence.
+
 The disposable SQLite inventory lives in `reviews.sqlite3.inventory/` next
 to the [journal](#shared-journal). It stores request metadata, revision
-coordinates, thread fingerprints and completion markers. Discussion text,
-patches, tokens and reviewer reports stay out of it. Removing that directory
-while no command is running forces a new fetch. Keep the journal itself.
+coordinates, CI summaries, thread fingerprints and completion markers.
+Job logs, discussion text, patches, tokens and reviewer reports stay out of it.
+Removing that directory while no command is running forces a new fetch.
+Keep the journal itself.
 
 An unavailable project, snapshot or approval produces an incomplete result with exit code 2
 and preserves the other rows. JSON includes links, authors, branch and revision
 coordinates, parent numbers, separate agent and human signals, and errors
-per project. Unknown approvals appear as `null`.
+per project. Unknown approvals appear as `null`. Personal status also includes
+`target_tip`, `needs_rebase` (true, false or null) and the separate `ci` and
+`synthetic_ci` summaries. Check `ci.current` before using a head result.
+Only a verified pair of parents can have a known `synthetic_ci.state`.
 
 ## Project context
 
