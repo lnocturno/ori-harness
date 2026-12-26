@@ -47,8 +47,15 @@ class Project(GitLab):
 
     def post(self, path, data, method="POST"):
         if method == "PUT":
-            self.rows[-1]["squash_on_merge"] = data["squash"]
-            return self.rows[-1].copy()
+            row, = self.rows
+            assert path == f"{self.mrs}/{row['iid']}"
+            if "squash" in data:
+                row["squash_on_merge"] = data["squash"]
+            else:
+                row.update(data)
+                if "title" in data:
+                    row["draft"] = row["title"].startswith("Draft: ")
+            return row.copy()
         head = git(self.repo, "rev-parse", "origin/" + data["source_branch"]).stdout.strip()
         base = git(self.repo, "rev-parse", "origin/" + data["target_branch"]).stdout.strip()
         row = dict(iid=len(self.rows) + 1, web_url="https://gitlab.test/mr/1",
@@ -154,6 +161,13 @@ class FixPublicationTest(PublicationFixture):
         with self.assertRaisesRegex(CheckError, "reviewer is active"):
             self.submit()
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+
+    def test_autofix_cannot_replace_the_request_text(self):
+        self.prepare_fix()
+        with self.assertRaisesRegex(CheckError, "text changes"):
+            self.submit(title="Replacement", description="Updated")
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+        self.assertEqual((self.row["title"], self.row["description"]), ("Feature", "body"))
 
     def test_snapshot_cannot_create_or_authorize_a_rewrite(self):
         self.prepare_fix()
@@ -282,9 +296,13 @@ class PublicationTest(PublicationFixture):
         self.assertEqual(cli(*args)["action"], "created")
         saved = self.repo.parent / "reuse.json"
         saved.write_text(json.dumps(cli("prepare")))
+        message.unlink()
         result = cli("submit", "--plan", str(saved), "--report-dir", str(self.repo))
         self.assertEqual(result["action"], "reused")
+        self.assertEqual(cli("verify", "--plan", str(saved)), result)
         row, = self.api.rows
+        self.assertEqual(row["title"], "fix(codec): correct the result")
+        self.assertEqual(row["description"], "Library change")
         self.assertEqual(row["target_branch"], "main")
         self.assertEqual(row["sha"], plan["head"])
         self.assertFalse(row["squash_on_merge"] or row["draft"])
@@ -296,6 +314,30 @@ class PublicationTest(PublicationFixture):
         self.assertFalse(self.api.rows)
         self.assertTrue(self.api.matches_origin("git@gitlab.test:team/app.git"))
         self.assertFalse(self.api.matches_origin("git@other.test:team/app.git"))
+
+    def test_gitlab_title_cannot_set_draft_state(self):
+        with self.assertRaisesRegex(CheckError, "draft marker"):
+            self.publish(self.plan, "Draft: Feature", "Description")
+        self.assertFalse(git(self.origin, "branch", "--list", "topic").stdout)
+
+    def test_refresh_preserves_gitlab_draft_and_uses_the_observed_version(self):
+        self.publish(self.plan, "Feature", "Description", draft=True)
+        self.api.rows[0]["lock_version"] = 2
+        plan = prepare(self.api, "topic", "develop")
+        with patch.object(self.api, "post", wraps=self.api.post) as post:
+            result = self.publish(plan, "Revised", "New scope")
+        post.assert_called_once_with(f"{self.api.mrs}/1", dict(
+            title="Draft: Revised", description="New scope", lock_version=2), method="PUT")
+        self.assertTrue(result["draft"])
+        self.assertTrue(result["title_matches"] and result["description_matches"])
+
+    def test_gitlab_body_refresh_preserves_the_original_draft_marker(self):
+        self.publish(self.plan, "Feature", "Description", draft=True)
+        row, = self.api.rows
+        row["title"] = "[Draft] Feature"
+        plan = prepare(self.api, "topic", "develop")
+        self.publish(plan, "Feature", "Revised")
+        self.assertEqual((row["title"], row["description"]), ("[Draft] Feature", "Revised"))
 
     def test_create_timeout_then_reuse_preserves_text(self):
         self.api.lose_response = True
