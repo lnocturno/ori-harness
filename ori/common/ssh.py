@@ -2,14 +2,16 @@
 
 import shlex
 
-SSH = [
-    "ssh",
-    "-oBatchMode=yes",
-    "-oConnectTimeout=6",
-    "-oServerAliveInterval=6",
-    "-oServerAliveCountMax=2",
-]
+
+def options(connect_timeout):
+    return [
+        "ssh", "-oBatchMode=yes", f"-oConnectTimeout={connect_timeout}",
+        "-oServerAliveInterval=6", "-oServerAliveCountMax=2",
+    ]
 
 
-def ssh(host, args):
-    return [*SSH, "--", host, shlex.join([str(x) for x in args])]
+SSH = options(6)
+
+
+def ssh(host, args, *, connect_timeout=6):
+    return [*options(connect_timeout), "--", host, shlex.join([str(x) for x in args])]

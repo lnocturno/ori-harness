@@ -1,103 +1,170 @@
-"""Check SSH access and inspect the machine seen by the configured account."""
+"""Plan host checks locally and evaluate each configured route independently."""
 
-import json
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
-from importlib.resources import files
+from dataclasses import dataclass
 
-from ori.common.ssh import ssh
-from ori.common.table import table
+import projects
+from integrations.osa_k import discovery, pinned
+from ori.check import readiness
+from ori.check.profile import configured_host, routes
+from ori.common.git import CheckBlocked, CheckError
+from ori.osak import analyzers, inventory
+from ori.project import registry
 
-from . import live
-from .table import gib
+from . import history, inspection, live
 
 
-def inspect_host(target):
-    code = files("ori.host").joinpath("machine.py").read_text()
-    code += "\nimport json\nprint(json.dumps(machine()))\n"
-    command = ssh(target, ["python3", "-B", "-c", code])
+@dataclass(frozen=True)
+class Assessment:
+    plan: object
+    tasks: list
+    checks: object
+
+
+def select_hosts(args):
+    data, names = live.configured_hosts(args.config)
+    if args.profile:
+        if args.profile not in data.get("profiles", {}):
+            raise CheckError(f"unknown host profile {args.profile!r}")
+        candidates, _ = routes(data, args.profile, osak=args.osak)
+    else:
+        try:
+            candidates = [(name, configured_host(data["hosts"][name], osak=args.osak))
+                          for name in names]
+        except (KeyError, TypeError) as exc:
+            raise ValueError(f"invalid host configuration: {exc}") from exc
+    if not args.host:
+        return candidates
+    selected = [(name, host) for name, host in candidates if name == args.host]
+    selected = selected or [(n, h) for n, h in candidates if h.target == args.host]
+    if not selected:
+        raise CheckError(f"unknown host {args.host!r} in the selected configuration")
+    return selected
+
+
+def assess_project(name, entry, osak):
+    root = entry.checkout()
+    project = projects.declared_project(root)
+    if project is None or project.name != name or "check" not in project.capabilities:
+        return None, {}
+    data = None
+    if osak:
+        project = project.for_osak()
+        kit = pinned()
+        data = discovery.validate(kit.root, root, name, config_dir=project.config_dir)
+        data = analyzers.resolve_scans(project, data, kit.root, root)
+    checks = project.checks
+    plan = checks.plan(name, data)
+    run = plan.resolve(None)
+    tools = inventory.selection(checks, data, run.scans, root) if osak else {}
+    return Assessment(plan, run.tasks, checks), tools
+
+
+def requirements(args):
+    plans, errors = {}, {}
+    scans = {name: {} for name in inventory.TOOLS} if not args.project else {}
+    if not args.osak or args.project:
+        registered = registry.load().projects
+        if args.project and args.project not in registered:
+            raise CheckError(f"unregistered project {args.project!r}")
+        for name in [args.project] if args.project else sorted(registered):
+            try:
+                assessment, tools = assess_project(name, registered[name], args.osak)
+                if assessment:
+                    plans[name] = assessment
+                    scans.update(tools)
+                elif args.project:
+                    raise CheckError(f"{name} has no registered check plan")
+            except (CheckBlocked, CheckError, ValueError, OSError, subprocess.SubprocessError,
+                    ImportError) as exc:
+                errors[name] = str(exc)
+    packages, commands = {}, set()
+    for assessment in plans.values():
+        checks = assessment.checks
+        commands.update(checks.required_tools)
+        for key, modules in checks.packages.items():
+            if packages.setdefault(key, modules) != modules:
+                raise ValueError(f"conflicting package definitions for {key}")
+    if scans:
+        commands.update(("make", "gcc"))
+    request = dict(tools=sorted(commands), packages=packages, scans=scans,
+                   guest=any(a.checks.kunit for a in plans.values()),
+                   shared=any(getattr(a.plan, "db_users", ()) for a in plans.values())
+                   or (bool(scans) and not args.project))
+    return plans, errors, request
+
+
+def analyzer_issues(caps):
+    errors = {name: [tool["error"]] for name, tool in caps["analyzers"].items()
+              if tool["state"] != "READY"}
+    common = readiness.missing(caps, ("make", "gcc"))
     try:
-        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
-                                timeout=10, text=True, errors="replace")
-    except subprocess.TimeoutExpired:
-        return dict(online=None, error="SSH or host inspection timed out")
-    except OSError as error:
-        return dict(online=None, error=str(error))
-    if result.returncode:
-        # A nonzero remote command exit still confirms that SSH connected.
-        message = result.stderr.strip().splitlines()
-        return dict(online=result.returncode != 255,
-                    error=message[-1] if message else f"SSH exit {result.returncode}")
+        readiness.require_zstd(caps)
+    except ValueError as exc:
+        common.append(str(exc))
+    if not caps["private_mounts"]:
+        common.append("private mount namespace unavailable for shared exports")
+    if common:
+        errors["tools"] = common
+    return errors
+
+
+def evaluate(host, caps, plans, errors, standalone):
+    issues = {}
+    common = []
     try:
-        info = json.loads(result.stdout)
-        keys = {"cpus", "online_cpus", "ram_gib", "memory_bytes", "available_bytes", "kernel",
-                "system", "arch", "model", "python", "kvm", "cgroup_v2", "headers", "tools"}
-        tools = {"rsync", "systemd-run", "qemu-system-x86_64", "virtme-run"}
-        if (not isinstance(info, dict) or not keys <= info.keys()
-                or not isinstance(info["tools"], dict) or not tools <= info["tools"].keys()
-                or any(type(info[key]) is not int for key in ("cpus", "ram_gib", "memory_bytes"))
-                or not isinstance(info["available_bytes"], (int, type(None)))):
-            raise ValueError("missing host facts")
-    except ValueError:
-        return dict(online=True, error="invalid host inspection response")
-    return dict(online=True, machine=info)
-
-
-def inspect_hosts(names):
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        return {target: dict(name=names[target], target=target, **info)
-                for target, info in zip(names, pool.map(inspect_host, names))}
+        resolved = host.resolve(caps)
+    except ValueError as exc:
+        common.append(str(exc))
+        resolved = None
+    common.extend(readiness.runtime(caps, resolved))
+    if common:
+        issues["runtime"] = common
+    states = {name: "UNKNOWN" for name in errors}
+    unknown = any(t["state"] == "UNKNOWN" for t in caps.get("analyzers", {}).values())
+    for name, assessment in plans.items():
+        if not resolved:
+            states[name] = "BLOCKED"
+            continue
+        found = readiness.problems(assessment.plan, resolved, caps, assessment.tasks)
+        for stage, messages in found.items():
+            for message in messages:
+                if stage != "runtime" or message not in common:
+                    issues.setdefault(f"{name}/{stage}", []).append(message)
+        states[name] = "BLOCKED" if found else "READY"
+        if unknown and not standalone:
+            states[name] = "UNKNOWN"
+    if standalone:
+        for tool, messages in analyzer_issues(caps).items():
+            issues[f"osak/{tool}"] = messages
+    return states, issues
 
 
 def doctor(args):
-    _, configured = live.configured_hosts(args.config)
-    hosts = list(inspect_hosts(live.targets(configured, args.host)).values())
-    for host in hosts:
-        if "machine" not in host:
-            continue
-        facts = host["machine"]
-        problems = []
-        if not facts["tools"]["rsync"]:
-            problems.append("rsync missing")
-        host["problems"] = problems
-    partial = any(h.get("error") or h.get("problems") for h in hosts)
-    return dict(status="INCOMPLETE" if partial else "PASS", hosts=hosts, extended=args.extended)
-
-
-def flag(value):
-    return "yes" if value else "no"
-
-
-def display(result):
-    rows = [("HOST", "SSH TARGET", "ACCESS", "CPUS", "RAM GiB", "AVAIL", "KERNEL", "KVM", "RSYNC")]
-    details = [("HOST", "ARCH", "CPU MODEL", "OS", "PYTHON")]
-    tools = [("HOST", "AFFINITY", "CGROUP2", "SYSTEMD-RUN", "HEADERS", "QEMU", "VIRTME")]
-    errors = []
-    for host in result["hosts"]:
-        name = host["name"]
-        state = {True: "online", False: "failed", None: "unknown"}[host["online"]]
-        label = name, host["target"], state
-        if "error" in host:
-            errors.append((name, host["error"]))
-            rows.append((*label, *["-"] * 6))
-            continue
-        errors.extend((name, issue) for issue in host["problems"])
-        facts = host["machine"]
-        found = facts["tools"]
-        rows.append((*label, facts["online_cpus"], gib(facts["memory_bytes"]),
-                     gib(facts["available_bytes"]), facts["kernel"], flag(facts["kvm"]),
-                     flag(found["rsync"])))
-        details.append((name, facts["arch"], facts["model"] or "-", facts["system"] or "-",
-                        facts["python"]))
-        tools.append((name, facts["cpus"], flag(facts["cgroup_v2"]), flag(found["systemd-run"]),
-                      flag(facts["headers"]), flag(found["qemu-system-x86_64"]),
-                      flag(found["virtme-run"])))
-    table(rows)
-    if errors:
-        print()
-        table([("HOST", "DIAGNOSTIC"), *errors])
-    if result["extended"] and len(details) > 1:
-        print()
-        table(details)
-        print("\nHost capabilities")
-        table(tools)
+    candidates = select_hosts(args)
+    plans, errors, request = requirements(args)
+    names = {host.target: name for name, host in candidates}
+    observed = inspection.inspect_hosts(names, request)
+    latest = history.last_passes(names, "osak" if args.osak else "check") if args.extended else {}
+    hosts = []
+    for name, host in candidates:
+        row = dict(observed[host.target], name=name)
+        states = dict.fromkeys([*plans, *errors], "UNKNOWN")
+        issues = {}
+        if "machine" in row:
+            try:
+                states, issues = evaluate(host, row["machine"], plans, errors, not args.project)
+            except (KeyError, TypeError) as exc:
+                row.pop("machine")
+                row["error"] = f"incomplete host facts: {exc}"
+        row.update(projects=states, issues=issues, last_pass=latest.get(host.target, {}))
+        unknown = ("error" in row or errors or any(
+            t["state"] == "UNKNOWN" for t in row.get("machine", {}).get("analyzers", {}).values()))
+        row["state"] = "UNKNOWN" if unknown else "BLOCKED" if issues else "READY"
+        hosts.append(row)
+    status = "INCOMPLETE" if any(h["state"] == "UNKNOWN" for h in hosts) else (
+        "FAIL" if any(h["state"] == "BLOCKED" for h in hosts) else "PASS")
+    return dict(status=status, hosts=hosts, profile=args.profile, project=args.project,
+                osak=args.osak, extended=args.extended, project_errors=errors,
+                tasks={name: plan.tasks for name, plan in plans.items()},
+                analyzers=list(request["scans"]))

@@ -68,3 +68,19 @@ def capacities(targets):
         except (OSError, KeyError, TypeError, ValueError, OverflowError):
             continue
     return known
+
+
+def last_passes(targets, scope):
+    """Report a historical success separately from current host eligibility."""
+    latest = {}
+    for path in folders():
+        try:
+            row = completed(path, path.stat().st_mtime_ns)
+        except (KeyError, OSError, TypeError, ValueError, OverflowError):
+            continue
+        if (row and row["target"] in targets and row["scope"] == scope
+                and row["state"] == "PASS"):
+            projects = latest.setdefault(row["target"], {})
+            if row["finished_at"] > projects.get(row["project"], {}).get("finished_at", 0):
+                projects[row["project"]] = row
+    return latest
