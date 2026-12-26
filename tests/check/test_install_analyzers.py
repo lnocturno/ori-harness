@@ -96,12 +96,9 @@ class InstallerTest(unittest.TestCase):
             self.assertIn("cppcheck >= 2.22", log.step.call_args.args)
             self.assertFalse(installer["BIN"].exists())
 
-    def test_host_setup_uses_the_prepared_kernel_and_publishes_worker_links(self):
+    def test_host_setup_installs_checkpatch_dependencies_without_a_kernel(self):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, HOME=home):
             installer = runpy.run_path(str(INSTALLER))
-            script = Path(home) / "scripts/checkpatch.pl"
-            script.parent.mkdir()
-            script.touch(mode=0o755)
             rpm_bin = Path(home) / "usr/bin"
             rpm_bin.mkdir(parents=True)
             binaries = [rpm_bin / name for name in ("cppcheck", "clang", "clang-tidy")]
@@ -110,18 +107,21 @@ class InstallerTest(unittest.TestCase):
             log = Mock()
             build = Mock()
             install = installer["install"]
-            with patch.dict(install.__globals__, kernel_script=lambda: script, RPM_BIN=rpm_bin,
+            with patch.dict(install.__globals__, RPM_BIN=rpm_bin,
                             master_commit=lambda name: "a" * 40, version=lambda binary: "test",
                             build=build), patch("builtins.print"):
                 install(False, 2, log)
             packages = log.step.call_args_list[0].args
             self.assertFalse(any(arg.startswith("kernel-devel") for arg in packages))
-            for package in ("cppcheck >= 2.22", "clang", "clang-tools-extra", "python3-pyyaml"):
+            for package in ("cppcheck >= 2.22", "clang", "clang-tools-extra", "python3-pyyaml",
+                            "perl", "perl-JSON-PP", "diffutils"):
                 self.assertIn(package, packages)
             upgrade = log.step.call_args_list[1].args
             self.assertCountEqual(upgrade[upgrade.index("upgrade") + 1:],
                                   ["cppcheck", "clang", "clang-tools-extra"])
-            for binary in (*binaries, script):
+            self.assertCountEqual(installer["BIN"].iterdir(),
+                                  [installer["BIN"] / b.name for b in binaries])
+            for binary in binaries:
                 self.assertEqual((installer["BIN"] / binary.name).readlink(), binary)
             self.assertCountEqual([c.args[0] for c in build.call_args_list],
                                   ["smatch", "sparse", "spatch"])
@@ -136,8 +136,7 @@ class InstallerTest(unittest.TestCase):
                     subprocess.run(args, env={**os.environ, "PYTHONPATH": home},
                                    capture_output=True, check=True)
 
-            with patch.dict(install.__globals__, kernel_script=lambda: Path("checkpatch.pl")), \
-                    self.assertRaises(subprocess.CalledProcessError) as error:
+            with self.assertRaises(subprocess.CalledProcessError) as error:
                 install(False, 1, Mock(step=run_probe))
             self.assertIn(b"CSafeLoader", error.exception.stderr)
             self.assertFalse(install.__globals__["BIN"].exists())
@@ -151,7 +150,7 @@ class InstallerTest(unittest.TestCase):
             listing = Mock(return_value="clang.x86_64")
             output = io.StringIO()
             with patch.dict(check.__globals__, URLS={}, RPM_BIN=rpm_bin, output=listing,
-                            kernel_script=lambda: None, rpm_owner=lambda path: path.name), \
+                            rpm_owner=lambda path: path.name), \
                     patch("subprocess.run") as query, redirect_stdout(output):
                 query.side_effect = [subprocess.CompletedProcess([], rc, stdout="")
                                      for rc in (0, 100, 1)]

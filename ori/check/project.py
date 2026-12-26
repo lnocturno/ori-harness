@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from importlib.resources import files
 
 import projects
-from ori.osak.inventory import TOOLS
+from ori.osak.inventory import HOST_EXECUTABLES
 from ori.osak.plan import ScanPolicy
 
 from .checks import CheckPlanner
@@ -65,7 +65,7 @@ class ProjectChecks:
         """Use one worker identity across full runs and component reruns."""
         names = self.required_tools
         if self.scans.enabled:
-            names.update(binary for binary, _ in TOOLS.values())
+            names.update(HOST_EXECUTABLES)
         if self.kunit:
             names.update(("virtme-run", "qemu-system-x86_64", "modinfo", "modprobe",
                           "insmod", "rmmod"))
