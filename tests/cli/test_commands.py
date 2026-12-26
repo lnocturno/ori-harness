@@ -4,7 +4,8 @@ import unittest
 
 from ori.cli import parse_args
 from ori.common.git import CheckError
-from ori.common.table import fit, render_table
+from ori.ui.console import console, text
+from ori.ui.table import grid
 
 
 class Commands(unittest.TestCase):
@@ -39,6 +40,14 @@ class Commands(unittest.TestCase):
 class TerminalTables(unittest.TestCase):
     def test_wide_and_combining_characters_and_control_bytes(self):
         rows = [("主", "ready"), ("e\u0301", "two\nlines"), ("x", "a\x1bb")]
-        self.assertEqual(render_table(rows), "主  ready\ne\u0301   two lines\nx   a b")
-        self.assertEqual(fit("e\u0301", 1), "e\u0301")
-        self.assertEqual(fit("主机", 3), "主…")
+        out = console()
+        with out.capture() as result:
+            out.print(grid(("ID", "Message"), rows))
+        first, second, third = result.get().splitlines()[-3:]
+        self.assertEqual(text(first.split("ready")[0]).cell_len,
+                         text(second.split("two lines")[0]).cell_len)
+        self.assertIn("two lines", second)
+        self.assertIn("a b", third)
+        label = text("主机")
+        label.truncate(3, overflow="ellipsis")
+        self.assertEqual(label.plain, "主…")

@@ -65,7 +65,10 @@ codes for structured commands. Checks stream progress and agent jobs emit
 their own JSON through a command-specific entry point.
 
 [Host](../ori/host/cli.py) and [MR](../ori/mr/cli.py) own their queries,
-models and views. They share [terminal layout](../ori/common/table.py).
+models and views. The dispatcher loads the selected view for text output
+only. Use [shared tables](../ori/ui/table.py), [status labels](../ori/ui/status.py)
+and [the console](../ori/ui/console.py) for human-readable comparisons.
+Keep argument parsing, JSON and worker code independent of Rich.
 The host probes and check controller use [the same SSH options](../ori/common/ssh.py).
 See the [package overview](../ori/README.md) for the other groups.
 
@@ -99,7 +102,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/chats.py](../ori/mr/chats.py) | Record one local development chat per account and request after confirmed publication. |
 | [ori/mr/fix.py](../ori/mr/fix.py) | Inspect agent threads and guard author replies, deferrals and pushes. [ori-mr-fix](../skills/ori-mr-fix/SKILL.md) owns investigation, planning and application for one request. |
 | [ori/mr/stacks.py](../ori/mr/stacks.py) | Select reviewed stacks for [ori-mr-autofix](../skills/ori-mr-autofix/SKILL.md), which delegates each stack to one executor for author decisions and parent-first publication. |
-| [ori/mr/cli.py](../ori/mr/cli.py) | Registers the `ori mr` command tree, dispatches reviews and displays queue status. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
+| [ori/mr/cli.py](../ori/mr/cli.py) | Registers the `ori mr` command tree, dispatches reviews and selects the queue view. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
 | [ori/mr/inventory.py](../ori/mr/inventory.py) | Refresh compact forge observations, bound concurrency and share the disposable SQLite inventory between processes. |
 | [ori/mr/observations.py](../ori/mr/observations.py) | Combine discussion facts with local review progress and compare each branch with its direct target for status and autofix. |
 | [ori/mr/monitor.py](../ori/mr/monitor.py) | Display a project queue, establish its baseline and check live candidates before taking work. |

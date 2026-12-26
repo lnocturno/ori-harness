@@ -49,6 +49,22 @@ def run_commands(group, *, osak, options):
                        config=config_path(), repo=Path.cwd(), timeout=10800)
 
 
+def display_plan(meta):
+    try:
+        from ori.ui.console import console, context
+        from ori.ui.table import grid
+    except ModuleNotFoundError as exc:
+        if exc.name != "rich":
+            raise
+        raise ValueError("Install Rich from requirements.txt or use --format json") from exc
+    out = console()
+    context(out, ("Project", meta["project"]), ("Scope", meta["scope"]),
+            ("Snapshot", meta["snapshot"]))
+    rows = [(step["component"], step["name"], step["executor"], step["after"] or "—")
+            for step in meta["plan"]]
+    out.print(grid(("Component", "Stage", "Executor", "After"), rows, width=out.width))
+
+
 def run(args):
     with command_errors():
         return local(args)
@@ -168,10 +184,7 @@ def local(args):
             if args.format == "json":
                 print(json.dumps(meta, indent=2))
             else:
-                print(project.name, source.commit, meta["scope"])
-                for step in meta["plan"]:
-                    after = f" after {step['after']}" if step["after"] else ""
-                    print(f"{step['component']:12} {step['name']:22} {step['executor']}{after}")
+                display_plan(meta)
             return 0
     parent = (args.output or report_directory(project, revision[0])).expanduser().resolve()
     if parent.is_relative_to(root):
