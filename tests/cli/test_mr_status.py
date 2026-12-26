@@ -165,7 +165,7 @@ class PersonalStatusTest(unittest.TestCase):
                                        state=state, user=VIEWER, body="", html_url="review"))
             self.assertEqual(github.approved(github.discussion_snapshot(1)), expected)
 
-    def test_project_visibility_filters_before_detail_requests_and_never_fetches_ci(self):
+    def test_project_visibility_filters_before_detail_requests_and_never_fetches_jobs(self):
         config = self.home / "ori-harness/config.toml"
         config.parent.mkdir()
         github = Fixture()
@@ -285,6 +285,42 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertIn("expected", app["errors"][0])
         self.assertIn("incomplete page", driver["errors"][0])
         self.assertEqual(driver["merge_requests"][0]["agent"]["state"], "unknown")
+        self.assertIsNone(driver["merge_requests"][0]["needs_rebase"])
+
+    def test_rebase_tracks_each_direct_target_even_with_passing_checks_and_review(self):
+        self.complete()
+        parent = self.item
+        parent["target_tip"] = self.version["base"]
+        parent["ci"] = dict(commit="head", state="passed", current=True, url="pipeline")
+        child = dict(parent, iid=2, target_tip="head", ci=None, discussions=[],
+                     version=dict(self.version, id="child", head="leaf", base="head",
+                                  source_branch="leaf", target_branch="topic",
+                                  target_repository=self.version["source_repository"]))
+
+        def rows():
+            data = dict(scope=self.api.scope, user_id=1, requests=[
+                dict(compact(item), approved=True, reference=f"!{item['iid']}")
+                for item in (parent, child)
+            ])
+            group = dict(errors=[])
+            args = ori_cli.parse_args(["mr", "status", "--json"])
+            mr_status.fill(group, self.monitor.state, data, self.entry, args, {})
+            return group["merge_requests"]
+
+        self.assertFalse(rows()[0]["needs_rebase"])
+        parent["target_tip"] = "advanced"
+        root, leaf = rows()
+        self.assertTrue(root["needs_rebase"])
+        self.assertEqual(root["target_tip"], "advanced")
+        self.assertEqual(root["ci"]["state"], "passed")
+        self.assertEqual(root["agent"]["state"], "passed")
+        self.assertEqual(leaf["parent"], 1)
+        self.assertFalse(leaf["needs_rebase"])
+        self.assertIsNone(leaf["ci"])
+        child["target_tip"] = "new-parent"
+        self.assertTrue(rows()[1]["needs_rebase"])
+        child["version"] = None
+        self.assertIsNone(next(r for r in rows() if r["iid"] == 2)["needs_rebase"])
 
     def test_failed_discussions_keep_a_safe_reason_until_refresh(self):
         registry = project_registry.Registry(dict(app=self.entry))
@@ -370,6 +406,28 @@ class StatusOrderTest(unittest.TestCase):
     def group(self, name, *rows):
         return dict(name=name, maintainer=False, errors=[], merge_requests=list(rows))
 
+    def test_ci_links_and_rebase_labels_keep_unknown_and_absent_results_distinct(self):
+        url = "https://example.org/pipeline"
+        success = dict(state="passed", current=True, url=url)
+        merge = dict(state="failed", current=False, url=url + "/merge")
+        rows = [
+            dict(self.row(1, "passed"), ci=success, synthetic_ci=merge, needs_rebase=True),
+            dict(self.row(2, "passed"), ci=dict(success, current=False), needs_rebase=False),
+            dict(self.row(3, "pending"), ci=None, needs_rebase=False),
+            dict(self.row(4, "unknown"), ci=None, version=None, needs_rebase=None),
+        ]
+        groups = [self.group("app", *rows)]
+        plain = mr_table.table(groups, width=80, now=0, color=False, links=False)
+        header, _, *lines = plain.splitlines()
+        for line, ci, rebase in zip(lines, ["✓ M✗", "?", "—", "?"], ["↑ Yes", "—", "—", "?"]):
+            self.assertEqual(len(line), 80)
+            self.assertEqual(line[header.index("CI"):header.index("REBASE")].strip(), ci)
+            self.assertEqual(line[header.index("REBASE"):header.index("AGENT")].strip(), rebase)
+        self.assertNotIn(url, plain)
+        rich = mr_table.table(groups, width=120, now=0, color=True, links=True)
+        self.assertIn(f"\033]8;;{url}\033\\✓\033]8;;", rich)
+        self.assertIn(f"\033]8;;{url}/merge\033\\M✗\033]8;;", rich)
+
     def test_chat_cell_and_ownership_marker_align_across_stacks(self):
         chat_provider(self)
         chat = ChatRef("example", "development")
@@ -398,6 +456,21 @@ class StatusOrderTest(unittest.TestCase):
         mono = mr_table.table(groups, width=80, now=0, color=False, links=True)
         self.assertIn(cell, mono)
         self.assertNotIn("\033[", mono)
+
+    def test_deep_stack_with_pending_work_fits_a_narrow_terminal(self):
+        rows = [self.row(1100 + i, "pending", since=1) for i in range(5)]
+        for parent, child in zip(rows, rows[1:]):
+            child["parent"] = parent["iid"]
+        rows[0]["agent"]["open"] = 2
+        rows[0]["needs_rebase"] = True
+        group = self.group("engine", *rows)
+        plain = mr_table.table([group], width=80, now=7201, color=False, links=False)
+        header, _, *lines = plain.splitlines()
+        self.assertIn("↑ Yes", lines[0])
+        self.assertIn("└─1104", lines[4])
+        for line in lines[:5]:
+            self.assertEqual(len(line), 80)
+            self.assertEqual(line.index("Change"), header.index("TITLE"))
 
     def test_only_wide_terminals_request_names_for_visible_ids(self):
         provider = chat_provider(self)
