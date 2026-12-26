@@ -24,6 +24,7 @@ class CheckPlanTest(unittest.TestCase):
     def test_every_project_has_a_single_mandatory_plan(self):
         for name, products in dict(app={"kernel", "cli", "plugin"},
                                    driver={"kernel", "userspace"},
+                                   scst={"kernel", "userspace"},
                                    **{"lib": {"kernel", "userspace"},
                                       "ori-harness": set(), "osa-k": set(),
                                       "sdk": set()}).items():

@@ -69,7 +69,7 @@ for name in ("lib", "ori-harness", "osak:driver"):
         self.assertEqual(result.splitlines(),
                          [runner_digest(original), runner_digest(original.for_osak())])
 
-    def test_builtin_worker_uses_the_same_manifest_without_a_harness_checkout(self):
+    def test_bundled_worker_uses_the_same_manifest_without_a_harness_checkout(self):
         script = """
 import json
 import sys
@@ -80,24 +80,30 @@ project = assigned_project(sys.argv[2])
 checks = project.checks
 print(json.dumps([runner_digest(project), sorted(checks.commands), checks.worker_tools,
                   checks.worker_env, checks.kernel_tree_env,
-                  checks.commands["python"].hooks.checkout_probe is not None]))
+                  sorted(k for k, cmd in checks.commands.items() if cmd.hooks.checkout_probe)]))
 """
-        for name in ("ori-harness", "osa-k"):
-            with self.subTest(project=name):
-                project = fixture(name)
-                worker = build_runner(self.home / name, project)
-                again = build_runner(self.home / (name + "-again"), project)
-                self.assertEqual(worker.read_bytes(), again.read_bytes())
-                result = subprocess.check_output(
-                    [sys.executable, "-I", "-B", "-c", script, worker, name],
-                    cwd=self.home, text=True,
-                )
-                self.assertEqual(json.loads(result), [
-                    runner_digest(project), ["python"], project.checks.worker_tools,
-                    [], None, name == "osa-k",
-                ])
-                self.assertEqual(project.lint.unset_env, ())
-                self.assertFalse(project.supports_osak)
+        for name in projects.BUNDLED:
+            project = fixture(name)
+            worker = build_runner(self.home / name, project)
+            again = build_runner(self.home / (name + "-again"), project)
+            self.assertEqual(worker.read_bytes(), again.read_bytes())
+            self.assertEqual(project.supports_osak, name == "scst")
+            keys = [name, "osak:" + name] if project.supports_osak else [name]
+            for key in keys:
+                with self.subTest(project=key):
+                    policy = project if key == name else project.for_osak()
+                    checks = policy.checks
+                    result = subprocess.check_output(
+                        [sys.executable, "-I", "-B", "-c", script, worker, key],
+                        cwd=self.home, text=True,
+                    )
+                    self.assertEqual(json.loads(result), [
+                        runner_digest(policy), sorted(checks.commands), checks.worker_tools,
+                        list(checks.worker_env),
+                        list(checks.kernel_tree_env) if checks.kernel_tree_env else None,
+                        ["python"] if name == "osa-k" else [],
+                    ])
+            self.assertFalse(project.lint.unset_env)
 
     def test_guides_and_other_adapters_do_not_invalidate_a_report(self):
         digest = runner_digest(self.load())
