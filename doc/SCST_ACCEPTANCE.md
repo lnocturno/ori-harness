@@ -11,9 +11,9 @@ Run `make test` in the harness checkout. These scenarios use disposable reposito
 
 | Scenario | Evidence |
 | --- | --- |
-| [Installed commands](../workflow/test_scst_project.py) | Setup links both maintenance skills. The installed runner plans SCST checks and the review and publication guides target the same GitHub repository. |
-| [Collection and reuse](../tools/tests/test_scst_history.py) | Missing stages, damaged evidence and newer failures block a full PASS. |
-| [Publication](../workflow/test_mr_github_publish.py) | A full report reaches a local origin and a simulated GitHub PR. A later KUnit failure during preparation stops the push. |
+| [Installed commands](../tests/cli/test_scst_project.py) | Setup links both maintenance skills. The installed runner plans SCST checks and the review and publication guides target the same GitHub repository. |
+| [Collection and reuse](../tests/check/test_scst_history.py) | Missing stages, damaged evidence and newer failures block a full PASS. |
+| [Publication](../tests/cli/test_mr_github_publish.py) | A full report reaches a local origin and a simulated GitHub PR. A later KUnit failure during preparation stops the push. |
 | Mixed queues and reviews | A disabled project stays out of scheduled work. Review receipts and discussion changes survive subsequent polls. |
 
 ## Check the workstation and worker

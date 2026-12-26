@@ -145,7 +145,7 @@ See [Python extensions](PROJECTS.md#python-extensions) for the interface.
 
 Run `make lint` and `make test` from the harness root. The [test entry
 point](../run_tests.py) runs both workflow and runner suites and rejects skips.
-[Fixture projects](../workflow/fixtures) are synthetic test inputs. Neither
+[Fixture projects](../tests/fixtures) are synthetic test inputs. Neither
 installation nor testing requires an external adapter repository.
 
 Exercise setup and delivery in isolated homes and Git clones. Run `ori-check`
@@ -153,12 +153,12 @@ on the final series for integration. Keep tests for bundled projects
 in the harness and tests for external adapters with their projects.
 
 Use a synthetic project when the same assertion should hold for any adapter.
-For instance, [worker dispatch](../tools/tests/test_worker.py) uses a sample
-application. [Report reuse](../tools/tests/test_history.py) and
-[checked publication](../workflow/test_mr_github_publish.py) share
-[driver reports](../tools/tests/driver_reports.py). Keep the commands,
+For instance, [worker dispatch](../tests/check/test_worker.py) uses a sample
+application. [Report reuse](../tests/check/test_history.py) and
+[checked publication](../tests/cli/test_mr_github_publish.py) share
+[driver reports](../tests/check/driver_reports.py). Keep the commands,
 environment and native result checks specific to each real adapter in
-its own suite. The [offline review exercise](../workflow/evals/ori-mr-review.md)
+its own suite. The [offline review exercise](../tests/evals/ori-mr-review.md)
 uses a local GitLab stub and a disposable repository.
 
 ### Check the skill boundaries

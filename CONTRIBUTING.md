@@ -93,12 +93,12 @@ Lint checks instructions, tracked Markdown file paths and Python code.
 Stage new files before linting so Git lists them. Verify heading links
 and external destinations separately. The [test entry point](run_tests.py)
 runs the workflow and runner suites and rejects skipped tests. The suites
-use [fixture projects](workflow/fixtures). They require no private adapter
+use [fixture projects](tests/fixtures). They require no private adapter
 repository or configured checking host.
 
 For changes to prompts or publication, use the
 [manual exercises](doc/AGENT_HARNESS.md#validate-a-change) and the
-[offline review exercise](workflow/evals/ori-mr-review.md). Use disposable
+[offline review exercise](tests/evals/ori-mr-review.md). Use disposable
 targets and keep external writes disabled during a dry run.
 
 ## Submit a change
