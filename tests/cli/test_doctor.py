@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from ori.common.git import CheckBlocked
 from ori.host import diagnostics, doctor, inspection
 from ori.osak import inventory
-from tests.check.check_fixtures import fixture, scan_only_validation
+from tests.check.check_fixtures import fixture, scan_only_validation, validation
 from tests.cli.test_host import HostCommands
 
 
@@ -65,6 +65,79 @@ hosts = [{ host = "one", ram_gib = 4 }]
         self.assertIn("missing checkout", self.render(result))
         self.assertIn("7/7", self.render(result))
 
+    def test_matrix_hides_job_details_until_focused(self):
+        self.info["guest_missing"] = ["virtme-run"]
+        with patch.dict(sys.modules, {"ori.host.diagnostics": None, "rich": None}):
+            result = self.command("doctor", code=1)
+        host = result["hosts"][0]
+        self.assertNotIn("machine", host)
+        self.assertNotIn("last_pass", host)
+        self.assertEqual(host["issues"], [dict(scope="check", project="app", stage="kunit",
+                                               state="MISSING", requirement="virtme-run",
+                                               detail="unavailable: virtme-run")])
+        output = self.render(result)
+        self.assertRegex(output, r"Project\s+one\s+other\s+Ready")
+        self.assertRegex(output, r"app\s+✗\s+✗\s+0/2")
+        self.assertRegex(output, r"OSA-K\s+7/7")
+        self.assertNotIn("virtme-run", output)
+        self.assertTrue(output.startswith("Project"))
+        self.assertNotIn("online", output)
+        single = self.render(self.command("doctor", "one", code=1))
+        self.assertRegex(single, r"Host\s+one\s+SSH\s+user@one\s+● Online")
+        self.assertRegex(single, r"Project\s+Status\s+Stage\s+Problem")
+        self.assertRegex(single, r"app\s+✗ Blocked\s+kunit\s+virtme-run")
+        focused = self.render(self.command("doctor", "--project", "app", code=1))
+        self.assertIn("KUNIT", focused)
+        self.assertIn("virtme-run", focused)
+
+    def test_extended_issues_group_only_shared_requirements(self):
+        self.info.update(guest_missing=["qemu", "kvm"], kunit_module=None)
+        checks = fixture("app").checks
+
+        def assess(name, entry, osak):
+            plan = checks.plan(name)
+            plan.built_in = name == "beta"
+            return doctor.Assessment(plan, plan.resolve(None).tasks, checks), {}
+
+        self.registry.projects["beta"] = Mock()
+        with patch.object(doctor, "assess_project", side_effect=assess):
+            result = self.command("doctor", "--extended", code=1)
+        output = self.render(result)
+        self.assertEqual(output.count("qemu"), 1)
+        self.assertRegex(output, r"kvm\s+✗\s+✗")
+        self.assertRegex(output, r"qemu\s+✗\s+✗")
+        self.assertIn("Other problems", output)
+        self.assertRegex(output, r"other\s+kunit\s+KUnit requires guest_cpus and guest_mib\s+"
+                         r"app, beta")
+        self.assertEqual(output.count("missing loadable KUnit module or tools"), 2)
+        self.assertNotRegex(output, r"module or tools\s+app, beta")
+
+    def test_dependency_matrix_keeps_unknown_hosts_and_deduplicates_analyzers(self):
+        self.config.write_text(self.config.read_text().replace('ssh = "user@one"',
+                                                               'ssh = "two"', 1))
+        self.info["analyzers"]["coccicheck"].update(state="MISSING", error="spatch missing",
+                                                     path=None, version=None)
+        self.probe.side_effect = lambda target, *args: (
+            dict(access="timeout", error="SSH timed out") if target == "two"
+            else dict(access="online", machine=self.info))
+        output = self.render(self.command("doctor", "--extended", code=2))
+        self.assertRegex(output, r"Dependency\s+one\s+other")
+        self.assertRegex(output, r"coccicheck\s+\?\s+✗")
+        self.assertIn("SSH timed out", output)
+        self.assertNotIn("spatch missing", output)
+
+    def test_common_runtime_failure_is_explained_once(self):
+        self.info["workspace_writable"] = False
+        result = self.command("doctor", "one", code=1)
+        host, = result["hosts"]
+        self.assertEqual(host["runtime"], "BLOCKED")
+        self.assertEqual(host["projects"]["app"], "BLOCKED")
+        self.assertEqual(host["osak"]["state"], "BLOCKED")
+        self.assertEqual([i["scope"] for i in host["issues"]], ["host"])
+        output = self.render(result)
+        self.assertEqual(output.count("/var/tmp"), 1)
+        self.assertIn("7/7 !", output)
+
     def test_project_uses_profile_memory_without_scanning(self):
         result = self.command("doctor", "--profile", "small", "--project", "app",
                               "--extended", code=1)
@@ -86,6 +159,43 @@ hosts = [{ host = "one", ram_gib = 4 }]
         for value in ("3.14", "compression.zstd", "1.2"):
             self.assertIn(value, text)
         self.command("doctor", "one", "--project", "app")
+
+    def test_export_is_required_even_when_every_selected_tool_is_present(self):
+        data = validation()
+        with (patch.object(doctor, "pinned"), patch.object(doctor.discovery, "validate",
+                                                          return_value=data),
+              patch.object(doctor.discovery, "plan", return_value=data["plan"])):
+            result = self.command("doctor", "one", "--osak", "--project", "app", code=1)
+        host, = result["hosts"]
+        self.assertEqual(host["osak"], dict(ready=6, total=6, state="BLOCKED"))
+        self.assertEqual(host["jobs"]["analyzer-build"], "BLOCKED")
+        output = self.render(result)
+        self.assertIn("6/6 !", output)
+        self.assertRegex(output, r"analyzer-build\s+codec")
+
+    def test_versions_missing_binary_and_actionable_exceptions(self):
+        tools = self.info["analyzers"]
+        tools["checkpatch"].update(version=None, path=None)
+        tools["coccicheck"].update(state="MISSING", error="spatch missing", path=None,
+                                    version=None)
+        tools["smatch"].update(version="v0.5.0-9187-g5189e3fb", revision="f" * 40)
+        output = self.render(self.command("doctor", "one", "--osak", code=1))
+        self.assertTrue(output.startswith("Host"))
+        self.assertRegex(output, r"OSA-K\s+one")
+        self.assertRegex(output, r"checkpatch\s+Bundled")
+        self.assertRegex(output, r"coccicheck\s+MISSING")
+        self.assertIn("5189e3fb", output)
+        self.assertNotIn("v0.5.0", output)
+        self.assertNotIn("Issues", output)
+        tools["cppcheck"].update(state="INCOMPATIBLE", version="2.21", error="requires 2.22+")
+        tools["sparse"].update(state="UNKNOWN", error="timed out", version=None)
+        result = self.command("doctor", "one", "--osak", "--extended", code=2)
+        self.assertEqual(result["status"], "INCOMPLETE")
+        output = self.render(result)
+        for value in ("2.21 !", "requires 2.22+", "UNKNOWN", "timed out", "v0.5.0-9187",
+                      "4/7 ?", "/test", "f" * 40):
+            self.assertIn(value, output)
+        self.assertNotIn("spatch missing", output)
 
     def test_project_scan_only_uses_enabled_tools_and_relevant_export_requirements(self):
         data = dict(scan_only_validation("checkpatch"), project="app")
@@ -131,6 +241,19 @@ class Probe(HostCommands):
         self.assertEqual(caps["analyzers"]["sparse"]["state"], "MISSING")
         self.assertIn("workspace_writable", caps)
         self.assertNotIn("workspace", caps)
+
+    def test_binary_helper_version_and_timeout_have_distinct_states(self):
+        with (patch.object(inventory, "locate", return_value=self.home / "cppcheck"),
+              patch.object(inventory.subprocess, "run") as run):
+            run.return_value.stdout = "Cppcheck 2.21"
+            tool = inventory.inventory({}, {"cppcheck": {}})["cppcheck"]
+            self.assertEqual((tool["state"], tool["version"]), ("INCOMPATIBLE", "2.21"))
+            run.side_effect = subprocess.TimeoutExpired("cppcheck", 3)
+            tool = inventory.inventory({}, {"cppcheck": {}})["cppcheck"]
+            self.assertEqual(tool["state"], "UNKNOWN")
+            spec = {"checkpatch": {"executables": ["perl"]}}
+            tool = inventory.inventory({"PATH": ""}, spec)["checkpatch"]
+            self.assertEqual((tool["state"], tool["error"]), ("BLOCKED", "missing perl"))
 
     def test_version_selection_minimum_and_missing_variant(self):
         with patch.object(inventory.subprocess, "run") as run:
