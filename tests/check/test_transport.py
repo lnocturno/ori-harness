@@ -72,29 +72,6 @@ class TransportDeadlines(unittest.TestCase):
                     self.assertEqual(plain, fingerprint())
                     self.assertNotEqual(selected, fingerprint(extra_env=scope, tree_env=tree))
 
-    def test_container_identity_uses_running_worker_and_image(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            image = Path(tmp) / "image"
-            image.touch()
-            host = Host("vm", 4, 8, 2, 2048, image)
-            checks = fixture("sdk").checks
-            with (patch.object(transport, "ssh", side_effect=lambda host, args: args) as ssh,
-                  patch.object(transport, "bounded", return_value=(0, b"a" * 64)) as run):
-                first = transport.environment_key(host, checks)
-                command = ssh.call_args.args[1]
-                self.assertEqual(command[-3], "fingerprint")
-                self.assertIn(f"fingerprint(*({checks.worker_tools!r}, (), None))", command[-1])
-                self.assertIn('exec "$name" python3 -c "$3"', command[2])
-                run.return_value = (0, b"b" * 64)
-                self.assertNotEqual(first, transport.environment_key(host, checks))
-                run.return_value = (0, b"a" * 64)
-                image.write_bytes(b"new")
-                self.assertNotEqual(first, transport.environment_key(host, checks))
-                run.side_effect = RuntimeError("stopped")
-                with self.assertRaisesRegex(RuntimeError, "stopped"):
-                    transport.environment_key(host, checks)
-                self.assertEqual(run.call_count, 4)
-
     def test_managed_tool_identity_includes_entry_name_and_executability(self):
         with (tempfile.TemporaryDirectory() as tmp,
               patch.object(Path, "home", return_value=Path(tmp)),
@@ -113,7 +90,7 @@ class TransportDeadlines(unittest.TestCase):
             self.assertNotEqual(before, fingerprint())
 
     def test_workspace_bounds_partial_startup_and_stuck_cleanup(self):
-        path = "/tmp/ori-check-runs-1/ori-check.abc"
+        path = "/var/tmp/ori-check-runs-1/ori-check.abc"
         for phase in ("startup", "cleanup"):
             end = "\n" if phase == "cleanup" else ""
             script = f"import time; print({path!r}, end={end!r}, flush=True); time.sleep(10)"
@@ -121,36 +98,21 @@ class TransportDeadlines(unittest.TestCase):
                   patch.object(transport, "ssh", return_value=[sys.executable, "-c", script]),
                   patch.object(transport, "SETUP_TIMEOUT", 0.4),
                   self.assertRaisesRegex(RuntimeError, phase + " timed out")):
-                with transport.workspace("vm", "/tmp") as actual:
+                with transport.workspace("vm") as actual:
                     self.assertEqual(phase, "cleanup")
                     self.assertEqual(actual, path)
 
     def test_workspace_releases_a_healthy_guardian(self):
         with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(transport, "WORKSPACE_ROOT", tmp),
               patch.object(transport, "ssh", side_effect=lambda host, args: args)):
-            with transport.workspace("vm", tmp) as actual:
+            with transport.workspace("vm") as actual:
                 self.assertTrue(Path(actual).exists())
             self.assertFalse(Path(actual).exists())
 
-    def test_container_probe_and_start_have_deadlines(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            image = Path(tmp) / "image"
-            image.touch()
-            host = Host("vm", 4, 8, 2, 2048, image)
-            for phase in ("probe", "start"):
-                commands = [["sleep", "10"]]
-                if phase == "start":
-                    commands.insert(0, ["true"])
-                with (self.subTest(phase=phase),
-                  patch.object(transport, "ssh", side_effect=commands),
-                      patch.object(transport, "SETUP_TIMEOUT", 0.2),
-                      patch.object(transport, "TRANSFER_TIMEOUT", 0.2),
-                      self.assertRaisesRegex(RuntimeError, "container " + phase + " timed out")):
-                    transport.environment(host)
-
     def test_pack_upload_sets_idle_and_overall_deadlines(self):
-        host = Host("vm", 4, 8, 2, 2048, None)
-        node = Node(host, Path("."), "/work", [], {})
+        host = Host("vm", 4, 8, 2, 2048)
+        node = Node(host, Path("."), "/work", {})
         with patch.object(transport, "run_transfer") as transfer:
             transport.send_packs(Path("packs"), node, threading.Event(), 600)
         _, commands, _, timeout = transfer.call_args.args
@@ -226,7 +188,7 @@ class GitDelivery(unittest.TestCase):
         run = self.tmp / name
         run.mkdir()
         build_runner(run / "ori-check", fixture("app"))
-        node = Node(Host("fixture", 4, 8, 2, 2048, None), run, str(run), [], {})
+        node = Node(Host("fixture", 4, 8, 2, 2048), run, str(run), {})
         try:
             send(node, threading.Event(), 30)
         except Exception:
@@ -385,7 +347,7 @@ class GitDelivery(unittest.TestCase):
                 out = self.tmp / f"local-{keep}"
                 folder = out / "host"
                 folder.mkdir(parents=True)
-                node = Node(Host("fixture", 4, 8, 2, 2048, None), folder, str(remote), [], {})
+                node = Node(Host("fixture", 4, 8, 2, 2048), folder, str(remote), {})
                 node.assignment = app_run([row["name"] for row in rows])
                 meta = dict(snapshot="head", keep_logs=keep)
                 with patch.object(node, "command", return_value=["printf", "%s\\n", lines]):

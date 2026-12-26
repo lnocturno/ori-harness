@@ -100,7 +100,7 @@ class ReportFixture:
                         head=self.head, snapshot=self.head,
                         tree=git(self.repo, "rev-parse", f"{self.head}^{{tree}}").decode().strip())
         options = dict(only=None, parallel=2, timeout=300)
-        host = dict(target="vm", image=None, cpus=4, ram_gib=12, guest_cpus=2, memory=4096)
+        host = dict(target="vm", cpus=4, ram_gib=12, guest_cpus=2, memory=4096)
         manifest = dict(**identity, base=self.base, transport="rsync", options=options,
                         working_changes=[],
                         configured_hosts=[host], remote=str(folder), environment="b" * 64,

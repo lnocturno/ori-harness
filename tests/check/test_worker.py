@@ -47,7 +47,7 @@ class Worker(unittest.TestCase):
 
     def test_guest_needs_a_completed_build_and_tolerates_warnings(self):
         policy = kunit.KUnit(Mock(), Mock(return_value=["make", "kunit-run"]), Mock())
-        cfg = dict(container=False, options=dict(memory=4096, guest_cpus=2))
+        cfg = dict(options=dict(memory=4096, guest_cpus=2))
         for state, rc, launch in (("PASS", 0, True), ("FAIL", 0, True), ("FAIL", 2, False),
                                   ("INCOMPLETE", 0, False), ("ERROR", None, False)):
             with self.subTest(state=state, rc=rc), tempfile.TemporaryDirectory() as tmp:
@@ -95,7 +95,7 @@ class Worker(unittest.TestCase):
             head=oid(self.src), snapshot=oid(self.src),
             tree=git(self.src, "rev-parse", "HEAD^{tree}").decode().strip(),
             lib=oid(self.src / "app/lib"),
-            assigned=plan.tasks, plan=plan.describe(), container=False,
+            assigned=plan.tasks, plan=plan.describe(),
             osa_k="kit", osa_k_project=data, osa_k_config="scripts/analyzers",
         ))
         calls = []

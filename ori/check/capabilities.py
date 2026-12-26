@@ -52,7 +52,6 @@ def runtime_ready(env, *, mounts=False):
         name = f"oricheck-probe{os.getpid()}.slice"
         unit = f"oricheck-probe{os.getpid()}.scope"
         with run_slice(name, 1):
-            # A container manager can accept properties without delegated controllers.
             return succeeds([
                 *scope_command(name, 1), "--unit", unit, "sh", "-ec",
                 'read quota period < "$1/cpu.max"; test "$quota" = "$period"; '

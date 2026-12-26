@@ -135,7 +135,7 @@ report. The following files own those steps.
 | Collect results and clean up | [report.py](../ori/check/report.py) summarizes stage results and guest failures. [timing.py](../ori/check/timing.py) records controller phases and formats the worker timeline. [history.py](../ori/check/history.py) verifies coverage in saved reports for the runner and `ori report verify`. [fingerprint.py](../ori/check/fingerprint.py) fingerprints the execution host for reuse. [guardian.py](../ori/check/guardian.py) cleans up the remote workspace after disconnects. [common.py](../ori/check/common.py) supplies shared Git, JSON and output helpers. |
 | Inspect hosts | [config.py](../ori/host/config.py) shares [profile resolution](../ori/check/profile.py) with the runner. [doctor.py](../ori/host/doctor.py) checks SSH access and reads [host details](../ori/host/machine.py). |
 | Observe host load | [activity.py](../ori/check/activity.py) samples the run and its stages. [occupancy.py](../ori/check/occupancy.py) reads Linux host counters. The [`ori host` commands](../ori/host/cli.py) use [live SSH snapshots](../ori/host/live.py) and [local statistics](../ori/host/stats.py). |
-| Prepare the hosts | The [Fedora host instructions](ORI_CHECK.md#native-fedora-hosts) use [install_analyzers.py](../tools/install_analyzers.py). [build-rootfs.sh](../tools/container/build-rootfs.sh) builds a Fedora image, [wheel_index.py](../tools/container/wheel_index.py) prepares its offline Python index, and [container.sh](../ori/check/container.sh) starts the tmpfs environment on the target. |
+| Prepare the hosts | The [Fedora host instructions](ORI_CHECK.md#native-fedora-hosts) use [install_analyzers.py](../tools/install_analyzers.py). |
 
 ### Adapter boundary
 

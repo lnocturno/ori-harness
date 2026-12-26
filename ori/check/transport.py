@@ -1,6 +1,4 @@
 import contextlib
-import hashlib
-import json
 import os
 import re
 import select
@@ -16,11 +14,12 @@ from ori.common.ssh import SSH, ssh
 
 from .packs import write_packs
 
+WORKSPACE_ROOT = "/var/tmp"
 SETUP_TIMEOUT = 90
 TRANSFER_TIMEOUT = 900
 
 
-def bounded(command, label, timeout, *, check=True, **kwargs):
+def bounded(command, label, timeout, **kwargs):
     """Bound a service operation even while SSH keepalives still succeed."""
     with sp.Popen(command, start_new_session=True, **kwargs) as proc:
         try:
@@ -30,9 +29,9 @@ def bounded(command, label, timeout, *, check=True, **kwargs):
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
             raise RuntimeError(f"{label} timed out after {timeout}s") from exc
-        if check and proc.returncode:
+        if proc.returncode:
             raise RuntimeError(f"{label} exited {proc.returncode}")
-        return proc.returncode, output
+        return output
 
 
 def rsync_command(*args):
@@ -43,35 +42,7 @@ def sync(*args):
     bounded(rsync_command(*args), f"rsync {args[-2]} to {args[-1]}", TRANSFER_TIMEOUT)
 
 
-def container_command():
-    script = files("ori.check").joinpath("container.sh").read_text()
-    return ["bash", "-c", script, "ori-check-container"]
-
-
-def environment(host):
-    if host.image is None:
-        return "/var/tmp", []
-    cmd = container_command()
-    with host.image.open("rb") as image:
-        digest = hashlib.file_digest(image, "sha256").hexdigest()
-        status, _ = bounded(
-            ssh(host.target, [*cmd, "status", digest]), f"{host.target}: container probe",
-            SETUP_TIMEOUT, stdin=sp.DEVNULL, check=False,
-        )
-        if status == 255:
-            raise RuntimeError(f"{host.target}: SSH unavailable")
-        if status not in (0, 1):
-            raise RuntimeError(f"{host.target}: container probe exited {status}")
-        image.seek(0)
-        _, output = bounded(
-            ssh(host.target, [*cmd, "start", digest]), f"{host.target}: container start",
-            TRANSFER_TIMEOUT, stdin=sp.DEVNULL if status == 0 else image, stdout=sp.PIPE,
-        )
-    info = json.loads(output)
-    return info["workspace"], info["exec"]
-
-
-def workspace_path(guard, host, base):
+def workspace_path(guard, host):
     deadline = time.monotonic() + SETUP_TIMEOUT
     data = bytearray()
     while b"\n" not in data:
@@ -83,23 +54,24 @@ def workspace_path(guard, host, base):
             raise RuntimeError(f"{host}: SSH workspace unavailable")
         data.extend(chunk)
     path = data.decode(errors="replace").strip()
-    if not re.fullmatch(re.escape(base) + r"/ori-check-runs-\d+/ori-check\.[a-zA-Z0-9_-]+", path):
+    pattern = re.escape(WORKSPACE_ROOT) + r"/ori-check-runs-\d+/ori-check\.[a-zA-Z0-9_-]+"
+    if not re.fullmatch(pattern, path):
         raise RuntimeError(f"{host}: invalid SSH workspace")
     return path
 
 
 @contextlib.contextmanager
-def workspace(host, base, *, previous=None):
+def workspace(host, *, previous=None):
     script = files("ori.check").joinpath("guardian.py").read_text()
     with sp.Popen(
-        ssh(host, ["python3", "-c", script, base, *([previous] if previous else [])]),
+        ssh(host, ["python3", "-c", script, WORKSPACE_ROOT, *([previous] if previous else [])]),
         stdin=sp.PIPE,
         stdout=sp.PIPE,
         bufsize=0,
         start_new_session=True,
     ) as guard:
         try:
-            path = workspace_path(guard, host, base)
+            path = workspace_path(guard, host)
             os.set_blocking(guard.stdin.fileno(), False)
         except BaseException:
             guard.kill()
@@ -175,15 +147,9 @@ def environment_key(host, checks):
     inputs = checks.worker_tools, checks.worker_env, checks.kernel_tree_env
     script += f"\nprint(fingerprint(*{inputs!r}))\n"
     command = ["python3", "-c", script]
-    if host.image:
-        with host.image.open("rb") as image:
-            digest = hashlib.file_digest(image, "sha256").hexdigest()
-        command = [*container_command(), "fingerprint", digest, script]
-    _, raw = bounded(ssh(host.target, command), "worker identity", SETUP_TIMEOUT,
-                     stdin=sp.DEVNULL, stdout=sp.PIPE)
+    raw = bounded(ssh(host.target, command), "worker identity", SETUP_TIMEOUT,
+                  stdin=sp.DEVNULL, stdout=sp.PIPE)
     value = raw.decode().strip()
     if not re.fullmatch("[0-9a-f]{64}", value):
         raise ValueError(f"{host.target}: invalid worker identity")
-    if host.image:
-        return hashlib.sha256((value + digest).encode()).hexdigest()
     return value

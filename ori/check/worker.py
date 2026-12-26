@@ -479,11 +479,6 @@ def base_environment(run, checks):
     )
     if checks.environment:
         environment.update(checks.environment(platform.release()))
-    index = Path.home() / ".local/share/ori-check/python-index"
-    if (index / "index.html").is_file():
-        # Allow newer dependencies from the normal index.
-        environment["UV_INDEX"] = index.as_uri()
-        environment["UV_INDEX_STRATEGY"] = "unsafe-first-match"
     environment.pop("GITLAB_CI", None)
     environment.pop("OSA_K", None)
     return environment
