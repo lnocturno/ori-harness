@@ -3,7 +3,6 @@
 import json
 import sqlite3
 import sys
-import time
 from contextlib import closing
 from pathlib import Path
 
@@ -13,57 +12,14 @@ import ori.mr.queues as mr_queues
 import ori.mr.review.passes as mr_passes
 import ori.mr.state as mr_journal
 import ori.mr.status as mr_status
-import ori.mr.table as mr_table
 from ori.common.cli import command
 from ori.common.git import CheckBlocked, CheckError
-from ori.common.table import render_table
 from ori.mr.forge.bind import checkout_root, open_forge, projects, review_messages
 from ori.mr.inventory import Inventory, sync
 from ori.mr.monitor import Monitor
 from ori.mr.review.findings import render_thread
 from ori.mr.review.session import Review
-from ori.mr.table import freshness
 from ori.project import registry as project_registry
-
-
-def status_table(status):
-    rows = [("MR", "VERSION", "WORKER", "MODE", "PASSES", "ELAPSED", "STATE")]
-    now = int(time.time())
-    for item in status["merge_requests"]:
-        job = item["assignment"] or {}
-        state = item["reason"]
-        progress = elapsed = "-"
-        version = str(item["version"] or "-")
-        if job:
-            done = len(job["completed_roles"])
-            pending = job["pending_roles"]
-            if done or pending:
-                progress = f"{done}/{done + len(pending)}"
-            if job["started_at"] is not None:
-                elapsed = f"{max(0, now - job['started_at']) // 60}m"
-            if not job["current"]:
-                version = f"{job['version']}->{version}"
-                state = "awaiting release"
-            elif state == "in_progress":
-                state = job["next_action"]
-                if pending:
-                    state = "pending " + ",".join(pending)
-        rows.append((item["reference"], version, job.get("worker") or "-",
-                     job.get("action") or item["action"] or "-", progress, elapsed, state))
-    if "projects" in status:
-        names = ["PROJECT", *(item["project_name"] for item in status["merge_requests"])]
-        rows = [(name, *row) for name, row in zip(names, rows)]
-    return render_table(rows)
-
-
-def print_status(result):
-    print(status_table(result))
-    if label := freshness(result.get("projects", [result])):
-        print(label.removeprefix(" · "))
-    for error in result["errors"]:
-        label = error.get("project_name", "")
-        label += error.get("reference", "")
-        print(f"{label}: {error['error']}", file=sys.stderr)
 
 
 def print_payload(result):
@@ -89,10 +45,10 @@ def add_commands(group):
     status.add_argument("--mine", action="store_true", help="only requests you authored")
     status.add_argument("--project", help="only this registered project")
     status.add_argument("--refresh", action="store_true", help="refresh from the forge first")
-    status.set_defaults(display=mr_table.display)
+    status.set_defaults(view="ori.mr.table.display")
     refresh = command(actions, "sync", "Refresh the shared project inventory", sync)
     refresh.add_argument("--project", help="only this registered project")
-    refresh.set_defaults(display=mr_table.display_sync)
+    refresh.set_defaults(view="ori.mr.table.display_sync")
 
     prepare = command(publication, "prepare", "Pin a publication plan (save with --json)",
                       mr_publication.run)
@@ -152,7 +108,8 @@ def review_commands(monitor, review):
     for parser in (scan, take):
         parser.add_argument("--review-existing", action="store_true", help="include baseline MRs")
         parser.add_argument("--include-own", action="store_true", help="also review your own MRs")
-    status = add("status", "show coordinators and all open non-draft MRs", display=print_status)
+    status = add("status", "show coordinators and all open non-draft MRs")
+    status.set_defaults(view="ori.mr.table.display_monitor")
     status.add_argument("--refresh", action="store_true", help="refresh from the forge first")
     start = add("start", "claim the current MR and return its review context")
     start.add_argument("iid", type=int)
