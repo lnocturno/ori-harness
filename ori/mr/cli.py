@@ -16,6 +16,7 @@ import ori.mr.status as mr_status
 import ori.mr.table as mr_table
 from ori.common.cli import command
 from ori.common.git import CheckBlocked, CheckError
+from ori.common.table import render_table
 from ori.mr.forge.bind import checkout_root, open_forge, projects, review_messages
 from ori.mr.inventory import Inventory, sync
 from ori.mr.monitor import Monitor
@@ -52,9 +53,7 @@ def status_table(status):
     if "projects" in status:
         names = ["PROJECT", *(item["project_name"] for item in status["merge_requests"])]
         rows = [(name, *row) for name, row in zip(names, rows)]
-    widths = [max(map(len, column)) for column in zip(*rows)]
-    return "\n".join("  ".join(value.ljust(w) for value, w in zip(row, widths)).rstrip()
-                     for row in rows)
+    return render_table(rows)
 
 
 def print_status(result):

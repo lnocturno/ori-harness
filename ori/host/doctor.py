@@ -8,9 +8,10 @@ from importlib.resources import files
 from pathlib import Path
 
 from ori.common.ssh import ssh
+from ori.common.table import table
 
 from . import live
-from .table import gib, table
+from .table import gib
 
 
 def inspect_host(target):
