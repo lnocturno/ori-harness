@@ -44,8 +44,9 @@ class StackTest(unittest.TestCase):
                             (api.scope, iid, digest(item["version"]), json.dumps(seen),
                              None if tid else 42))
 
-    def add(self, iid, source, target="main", *, clean=False, **fields):
-        v = dict(version(iid, base=target, head=source, target=target), source_branch=source)
+    def add(self, iid, source, target="main", *, clean=False, base=None, **fields):
+        v = version(iid, base=base or target, head=source, target=target)
+        v["source_branch"] = source
         item = self.lab.add(iid, version=v, target_tip=target, author={"id": 1})
         item.update(fields)
         if clean:
@@ -88,6 +89,33 @@ class StackTest(unittest.TestCase):
                          [(1, None, []), (2, 1, ["one"]), (3, 2, []), (4, 1, ["one"])])
         self.assertEqual([r["iid"] for r in second["requests"]], [5])
         self.assertEqual(list(self.db.iterdump()), before)
+
+    def test_advancing_target_selects_a_reviewed_tree_without_findings(self):
+        parent = self.add(1, "parent", clean=True)
+        self.add(2, "child", "parent", clean=True)
+        self.add(3, "leaf", "child", clean=True)
+        self.add(4, "sibling", "parent", clean=True)
+        self.add(5, "unrelated", "stable", clean=True)
+        self.assertFalse(self.discover()["stacks"])
+
+        parent["target_tip"] = "new-main"
+        stack, = self.discover()["stacks"]
+        self.assertEqual([(r["iid"], r["parent"], r["needs_rebase"]) for r in stack["requests"]],
+                         [(1, None, True), (2, 1, False), (3, 2, False), (4, 1, False)])
+        self.assertEqual(stack["requests"][0]["target_tip"], "new-main")
+        self.assertFalse(any(r["threads"] for r in stack["requests"]))
+
+    def test_only_child_behind_keeps_its_parent_and_waits_for_current_review(self):
+        self.add(1, "parent", clean=True)
+        child = self.add(2, "child", "parent", clean=True, base="old-parent")
+        stack, = self.discover()["stacks"]
+        self.assertEqual([(r["iid"], r["needs_rebase"]) for r in stack["requests"]],
+                         [(1, False), (2, True)])
+
+        child["version"]["head"] = "new-child"
+        result = self.discover()
+        self.assertFalse(result["stacks"])
+        self.assertEqual(result["waiting"][0]["pending"], {"2": "changed"})
 
     def test_active_changed_or_unreviewed_members_hold_only_their_stack(self):
         self.add(1, "parent")
@@ -142,3 +170,4 @@ class StackTest(unittest.TestCase):
                 stack, = result["stacks"]
                 self.assertEqual(stack["project"], "driver")
                 self.assertEqual(stack["requests"][0]["threads"], ["t"])
+                self.assertTrue(stack["requests"][0]["needs_rebase"])
