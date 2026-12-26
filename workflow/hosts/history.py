@@ -1,6 +1,7 @@
 """Read completed controller reports only. A workspace or progress file is not a result."""
 
 import math
+import time
 from functools import lru_cache
 
 from ori_check.common import read_object
@@ -45,3 +46,25 @@ def recent(targets, limit=3):
             if len(rows) == limit:
                 break
     return rows
+
+
+def capacities(targets):
+    """Last observed host capacity at check time, never an availability signal."""
+    known = {}
+    for path in folders():
+        try:
+            report = read_object(path)
+            target = report["target"]
+            if report["schema"] != SCHEMA or target not in targets:
+                continue
+            stamp = report["started_at_ns"] / 1e9
+            if not math.isfinite(stamp) or stamp <= known.get(target, {}).get("at", 0):
+                continue
+            time.localtime(stamp)  # Reject out-of-range timestamps before rendering.
+            observed = read_object(path.parent / "hosts.json")["available"][target]
+            cpus, ram = observed["cpus"], observed["ram_gib"]
+            if type(cpus) is int and cpus > 0 and type(ram) is int and ram > 0:
+                known[target] = dict(cpus=cpus, ram_gib=ram, at=stamp)
+        except (OSError, KeyError, TypeError, ValueError, OverflowError):
+            continue
+    return known

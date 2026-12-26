@@ -4,11 +4,17 @@ from pathlib import Path
 
 from ori_check.profile import config_path
 
-from . import doctor, live, stats, table
+from . import config, doctor, live, stats, table
 
 
 def add_commands(group, command):
     actions = group.add_subparsers(required=True)
+    show = command(actions, "config", "Show configured host routes and limits", config.config)
+    show.add_argument("--config", type=Path, default=config_path(), help="host configuration")
+    show.add_argument("--profile", help="limit the view to one profile and its hosts")
+    show.add_argument("--extended", action="store_true", help="query live capacity over SSH")
+    show.set_defaults(display=config.display)
+
     inspect = command(actions, "doctor", "Check SSH access and host capacity", doctor.doctor)
     inspect.add_argument("host", nargs="?", help="configured name or SSH target")
     inspect.add_argument("--config", type=Path, default=config_path(), help="host configuration")
