@@ -260,4 +260,4 @@ hosts = [{host = "one", cpus = 4, ram_gib = 6, guest_mib = 4096}]
             self.assertEqual(host["access"], "online")
             run.return_value = Mock(returncode=0, stdout='{"tools": {}}')
             response = self.command("doctor", "--osak", code=2)
-            self.assertIn("invalid", response["hosts"][0]["error"])
+            self.assertIn("invalid", response["hosts"][0]["issues"][0]["detail"])

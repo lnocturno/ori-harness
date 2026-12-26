@@ -5,7 +5,19 @@ from pathlib import Path
 from ori.check.profile import config_path
 from ori.common.cli import command
 
-from . import config, diagnostics, doctor, live, stats, table
+from . import config, doctor, live, stats, table
+
+
+def diagnose(args):
+    if not args.json:
+        try:
+            from .diagnostics import display
+        except ImportError as exc:
+            if not (exc.name or "").startswith("rich"):
+                raise
+            raise ValueError("Install Rich from requirements.txt or use --json") from exc
+        args.display = args.display_failure = display
+    return doctor.doctor(args)
 
 
 def add_commands(group):
@@ -16,14 +28,14 @@ def add_commands(group):
     show.add_argument("--extended", action="store_true", help="query live capacity over SSH")
     show.set_defaults(display=config.display)
 
-    inspect = command(actions, "doctor", "Check project and OSA-K readiness", doctor.doctor)
+    inspect = command(actions, "doctor", "Check project and OSA-K readiness", diagnose)
     inspect.add_argument("host", nargs="?", help="configured name or SSH target")
     inspect.add_argument("--config", type=Path, default=config_path(), help="host configuration")
     inspect.add_argument("--project", help="evaluate one registered project's requirements")
     inspect.add_argument("--profile", help="use the profile's ordered routes and resource limits")
     inspect.add_argument("--osak", action="store_true", help="show installed analyzer versions")
-    inspect.add_argument("--extended", action="store_true", help="show system, disk and last PASS")
-    inspect.set_defaults(display=diagnostics.display, display_failure=diagnostics.display)
+    inspect.add_argument("--extended", action="store_true",
+                         help="compare missing dependencies or show full analyzer details")
 
     status = command(actions, "status", "Show live checks and scans on SSH hosts", live.status)
     status.add_argument("host", nargs="?", help="show stages for a configured name or SSH target")

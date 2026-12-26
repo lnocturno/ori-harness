@@ -76,21 +76,6 @@ def probe(env, kernel):
     )
 
 
-def issues(host, caps):
-    problems = [f"unavailable: {item}" for item in caps["guest_missing"]]
-    if caps.get("kunit_debugfs") is False:
-        problems.append("KUnit debugfs disabled")
-    if not host.guest_cpus or not host.guest_mib:
-        problems.append("KUnit requires guest_cpus and guest_mib")
-    else:
-        if host.cpus < host.guest_cpus:
-            problems.append(f"needs {host.guest_cpus} vCPUs, budget {host.cpus}")
-        minimum = guest_memory_gib(host.guest_mib)
-        if host.ram_gib < minimum:
-            problems.append(f"needs {minimum} GiB including QEMU, budget {host.ram_gib} GiB")
-    return problems
-
-
 def guest_command(work, dest, args, kernel, options, boot_args=()):
     command = f"cd {shlex.quote(str(work))} && exec {shlex.join(args)}"
     # QEMU reopens stdout and stderr for several serial ports. A pipe prevents

@@ -19,7 +19,6 @@ from integrations.osa_k import discovery
 from ori.common.ssh import ssh
 from ori.osak import analyzers, inventory
 
-from . import readiness
 from .bundle import build_runner
 from .common import dump, git, read_object, say
 from .history import verify_collected
@@ -83,7 +82,7 @@ def prepare(stack, host, folder, runner, run, project, scans=None):
 def choose(plan, nodes, run, parallel):
     failures = []
     for node in nodes:
-        issues = readiness.problems(plan, node.host, node.caps, run.tasks)
+        issues = plan.host_issues(node.caps, run.tasks, host=node.host)
         if not issues:
             node.assignment = run
             node.width = plan.width(run.jobs, parallel, node.host.cpus)
