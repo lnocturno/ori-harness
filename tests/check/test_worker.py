@@ -67,6 +67,10 @@ class Worker(unittest.TestCase):
                     self.assertFalse(blocked)
                     policy.command.assert_called_once_with(work / "kunit-run")
                     self.assertEqual(stage.call_args.args[0], "kunit-run")
+                    command = stage.call_args.args[2]
+                    self.assertIn("virtme-run", command)
+                    self.assertEqual(command[command.index("--kimg") + 1], "/boot/vmlinuz-test")
+                    self.assertEqual(command[command.index("--rodir") + 1], str(work))
                     self.assertEqual(stage.call_args.args[3], 2)
                     self.assertEqual(stage.call_args.kwargs["memory"], 5)
                 else:

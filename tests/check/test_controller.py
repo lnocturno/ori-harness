@@ -98,6 +98,21 @@ class Profiles(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside profile"):
             load_profile(args)
 
+    def test_host_and_route_settings_cannot_request_another_environment(self):
+        example = Path(__file__).parent / "fixtures/vms.toml"
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.toml"
+            for before, after in (
+                ('[hosts.vm_a]', '[hosts.vm_a]\nimage = "other"'),
+                ('host = "vm_a"', 'host = "vm_a", image = "other"'),
+            ):
+                config.write_text(example.read_text().replace(before, after))
+                for command in ("check", "osak"):
+                    args = parse_args([command, "--config", str(config), "--profile", "vms"])
+                    with (self.subTest(command=command, setting=before),
+                          self.assertRaisesRegex(ValueError, "unknown host settings.*image")):
+                        load_profile(args)
+
     def test_profile_rejects_unknown_transport(self):
         example = Path(__file__).parent / "fixtures/vms.toml"
         with tempfile.TemporaryDirectory() as tmp:
