@@ -68,6 +68,8 @@ their own JSON through a command-specific entry point.
 models and views. The dispatcher loads the selected view for text output
 only. Use [shared tables](../ori/ui/table.py), [status labels](../ori/ui/status.py)
 and [the console](../ori/ui/console.py) for human-readable comparisons.
+Size columns to their contents. Use the terminal width as a limit and
+leave spare space to the right of the table.
 Keep argument parsing, JSON and worker code independent of Rich.
 The host probes and check controller use [the same SSH options](../ori/common/ssh.py).
 See the [package overview](../ori/README.md) for the other groups.

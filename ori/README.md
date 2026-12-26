@@ -18,7 +18,8 @@ package. Each package registers its own arguments and handlers.
 | [audit](audit/cli.py) | Investigate a snapshot, triage findings and prepare fixes. |
 | [delegate](delegate/cli.py) | Run a private agent job. |
 
-[common](common/) holds shared Git, SSH and display code.
+[common](common/) holds shared Git, SSH and command support.
+[ui](ui/) provides workstation tables, terminal links, colors and status symbols.
 [agents](agents/) contains executor and chat integrations.
 [Worker packaging](check/bundle.py) selects the runtime and project
 adapter independently of the installed command tree.

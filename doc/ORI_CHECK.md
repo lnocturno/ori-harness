@@ -211,11 +211,11 @@ profile. Use `--profile NAME` to see just its routes and hosts.
 
 - **LIMIT** is the CPU and RAM setting. **GUEST** is the KUnit guest size.
   **PARALLEL** caps concurrent stages within a run.
-- **LAST SEEN** is the CPU affinity count and whole GiB of RAM from the
+- **Last seen** is the CPU affinity count and whole GiB of RAM from the
   last local report with capacity data for that target. Check the report
-  time. A dash means no observation. **EST. BUDGET** applies the runner's
+  time. A dash means no observation. **Est. budget** applies the runner's
   CPU ceiling and RAM reserve to that observation.
-- With `--extended`, **LIVE** and **LIVE BUDGET** use fresh SSH readings
+- With `--extended`, **LIVE** and **Live budget** use fresh SSH readings
   from the selected hosts. Budgets are upper bounds. Project limits,
   command options and available memory may reduce
   what a run can use.
@@ -280,19 +280,21 @@ The reader uses Python on the host. It needs no project binding, installed
 service or probe run.
 
 `--watch` keeps a connection per target, refreshes the screen about every
-two seconds and retries disconnected targets. Ctrl+C closes the monitor.
+two seconds and retries disconnected targets. In a terminal Rich Live updates
+the current table in place. Pipes receive successive plain snapshots.
+Ctrl+C closes the monitor.
 Use `--json` for a single snapshot. An unavailable target or missing live
 snapshot gives `INCOMPLETE` and exit code 2 while preserving available rows.
 
 | Field | How to read it |
 | --- | --- |
-| BUSY CPU | Logical CPUs busy across the whole machine, divided by the online CPU count. Excludes idle, I/O wait and steal time. |
+| Busy CPU | Logical CPUs busy across the whole machine, divided by the online CPU count. Excludes idle, I/O wait and steal time. |
 | ORI CPU | Sum of current CPU use by visible runs under the SSH account. Host and run sample intervals can differ. |
-| AVAIL/TOTAL GiB | Linux MemAvailable and MemTotal. Run and stage GiB show cgroup memory including file cache. |
-| PSI % CPU/MEM/IO | Linux pressure stall information, the ten-second `some` average for each resource. Higher values mean more time with at least one task waiting. |
-| CHECK/OSAK | Number of active project checks and separate OSA-K scans, including named selections. |
-| DONE | Completed stages out of the expected total. Early failures remain visible while other stages run. |
-| JOBS, CPU NOW, AVG | Requested stage parallelism, CPU use over the last interval and average occupied CPUs since the stage started. |
+| Avail/total GiB | Linux MemAvailable and MemTotal. Run and stage GiB show cgroup memory including file cache. |
+| PSI % CPU/Mem/IO | Linux pressure stall information, the ten-second `some` average for each resource. Higher values mean more time with at least one task waiting. |
+| Check/OSA-K | Number of active project checks and separate OSA-K scans, including named selections. |
+| Done | Completed stages out of the expected total. Early failures remain visible while other stages run. |
+| Jobs, CPU now, Avg | Requested stage parallelism, CPU use over the last interval and average occupied CPUs since the stage started. |
 
 A dash means no measurement. Elapsed time is in minutes and seconds.
 The live table covers the worker process, from startup through execution.
@@ -316,12 +318,13 @@ and runs from other workstations are outside this history.
   **PEAK RUNS** is the highest simultaneous count. The workstation estimates
   these intervals from the [controller phases](#read-the-timing-breakdown).
 - **SAMPLES** counts distinct target seconds with a host measurement.
-  **BUSY %** averages those samples. **>=90%** counts samples at or above
-  90% busy. **MIN AVAIL** and **PSI** show the lowest available memory and
+  **BUSY %** averages those samples. **≥90%** counts samples at or above
+  90% busy. **Min GiB** and **PSI** show the lowest available memory and
   mean pressure readings. `--hourly` breaks them down by local hour.
   The worker records samples in `hosts/N/usage.jsonl` during execution only.
   Intervals without measurements provide no evidence about idle capacity.
-- Each project row groups a scope, profile, CPU budget, stage concurrency
+- Duration and resource tables repeat the project, scope, profile and job limits.
+  Each project row groups a scope, profile, CPU budget, stage concurrency
   limit and stage inventory. **P50/P90/P95** describe successful end-to-end
   durations. **CPU** is the median of those runs' average CPU counts.
   **LAST** counts which stages finished last on successful runs.

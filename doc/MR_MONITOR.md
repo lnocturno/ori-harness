@@ -64,14 +64,17 @@ requests, drafts and successful agent reviews, then lists projects with
 no matching requests. Failed queries appear separately.
 
 Click the request number to open GitHub or GitLab. Click a CI symbol to
-open the corresponding checks or pipeline. When the CHAT column
+open the corresponding checks or pipeline. When the Chat column
 shows `↗`, click anywhere in that cell to open the development chat.
 A dash (`—`) means there is no available link.
 
-On terminals at least 120 columns wide, CHAT adds the current display
-name when there is room for at least 48 columns of TITLE and 12 of CHAT.
+CI and Rebase follow the widest visible title. Long titles end in an
+ellipsis to keep the review columns visible.
+On terminals at least 120 columns wide, Chat adds the current display
+name when there is room for at least 48 columns of Title and 12 of Chat.
 Long names end in an ellipsis. Narrow terminals and requests with an
-unavailable name keep the clickable arrow.
+unavailable name keep the clickable arrow. When the status columns would
+leave fewer than twelve cells for a title, the review fields move below it.
 
 The first confirmed [publication](AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
 from a supported chat records its provider and thread ID locally. Later
@@ -102,23 +105,23 @@ and native forge references.
   `✓ M✗` means the head passed and the proposed merge failed. The other
   symbols are `◷` pending, `↻` running, `⊘` cancelled or skipped, `—` no
   reported checks and `?` unknown or for a different revision.
-- **REBASE** shows `↑ Yes` whenever the merge base differs from the tip of
+- **Rebase** shows `↑ Yes` whenever the merge base differs from the tip of
   this request's target branch, even for a clean merge. A child compares
   against its direct parent. A dash means the branch includes the target
-  tip and `?` means the comparison is unavailable. Neither CI nor REBASE
+  tip and `?` means the comparison is unavailable. Neither CI nor Rebase
   changes the review decision or ordering.
-- **AGENT** shows `Pending`, `Reviewing` or `Recheck` while work is outstanding.
+- **Agent** shows `Pending`, `Reviewing` or `Recheck` while work is outstanding.
   Counts in parentheses include still-open threads from prior revisions.
   `Passed` requires a completed review of the current revision, its visible
   completion note and no outstanding agent findings or follow-up. A missing
   tracked thread blocks that result. `Disabled` means scheduling excludes
   this request. A manual review can still supply a result.
-- **HUMAN** shows approval and the open human thread count independently.
+- **Human** shows approval and the open human thread count independently.
   An open discussion counts once by its root. Only a root from your
   authenticated account with a journal receipt or agent signature counts
   as an agent finding. A reply does not change the root's category.
   A signature alone grants no permission to edit or resolve a thread.
-- **ROUNDS** counts distinct completed revisions recorded in this account's
+- **Rounds** counts distinct completed revisions recorded in this account's
   journal. Rechecking replies or repeating the same revision does not
   increase it. Times use known events only, such as a GitLab diff version,
   the current review start or the published completion note.
