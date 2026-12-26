@@ -102,7 +102,7 @@ head -1 "$3" >> "$CALLS"
                          ("scst", self.base, "check"))
         self.assertEqual({row["name"]: row["after"] for row in plan["plan"]}, {
             "kunit-build": None, "kunit-run": "kunit-build", "lint": None,
-            "kernel": None, "userspace": None,
+            "userspace": None,
         })
 
     def test_personal_reports_leave_public_feedback_in_english(self):
