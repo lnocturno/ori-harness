@@ -219,7 +219,7 @@ links, audit runs and review history in place.
 ## Hosts
 
 All projects on a workstation share `ori-check/config.toml`. Keep SSH
-destinations, CPU and memory budgets and local image paths here. Use
+destinations, host limits and guest sizes here. Use
 [the host guide](ORI_CHECK.md#install-on-the-workstation) to provision
 a machine and edit the [example](../tools/profiles/config.example.toml).
 
@@ -227,7 +227,7 @@ a machine and edit the [example](../tools/profiles/config.example.toml).
 | --- | --- | --- |
 | File | `--config /path/to/config.toml` | Use this file for one runner invocation. |
 | Profile | `--profile shared` | Select a list of eligible hosts instead of the file's `default`. |
-| Destination | `--target container.example.org` | Restrict that profile to an exact `ssh` value. Repeat to allow several. |
+| Destination | `--target large.example.org` | Restrict that profile to an exact `ssh` value. Repeat to allow several. |
 
 `ori project doctor` reads the default file and profile for projects
 with `check`. It cannot confirm SSH access, host capacity or installed
