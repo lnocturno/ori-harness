@@ -30,7 +30,8 @@ class TransportDeadlines(unittest.TestCase):
     def test_driver_worker_identity_follows_path_tools_and_prepared_kernel(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         tools = fixture("osak:driver").checks.worker_tools
-        self.assertIn("spatch", tools)
+        self.assertTrue({"spatch", "perl", "diff"} <= set(tools))
+        self.assertNotIn("checkpatch.pl", tools)
         self.assertNotIn("virtme-run", tools)
         check_tools = fixture("driver").checks.worker_tools
         self.assertTrue({"modinfo", "virtme-run"} <= set(check_tools))

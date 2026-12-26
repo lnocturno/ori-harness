@@ -18,6 +18,7 @@ from ori.check.common import dump, git, oid, read_object
 from ori.check.profile import Host
 from ori.check.report import analyzer_details
 from ori.osak import analyzers
+from ori.osak.inventory import inventory as host_inventory
 from tests.check.check_fixtures import KIT, fixture, observation, probe, validation
 from tests.check.test_source import init
 
@@ -152,6 +153,16 @@ class Environment(unittest.TestCase):
                 confirm()
             second.assert_not_called()
 
+    def test_missing_checkpatch_dependency_blocks_the_scan(self):
+        data = probe(["checkpatch"])
+        row = data["analyzers"]["checkpatch"]
+        row.update(observed_sha256=None, deferred=[], errors=[
+            dict(kind="tool_dependency", state="missing", name="JSON::PP",
+                 message="Perl cannot load the JSON encoder"),
+        ])
+        with self.assertRaisesRegex(ValueError, "tool_dependency/missing JSON::PP"):
+            discovery.verify_probe(data, ["checkpatch"], {"project": "app"}, 2)
+
     def test_live_reprobe_reconstructs_the_producer_request_before_scanning(self):
         project = fixture("osak:app")
         for value in ("", None, "changed"):
@@ -206,6 +217,15 @@ class Environment(unittest.TestCase):
         data = analyzers.resolve_scans(project, inventory, KIT, root, ["checkpatch"])
         self.assertEqual(set(data["plan"]["checks"]), {"checkpatch"})
         self.assertEqual(data["plan"]["consumers"], [])
+        spec = inventory["capabilities"]["checkpatch"]["requirements"]
+        scans = {"checkpatch": spec}
+        tool = host_inventory(os.environ, scans, versions=False)["checkpatch"]
+        self.assertEqual(tool["state"], "READY")
+        self.assertIsNone(tool["path"])
+        cmd = discovery.probe_command(KIT / "osa-k", root, project, scans)
+        proc = subprocess.run(cmd, cwd=root, capture_output=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        discovery.verify_probe(json.loads(proc.stdout), scans, data)
 
     def test_findings_and_corrupt_archive_use_the_public_reader(self):
         stage = Path(self.enterContext(tempfile.TemporaryDirectory()))

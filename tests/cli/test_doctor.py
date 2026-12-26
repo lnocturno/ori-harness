@@ -109,6 +109,23 @@ hosts = [{ host = "one", ram_gib = 4 }]
 
 
 class Probe(HostCommands):
+    def test_checkpatch_needs_only_host_helpers_before_transfer(self):
+        env = dict(PATH=str(self.home))
+        for name in ("git", "perl", "diff"):
+            (self.home / name).touch(mode=0o755)
+        scans = {"checkpatch": {}}
+        with patch.object(inventory.subprocess, "run") as run:
+            result = inventory.inventory(env, scans)["checkpatch"]
+            run.assert_not_called()
+        self.assertEqual(result, dict(state="READY", version=None, path=None, revision=None))
+        for name in ("git", "perl", "diff"):
+            with self.subTest(missing=name):
+                (self.home / name).unlink()
+                result = inventory.inventory(env, scans)["checkpatch"]
+                self.assertEqual(result["state"], "BLOCKED")
+                self.assertEqual(result["error"], f"missing {name}")
+                (self.home / name).touch(mode=0o755)
+
     def test_standalone_archive_observes_missing_tools_without_a_worker_install(self):
         request = dict(tools=[], packages={}, scans={"sparse": {}}, guest=False, shared=False)
         command = [sys.executable, "-IB", "-c", inspection.INSPECT, json.dumps(request)]
