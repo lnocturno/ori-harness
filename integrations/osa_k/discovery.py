@@ -7,9 +7,6 @@ import subprocess as sp
 from . import cli
 from .cli import DEFAULT_CONFIG, config_args, project_response, version_check
 
-# Include tools from the full scan inventory in the identity of partial reruns.
-WORKER_TOOLS = ("spatch", "sparse", "smatch", "cppcheck", "clang-tidy", "clang")
-
 
 def validate(drivers, root, project, *, env=None, config_dir=DEFAULT_CONFIG):
     """Use the same static inventory locally and remotely. Probe selected jobs on the host."""

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from integrations.osa_k import discovery
 from ori.common.ssh import ssh
-from ori.osak import analyzers
+from ori.osak import analyzers, inventory
 
 from . import readiness
 from .bundle import build_runner
@@ -61,7 +61,7 @@ class Node:
         return ssh(self.host.target, ["python3", self.remote + "/ori-check", *args])
 
 
-def prepare(stack, host, folder, runner, run, project):
+def prepare(stack, host, folder, runner, run, project, scans=None):
     tasks = run.tasks
     probe = ["_probe", project]
     if run.guest:
@@ -70,6 +70,8 @@ def prepare(stack, host, folder, runner, run, project):
         probe.append("kunit" if len(tasks) == 1 else "guest")
     if run.shared:
         probe.append("shared")
+    if scans:
+        probe.extend(["scans", json.dumps(scans)])
     remote = stack.enter_context(workspace(host.target))
     sync("-a", "--", runner(), f"{host.target}:{remote}/ori-check")
     node = Node(host, folder, remote, {})
@@ -399,6 +401,8 @@ def with_target(args, root, out, *, project, revision=None, timer=None):
         if not project.osak_only:
             meta["base"] = args.base
         plan, run, drivers = resolve_snapshot(project, source, tmp, args.only, meta)
+        scans = (inventory.selection(project.checks, meta["osa_k_project"], run.scans,
+                                     tmp / "discovery") if run.scans else None)
         if drivers:
             say(f"vendor/osa-k {drivers.commit}")
         if run.guest:
@@ -423,7 +427,7 @@ def with_target(args, root, out, *, project, revision=None, timer=None):
                     if stop.is_set():
                         raise InterruptedError("cancelled during host selection")
                     timer.switch("host")
-                    n = prepare(candidate, host, folder, runner, run, meta["binding"])
+                    n = prepare(candidate, host, folder, runner, run, meta["binding"], scans)
                     available[host.target] = n.caps
                     choose(plan, [n], run, parallel)
                     n.caps["environment"] = environment_key(host, project.checks)

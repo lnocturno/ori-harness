@@ -53,6 +53,7 @@ def node(name, qemu=True):
             guest_missing=[] if qemu else ["virtme-run"],
             workspace_writable=True,
             python_zstd=True,
+            analyzers={name: dict(state="READY") for name in PLAN.scans},
             kunit_module="/lib/modules/kernel/kunit.ko",
             tools={
                 k: "same"

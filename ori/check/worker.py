@@ -18,13 +18,13 @@ from pathlib import Path
 from integrations.osa_k import cli, compilation, discovery
 from integrations.osa_k import reports as kit_reports
 from ori.osak import analyzers
+from ori.osak.inventory import variant_directory
 
 from . import kunit, lint
 from .activity import Activity
 from .capabilities import managed_path
 from .commands import WARN, build_warnings
 from .common import HERE, dump, git, oid, read_object, say
-from .fingerprint import managed_bin
 from .plan import Executor
 from .project import assigned_project
 from .report import stage_passed, successful_execution
@@ -497,9 +497,7 @@ def stage_environment(run, checks, overrides=(), *, scans=()):
         if not patch.resolve().is_relative_to((run / "src").resolve()):
             raise ValueError(f"{tool}: patch outside the selected checkout")
         digest = hashlib.sha256(patch.read_bytes()).hexdigest()
-        directory = managed_bin().parent / "variants" / digest
-        if not (directory / tool).is_file() or not os.access(directory / tool, os.X_OK):
-            raise ValueError(f"{tool}: missing worker variant for {relative} ({digest})")
+        directory = variant_directory(tool, digest)
         environment["PATH"] = str(directory) + os.pathsep + environment["PATH"]
     # Probe and run start in different directories. Leave bare names for PATH lookup.
     for key in overrides:
