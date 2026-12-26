@@ -15,6 +15,7 @@ from ori.mr.inventory import fetch
 from ori.mr.model import digest
 from ori.mr.review.messages import signature
 from ori.mr.review.session import Review
+from ori.mr.snapshot import attach_ci
 from ori.mr.threads import completion_marker
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab, note, register_thread, version
@@ -116,6 +117,53 @@ class StackTest(unittest.TestCase):
         result = self.discover()
         self.assertFalse(result["stacks"])
         self.assertEqual(result["waiting"][0]["pending"], {"2": "changed"})
+
+    def test_failed_ci_alone_selects_the_whole_stack_on_every_pass(self):
+        self.add(1, "parent", clean=True)
+        child = self.add(2, "child", "parent", clean=True)
+        self.add(3, "other", clean=True)
+        child["ci"] = dict(commit="child", current=True, state="failed", url="pipeline",
+                           evidence=["private job output"])
+        before = list(self.db.iterdump())
+        for _ in range(2):
+            stack, = self.discover()["stacks"]
+            self.assertEqual([(r["iid"], r["failed_ci"]) for r in stack["requests"]], [
+                (1, {}), (2, {"head": {"commit": "child", "url": "pipeline"}}),
+            ])
+        self.assertEqual(list(self.db.iterdump()), before)
+
+        for state in ("passed", "pending", "running", "skipped", "cancelled", "unknown"):
+            with self.subTest(state=state):
+                child["ci"]["state"] = state
+                self.assertFalse(self.discover()["stacks"])
+
+    def test_head_and_test_merge_failures_are_independent_and_revision_bound(self):
+        item = self.add(1, "topic", clean=True)
+        head = dict(commit="old", state="failed", url="head-checks")
+        merge = dict(commit="merge", state="failed", url="merge-checks")
+        parents = ["old-main", "topic"]
+
+        def discover():
+            attach_ci(item, head, "merge", lambda _: parents, lambda _: merge)
+            return self.discover()["stacks"]
+
+        self.assertFalse(discover())
+        parents[0] = "main"
+        stack, = discover()
+        expected = {"merge": {"commit": "merge", "url": "merge-checks"}}
+        self.assertEqual(stack["requests"][0]["failed_ci"], expected)
+        head["commit"] = "topic"
+        stack, = discover()
+        expected["head"] = {"commit": "topic", "url": "head-checks"}
+        self.assertEqual(stack["requests"][0]["failed_ci"], expected)
+
+    def test_ci_failure_cannot_bypass_review(self):
+        item = self.add(1, "topic", clean=True)
+        item["version"]["head"] = "new"
+        item["ci"] = dict(commit="new", current=True, state="failed", url=None)
+        result = self.discover()
+        self.assertFalse(result["stacks"])
+        self.assertEqual(result["waiting"][0]["pending"], {"1": "changed"})
 
     def test_active_changed_or_unreviewed_members_hold_only_their_stack(self):
         self.add(1, "parent")
