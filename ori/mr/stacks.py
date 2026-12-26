@@ -2,18 +2,20 @@
 
 from ori.mr import inventory, status
 from ori.mr import state as mr_journal
-from ori.mr.observations import assess
+from ori.mr.observations import assess, needs_rebase
 
 
 def assignments(state, data):
-    """Use only the current author's ready branches and journaled findings."""
+    """Keep the author's ready tree together for both findings and rebases."""
     user = data["user_id"]
     rows = []
     for item in data["requests"]:
         if item["author"]["id"] != user or item["draft"]:
             continue
         version = item.get("version")
-        if not version or not item.get("target_tip"):
+        target = item.get("target_tip")
+        rebase = needs_rebase(version, target)
+        if rebase is None:
             # A missing edge could split a single stack between two editors.
             reason = item.get("error", "unknown revision")
             raise ValueError(f"{item['reference']} {reason}")
@@ -23,7 +25,8 @@ def assignments(state, data):
         threads = [d["id"] for d in item["discussions"]
                    if d["agent_created"] and d["status"] == "open" and not d["mixed"]]
         rows.append(dict(iid=item["iid"], web_url=item["web_url"], version=version,
-                         target_tip=item["target_tip"], threads=threads, reason=item["reason"]))
+                         target_tip=target, needs_rebase=rebase,
+                         threads=threads, reason=item["reason"]))
 
     groups = []
     heads = {}
@@ -36,7 +39,7 @@ def assignments(state, data):
         heads[row["iid"]] = row["version"]["head"]
         groups[-1].append(row)
     for group in groups:
-        if any(row["threads"] for row in group):
+        if any(row["threads"] or row["needs_rebase"] for row in group):
             yield group
 
 
