@@ -20,8 +20,8 @@ after returning the text in chat.
    stop before rewriting. Preserve local edits outside the committed range.
    For an [autonomous fix](../ori-mr-autofix/SKILL.md), require
    the assigned existing IID, source and target names, original remote head,
-   expected target tip and prepared local tip. Check the planned base against
-   the assignment or its verified parent replay. Stop on any mismatch.
+   prepared local tip and expected target SHA as both target tip and
+   merge base. This includes a parent's newly published SHA.
 2. For both creation and update, run [ori-series-finish](../ori-series-finish/SKILL.md)
    with that branch, original tip, merge base and any user constraints.
    Require a verified PASS. Keep the checked SHA, final SHA and report directory.
@@ -70,7 +70,7 @@ the guard. The command leases even a fast-forward in this mode.
 
 For a non-fast-forward update, require rewrite authority and an existing
 request. The original local tip must include the previously published tip.
-For an authorized stack replay check this on the pre-rebase tip and verify
+For an authorized autofix rebase, check this on the pre-rebase tip and verify
 the range comparison before using the replayed tip. Add
 `--rewrite-from ORIGINAL_REMOTE_SHA`. Never replace that lease with a
 refreshed remote value. On movement, stop and reassess the changed range.

@@ -1,7 +1,7 @@
 interface:
   display_name: "ori-mr-autofix"
-  short_description: "Fix reviewed MR and PR stacks in one author pass"
-  default_prompt: "Use $ori-mr-autofix for one pass over my reviewed requests within the projects and actions I authorize."
+  short_description: "Fix and rebase reviewed MR and PR stacks"
+  default_prompt: "Use $ori-mr-autofix to fix and rebase my reviewed stacks within the projects and actions I authorize."
 
 policy:
   allow_implicit_invocation: false
