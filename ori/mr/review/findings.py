@@ -3,7 +3,7 @@
 import json
 import uuid
 
-from ori.mr.model import DiffRefs, Finding, Identifier, ReviewForge, ReviewMessages
+from ori.mr.model import DiffRefs, Finding, Identifier, ReviewForge, ReviewMessages, diff_identity
 
 
 def render_thread(
@@ -22,7 +22,7 @@ def render_thread(
         if not isinstance(payload["anchor"], dict):
             raise ValueError("expected a quote anchor")
         refs, patches = api.diff(iid, diff_id)
-        if expected and expected != refs:
+        if expected is not None and diff_identity(expected) != diff_identity(refs):
             raise ValueError("quote anchor does not match the pinned diff version")
     position, location = api.placement(payload.get("anchor"), refs, patches)
     draft = Finding(body=messages.format_finding(finding, location=location))

@@ -7,7 +7,7 @@ import uuid
 import ori.mr.review.candidates as mr_candidates
 import ori.mr.review.passes as mr_passes
 import ori.mr.review.plan as mr_plan
-from ori.mr.model import ReviewForge, ReviewMessages, older
+from ori.mr.model import ReviewForge, ReviewMessages, diff_identity, older
 from ori.mr.review.findings import FindingJournal, render_thread
 from ori.mr.state import ReviewJournal, digest, mr_write
 from ori.mr.threads import ThreadJournal, completion_marker, discussion_evidence
@@ -522,7 +522,7 @@ class Review:
         item = self.api.discussion_snapshot(iid)
         plan, _ = self.observe_claimed_threads(item, token)
         with self.db:
-            if item["diff"] != refs:
+            if diff_identity(item["diff"]) != diff_identity(refs):
                 raise ValueError("diff changed during placement, refresh the request")
             if not retry:
                 marker = self.findings.prepare(iid, version, pinned)
