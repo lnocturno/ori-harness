@@ -1,6 +1,6 @@
 ---
 name: ori-mr-autofix
-description: Fix review findings and rebase your reviewed GitLab MR or GitHub PR stacks in one autonomous pass, including branches with no findings.
+description: Maintain reviewed GitLab MR or GitHub PR stacks in one autonomous pass. Fix CI failures, address review findings and rebase outdated branches.
 ---
 
 # Maintain reviewed stacks
@@ -31,15 +31,21 @@ Own only the assigned stack in its `repository`. Follow its project guides
 and AGENTS.md. Make technical decisions yourself without further delegation
 or plan approval.
 
-Use the [ori-mr-fix](../ori-mr-fix/SKILL.md#investigate) stages across the
-stack. Inspect every member, even with no threads. Verify the assignment
+Use the [ori-mr-fix](../ori-mr-fix/SKILL.md#investigate) stages for review
+findings. Inspect every member, even with no threads. Verify the assignment
 against the live requests and record each branch's original head, target
 and own commits before any parent moves.
 
-Resolve DISCUSS items yourself. Apply one plan across the pinned stack,
-fixing each cause once in the earliest owning request. Keep replies and
-deferrals in the original discussion. Repeat an objection only with new
-evidence.
+For each `failed_ci` revision, investigate every job still failing on its
+latest attempt. Use the logs to trace each cause. Fix all project failures
+without weakening checks or deferring the work. Skip a job only when the
+evidence proves an external infrastructure failure. Never journal those
+failures or retry jobs.
+
+Resolve DISCUSS items yourself. Apply one plan across the stack, fixing
+each cause once in the earliest owning request. Use [ori-dev](../ori-dev/SKILL.md)
+on its source branch at the assigned head. Keep replies and deferrals in
+the original discussion. Repeat an objection only with new evidence.
 
 Before publishing, refresh the stack's thread inventories together. Account
 for your own confirmed replies and resolutions and retain each `fix_snapshot`
@@ -72,4 +78,4 @@ saved `fix_snapshot`. Confirm publication before proceeding to children.
 Reconcile uncertain writes against the live request. If publication fails,
 preserve the work and report completed and remaining requests, revisions,
 checks and report paths. Independent stacks can continue. Leave re-review
-to the monitor.
+to the monitor and fresh CI results to the next pass.
