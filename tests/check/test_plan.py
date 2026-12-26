@@ -136,9 +136,9 @@ class NamedChecks(unittest.TestCase):
         run = plan.resolve(None)
         self.assertEqual(set(run.tasks), {"lint", *commands})
         caps = dict(tools=dict(git=True, python3=True))
-        self.assertFalse(plan.host_supports(caps, run.tasks))
+        self.assertTrue(plan.host_issues(caps, run.tasks))
         caps["tools"].update(make=True, cc=True)
-        self.assertTrue(plan.host_supports(caps, run.tasks))
+        self.assertFalse(plan.host_issues(caps, run.tasks))
 
     def test_reject_ambiguous_names_and_uncontrolled_stage_settings(self):
         for name, changes in (

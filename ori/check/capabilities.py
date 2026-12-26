@@ -2,6 +2,7 @@ import os
 import platform
 import shutil
 import subprocess as sp
+import sys
 from pathlib import Path
 
 from . import kunit
@@ -17,9 +18,9 @@ def managed_path():
 
 
 def tool_inventory(env, kunit_only, packages=None, tools=()):
+    names = {"git", "rsync", "make", "python3", *tools}
     if kunit_only:
-        return {name: shutil.which(name, path=env["PATH"]) for name in {*kunit.TOOLS, *tools}}
-    names = {"git", "make", "python3", *tools}
+        names.update(kunit.TOOLS)
     if packages:
         names.add("pkg-config")
     tools = {name: shutil.which(name, path=env["PATH"]) for name in sorted(names)}
@@ -62,6 +63,44 @@ def runtime_ready(env, *, mounts=False):
         return False
 
 
+def python_zstd():
+    if sys.version_info < (3, 14):
+        return False
+    try:
+        from compression import zstd
+        return bool(zstd)
+    except ImportError:
+        return False
+
+
+def compiler_facts(env, tools):
+    def output(tool, option):
+        if not tools.get(tool):
+            return ""
+        try:
+            return sp.check_output([tools[tool], option], env=env, stderr=sp.DEVNULL,
+                                   text=True, errors="replace", timeout=3).strip()
+        except (OSError, sp.SubprocessError):
+            return ""
+
+    return dict(
+        clang_bpf=any(line.strip().startswith("bpf ") for line in
+                      output("clang", "--print-targets").splitlines()),
+        libasan=Path(output("gcc", "-print-file-name=libasan.so")).is_file(),
+    )
+
+
+def kernel_facts(headers):
+    try:
+        config = (headers / ".config").read_text(errors="replace").splitlines()
+    except OSError:
+        config = []
+    return dict(kernel_config=[s for s in config
+                               if "CONFIG_KUNIT" in s or "CONFIG_INFINIBAND" in s],
+                symvers=(headers / "Module.symvers").is_file(),
+                vmlinux_h=(headers / "vmlinux.h").is_file())
+
+
 def capabilities(env, *, kunit_only=False, guest=False, shared=False, packages=None, tools=()):
     tools = tool_inventory(env, kunit_only, packages, tools)
     kernel = platform.release()
@@ -70,6 +109,10 @@ def capabilities(env, *, kunit_only=False, guest=False, shared=False, packages=N
         headers = Path("/usr/src/kernels") / kernel
     return dict(
         kernel=kernel,
+        workspace_writable=os.access("/var/tmp", os.W_OK | os.X_OK),
+        python_zstd=python_zstd(),
+        **(kernel_facts(headers) if kunit_only or guest else {}),
+        **compiler_facts(env, tools),
         arch=platform.machine(),
         kernel_devel=str(headers) if (headers / "Makefile").is_file() else None,
         cpus=len(os.sched_getaffinity(0)),

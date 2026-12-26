@@ -73,12 +73,13 @@ class Discovery(unittest.TestCase):
         self.assertIsNone(full.shared)
         tools = dict.fromkeys(("git", "python3", "gcc", "sparse", "smatch",
                                "make"), True)
-        caps = dict(tools=tools, kernel_devel="matching", private_mounts=False)
-        self.assertTrue(plan.host_supports(caps, full.tasks))
-        self.assertTrue(plan.host_supports(dict(caps, kernel_devel=None), full.tasks))
+        caps = dict(tools=tools, python_zstd=True, kernel_devel="matching",
+                    private_mounts=False)
+        self.assertFalse(plan.host_issues(caps, full.tasks))
+        self.assertFalse(plan.host_issues(dict(caps, kernel_devel=None), full.tasks))
         host = dict(caps, tools=dict(tools, make=None))
-        self.assertFalse(plan.host_supports(host, ["sparse", "smatch"]))
-        self.assertTrue(plan.host_supports(host, ["checkpatch"]))
+        self.assertTrue(plan.host_issues(host, ["sparse", "smatch"]))
+        self.assertFalse(plan.host_issues(host, ["checkpatch"]))
 
     def test_plan_shares_one_export_only_for_the_enabled_consumers(self):
         checks = scan_checks()

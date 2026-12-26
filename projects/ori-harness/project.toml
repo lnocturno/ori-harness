@@ -1,4 +1,5 @@
 [project]
+extensions = ["checks"]
 name = "ori-harness"
 report_language = "en"
 base_branch = "main"

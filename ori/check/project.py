@@ -34,6 +34,9 @@ class ProjectChecks:
         specs = settings.get("commands", {})
         if unknown := self.hooks.keys() - specs.keys():
             raise ValueError(f"hooks for unknown project commands: {sorted(unknown)}")
+        for name, hooks in self.hooks.items():
+            if missing := set(hooks.packages) - self.packages.keys():
+                raise ValueError(f"{name}: undefined packages {sorted(missing)}")
         commands = {name: Command(**spec, hooks=self.hooks.get(name, CommandHooks()))
                     for name, spec in sorted(specs.items())}
         return replace(self, scans=scans, commands=commands,

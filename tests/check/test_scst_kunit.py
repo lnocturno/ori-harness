@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from ori.check.capabilities import kernel_facts
 from ori.check.common import dump, read_object
 from ori.check.history import verify_artifacts
 from tests.check.scst_fixtures import PROJECT, SUITE, GuestFixture
@@ -31,13 +32,13 @@ class Planning(unittest.TestCase):
         base = "CONFIG_INFINIBAND=m\nCONFIG_KUNIT_DEBUGFS=y\nCONFIG_KUNIT=y\n"
         config.write_text(base)
         with self.assertRaisesRegex(ValueError, "autorun"):
-            kunit.probe(caps)
+            kunit.probe(dict(caps, **kernel_facts(tree)))
         config.write_text(base + "# CONFIG_KUNIT_AUTORUN_ENABLED is not set\n")
-        kunit.probe(caps)
+        kunit.probe(dict(caps, **kernel_facts(tree)))
         config.write_text(config.read_text().replace("KUNIT=y", "KUNIT=m"))
         with self.assertRaisesRegex(ValueError, "loadable"):
-            kunit.probe(caps)
-        kunit.probe(dict(caps, kunit_module="kunit.ko"))
+            kunit.probe(dict(caps, **kernel_facts(tree)))
+        kunit.probe(dict(caps, kunit_module="kunit.ko", **kernel_facts(tree)))
 
 
 class GuestEvidence(GuestFixture, unittest.TestCase):

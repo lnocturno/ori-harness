@@ -11,6 +11,7 @@ from integrations.osa_k.cli import version_check
 from ori.check.commands import CommandHooks
 from ori.check.common import read_object
 from ori.check.project import ProjectChecks
+from ori.check.readiness import require_zstd
 
 
 def probe(root, env):
@@ -66,4 +67,6 @@ def verify(directory, status, snapshot):
     return {"tests": result["tests"]}
 
 
-CHECKS = ProjectChecks(hooks={"python": CommandHooks(checkout_probe=probe, verify=verify)})
+CHECKS = ProjectChecks(hooks={
+    "python": CommandHooks(probe=require_zstd, checkout_probe=probe, verify=verify),
+})

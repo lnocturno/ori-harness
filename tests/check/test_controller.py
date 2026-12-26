@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from ori.check import capabilities, controller, kunit, resources
+from ori.check import capabilities, controller, kunit, readiness, resources
 from ori.check.plan import Coverage, RunPlan
 from ori.check.profile import Host, load_profile
 from ori.check.schedule import run_tasks
@@ -33,6 +33,10 @@ def choose(nodes, tasks, parallel):
     return controller.choose(PLAN, nodes, PLAN.describe(tasks), parallel)
 
 
+def problems(plan, candidate, tasks):
+    return readiness.problems(plan, candidate.host, candidate.caps, tasks)
+
+
 def node(name, qemu=True):
     spec = Host(name, 8, 12, 6, 4096)
     return controller.Node(
@@ -46,12 +50,15 @@ def node(name, qemu=True):
             kernel="kernel",
             arch="arch",
             cpus=8,
-            qemu=qemu,
+            guest_missing=[] if qemu else ["virtme-run"],
+            workspace_writable=True,
+            python_zstd=True,
             kunit_module="/lib/modules/kernel/kunit.ko",
             tools={
                 k: "same"
                 for k in (
                     "python3",
+                    "rsync",
                     "git",
                     "make",
                     "gcc",
@@ -146,11 +153,11 @@ class Profiles(unittest.TestCase):
               patch.object(capabilities, "runtime_ready", return_value=True),
               patch.object(capabilities, "memory_kib", return_value=8 << 20),
               patch.object(capabilities.sp, "run", return_value=Mock(returncode=1)),
-              patch.object(kunit, "probe", return_value={"qemu": True}) as probe):
+              patch.object(kunit, "probe", return_value={"guest_missing": []}) as probe):
             caps = capabilities.capabilities({}, shared=True)
-            self.assertNotIn("qemu", caps)
+            self.assertNotIn("guest_missing", caps)
             probe.assert_not_called()
-            self.assertTrue(capabilities.capabilities({}, guest=True)["qemu"])
+            self.assertEqual(capabilities.capabilities({}, guest=True)["guest_missing"], [])
             probe.assert_called_once()
 
     def test_library_requires_compiler_and_kunit_guest(self):
@@ -228,14 +235,14 @@ class Profiles(unittest.TestCase):
             first.caps["kunit_debugfs"] = probe({"/boot/config-release": disabled})
             self.assertIs(first.caps["kunit_debugfs"], False)
             self.assertEqual(choose([first, second], ["kunit"], 1), second)
-            self.assertTrue(controller.can_run(PLAN, first, ["analyzer-build", "csa"]))
+            self.assertFalse(problems(PLAN, first, ["analyzer-build", "csa"]))
 
     def test_missing_kunit_module_only_excludes_guest_hosts(self):
         for tasks in (["kunit"],):
             first, second = node("first"), node("second")
             first.caps["kunit_module"] = None
             self.assertEqual(choose([first, second], tasks, 1), second)
-            self.assertTrue(controller.can_run(PLAN, first, ["analyzer-build", "csa"]))
+            self.assertFalse(problems(PLAN, first, ["analyzer-build", "csa"]))
 
     def test_primary_can_shrink_the_build_without_shrinking_the_guest(self):
         first, second = node("small"), node("large")
@@ -312,7 +319,7 @@ class Profiles(unittest.TestCase):
         for only in (["csa"], ["csa", "clang-tidy"], None):
             run = PLAN.resolve(only)
             self.assertTrue(run.shared)
-            self.assertFalse(controller.can_run(PLAN, limited, run.tasks))
+            self.assertTrue(problems(PLAN, limited, run.tasks))
 
     def test_single_build_and_database_affinity(self):
         helper, primary = node("one", False), node("two")
@@ -395,9 +402,9 @@ class Profiles(unittest.TestCase):
         unusable, limited, ready = map(node, ("bad", "limited", "ready"))
         unusable.caps["stage_runtime"] = False
         limited.caps["private_mounts"] = False
-        self.assertFalse(controller.can_run(PLAN, unusable, ["kunit"]))
-        self.assertTrue(controller.can_run(PLAN, limited, ["kunit"]))
-        self.assertTrue(controller.can_run(PLAN, limited, ["sparse"]))
+        self.assertTrue(problems(PLAN, unusable, ["kunit"]))
+        self.assertFalse(problems(PLAN, limited, ["kunit"]))
+        self.assertFalse(problems(PLAN, limited, ["sparse"]))
         tasks = ["analyzer-build", "csa", "smatch"]
         self.assertEqual(choose([unusable, limited, ready], tasks, 3), ready)
         self.assertIsNone(limited.assignment)
@@ -423,9 +430,9 @@ class Profiles(unittest.TestCase):
         incomplete = node("incomplete")
         incomplete.caps["tools"]["codec"] = False
         for tasks in (["clang-tidy"], ["csa"], ["cppcheck"], ["kunit", "csa"]):
-            self.assertFalse(controller.can_run(PLAN, incomplete, tasks))
+            self.assertTrue(problems(PLAN, incomplete, tasks))
         for tasks in (["kunit"], ["sparse"], ["kunit", "sparse"]):
-            self.assertTrue(controller.can_run(PLAN, incomplete, tasks))
+            self.assertFalse(problems(PLAN, incomplete, tasks))
 
     def test_guest_overrides_use_only_selected_hosts(self):
         example = Path(__file__).parent / "fixtures/vms.toml"

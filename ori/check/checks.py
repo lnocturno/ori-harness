@@ -1,6 +1,6 @@
 """One mandatory worker assignment per project."""
 
-from . import kunit
+from . import kunit, readiness
 from .plan import Coverage, Executor, Job, RunPlan, Stage
 
 
@@ -20,7 +20,7 @@ class CheckPlanner:
         if data is not None:
             raise ValueError("unexpected analysis data in project checks")
         self.commands = checks.commands
-        self.required_tools = checks.required_tools
+        self.checks = checks
         self.coverage = checks.coverage
 
     def needs_scans(self, selected):
@@ -45,8 +45,34 @@ class CheckPlanner:
     def width(self, jobs, parallel, cpus):
         return min(len(jobs), parallel)
 
-    def host_supports(self, caps, tasks):
-        return all(caps["tools"].get(tool) for tool in self.required_tools)
+    def host_issues(self, caps, tasks):
+        errors = {}
+        packages = set(self.checks.packages)
+        for task in tasks:
+            tools = set()
+            probe = None
+            if task == "lint":
+                tools.update(self.checks.lint_tools)
+            elif task == "kunit":
+                tools.update(self.host_tools)
+                probe = self.checks.kunit.probe
+            else:
+                command = self.commands[task]
+                tools.update(command.required_tools)
+                tools.update(command.hooks.packages)
+                packages.difference_update(command.hooks.packages)
+                probe = command.hooks.probe
+            issues = readiness.missing(caps, tools)
+            if probe:
+                try:
+                    probe(caps)
+                except ValueError as exc:
+                    issues.append(str(exc))
+            if issues:
+                errors[task] = issues
+        if missing := readiness.missing(caps, packages):
+            errors["runtime"] = missing
+        return errors
 
 
 class KernelCheckPlanner(CheckPlanner):
@@ -54,6 +80,11 @@ class KernelCheckPlanner(CheckPlanner):
     build_job = kunit.JOB
     built_in = False
 
-    def host_supports(self, caps, tasks):
-        return (super().host_supports(caps, tasks) and caps["kernel_devel"]
-                and (self.built_in or caps.get("kunit_module")))
+    def host_issues(self, caps, tasks):
+        errors = super().host_issues(caps, tasks)
+        if "kunit" in tasks:
+            if not caps["kernel_devel"]:
+                errors.setdefault("kunit", []).append("missing matching kernel-devel")
+            elif not self.built_in and not caps.get("kunit_module"):
+                errors.setdefault("kunit", []).append("missing loadable KUnit module or tools")
+        return errors
