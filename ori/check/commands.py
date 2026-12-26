@@ -49,7 +49,8 @@ class CommandHooks:
 
     verify: Callable[[Path, int, str], dict] = unittest_result
     collect: Callable[[Path, Path, int | None], None] | None = None
-    probe: Callable[[], None] | None = None
+    packages: tuple[str, ...] = ()
+    probe: Callable[[dict], None] | None = None
     checkout_probe: Callable[[Path, dict], dict] | None = None
 
 

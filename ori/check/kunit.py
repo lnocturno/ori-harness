@@ -63,21 +63,32 @@ def module_path(env, kernel):
 
 
 def probe(env, kernel):
+    unavailable = [t for t in ("virtme-run", "qemu-system-x86_64")
+                   if not shutil.which(t, path=env["PATH"])]
+    if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+        unavailable.append("/dev/kvm")
+    if not Path(f"/boot/vmlinuz-{kernel}").is_file():
+        unavailable.append(f"/boot/vmlinuz-{kernel}")
     return dict(
         kunit_module=module_path(env, kernel),
         kunit_debugfs=debugfs(kernel),
-        qemu=all(shutil.which(t, path=env["PATH"]) for t in ("virtme-run", "qemu-system-x86_64"))
-        and os.access("/dev/kvm", os.R_OK | os.W_OK)
-        and Path(f"/boot/vmlinuz-{kernel}").is_file(),
+        guest_missing=unavailable,
     )
 
 
-def host_supports(host, caps):
+def issues(host, caps):
+    problems = [f"unavailable: {item}" for item in caps["guest_missing"]]
+    if caps.get("kunit_debugfs") is False:
+        problems.append("KUnit debugfs disabled")
     if not host.guest_cpus or not host.guest_mib:
-        return False
-    return (caps.get("qemu") and caps.get("kunit_debugfs") is not False
-            and host.cpus >= host.guest_cpus
-            and host.ram_gib >= guest_memory_gib(host.guest_mib))
+        problems.append("KUnit requires guest_cpus and guest_mib")
+    else:
+        if host.cpus < host.guest_cpus:
+            problems.append(f"needs {host.guest_cpus} vCPUs, budget {host.cpus}")
+        minimum = guest_memory_gib(host.guest_mib)
+        if host.ram_gib < minimum:
+            problems.append(f"needs {minimum} GiB including QEMU, budget {host.ram_gib} GiB")
+    return problems
 
 
 def guest_command(work, dest, args, kernel, options, boot_args=()):

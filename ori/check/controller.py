@@ -19,7 +19,7 @@ from integrations.osa_k import discovery
 from ori.common.ssh import ssh
 from ori.osak import analyzers
 
-from . import kunit
+from . import readiness
 from .bundle import build_runner
 from .common import dump, git, read_object, say
 from .history import verify_collected
@@ -28,7 +28,6 @@ from .plan import RunPlan
 from .profile import Host, host_settings, load_profile
 from .project import assignment_key
 from .report import SCHEMA, input_id, outcome, overview, runner_digest, stage_artifacts
-from .resources import build_memory_gib
 from .snapshot import Source, select_source
 from .timing import Timeline, collected_bytes, statistics
 from .transport import (
@@ -71,8 +70,6 @@ def prepare(stack, host, folder, runner, run, project):
         probe.append("kunit" if len(tasks) == 1 else "guest")
     if run.shared:
         probe.append("shared")
-    if run.commands:
-        probe.extend(["commands", *run.commands])
     remote = stack.enter_context(workspace(host.target))
     sync("-a", "--", runner(), f"{host.target}:{remote}/ori-check")
     node = Node(host, folder, remote, {})
@@ -81,24 +78,17 @@ def prepare(stack, host, folder, runner, run, project):
     return node
 
 
-def can_run(plan, node, tasks):
-    if not node.caps["stage_runtime"] or not plan.host_supports(node.caps, tasks):
-        return False
-    if node.host.ram_gib < build_memory_gib(1):
-        return False
-    return kunit.JOB.name not in tasks or kunit.host_supports(node.host, node.caps)
-
-
 def choose(plan, nodes, run, parallel):
-    node = next((candidate for candidate in nodes if can_run(plan, candidate, run.tasks)), None)
-    if node is None:
-        missing = sorted(tool for tool in getattr(plan, "required_tools", ())
-                         if not any(n.caps["tools"].get(tool) for n in nodes))
-        detail = f"missing tools: {', '.join(missing)}" if missing else "see hosts.json"
-        raise RuntimeError(f"no host can run the entire plan ({detail})")
-    node.assignment = run
-    node.width = plan.width(run.jobs, parallel, node.host.cpus)
-    return node
+    failures = []
+    for node in nodes:
+        issues = readiness.problems(plan, node.host, node.caps, run.tasks)
+        if not issues:
+            node.assignment = run
+            node.width = plan.width(run.jobs, parallel, node.host.cpus)
+            return node
+        for stage, messages in issues.items():
+            failures.append(f"{node.host.target} {stage}: {', '.join(messages)}")
+    raise RuntimeError(f"no host can run the entire plan ({'; '.join(failures)})")
 
 
 def probe_checkout(node, binding, names):

@@ -34,9 +34,8 @@ def headers(kernel):
 def probe(caps):
     if not caps["kernel_devel"]:
         raise ValueError("SCST KUnit requires headers matching the boot image")
-    tree = Path(caps["kernel_devel"])
-    config = set((tree / ".config").read_text().splitlines())
-    if not (tree / "Module.symvers").is_file() or not config.intersection(
+    config = set(caps["kernel_config"])
+    if not caps["symvers"] or not config.intersection(
             {"CONFIG_INFINIBAND=m", "CONFIG_INFINIBAND=y"}):
         raise ValueError("SCST KUnit requires a prepared kernel with InfiniBand")
     if not ("CONFIG_KUNIT=y" in config or ("CONFIG_KUNIT=m" in config and caps["kunit_module"])):

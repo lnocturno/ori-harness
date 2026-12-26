@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from integrations.osa_k import discovery
 from ori.check.plan import Coverage, Executor, Job, RunPlan, SharedBuild, Stage
+from ori.check.readiness import missing, require_zstd
 from projects.manifest import RESERVED_CHECKS
 
 
@@ -89,14 +90,21 @@ class OsaKPlan:
             jobs.append(Job(name, "analyzers", (step,)))
         return RunPlan(self.coverage, tuple(jobs), shared)
 
-    def host_supports(self, caps, tasks):
-        if self.db_users.intersection(tasks) and not caps["private_mounts"]:
-            return False
-        scans = self.scans.intersection(tasks)
-        required = {"git", "python3"}
+    def host_issues(self, caps, tasks):
+        issues = {}
+        try:
+            require_zstd(caps)
+        except ValueError as exc:
+            issues["runtime"] = [str(exc)]
         if self.db_users.intersection(tasks):
-            required.update(self.export_tools)
+            export = missing(caps, self.export_tools)
+            if not caps["private_mounts"]:
+                export.append("private mount namespace unavailable")
+            if export:
+                issues["analyzer-build"] = export
         # ProjectOps can select a build tree unrelated to the running kernel.
-        if any(self.resolved["checks"][name]["family"] == "kbuild" for name in scans):
-            required.add("make")
-        return all(caps["tools"].get(tool) for tool in required)
+        for name in sorted(self.scans.intersection(tasks)):
+            if self.resolved["checks"][name]["family"] == "kbuild":
+                if absent := missing(caps, ("make",)):
+                    issues[name] = absent
+        return issues

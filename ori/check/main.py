@@ -45,21 +45,12 @@ def worker_main():
         if len(sys.argv) >= 3 and sys.argv[1] == "_probe":
             checks = assigned_project(sys.argv[2]).checks
             options = sys.argv[3:]
-            if "commands" in options:
-                marker = options.index("commands")
-                for name in options[marker + 1:]:
-                    command = checks.commands[name]
-                    if command.hooks.probe:
-                        command.hooks.probe()
-                options = options[:marker]
             if options not in ([], ["kunit"], ["shared"], ["guest"], ["guest", "shared"]):
                 raise ValueError("invalid probe options")
             env = dict(os.environ, PATH=managed_path())
             caps = capabilities(env, packages=checks.packages, tools=checks.required_tools,
                                 kunit_only="kunit" in options,
                                 guest="guest" in options, shared="shared" in options)
-            if {"kunit", "guest"}.intersection(options) and checks.kunit.probe:
-                checks.kunit.probe(caps)
             print(json.dumps(caps))
             return
         if len(sys.argv) >= 5 and sys.argv[1] == "_probe_checkout":
