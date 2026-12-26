@@ -95,3 +95,57 @@ def display_status(frame):
             rows.append((end, row["target"], row["project"], row["scope"], row["snapshot"][:8],
                          row["state"], duration(row["seconds"])))
         table(rows)
+
+
+def display_stats(result, hourly):
+    since = time.strftime("%Y-%m-%d %H:%M", time.localtime(result["since"]))
+    print(f"Local reports since {since}   Times in mm:ss   Percentiles for PASS only")
+    if result["skipped"]:
+        print(f"Unreadable reports skipped: {result['skipped']}")
+    if not result["hosts"]:
+        print("No matching reports.")
+    for host in result["hosts"]:
+        print()
+        saturated = host["saturated_samples"] if host["samples"] else "-"
+        table([("TARGET", "ACTIVE", "OVERLAP", "PEAK RUNS", "SAMPLES", "BUSY %", ">=90%",
+                "MIN AVAIL GiB", "PSI % CPU/MEM/IO"),
+               (host["target"], duration(host["active_seconds"]),
+                duration(host["concurrent_seconds"]), host["peak_runs"], host["samples"],
+                number(host["busy_percent"]), saturated,
+                gib(host["minimum_available_bytes"]), pressure(host["pressure"]))])
+        if host["damaged_samples"]:
+            print(f"Unreadable host samples skipped: {host['damaged_samples']}")
+        rows = [("PROJECT", "SCOPE", "PROFILE", "JOBS/PAR", "PASS/FAIL/INC", "P50", "P90", "P95",
+                 "CPU", "MAX GiB", "CPU-h", "COVERED", "AFTER FAIL", "LAST (PASS)")]
+        loads = [("PROJECT", "SCOPE", "PROFILE", "JOBS/PAR", "OTHER RUNS", "PASS", "P50", "P90",
+                  "VS ALONE")]
+        for group in host["groups"]:
+            states = f"{group['passed']}/{group['failed']}/{group['incomplete']}"
+            scope = group["scope"]
+            if scope == "selected":
+                scope += "/" + ",".join(group["stages"])
+            limits = f"{group['jobs']}/{group['parallel']}" if group["jobs"] else "-"
+            label = group["project"], scope, group["profile"], limits
+            last = ", ".join(f"{k} {v}" for k, v in group["last_stages"].items())
+            cost = group["cpu_hours"]
+            rows.append((*label, states, *(duration(group[k]) for k in ("p50", "p90", "p95")),
+                         number(group["median_average_cpus"]), gib(group["peak_memory_bytes"]),
+                         f"{cost:.2f}" if cost is not None else "-",
+                         f"{group['measured']}/{group['count']}",
+                         duration(group["after_failure_seconds"]), last or "-"))
+            if any(row["load"] != "alone" for row in group["by_load"]):
+                for row in group["by_load"]:
+                    ratio = f"{row['ratio']:.2f}x" if row["ratio"] is not None else "-"
+                    loads.append((*label, row["load"], row["count"], duration(row["p50"]),
+                                  duration(row["p90"]), ratio))
+        print()
+        table(rows)
+        if len(loads) > 1:
+            print("\nOverlapping worker phases in local reports")
+            table(loads)
+        if hourly and host["hours"]:
+            print("\nHost measurements during checks and scans")
+            table([("HOUR", "SAMPLES", "BUSY %", ">=90%", "MIN AVAIL GiB", "PSI % CPU/MEM/IO"),
+                   *((row["hour"], row["samples"], number(row["busy_percent"]),
+                      row["saturated_samples"], gib(row["minimum_available_bytes"]),
+                      pressure(row["pressure"])) for row in host["hours"])])
