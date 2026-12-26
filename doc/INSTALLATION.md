@@ -56,7 +56,11 @@ For an existing checkout run `git submodule update --init --checkout --recursive
 before setup. Keep the PATH change in your shell startup file and make
 sure your agent sees the same PATH. Start a new chat after installing skills.
 
-Full setup creates links in `~/.local/bin` and `~/.agents/skills`.
+Full setup links `~/.local/bin/ori` to `bin/ori` and installs skills under
+`~/.agents/skills`. If a previous installation left command symlinks,
+inspect their targets first. Remove only links that point to retired
+launchers in this checkout before running setup. Update scripts to use
+`ori` subcommands and external adapters to use [the runner packages](PROJECTS.md#python-extensions).
 It also installs a managed copy of `ori_personal_reviewer.toml` in
 `$CODEX_HOME/agents` (default `~/.codex/agents`), even if you use another
 client. It refuses conflicting files and refreshes only intact managed
@@ -74,7 +78,7 @@ export PATH="$HOME/.local/bin:$PATH"
 ori delegate status
 ```
 
-This installs only the delegation command and skill. The status query
+This installs the `ori` launcher and only the `ori-delegate` skill. The status query
 reads local jobs without starting an executor. Full setup includes both.
 For a persistent [project journal](JOURNAL.md)
 use the full installation.
@@ -84,7 +88,7 @@ use the full installation.
 A binding connects one Git clone and all its linked worktrees to a project
 definition. Bundled projects resolve by name. External projects use an
 adapter directory. Running `python3 install.py setup` without arguments
-installs the shared commands and skills and leaves clone bindings alone.
+installs the shared command and skills and leaves clone bindings alone.
 Choose **one** of these targets per clone.
 
 | Target | Next step |

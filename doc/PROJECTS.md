@@ -361,6 +361,11 @@ supply the corresponding packages. Enable only the packages you provide.
   each result on the worker and again after transfer. Keep verification
   independent of the worker's executables and checkout.
 
+Import runner contracts from `ori.check`, for example
+`from ori.check.project import ProjectChecks`. The worker archive includes
+the shared check and OSA-K runtime, integrations and the selected project.
+Keep workstation commands and project registry access out of worker hooks.
+
 Use relative imports within each package. The harness captures the manifest
 and Python sources once for the run. The same adapter travels with the worker
 and participates in [report reuse](ORI_CHECK.md#reuse-a-local-report).

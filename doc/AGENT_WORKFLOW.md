@@ -440,7 +440,11 @@ leave the last two values null. Time between attempts is excluded.
 ## Local workflow commands
 
 Use `ori --help` to list groups and `ori branch --help` to explore a group.
-Add `--json` after the action for structured output and diagnostics in
+Use [`ori check` and `ori osak`](ORI_CHECK.md) to start a run. Their
+`plan` actions accept `--format json`. [`ori audit`](AUDIT.md) and
+[`ori delegate`](#delegate-a-task) emit JSON directly.
+
+For the other groups, add `--json` after the action for structured output in
 scripts and agents, for example `ori project show --require dev --json`.
 The JSON object includes `status`. Exit codes are 0 for `PASS`, 1 for
 `FAIL` (including invalid arguments) and 2 for `BLOCKED` or `INCOMPLETE`.
