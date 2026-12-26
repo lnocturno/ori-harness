@@ -372,9 +372,16 @@ The [manifest](PROJECTS.md#declare-remote-checks) defines the commands.
 
 `lint` includes whitespace, project wrappers and any applicable Ruff or
 source checks. Inspect `lint/checks.json` for the pinned range and individual
-log files. A project can declare separate builds when it needs them.
+log files. Projects with `[check.checkpatch]` also run Checkpatch in
+parallel with these checks. Each policy checks the combined source diff
+from the series base to the snapshot. Findings fail the lint component.
+Only a verified empty selection can skip the scan. Each stage keeps its
+own `invocation.tar.zst`. Reuse verifies the base, snapshot, policy
+directory, kit revision and worker dependencies.
+
+A project can declare separate builds when it needs them.
 The KUnit job builds its module and runs the tests in QEMU. Only the
-guest loads test modules. Run OSA-K scans separately when supported.
+guest loads test modules. Run full OSA-K scans separately when supported.
 
 ### Shared build and native tools
 

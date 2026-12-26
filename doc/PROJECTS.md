@@ -311,6 +311,21 @@ a positive `max_jobs` when concurrency needs a cap. See the
 [command schema](../projects/manifest.py) and [verifiers](../ori/check/commands.py)
 for accepted names and outputs. A different evidence format needs a verifier.
 
+To require Checkpatch on the series diff, map OSA-K project names to
+checkout-relative policy directories. Include the adapter's own name.
+Its directory also selects the policy for standalone analysis.
+
+```toml
+[check.checkpatch]
+sample = "scripts/analyzers"
+sample-tools = "scripts/analyzers/tools"
+```
+
+This example adds two independent lint jobs, `checkpatch` and
+`checkpatch-sample-tools`. Each uses one slot and the same base and
+snapshot. The worker probes the pinned kit for each policy. Full
+analysis and compilation database generation stay in `ori osak`.
+
 ### Local prerequisites and skills
 
 Declare workstation dependencies separately from worker tools.
@@ -354,8 +369,9 @@ supply the corresponding packages. Enable only the packages you provide.
   Leave module selection and loading to the project. Verify the native
   result and raw evidence on the worker and support offline verification
   during collection and reuse. For standalone analyzer
-  scans export a separate `OSAK` instance and set `check.config_dir` if
-  the policy lives outside `scripts/analyzers`. Track additional
+  scans export a separate `OSAK` instance. Without `[check.checkpatch]`,
+  set `check.config_dir` if the policy lives outside `scripts/analyzers`.
+  Track additional
   environment inputs in `fingerprint_env`. For kernel overrides set
   `kernel_tree_env` to the variable names for the build directory and
   release. The worker fingerprints the selected tree for guest runs.

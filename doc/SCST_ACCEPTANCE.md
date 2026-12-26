@@ -43,8 +43,11 @@ ori check --fresh --ref "$head" --base "$base" --profile "$profile"
 ```
 
 Save the directory as `report`. Inspect the SCST stages,
-including Conform, SCS, kernel and userspace builds, guest suites, KTAP
-and teardown. Confirm that all stages name the same worker. Confirm the saved verdict with the exact base and tip.
+including Conform, SCS, the Checkpatch diff under `scripts/policy`, the
+userspace and KUnit builds, guest suites, KTAP and teardown. GitHub PR
+CI builds production modules in the Debian packaging job. Confirm that
+all local check stages name the same worker. Verify the saved verdict
+with the exact base and tip.
 
 ```sh
 ori report verify "$report" --branch "$branch" --head "$head" --base "$base"
