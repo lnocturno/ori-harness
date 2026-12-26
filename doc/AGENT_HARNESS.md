@@ -101,7 +101,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/stacks.py](../ori/mr/stacks.py) | Select reviewed stacks for [ori-mr-autofix](../skills/ori-mr-autofix/SKILL.md), which delegates each stack to one executor for author decisions and parent-first publication. |
 | [ori/mr/cli.py](../ori/mr/cli.py) | Registers the `ori mr` command tree, dispatches reviews and displays queue status. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
 | [ori/mr/inventory.py](../ori/mr/inventory.py) | Refresh compact forge observations, bound concurrency and share the disposable SQLite inventory between processes. |
-| [ori/mr/observations.py](../ori/mr/observations.py) | Reduce discussions to facts and interpret those facts with current local review progress. |
+| [ori/mr/observations.py](../ori/mr/observations.py) | Combine discussion facts with local review progress and compare each branch with its direct target for status and autofix. |
 | [ori/mr/monitor.py](../ori/mr/monitor.py) | Display a project queue, establish its baseline and check live candidates before taking work. |
 | [ori/mr/queues.py](../ori/mr/queues.py) | Rotate between registered queues and return one project-qualified claim per call. |
 | [ori/mr/review/session.py](../ori/mr/review/session.py) | Owns individual claims, review passes and completion. |
