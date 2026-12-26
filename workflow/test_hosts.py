@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import ori_cli
-from hosts import history, live, probe, table
+from hosts import config, doctor, history, live, probe, table
 from ori_check.report import SCHEMA
 
 
@@ -174,3 +174,98 @@ class ReportStatistics(HostCommands):
         (old / "summary.json").write_text(json.dumps({"schema": SCHEMA - 1}))
         self.assertEqual(self.command("stats")["hosts"], [])
         self.command("stats", "--since", "0d", code=1)
+
+class HostInventory(HostCommands):
+    def setUp(self):
+        super().setUp()
+        self.config.write_text("""
+default = "pair"
+[hosts.one]
+ssh = "user@one"
+cpus = "auto"
+ram_gib = "auto"
+guest_cpus = 8
+guest_mib = 8192
+[hosts.two]
+ssh = "two"
+cpus = 32
+ram_gib = 48
+[profiles.pair]
+parallel = 8
+hosts = [{host = "two"}, {host = "one"}]
+[profiles.shared]
+parallel = 2
+hosts = [{host = "one", cpus = 4, ram_gib = 6, guest_mib = 4096}]
+""")
+
+    def test_local_routes_show_order_overrides_and_last_observation(self):
+        folder = self.home / "ori-check/app/ref/20261225-120000-id"
+        folder.mkdir(parents=True)
+        report = dict(schema=SCHEMA, target="user@one", started_at_ns=1000000000)
+        observed = {"user@one": dict(cpus=12, ram_gib=64)}
+        (folder / "summary.json").write_text(json.dumps(report))
+        (folder / "hosts.json").write_text(json.dumps(dict(available=observed)))
+        with patch.object(doctor, "inspect_hosts") as inspect:
+            result = self.command("config")
+            self.command("config", "--profile", "unknown", "--extended", code=1)
+        inspect.assert_not_called()
+        self.assertEqual(result["source"], "reports")
+        self.assertEqual(result["default"], "pair")
+        pair, shared = result["profiles"]
+        two, one = pair["hosts"]
+        self.assertNotIn("budget", two)
+        self.assertIsNone(one["cpus"])
+        self.assertEqual(one["budget"], dict(cpus=12, ram_gib=60))
+        self.assertEqual(shared["parallel"], 2)
+        route, = shared["hosts"]
+        self.assertEqual(route["budget"], dict(cpus=4, ram_gib=6))
+        self.assertEqual((route["guest_cpus"], route["guest_mib"]), (4, 4096))
+        with redirect_stdout(io.StringIO()) as out:
+            config.display(result)
+        for label in ("* pair", "LAST SEEN", "auto/auto", "4/4096", "12/60"):
+            self.assertIn(label, out.getvalue())
+
+    def test_extended_routes_probe_only_selected_hosts_and_bound_limits(self):
+        machine = dict(cpus=2, ram_gib=7, kernel="demo")
+        with patch.object(doctor, "inspect_host", return_value=dict(machine=machine)) as probe:
+            result = self.command("config", "--profile", "shared", "--extended")
+            probe.assert_called_once_with("user@one")
+            probe.return_value = dict(error="offline")
+            partial = self.command("config", "--extended", code=2)
+        self.assertEqual(result["source"], "live")
+        self.assertEqual(len(result["hosts"]), 1)
+        profile, = result["profiles"]
+        self.assertEqual(profile["hosts"][0]["budget"], dict(cpus=2, ram_gib=5))
+        self.assertEqual(len(partial["issues"]), 2)
+        self.assertEqual(len(partial["profiles"]), 2)
+
+    def test_doctor_distinguishes_ssh_errors_from_probe_failures(self):
+        with patch.object(doctor.subprocess, "run") as run:
+            self.command("doctor", "outside", code=1)
+            run.assert_not_called()
+            run.return_value = Mock(returncode=255, stderr="timeout")
+            host, = self.command("doctor", "one", code=2)["hosts"]
+            self.assertFalse(host["online"])
+            run.return_value = Mock(returncode=127, stderr="missing Python")
+            host, = self.command("doctor", "user@one", code=2)["hosts"]
+            self.assertTrue(host["online"])
+            run.return_value = Mock(returncode=0, stdout='{"tools": {}}')
+            response = self.command("doctor", code=2)
+            self.assertIn("invalid", response["hosts"][0]["error"])
+
+    def test_doctor_compares_host_kernel_with_local_container_headers(self):
+        image = self.home / "image.tar.zst"
+        image.touch()
+        with self.config.open("a") as out:
+            out.write(f'\n[hosts.container]\nssh = "third"\nimage = "{image}"\n')
+        facts = dict(kernel="running", tools=dict(rsync=True, podman=True))
+        with (patch.object(doctor, "inspect_host", return_value=dict(online=True, machine=facts)),
+              patch.object(doctor.subprocess, "run") as listing):
+            self.command("doctor", "third")
+            listing.assert_not_called()
+            listing.return_value = Mock(stdout="./usr/src/kernels/other/Makefile\n")
+            host, = self.command("doctor", "third", "--extended", code=2)["hosts"]
+            self.assertEqual(host["image"]["kernels"], ["other"])
+            self.assertIn("no matching headers", host["problems"][0])
+            listing.return_value = Mock(stdout="usr/src/kernels/running/Makefile\n")
+            self.command("doctor", "third", "--extended")
