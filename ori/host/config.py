@@ -1,6 +1,5 @@
 """Show the runner's ordered routes and distinguish limits from host observations."""
 
-import os
 import time
 
 from ori.check.profile import configured_host, routes
@@ -11,11 +10,8 @@ from . import doctor, history, live
 
 
 def describe(name, host):
-    image = host.image
     return dict(name=name, target=host.target, cpus=host.cpus, ram_gib=host.ram_gib,
-                guest_cpus=host.guest_cpus, guest_mib=host.guest_mib,
-                image=str(image) if image else None,
-                readable=image.is_file() and os.access(image, os.R_OK) if image else None)
+                guest_cpus=host.guest_cpus, guest_mib=host.guest_mib)
 
 
 def config(args):
@@ -65,9 +61,6 @@ def config(args):
             candidates.append(row)
         results.append(dict(name=profile, parallel=parallel, hosts=candidates))
 
-    all_rows = hosts + [row for plan in results for row in plan["hosts"]]
-    missing = {row["image"] for row in all_rows if row["readable"] is False}
-    issues.extend(f"unreadable image {path}" for path in sorted(missing))
     return dict(status="INCOMPLETE" if issues else "PASS", config=str(args.config.expanduser()),
                 default=default, hosts=hosts, profiles=results, issues=issues,
                 source="live" if args.extended else "reports", capacity=facts)
@@ -83,28 +76,21 @@ def guest(row):
     return f"{row['guest_cpus'] or '-'}/{row['guest_mib'] or '-'}"
 
 
-def mode(row):
-    return "native" if not row["image"] else "container" if row["readable"] else "missing image"
-
-
 def display(result):
     print(f"Config  {result['config']}    Default  {result['default'] or '-'}")
     online = result["source"] == "live"
     print("Capacity, limits and budgets in CPUs/GiB    Guest in vCPUs/MiB")
     print()
-    hosts = [("HOST", "SSH TARGET", "MODE", "LIMIT", "GUEST",
+    hosts = [("HOST", "SSH TARGET", "LIMIT", "GUEST",
               "LIVE" if online else "LAST SEEN", "KERNEL" if online else "REPORT TIME")]
-    images = set()
     for host in result["hosts"]:
         facts = result["capacity"].get(host["target"])
         detail = "-"
         if facts:
             detail = facts["kernel"] if online else time.strftime(
                 "%Y-%m-%d %H:%M", time.localtime(facts["at"]))
-        hosts.append((host["name"], host["target"], mode(host), limits(host), guest(host),
+        hosts.append((host["name"], host["target"], limits(host), guest(host),
                       limits(facts), detail))
-        if host["image"]:
-            images.add(host["image"])
     table(hosts)
     print("\nRoutes in selection order   * default")
     rows = [("PROFILE", "PARALLEL", "#", "HOST", "SSH TARGET", "LIMIT", "GUEST",
@@ -114,12 +100,7 @@ def display(result):
         for index, row in enumerate(profile["hosts"], 1):
             rows.append((mark + profile["name"], profile["parallel"], index, row["name"],
                          row["target"], limits(row), guest(row), limits(row.get("budget"))))
-            if row["image"]:
-                images.add(row["image"])
     table(rows)
-    if images:
-        print()
-        table([("CONTAINER IMAGE",), *((path,) for path in sorted(images))])
     if result["issues"]:
         print()
         table([("DIAGNOSTIC",), *((issue,) for issue in result["issues"])])

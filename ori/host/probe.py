@@ -51,15 +51,8 @@ def active_runs(parent):
 
 
 def snapshot(host):
-    uid = os.getuid()
-    parent = f"ori-check-runs-{uid}"
-    runs, missing = active_runs(Path("/var/tmp") / parent)
-    # Managed workers publish through their existing bind mount, even with private cgroups.
-    runtime = Path(f"/tmp/ori-check-runtime-{uid}")
-    if runtime.exists() and private(runtime):
-        more, unreadable = active_runs(runtime / "work" / parent)
-        runs.extend(more)
-        missing += unreadable
+    parent = Path("/var/tmp") / f"ori-check-runs-{os.getuid()}"
+    runs, missing = active_runs(parent)
     return dict(**host.sample(), runs=runs, missing=missing)
 
 
