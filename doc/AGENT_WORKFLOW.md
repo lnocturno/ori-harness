@@ -316,10 +316,11 @@ ori mr fix stacks --project sample --json
 ```
 
 This refreshes the inventory and reads the journal without reserving work.
-It selects a stack when any member has an open registered agent finding
-without other participants or needs a rebase. As in [`ori mr status`](MR_MONITOR.md#view-personal-status),
-a branch needs a rebase when its merge base differs from its direct target
-tip, even if it merges cleanly.
+It selects a stack when any member has failing CI, needs a rebase or has
+an open registered agent finding without other participants. As in
+[`ori mr status`](MR_MONITOR.md#view-personal-status), a branch needs a
+rebase when its merge base differs from its direct target tip, even if
+it merges cleanly.
 
 The assignment includes all your open, non-draft requests in that tree in
 the bound repository. Every member must have finished review at its current
@@ -327,8 +328,12 @@ revision. Drafts, forks and other authors' branches are outside the assignment.
 The author scope is independent of maintainer visibility and review scheduling.
 
 Each entry in `stacks` includes the bound checkout, account and parent-first
-`requests` with their revisions, target tips, initial `needs_rebase` flags
-and eligible discussion IDs.
+`requests` with their revisions, target tips, initial `needs_rebase` flags,
+eligible discussion IDs and `failed_ci`. Each failure has a `commit` and
+a `url` when available. The `head` entry covers the current source tip.
+The `merge` entry covers a test merge verified against that head and target.
+An empty map means neither has a confirmed failure.
+
 `waiting` explains pending reviews or moving targets. A failed refresh,
 unknown revision, ambiguous source or cycle excludes the affected project
 and returns `INCOMPLETE` with errors and the other projects' assignments.
@@ -340,8 +345,8 @@ to narrow the scope.
 ```text
 Run one $ori-mr-autofix pass on my reviewed requests in all registered
 projects. Decide and apply fixes, objections and deferrals, including journal
-entries, replies and deferral resolutions. Rebase every branch behind its
-target, resolve conflicts yourself and publish checked updates through
+entries, replies and deferral resolutions. Fix all project CI failures.
+Rebase outdated branches, resolve conflicts and publish checked updates through
 $ori-mr-publish. I authorize rewriting these existing source branches with
 their pinned leases. Report here.
 ```
@@ -351,6 +356,12 @@ in the earliest request that owns the cause and resolves rebase conflicts
 autonomously. It checks and publishes each changed parent first. Each child
 then rebases onto its direct parent's confirmed SHA, even if it started
 up to date and had no findings. Independent stacks can run in parallel.
+
+The executor reads failed job logs on demand. If one job exhausts the
+runner's disk space and Checkpatch reports a code issue in another, the executor
+fixes the code and leaves the runner alone. Only proven external
+infrastructure failures can be skipped. They stay out of the journal.
+Each pass sees any remaining failures, even on an unchanged commit.
 
 The `--fix-snapshot` argument to `ori mr publish submit` uses the request-level
 `fix_snapshot` from `ori mr fix threads`. This guards the original source
