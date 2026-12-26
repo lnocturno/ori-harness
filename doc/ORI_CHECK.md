@@ -1,7 +1,8 @@
-# Run checks on a worker
+# Run checks on an SSH host
 
 `ori-check` runs lint, builds and tests on one SSH host. The workstation
-prepares the snapshot, selects the worker and verifies the returned report.
+prepares the snapshot, selects the host and verifies the returned report.
+A worker process on that host executes the stages of one run.
 Use `ori-osak` for separate [source scans](#standalone-osa-k-analysis)
 on projects with an analyzer adapter. Both runners keep a local report
 for the exact snapshot they examined.
@@ -11,6 +12,7 @@ for the exact snapshot they examined.
 | Preview a committed revision locally | `ori-check plan --ref HEAD` |
 | Check a topic without switching branches | `ori-check --ref alice/empty-config` |
 | Include current worktree edits | `ori-check` |
+| Inspect running checks and scans | [Monitor hosts](#monitor-hosts) |
 | Understand a failure | [Read the result](#read-the-result) |
 | Use earlier evidence | [Reuse a local report](#reuse-a-local-report) |
 | Inspect the source of a failed dirty run | [Recover a snapshot](#verify-or-recover-a-snapshot) |
@@ -21,7 +23,7 @@ for the exact snapshot they examined.
 [bind a checkout](INSTALLATION.md#project-binding) with the `check`
 capability. Install rsync and OpenSSH on the workstation. Use the
 [host requirements](#prepare-the-hosts) to provision a trusted machine.
-The worker needs SSH access from this machine, rsync and a Python runtime.
+The host must accept SSH connections from this machine and provide rsync and Python.
 It receives a temporary runner and project adapter. It needs no separate
 binding or forge account.
 
@@ -34,7 +36,7 @@ mkdir -p "$config_dir"
 test -e "$config_dir/config.toml" || cp tools/profiles/config.example.toml "$config_dir/config.toml"
 ```
 
-Edit `$config_dir/config.toml`. For a first native worker you can use
+Edit `$config_dir/config.toml`. For a first native host you can use
 just these tables. Replace `worker.example.org` with your SSH destination
 or an alias from your SSH configuration. Choose limits for your host.
 
@@ -61,7 +63,7 @@ keep `vendor/osa-k` at the pinned revision and use Python 3.14+ with
 
 In the bound project, inspect the plan. For `ori-harness` expect `lint`
 and `python`. Planning requires local source objects and runs without
-contacting a worker.
+contacting a host.
 
 ```sh
 ori project show --require check
@@ -167,7 +169,7 @@ progress alongside busy compilers. The profile's `parallel` and a lower
 
 OSA-K reads the worker count once at startup. The scheduler divides the
 CPU budget among parallel tools with the same prerequisite, rounding up
-and respecting each tool's `max_jobs`. On a 40-CPU worker with all seven
+and respecting each tool's `max_jobs`. On a 40-CPU host with all seven
 scans, the export and three independent parallel scans each get ten jobs.
 Checkpatch requests one. The three database readers get fourteen jobs
 each as soon as the export completes, even if other scans are still busy.
@@ -177,7 +179,125 @@ Running multiple projects on one host increases contention and memory use.
 Each KUnit guest starts as soon as its module build succeeds and keeps the
 configured vCPU count. Lint runs in a private checkout alongside independent
 builds and tests. Its commands share a stage timeout and the run's resource
-limits. If the worker is unavailable, no lint commands run.
+limits. If the host is unavailable, no lint commands run.
+
+## Monitor hosts
+
+Use the following commands from any directory. Replace `native` with a
+host name from `[hosts.NAME]` or its configured SSH target.
+
+```sh
+ori host config
+ori host config --profile shared --extended
+ori host doctor
+ori host doctor native --extended
+ori host status
+ori host status native --watch
+ori host status native --json
+ori host stats --since 7d
+ori host stats --since 24h --hourly
+```
+
+### Check profile limits and access
+
+`config` reads the local host configuration and checks image paths. The first
+table shows the host defaults. The second shows each profile's candidates
+in selection order after applying overrides. A star marks the default
+profile. Use `--profile NAME` to see just its routes and hosts.
+
+- **LIMIT** is the CPU and RAM setting. **GUEST** is the KUnit guest size.
+  **PARALLEL** caps concurrent stages within a run.
+- **LAST SEEN** is the CPU affinity count and whole GiB of RAM from the
+  last local report with capacity data for that target. Check the report
+  time. A dash means no observation. **EST. BUDGET** applies the runner's
+  CPU ceiling and RAM reserve to that observation.
+- With `--extended`, **LIVE** and **LIVE BUDGET** use fresh SSH readings
+  from the selected hosts. Budgets are upper bounds. Project limits,
+  command options, container constraints and available memory may reduce
+  what a run can use.
+
+`doctor` checks SSH access, Python and rsync on all configured targets
+or one selected host. It shows online logical CPUs, total and available
+RAM, the running kernel and KVM access. An online host can still have
+a failed inspection. Use `--extended` for the CPU model, architecture,
+OS, Python version, CPU affinity, cgroups and host tools. For container
+hosts it also checks Podman and looks for the running kernel's headers
+in the local image archive. This may take a few seconds per image.
+It leaves containers stopped if they were stopped. A full project check
+still performs its own readiness checks inside the execution environment.
+
+`config`, `doctor` and `status` accept `--config FILE` and `--json`.
+A failed inspection gives `INCOMPLETE` and exit code 2 while keeping
+the other hosts visible.
+
+### Read the live table
+
+`status` contacts every distinct SSH target in the host configuration
+in parallel. Pass `--config FILE` to select another configuration. Selecting
+one host limits SSH access to that target and adds a table of active stages.
+The reader uses Python on the host. It needs no project binding, installed
+service, container startup or probe run.
+
+`--watch` keeps a connection per target, refreshes the screen about every
+two seconds and retries disconnected targets. Ctrl+C closes the monitor.
+Use `--json` for a single snapshot. An unavailable target or missing live
+snapshot gives `INCOMPLETE` and exit code 2 while preserving available rows.
+
+| Field | How to read it |
+| --- | --- |
+| BUSY CPU | Logical CPUs busy across the whole machine, divided by the online CPU count. Excludes idle, I/O wait and steal time. |
+| ORI CPU | Sum of current CPU use by visible runs under the SSH account. Host and run sample intervals can differ. |
+| AVAIL/TOTAL GiB | Linux MemAvailable and MemTotal. Run and stage GiB show cgroup memory including file cache. |
+| PSI % CPU/MEM/IO | Linux pressure stall information, the ten-second `some` average for each resource. Higher values mean more time with at least one task waiting. |
+| CHECK/OSAK | Number of active project checks and separate OSA-K scans, including named selections. |
+| DONE | Completed stages out of the expected total. Early failures remain visible while other stages run. |
+| JOBS, CPU NOW, AVG | Requested stage parallelism, CPU use over the last interval and average occupied CPUs since the stage started. |
+
+A dash means no measurement. Elapsed time is in minutes and seconds.
+The live table covers the worker process, from startup through execution.
+The worker updates a temporary snapshot about once a second in the native
+workspace or the managed container's shared workspace. The reader requires
+a held worker lock and a snapshot at most five seconds old. It can see runs
+from other workstations using the same account. The three recent results
+come from local reports on this workstation, ordered by summary file time.
+
+### Compare runs over time
+
+`stats` works offline. The default window is seven days. Use a positive
+number of minutes, hours or days with `--since`. The command reads current
+schema summaries for assigned runs started in the window under the default
+`ori-check` and `ori-osak` state directories. Reusing an existing report
+adds no run. Custom output directories, unfinished attempts without a summary
+and runs from other workstations are outside this history.
+
+- **ACTIVE** counts time with at least one worker phase on the target.
+  **OVERLAP** counts time with at least two. Each interval counts once.
+  **PEAK RUNS** is the highest simultaneous count. The workstation estimates
+  these intervals from the [controller phases](#read-the-timing-breakdown).
+- **SAMPLES** counts distinct target seconds with a host measurement.
+  **BUSY %** averages those samples. **>=90%** counts samples at or above
+  90% busy. **MIN AVAIL** and **PSI** show the lowest available memory and
+  mean pressure readings. `--hourly` breaks them down by local hour.
+  The worker records samples in `hosts/N/usage.jsonl` during execution only.
+  Intervals without measurements provide no evidence about idle capacity.
+- Each project row groups a scope, profile, CPU budget, stage concurrency
+  limit and stage inventory. **P50/P90/P95** describe successful end-to-end
+  durations. **CPU** is the median of those runs' average CPU counts.
+  **LAST** counts which stages finished last on successful runs.
+- **MAX GiB** is the largest sampled run peak. **CPU-h** sums measured
+  stage CPU time across all outcomes. **COVERED** counts runs with complete
+  CPU measurements out of all runs. **AFTER FAIL** sums worker time after
+  the first failed stage in runs with a final FAIL and recorded timings.
+- **OTHER RUNS** groups successes by observed overlap. Any concurrent
+  scan takes precedence, with the maximum number of other simultaneous
+  scans shown. Otherwise the count refers to other checks. **VS ALONE**
+  compares median duration with the same group's isolated runs. Compare
+  the counts and plans before attributing a slowdown to another run.
+  Inputs, tool versions and unrelated host load can also differ.
+
+Use `ori host stats --json` for the full inventory and hourly breakdown.
+Unreadable reports or malformed samples yield partial results with exit
+code 2. Missing optional measurements leave the report verdict unchanged.
 
 ## Standalone OSA-K analysis
 
@@ -221,7 +341,7 @@ Project checks and publication use separate evidence.
 `ori-check` runs the entire project plan and reports scope `check`.
 Each kernel adapter supplies its own guest command and verifies the
 suite inventory in the result. Use `ori-check plan --ref HEAD`
-to see the jobs before contacting the worker. Use `--base REV` for a known
+to see the jobs before contacting the host. Use `--base REV` for a known
 series boundary. Otherwise the runner takes the unique merge base with
 the configured base branch. All stages use the same snapshot.
 The [manifest](PROJECTS.md#declare-remote-checks) defines the commands.
@@ -256,7 +376,7 @@ directory named after the command.
 `--output DIR` selects a parent directory outside the checked worktree. During the
 run, `progress.json` lists expected stages, host assignments and results received
 so far. The controller records the resolved stages and dependencies in
-`input.json` before host admission and adds the selected worker identity
+`input.json` before host admission and adds the selected host identity
 before dispatch. Both `input.json` and `summary.json` identify the `project`.
 The selected host, remote path and effective limits go into
 `assignment.json`. After the run, `summary.json` records the overall status and any problems.
@@ -371,7 +491,7 @@ Use `--reuse` to return the latest applicable PASS or FAIL. A miss or
 incomplete attempt starts a new run. Use `--fresh` after repairs. A clean
 committed snapshot, matching plan, execution digest, profile, host settings
 and verified evidence are required. The base must match for `ori-check`.
-The runner also checks the worker fingerprint and applicable probe results.
+The runner also checks the host fingerprint and applicable probe results.
 
 Project check reports live at `$XDG_STATE_HOME/ori-check/PROJECT/SHA/`.
 After `ori branch rewrite`, the clone records the original tip,
@@ -437,7 +557,7 @@ ssh -o BatchMode=yes worker.example.org 'command -v git make rsync python3 syste
 ```
 
 This checks command discovery. The runner probes the actual runtime.
-All workers need cgroup v2 with CPU and memory control, `busctl`, `systemd-run`
+All hosts need cgroup v2 with CPU and memory control, `busctl`, `systemd-run`
 and `systemctl`. The host probe verifies a one-CPU quota on a temporary slice and
 a 1 GiB memory limit on a scope inside it. The same requirements apply inside a managed container.
 
@@ -446,7 +566,7 @@ For ori-harness, use Git 2.45+, GNU Make, `uvx` and Python 3.14+ with
 Both harness submodule revisions must be available on the workstation.
 
 Install the project's [lint tools](PROJECTS.md#configure-worker-lint) on
-the worker. Provide `uvx` with access to the pinned Ruff release for projects
+the host. Provide `uvx` with access to the pinned Ruff release for projects
 using Ruff. Before transferring sources the runner checks for these programs
 and the declared tools of each command. A missing tool disqualifies the host.
 For kernel guests, install matching headers, a bootable kernel with KUnit,
@@ -479,7 +599,7 @@ force fresh source builds. The runner prepends `~/.local/share/osa-k/bin`
 to `PATH`. Install the selected project's additional headers separately.
 The container builder uses the same analyzer installer.
 See [OSA-K's recommended sources](https://github.com/lnocturno/osa-k/blob/main/doc/INSTALLATION.md#recommended-sources).
-Check the worker user's environment with `project probe` after provisioning.
+Check the SSH user's environment with `project probe` after provisioning.
 
 For scans the controller sends the
 [workstation's driver snapshot](#install-on-the-workstation) with the project snapshot.

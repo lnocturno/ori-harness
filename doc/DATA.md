@@ -12,8 +12,8 @@ or a checking host may still process source while producing it.
   Changing a linked adapter can change the next run.
 - Check the destination with `ori project show`. Use
   `ori-check plan --ref HEAD` to inspect the committed jobs locally.
-  Planning can load adapter code. It does not allocate a worker.
-- Choose a model provider and worker authorized to process the repository,
+  Planning can load adapter code. It does not select a host.
+- Choose a model provider and host authorized to process the repository,
   including its history and submodules. Keep credentials out of prompts,
   tracked files, adapters, command arguments and report attachments.
 
@@ -23,8 +23,8 @@ or a checking host may still process source while producing it.
 | --- | --- | --- |
 | `install.py setup` and `ori project bind` | Install links and a role, or record Git settings and a registration. | No forge write. Fetching submodules is a separate Git operation. |
 | `$ori-dev` and `$ori-series` | Create or advance a topic, or reorganize its commits in a separate worktree. | No push. |
-| `$ori-series-finish` and `$ori-series-osak` | Can commit repairs and reorganize the passing topic. Request a report only to leave the topic unchanged. | Can send source to a worker even for a report. |
-| `ori branch merge` | Checks the final series, advances the local base and removes the integrated local topic on success. | Can send source to a worker. Leaves remote refs alone. |
+| `$ori-series-finish` and `$ori-series-osak` | Can commit repairs and reorganize the passing topic. Request a report only to leave the topic unchanged. | Can send source to a host even for a report. |
+| `ori branch merge` | Checks the final series, advances the local base and removes the integrated local topic on success. | Can send source to a host. Leaves remote refs alone. |
 | [`ori journal`](JOURNAL.md) | Stores local findings, review references and decisions. | No forge access. |
 | `$ori-delegate` and `$ori-audit` | Save prompts, results and job state. Audit also records findings. Audit repair can deliver new local branches. | The chosen executor can read the assigned source. |
 | `$ori-mr-publish … text only` | Drafts a title and body in chat. | No push or request creation. |
@@ -74,6 +74,17 @@ runner and the chosen manifest with its declared Python packages. Scans
 also use the pinned OSA-K kit. The host executes the project's commands.
 An execution workspace is temporary. Logs and collected evidence return
 to the workstation. Inspect the report for cleanup failures.
+
+[`ori host config`](ORI_CHECK.md#check-profile-limits-and-access) reads local
+configuration, image metadata and reports. Its `--extended` mode and
+`ori host doctor` read system details over SSH. `doctor --extended`
+also lists kernel headers in local archives without uploading the images.
+
+[`ori host status`](ORI_CHECK.md#monitor-hosts) sends a read-only Python
+reader over SSH to the selected host or each configured target. Anyone
+using the same SSH account can see active project names, refs, snapshot
+IDs, stages and resource usage. The live file disappears with the workspace.
+The workstation keeps sampled host and run usage in the report directory.
 
 For audits and runner exports, a project's `repository.private_paths` can
 block transfer when matching paths appear in the selected Git history,

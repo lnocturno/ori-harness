@@ -10,9 +10,9 @@ link back to that checkout.
 | Use `ori` locally | Python 3.11+, Git 2.45+ with `--no-lazy-fetch` and a Git identity for commits |
 | Use skills on a local project | The prerequisites for `ori` and a [coding agent](#choose-an-agent) with access to the checkout |
 | Develop ori-harness | The full checkout with both submodules, GNU Make and `uvx` for lint. See [test prerequisites](../CONTRIBUTING.md#check-a-change). |
-| Run `ori-check` | rsync, OpenSSH and a [worker](ORI_CHECK.md#prepare-the-hosts) |
+| Run `ori-check` | rsync, OpenSSH and a [host](ORI_CHECK.md#prepare-the-hosts) |
 | Review or publish | [GitHub](#connect-github) or [GitLab](#connect-gitlab) CLI access. Publication also requires passing project checks. |
-| Analyze a supported project | Pinned OSA-K, Python 3.14+ with `compression.zstd` and the [worker analyzers](ORI_CHECK.md#install-the-analyzers) |
+| Analyze a supported project | Pinned OSA-K, Python 3.14+ with `compression.zstd` and the [host analyzers](ORI_CHECK.md#install-the-analyzers) |
 
 ## Choose an agent
 
@@ -119,7 +119,7 @@ ori-check plan --ref HEAD
 
 Expect `project` to be `ori-harness`, `base_branch` to be `main` and
 the plan to contain worker stages `lint` and `python`. Planning runs
-without a worker profile. You can now [develop a patch](AGENT_WORKFLOW.md#develop-a-patch)
+without a host profile. You can now [develop a patch](AGENT_WORKFLOW.md#develop-a-patch)
 on a local topic. Keep the installed checkout on `main` while working
 in separate worktrees. It serves every chat using those links.
 
@@ -145,7 +145,7 @@ ori-check plan --repo ../osa-k --ref HEAD
 Keep the primary clone on `main`. For `ori-check`, install `uvx`, Python 3.14+
 with `compression.zstd` and the
 [self-test dependencies](https://github.com/lnocturno/osa-k/blob/main/CONTRIBUTING.md#check-a-change)
-on the worker. From the standalone clone, `ori-check --ref main` runs
+on the host. From the standalone clone, `ori-check --ref main` runs
 lint and the selected checkout's `./osa-k self-test`. The adapter probes
 the resources and checks `python/result.json` against the reported status,
 counts and individual problems. A pass requires at least one test and no skips.
@@ -205,11 +205,11 @@ for that clone. The third checks all [registered checkouts](CONFIGURATION.md#loc
 and reports the harness HEAD and submodule pins. Use `ori project doctor --all --json`
 for the `checkout` revisions and per-project details. Each `readiness` entry has its own status and errors. Any blocked capability
 makes the overall command return nonzero. The checks do not run lint,
-test logins or contact workers.
+test logins or contact hosts.
 
-**Example.** A new harness clone with no worker file can show `dev: PASS`
+**Example.** A new harness clone with no host configuration can show `dev: PASS`
 and `check: BLOCKED`. Local development works. Configure the
-[worker profile](ORI_CHECK.md#install-on-the-workstation) before running
+[host profile](ORI_CHECK.md#install-on-the-workstation) before running
 `ori-check`. The same missing prerequisite blocks `merge` and, for projects
 that support it, `publish`.
 

@@ -25,7 +25,7 @@ and start a fresh chat. The kernel inventory
 reader uses Python and HTTPS access to kernel.org. QLogic imports require
 complete local SCST and Linux history and the tracker in the SCST tree.
 
-For remote checks, [provision the worker](#scst-worker).
+For remote checks, [provision the host](#scst-host).
 Run `ori-check plan --ref master` in the bound clone to preview the
 builds and KUnit.
 
@@ -107,10 +107,10 @@ files and checks teardown and kernel diagnostics. Use `ori-osak` for
 a separate analyzer run. See the [acceptance procedure](SCST_ACCEPTANCE.md)
 when maintaining the adapter.
 
-## SCST worker
+## SCST host
 
-Start with the [worker guide](ORI_CHECK.md). Install Bash, a POSIX shell,
-ShellCheck, gofmt, Perl, uv and Conform on the worker. The checking
+Start with the [host guide](ORI_CHECK.md). Install Bash, a POSIX shell,
+ShellCheck, gofmt, Perl, uv and Conform on the host. The checking
 account must find these tools on its `PATH`.
 
 For KUnit and compiler exports provide a prepared kernel tree with `Module.symvers`
@@ -138,7 +138,7 @@ the SCST style command.
 Follow the [analyzer setup](ORI_CHECK.md#install-the-analyzers) and provide
 a configured kernel build tree with
 `CONFIG_KUNIT=y` or `m`. Install SCST's kernel and userspace build dependencies.
-On the worker, use the same account as `ori-check`. Copy the reviewed
+On the host, use the same account as `ori-check`. Copy the reviewed
 `scripts/sparse_smatch/patches/typeof-address-space.patch` from the target
 SCST revision alongside the standalone installer and run
 
