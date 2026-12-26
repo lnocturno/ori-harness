@@ -11,7 +11,7 @@ Create the files below as you enable features.
 | The language of reports in chat | [Personal report language](#personal-report-language) |
 | The model for delegation, audit, assessment or repair | [`ori-harness/execution.toml`](#executors) |
 | The checkout used for audits or the review queue | [`ori-harness/config.toml`](#local-project-registry) |
-| The machines that run tests and scans | [`ori-check/config.toml`](#workers) |
+| The machines that run tests and scans | [`ori-check/config.toml`](#hosts) |
 | The base branch, commands, forge, languages or contribution rules | [Project manifest and guides](PROJECTS.md) |
 
 The three TOML paths in the table are relative to `$XDG_CONFIG_HOME`
@@ -216,11 +216,11 @@ A different registered clone keeps its entry. Remove an explicit
 `[projects.NAME]` table first. Unbinding leaves files, branches, installed
 links, audit runs and review history in place.
 
-## Workers
+## Hosts
 
 All projects on a workstation share `ori-check/config.toml`. Keep SSH
 destinations, CPU and memory budgets and local image paths here. Use
-[the worker guide](ORI_CHECK.md#install-on-the-workstation) to provision
+[the host guide](ORI_CHECK.md#install-on-the-workstation) to provision
 a machine and edit the [example](../tools/profiles/config.example.toml).
 
 | Selection | Example | Meaning |
@@ -231,5 +231,7 @@ a machine and edit the [example](../tools/profiles/config.example.toml).
 
 `ori project doctor` reads the default file and profile for projects
 with `check`. It cannot confirm SSH access, host capacity or installed
-worker tools. A [local plan](ORI_CHECK.md#run-your-first-check) shows the
-jobs before you allocate a worker.
+tools on the host. Use [`ori host config`](ORI_CHECK.md#check-profile-limits-and-access)
+to inspect all routes and limits offline. Run `ori host doctor` to check
+access and compare machines over SSH. A [local plan](ORI_CHECK.md#run-your-first-check) shows the
+jobs before you select a host.

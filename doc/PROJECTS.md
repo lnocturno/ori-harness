@@ -3,7 +3,7 @@
 An **adapter** is a directory that describes one repository to the harness.
 It can start as two text files. Keep it outside both the product checkout
 and the harness. You can version adapters separately and share them with
-your team. Each developer chooses their own workers and model preferences.
+your team. Each developer chooses their own hosts and model preferences.
 
 This walkthrough adds one capability at a time to a Python project called
 `sample`. Stop after any step. The first two need only the
@@ -132,8 +132,8 @@ ori project show --require check
 ori-check plan --ref HEAD
 ```
 
-Expect `lint` and `python` on the same worker. Planning works
-before SSH setup. To run the plan, [configure a worker](ORI_CHECK.md#install-on-the-workstation),
+Expect `lint` and `python` on the same host. Planning works
+before SSH setup. To run the plan, [configure a host](ORI_CHECK.md#install-on-the-workstation),
 then run `ori-check --ref HEAD` or `ori-check --ref alice/readme`.
 Inspect the printed `report.txt` for the snapshot, stage verdicts and
 test count. Add `"merge"` to the capability list if this project also
@@ -275,7 +275,7 @@ include = ["bin/my-tool"]
 ```
 
 `ori-check` always runs `git diff --check` over the selected range. Independent
-linters run concurrently in a private checkout on the same worker as the
+linters run concurrently in a private checkout on the same host as the
 builds and tests. Declare extra programs on the worker PATH in `lint.tools`.
 The worker probe and reuse fingerprint include these programs and add
 `uvx` automatically for Ruff. Executable wrappers run from
@@ -290,7 +290,7 @@ Set `version` to pin a different Ruff release.
 
 ### Declare remote checks
 
-Each named command runs independently in a private checkout on the worker.
+Each named command runs independently in a private checkout on the host.
 Use an argument array and put any shell logic in a tracked wrapper.
 For a project with a build target, append a separate job.
 

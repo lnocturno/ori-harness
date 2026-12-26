@@ -11,7 +11,7 @@ exact commits you intend to push and records the result.
 - **Prepare reviewable commits.** Reorganize a topic while verifying that
   its final Git tree stays identical.
 - **Check a specific revision.** Run lint, builds and tests on one
-  worker. Reuse a verified result when the inputs still match.
+  host. Reuse a verified result when the inputs still match.
 - **Follow a review across pushes.** Track findings, recheck fixes and
   pick up changed discussions without repeating completed work.
 - **Investigate a question over time.** Keep findings and independent
@@ -48,7 +48,7 @@ and the examples use its `$ori-…` syntax. For other clients, check the
 For a first local change, try
 
 ```text
-$ori-dev Add an example of checking a tag to the worker guide.
+$ori-dev Add an example of checking a tag to the remote checks guide.
 Deliver it on alice/check-tag.
 ```
 
@@ -127,10 +127,11 @@ projects whose adapters support it.
 | --- | --- |
 | Install commands, connect a forge or diagnose setup | [Installation](doc/INSTALLATION.md) |
 | Try a local project, then add checks and PRs | [Project walkthrough and manifest reference](doc/PROJECTS.md) |
-| Choose executors, workers and monitored clones | [Configuration](doc/CONFIGURATION.md) |
+| Choose executors, hosts and monitored clones | [Configuration](doc/CONFIGURATION.md) |
 | See which data and branches a task can touch | [Data and access](doc/DATA.md) |
 | Work on a branch, merge it or publish it | [Agent workflows](doc/AGENT_WORKFLOW.md) |
-| Provision a worker or read a failed report | [Remote checks and analysis](doc/ORI_CHECK.md) |
+| Provision a host or read a failed report | [Remote checks and analysis](doc/ORI_CHECK.md) |
+| Inspect host routes, access, load and run times | [Host monitoring](doc/ORI_CHECK.md#monitor-hosts) |
 | Run a recurring review queue | [Review monitor](doc/MR_MONITOR.md) |
 | Track project issues and deferred review findings | [Project journal](doc/JOURNAL.md) |
 | Investigate, prioritize and repair findings | [Audit](doc/AUDIT.md) |

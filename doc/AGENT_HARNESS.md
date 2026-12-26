@@ -120,6 +120,8 @@ report. The following files own those steps.
 | Run lint | [lint.py](../tools/ori_check/lint.py) executes independent commands in the worker checkout and verifies the range and logs on the worker and workstation. |
 | Run each stage | [worker.py](../tools/ori_check/worker.py) executes the host's jobs. [analyzers.py](../tools/ori_check/analyzers.py) handles native analyzer reports and the shared build context. [resources.py](../tools/ori_check/resources.py) creates the run slice, applies the memory policy and launches stage scopes. |
 | Collect results and clean up | [report.py](../tools/ori_check/report.py) summarizes stage results and guest failures. [timing.py](../tools/ori_check/timing.py) records controller phases and formats the worker timeline. [history.py](../tools/ori_check/history.py) verifies coverage in saved reports for the runner and `ori report verify`. [fingerprint.py](../tools/ori_check/fingerprint.py) fingerprints the execution host for reuse. [guardian.py](../tools/ori_check/guardian.py) cleans up the remote workspace after disconnects. [common.py](../tools/ori_check/common.py) supplies shared Git, JSON and output helpers. |
+| Inspect hosts | [config.py](../workflow/hosts/config.py) shares [profile resolution](../tools/ori_check/profile.py) with the runner. [doctor.py](../workflow/hosts/doctor.py) checks SSH access and reads [host details](../workflow/hosts/machine.py). |
+| Observe host load | [activity.py](../tools/ori_check/activity.py) samples the run and its stages. [occupancy.py](../tools/ori_check/occupancy.py) reads Linux host counters. The [`ori host` commands](../workflow/hosts/cli.py) use [live SSH snapshots](../workflow/hosts/live.py) and [local statistics](../workflow/hosts/stats.py). |
 | Prepare the hosts | The [Fedora host instructions](ORI_CHECK.md#native-fedora-hosts) use [install_analyzers.py](../tools/install_analyzers.py). [build-rootfs.sh](../tools/container/build-rootfs.sh) builds a Fedora image, [wheel_index.py](../tools/container/wheel_index.py) prepares its offline Python index, and [container.sh](../tools/ori_check/container.sh) starts the tmpfs environment on the target. |
 
 ### Adapter boundary
@@ -160,7 +162,7 @@ uses a local GitLab stub and a disposable repository.
 
 ### Check the skill boundaries
 
-Use disposable clones and a development worker. Give a committed topic a
+Use disposable clones and a development host. Give a committed topic a
 regression that fails a project check. Ask `$ori-series-finish` for a report
 only and verify that the branch and working tree stay unchanged. Then
 invoke it normally. Include a failure on the base and verify both issues

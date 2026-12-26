@@ -414,6 +414,10 @@ to see which reviews are in progress. Use `ori mr sync` to refresh the
 The [publication commands](#inspect-the-publication-sequence)
 prepare, publish and verify a single topic on GitHub or GitLab.
 
+Use [`ori host status`](ORI_CHECK.md#monitor-hosts) for live checks and
+scans. `ori host stats --since 24h` summarizes local reports across projects.
+Both commands work outside a bound checkout.
+
 Use `ori report verify DIR --head SHA --base BASE` to verify an
 `ori-check` report. Supply `--branch BRANCH` to check that its local tip
 still matches, or `--require osak` for separate analyzer evidence. Repeat
