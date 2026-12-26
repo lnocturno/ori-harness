@@ -111,7 +111,7 @@ class ProjectJournal(unittest.TestCase):
         self.assertEqual((item["base"], item["head"]), (self.base, self.head))
         self.assertEqual((item["mr"], item["thread"]), (MR, "T1"))
         self.assertEqual(item["assessment_reason"], "Present on develop")
-        self.assertEqual(len(item["notes"]), 2)
+        self.assertEqual(len(item["notes"]), 3)
         self.cli("close", key, "--reason", "Fixed upstream")
         self.assertEqual(self.review()["state"], "closed")
         self.assertEqual(self.cli("list")["total"], 0)
