@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ori_check.profile import config_path
 
-from . import live, table
+from . import live, stats, table
 
 
 def add_commands(group, command):
@@ -14,3 +14,7 @@ def add_commands(group, command):
     status.add_argument("--config", type=Path, default=config_path(), help="host configuration")
     status.add_argument("--watch", action="store_true", help="refresh every two seconds")
     status.set_defaults(display=table.display_status)
+
+    report = command(actions, "stats", "Summarize local check and scan reports", stats.stats)
+    report.add_argument("--since", default="7d", help="time window, e.g. 30m, 24h, 7d (default)")
+    report.add_argument("--hourly", action="store_true", help="show host samples by hour")
