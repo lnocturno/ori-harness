@@ -66,6 +66,15 @@ def probe_command(kit, root, project, scans, database=None):
                              project.config_dir, database), "--format", "json"]
 
 
+def probe_checkpatch(kit, root, profile, config, env):
+    """Probe the bundled script and its runtime even when the diff may be empty."""
+    cmd = project_command(kit, "probe", root, profile, ["checkpatch"], config)
+    data = cli.verified(cmd, cwd=root, env=env)
+    verify_probe(data, ["checkpatch"], {"project": profile})
+    row = data["analyzers"]["checkpatch"]
+    return dict(observed_sha256=row["observed_sha256"], deferred=row["deferred"])
+
+
 def require_observation(name, row):
     if (not isinstance(row, dict) or not names_valid(row.get("deferred"))
             or not isinstance(row.get("observed_sha256"), str)

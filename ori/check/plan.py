@@ -26,6 +26,7 @@ class Coverage:
 
 class Executor(StrEnum):
     LINT = "lint"
+    CHECKPATCH = "checkpatch"
     SCAN = "scan"
     EXPORT = "export"
     COMMAND = "command"
@@ -84,6 +85,11 @@ class RunPlan:
     @property
     def scans(self):
         return frozenset(n for n, s in self.steps.items() if s.executor == Executor.SCAN)
+
+    @cached_property
+    def native(self):
+        return frozenset(n for n, s in self.steps.items()
+                         if s.executor in (Executor.SCAN, Executor.CHECKPATCH))
 
     @property
     def commands(self):

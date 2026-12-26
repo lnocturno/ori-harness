@@ -1,5 +1,7 @@
 """One mandatory worker assignment per project."""
 
+from ori.osak.inventory import CHECKPATCH_RUNTIME
+
 from . import kunit, readiness
 from .plan import Coverage, Executor, Job, RunPlan, Stage
 
@@ -26,7 +28,8 @@ class CheckPlanner:
     def needs_scans(self, selected):
         return False
 
-    needs_drivers = needs_scans
+    def needs_drivers(self, selected):
+        return bool(self.checks.patches)
 
     def validate_selection(self, selected, *, pending=False):
         if selected is not None:
@@ -35,6 +38,8 @@ class CheckPlanner:
     def resolve(self, selected):
         self.validate_selection(selected)
         jobs = [Job("lint", "lint", (Stage("lint", Executor.LINT),))]
+        for name in self.checks.patches:
+            jobs.append(Job(name, "lint", (Stage(name, Executor.CHECKPATCH, max_jobs=1),)))
         if self.build_job:
             jobs.append(self.build_job)
         for name, cmd in self.commands.items():
@@ -53,6 +58,9 @@ class CheckPlanner:
             probe = None
             if task == "lint":
                 tools.update(self.checks.lint_tools)
+            elif task in self.checks.patches:
+                tools.update(CHECKPATCH_RUNTIME)
+                probe = readiness.require_zstd
             elif task == "kunit":
                 tools.update(self.host_tools)
                 probe = self.checks.kunit.probe

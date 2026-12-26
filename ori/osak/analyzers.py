@@ -49,6 +49,13 @@ def command(project, name, drivers, reports, *, database=None):
     return [*cmd, "--require-coverage"]
 
 
+def diff_command(project, name, drivers, reports, base):
+    profile, config = project.checks.patches[name]
+    cmd = cli.command(drivers, profile, "checkpatch", reports / name / "invocation",
+                      config_dir=config)
+    return [*cmd, "--base", base]
+
+
 def shared_build(project, root, dest):
     """Export the database and its ordered target map once per build."""
     database = dest / DB_NAME
@@ -169,24 +176,34 @@ def verify_native_report(project, name, directory, manifest, *, drivers, databas
                 verified.add(producer)
         database = str(Path(receipt["root"]).parent / "reports" / database_stage / DB_NAME)
         export = producer / "export.json"
-    result = kit_reports.verify_report(drivers, directory / kit_reports.ARCHIVE, name, manifest,
-                                       status=status, database=database, export=export,
-                                       build=receipt["build"] if database_stage else None)
-    verify_checkout(policy, name, result, manifest, database)
+    archive = directory / kit_reports.ARCHIVE
+    if name in project.checks.patches:
+        profile, config = project.checks.patches[name]
+        result = kit_reports.verify_diff(drivers, archive, profile, manifest, status)
+        verify_config(name, result, config)
+    else:
+        result = kit_reports.verify_report(drivers, archive, name, manifest, status=status,
+                                           database=database, export=export,
+                                           build=receipt["build"] if database_stage else None)
+        verify_checkout(policy, name, result, manifest, database)
     root = Path(result["cwd"])
     if (receipt and root != Path(receipt["root"])) or (work and root != work):
         raise ValueError(f"{name}: report belongs to a different workspace")
     return result
 
 
-def verify_checkout(policy, name, result, manifest, database=None):
-    """Match the verified run to the workspace and project policy chosen by the harness."""
+def verify_config(name, result, directory):
     cwd = result.get("cwd")
-    config = Path(manifest["osa_k_config"])
+    config = Path(directory)
     if (not isinstance(cwd, str) or not Path(cwd).is_absolute()
             or config.is_absolute() or ".." in config.parts
             or result.get("config_dir") != str(Path(cwd) / config)):
         raise ValueError(f"{name}: expected the snapshot's project configuration")
+
+
+def verify_checkout(policy, name, result, manifest, database=None):
+    """Match the verified run to the workspace and project policy chosen by the harness."""
+    verify_config(name, result, manifest["osa_k_config"])
     if policy.check_metadata:
         entry = manifest["osa_k_project"]["plan"]["checks"][name]
         context = database is None and "build_context" in entry["operations"]

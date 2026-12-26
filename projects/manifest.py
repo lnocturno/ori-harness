@@ -75,9 +75,15 @@ def check_commands(commands):
 
 def check_settings(table):
     """Validate declarative commands before applying any extension hooks."""
-    if not isinstance(table, dict) or table.keys() - {"config_dir", "commands"}:
+    if not isinstance(table, dict) or table.keys() - {"config_dir", "commands", "checkpatch"}:
         raise ValueError("invalid [check] options")
     check_commands(table.get("commands"))
+    if "checkpatch" in table:
+        profiles = table["checkpatch"]
+        if ("config_dir" in table or not isinstance(profiles, dict) or not profiles
+                or not all(re.fullmatch("[a-z][a-z0-9-]*", name) and relative(directory)
+                           for name, directory in profiles.items())):
+            raise ValueError("use [check.checkpatch] with project names and relative directories")
     if "config_dir" in table and not relative(table["config_dir"]):
         raise ValueError("check.config_dir must be a repository-relative directory")
     return table
@@ -86,6 +92,9 @@ def check_settings(table):
 def validate(project):
     if not re.fullmatch(r"[a-z][a-z0-9-]*", project.name):
         raise ValueError(f"invalid project name: {project.name!r}")
+    if project.check and "checkpatch" in project.check:
+        if project.name not in project.check["checkpatch"]:
+            raise ValueError(f"missing check.checkpatch.{project.name}")
     if project.report_language not in ("ru", "en"):
         raise ValueError("expected project.report_language ru or en")
     # Packaged workers read trusted bundled branch names without a Git checkout.

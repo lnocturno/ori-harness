@@ -28,7 +28,7 @@ def add_commands(group):
 
 
 def check_options(p):
-    p.add_argument("--base", help="committed series base for lint")
+    p.add_argument("--base", help="committed series base for lint and Checkpatch")
     p.add_argument(
         "--guest-cpus",
         type=positive,

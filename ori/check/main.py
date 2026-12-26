@@ -66,6 +66,10 @@ def worker_main():
             base = base_environment(run, checks)
             results = {}
             for name in sys.argv[4:]:
+                if name in checks.patches:
+                    results[name] = discovery.probe_checkpatch(
+                        run / "drivers/src/osa-k", run / "src", *checks.patches[name], base)
+                    continue
                 cmd = checks.commands[name]
                 results[name] = cmd.hooks.checkout_probe(run / "src", cmd.environment(base, run))
             print(json.dumps(results))

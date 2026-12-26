@@ -197,8 +197,9 @@ def verify_stage(folder, stage, manifest, project, run, drivers, verified):
             raise ValueError(f"{name}: project command or result differs from the report")
     elif executor == Executor.GUEST:
         project.checks.kunit.verify(folder / name, manifest, status, fields=stage)
-    elif name in run.scans:
-        discovery.require_observation(name, manifest["observations"][name])
+    elif name in run.native:
+        key = "observations" if name in run.scans else "checkout_probe"
+        discovery.require_observation(name, manifest[key][name])
         if run.database_for(name):
             probe = read_object(folder / name / "compiler-probe.json")
             digest = analyzers.checked_observation(probe, name, project.name)
@@ -224,17 +225,16 @@ def verified_failure(run, stage):
     if stage["state"] != "FAIL":
         return False
     executor = run.steps[stage["name"]].executor
-    return executor in {Executor.LINT, Executor.COMMAND, Executor.SCAN,
+    return executor in {Executor.LINT, Executor.COMMAND, Executor.SCAN, Executor.CHECKPATCH,
                         Executor.MODULE, Executor.GUEST}
 
 
 def verify_artifacts(repo, folder, selected, manifest, project, run, *, drivers, collecting=False):
     names = {row["name"] for row in selected}
-    scans = run.scans & names
-    if scans:
+    if run.native & names:
         if not drivers or manifest.get("osa_k") != drivers.commit:
             raise ValueError("evidence belongs to a different driver revision")
-    if scans:
+    if run.scans & names:
         inventory = manifest["osa_k_project"]
         discovery.validate_plan(inventory["plan"], inventory, run.scans)
     verified = set()
