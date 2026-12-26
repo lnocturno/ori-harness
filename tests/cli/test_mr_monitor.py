@@ -1711,13 +1711,21 @@ class InventoryTest(unittest.TestCase):
         finding = {"priority": "medium", "body": "x"}
         with self.assertRaisesRegex(ValueError, "quote"):
             publish(self.monitor, token, {"finding": finding, "position": pos})
-        self.api.get = Mock(return_value={
+        inspected = self.monitor.show(1, token)["discussion_at"]
+        listed = dict(gitlab_version(20), created_at="2026-01-01T00:00:00Z")
+        self.api.get = Mock(side_effect=[[listed], {
             **gitlab_version(20),
             "diffs": [dict(old_path="old.c", new_path="new.c", diff="@@ -4 +4 @@\n-old\n+new\n")],
-        })
-        receipt = publish(self.monitor, token, {
-            "finding": finding, "anchor": {"path": "old.c", "quote": "old", "side": "old"},
-        })
+        }])
+        mr = dict(iid=1, diff_refs=dict(base_sha="a", start_sha="s", head_sha="b"))
+        refs, _ = self.api.diff_refs({}, mr)
+        self.assertEqual(refs["created_at"], listed["created_at"])
+        refreshed = self.api.pin_revision(1)
+        pins = [dict(refreshed, diff=refs), refreshed]
+        with patch.object(self.api, "pin_revision", side_effect=pins):
+            receipt = self.monitor.publish_thread(1, token, inspected, {
+                "finding": finding, "anchor": {"path": "old.c", "quote": "old", "side": "old"},
+            })
         thread = item["discussions"][-1]
         self.assertEqual(
             thread["notes"][0]["position"],
@@ -1732,6 +1740,20 @@ class InventoryTest(unittest.TestCase):
         thread["status"] = "resolved"
         with self.assertRaisesRegex(ValueError, "open registered"):
             self.monitor.update_thread(1, token, receipt["discussion"], "reply")
+
+    def test_diff_version_change_during_placement_blocks_publication(self):
+        item = self.api.add(1)
+        token = self.monitor.claim(1, 20)["token"]
+        submit_passes(self.monitor, token)
+        inspected = self.monitor.show(1, token)["discussion_at"]
+        before = self.api.pin_revision(1)
+        after = dict(before, diff=dict(before["diff"], id=21))
+        with patch.object(self.api, "pin_revision", side_effect=[before, after]):
+            with self.assertRaisesRegex(ValueError, "diff changed"):
+                self.monitor.publish_thread(1, token, inspected, {
+                    "finding": {"priority": "medium", "body": "Finding"},
+                })
+        self.assertFalse(item["discussions"])
 
     def test_reply_only_posts_to_the_inspected_discussion(self):
         ours = {"id": "ours", "status": "open", "notes": [note(1, 1)]}
