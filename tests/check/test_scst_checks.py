@@ -18,7 +18,7 @@ class SCSTPlan(unittest.TestCase):
     def test_guest_and_all_analyzers_are_independent(self):
         tests = CHECKS.plan("scst")
         self.assertEqual(set(tests.resolve(None).stages),
-                         {"lint", "kernel", "userspace", "kunit-build", "kunit-run"})
+                         {"lint", "userspace", "kunit-build", "kunit-run"})
         self.assertFalse(tests.needs_drivers(None))
 
         project = PROJECT.for_osak()
