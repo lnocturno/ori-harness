@@ -52,10 +52,16 @@ the forge thread ID and both full commit IDs. The journal stores these as
 local evidence. It does not contact the forge, reply, resolve or publish.
 
 Retries with the same project, request URL and discussion ID return the
-original ID, even after a new push or closure. Matching open findings can
-also share an ID across sources. The journal matches project, path, title
-and description, ignoring title padding, CRLF differences and trailing
-description whitespace. It keeps the original text, source and assessment.
+original finding ID, even after a new push or closure. If the reviewed head
+or registered base moved before resolution, verify the problem again and
+repeat `add` with both current SHAs. An accepted open finding records each
+verified pair once per thread. The original observation and decision stay
+intact. Inspect the thread again before retrying `ori mr fix defer`. It can
+reuse an identical deferral reply if it is still the last message.
+
+Matching open findings can also share an ID across sources. The journal
+matches project, path, title and description, ignoring title padding, CRLF
+differences and trailing description whitespace.
 
 Check `created`, `state` and `assessment` before treating a deferral as recorded
 and active. A duplicate can refer to an already closed or rejected finding.
