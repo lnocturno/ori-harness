@@ -34,6 +34,29 @@ def describe_request(data, branch_tip, diff_refs, merge_base):
     return item
 
 
+def attach_ci(item, report, merge, parents_of, merge_checks):
+    """Keep head checks and evidence for a specific pair of merge parents separate."""
+    head = (item["version"] or {}).get("head")
+    if report:
+        item["ci"] = CI(**report, current=bool(head and report["commit"] == head))
+    if not head or not merge or merge == head or item["state"] != "open":
+        return
+
+    result = MergeCI(commit=merge, current=False, state="unknown", url=None)
+    item["synthetic_ci"] = result
+    try:
+        result["parents"] = parents_of(merge)
+        if result["parents"] != [item["target_tip"], head]:
+            result["error"] = "unexpected parents"
+            return
+        checks = merge_checks(merge)
+        if checks["commit"] != merge:
+            raise ValueError("checks refer to another merge commit")
+        result.update(checks)
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+        result["error"] = str(error)
+
+
 class ReviewSnapshots:
     """Adapters supply request metadata, native diff coordinates and Git object IDs."""
 
@@ -53,25 +76,7 @@ class ReviewSnapshots:
     def load_ci(self, item, raw, *, summary):
         head = (item["version"] or {}).get("head")
         report, merge = self.ci_evidence(raw, head, summary=summary)
-        if report:
-            item["ci"] = CI(**report, current=bool(head and report["commit"] == head))
-        if not head or not merge or merge == head or item["state"] != "open":
-            return
-
-        # A proposed merge is evidence for one pair of parents, never for the head.
-        result = MergeCI(commit=merge, current=False, state="unknown", url=None)
-        item["synthetic_ci"] = result
-        try:
-            result["parents"] = self.parents_of(merge)
-            if result["parents"] != [item["target_tip"], head]:
-                result["error"] = "unexpected parents"
-                return
-            checks = self.merge_checks(raw, merge)
-            if checks["commit"] != merge:
-                raise ValueError("checks refer to another merge commit")
-            result.update(checks)
-        except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
-            result["error"] = str(error)
+        attach_ci(item, report, merge, self.parents_of, lambda sha: self.merge_checks(raw, sha))
 
     def pin_revision(self, iid) -> Snapshot:
         """Check the live target and patch identity without loading threads or CI jobs."""
