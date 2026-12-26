@@ -231,9 +231,15 @@ for KUnit. By default the command uses the host settings. `--profile NAME`
 applies that profile's route overrides and order. The summary describes
 each candidate independently. A profile can run with just one ready host.
 
-`--osak` shows installed analyzer versions across hosts. Add `--project NAME`
-to use the registered checkout's enabled analyzers, executable overrides,
-variants and shared build requirements. `--extended` adds executable paths,
+`--osak` shows installed analyzer versions across hosts. For Checkpatch,
+`READY` means the host provides Git, Perl and `diff`. The pinned OSA-K
+supplies the script and dictionaries, so there is no host path or version
+to display. After transfer, `osa-k project probe` checks the bundled
+script and verifies that Perl can load `JSON::PP`.
+
+Add `--project NAME` to use the registered checkout's enabled analyzers,
+executable overrides, variants and shared build requirements.
+`--extended` adds executable paths,
 hardware, the running kernel, GiB free and total on the filesystem backing
 `/var/tmp` and the last local full PASS for each matching project and target.
 Disk space and prior results are informational.
@@ -580,8 +586,7 @@ All hosts need cgroup v2 with CPU and memory control, `busctl`, `systemd-run`
 and `systemctl`. The host probe verifies a one-CPU quota on a temporary slice and
 a 1 GiB memory limit on a scope inside it.
 
-For ori-harness, use Git 2.45+, GNU Make, `uvx` and Python 3.14+ with
-`compression.zstd` for the pinned OSA-K CLI.
+For ori-harness, install the [test prerequisites](../CONTRIBUTING.md#check-a-change).
 Both harness submodule revisions must be available on the workstation.
 
 Install the project's [lint tools](PROJECTS.md#configure-worker-lint) on
@@ -594,7 +599,7 @@ project controls its build inputs, suite inventory and evidence requirements.
 
 #### Install the analyzers
 
-To install all seven analyzers on Fedora, copy the standalone
+To prepare a Fedora host for all seven analyzers, copy the standalone
 [install_analyzers.py](../tools/install_analyzers.py) helper to the host
 and run it as the checking account with Python 3.14 or newer. It uses sudo
 for DNF when needed. The controller never runs this step during a check.
@@ -610,10 +615,12 @@ python3 install_analyzers.py status --details
 | Cppcheck | Fedora `cppcheck` 2.22 or newer |
 | Clang Static Analyzer (CSA) | Fedora `clang` |
 | clang-tidy | Fedora `clang-tools-extra` and `python3-pyyaml`, checked for `yaml.CSafeLoader` |
-| Checkpatch | `scripts/checkpatch.pl` from the running kernel's development tree |
+| Checkpatch | Bundled with OSA-K. The host provides Git, diffutils and Perl with `JSON::PP`. |
 
-Use `check-updates` to inspect all seven tools. Repeat `install` to update
-the RPMs, refresh the links and build changed sources. Use `rebuild` to
+Use `check-updates` to inspect the six external tools. Update Checkpatch
+by [updating the OSA-K pin](../CONTRIBUTING.md#update-the-pinned-osa-k).
+Repeat `install` to update the RPMs, refresh the links and build changed
+sources. Use `rebuild` to
 force fresh source builds. The runner prepends `~/.local/share/osa-k/bin`
 to `PATH`. Install the selected project's additional headers separately.
 See [OSA-K's recommended sources](https://github.com/lnocturno/osa-k/blob/main/doc/INSTALLATION.md#recommended-sources).
