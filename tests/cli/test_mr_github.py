@@ -108,6 +108,9 @@ class Fixture(GitHub):
             pr = self.pr
             node = dict(iid=pr["number"], title=pr["title"], url=pr["html_url"],
                         isDraft=pr["draft"], headRefOid=pr["head"]["sha"],
+                        commits=page([dict(commit=dict(oid=pr["head"]["sha"],
+                                                       statusCheckRollup=None))]),
+                        potentialMergeCommit=None,
                         headRefName=pr["head"]["ref"], baseRefName=pr["base"]["ref"],
                         headRepository=dict(nameWithOwner=pr["head"]["repo"]["full_name"]),
                         baseRefOid=pr["base"]["sha"],

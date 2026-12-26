@@ -32,7 +32,7 @@ if path == "graphql" and args.method == "POST":
                 sourceProject=dict(id="gid://gitlab/Project/7"),
                 targetProject=dict(id="gid://gitlab/Project/7"),
                 sourceBranch=row["source_branch"], targetBranch=row["target_branch"],
-                diffHeadSha=row["sha"], approvedBy=dict(nodes=[]),
+                diffHeadSha=row["sha"], approvedBy=dict(nodes=[]), headPipeline=None,
                 diffRefs=dict(baseSha=refs["base_sha"], startSha=refs["start_sha"],
                               headSha=refs["head_sha"]))
     rows = dict(nodes=[node], pageInfo=dict(hasNextPage=False))

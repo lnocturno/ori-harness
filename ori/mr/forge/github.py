@@ -10,7 +10,7 @@ from ori.mr.forge.origin import github_project
 from ori.mr.forge.pages import requests
 from ori.mr.model import CheckResult, Patch
 from ori.mr.review.anchors import locate
-from ori.mr.snapshot import ReviewSnapshots, describe_request
+from ori.mr.snapshot import ReviewSnapshots, attach_ci, describe_request
 
 OPEN_REQUESTS = """
 query OpenRequests($owner: String!, $name: String!, $after: String) {
@@ -24,6 +24,11 @@ query OpenRequests($owner: String!, $name: String!, $after: String) {
         iid: number title url isDraft author { login ... on Node { id } }
         baseRefName baseRefOid baseRef { name target { oid } }
         headRefName headRefOid headRepository { nameWithOwner }
+        commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+        potentialMergeCommit {
+          oid statusCheckRollup { state }
+          parents(first: 3) { nodes { oid } }
+        }
       }
     }
   }
@@ -55,12 +60,23 @@ def metadata(pr, project, iid):
     )
 
 
+def check_summary(commit, project):
+    checks = commit.get("statusCheckRollup")
+    if not checks:
+        return None
+    sha = commit["oid"]
+    return CheckResult(commit=sha, state=rollup({checks["state"].lower()}),
+                       url=f"https://github.com/{project}/commit/{sha}/checks")
+
+
 def listed(pr, project):
     source = pr["headRepository"]
     branch = pr["baseRef"]
     if branch and branch["name"] != pr["baseRefName"]:
         raise ValueError("unexpected GitHub branch reference")
     user = pr["author"]
+    commits = pr["commits"]["nodes"]
+    merge = pr["potentialMergeCommit"] or {}
     return dict(
         iid=pr["iid"], title=pr["title"], web_url=pr["url"], draft=pr["isDraft"],
         author=dict(id=user["id"], username=user["login"]) if user else dict(id="deleted"),
@@ -70,6 +86,9 @@ def listed(pr, project):
         source_branch=pr["headRefName"], target_branch=pr["baseRefName"],
         head=pr["headRefOid"], advertised=pr["baseRefOid"],
         tip=branch["target"]["oid"] if branch else None,
+        checks=check_summary(commits[0]["commit"], project) if commits else None,
+        merge_checks=check_summary(merge, project),
+        parents=[node["oid"] for node in merge["parents"]["nodes"]] if merge else [],
     )
 
 
@@ -156,7 +175,11 @@ class GitHub(ReviewSnapshots):
                     return None, None
                 return dict(base=merge_base(base, head), head=head), None
 
-            return describe_request(row, lambda branch: row["tip"], refs, merge_base)
+            item = describe_request(row, lambda branch: row["tip"], refs, merge_base)
+            merge = row["merge_checks"]
+            attach_ci(item, row["checks"], merge and merge["commit"],
+                      lambda sha: row["parents"], lambda sha: merge)
+            return item
 
         for start in range(0, len(rows), 10):
             group = rows[start:start + 10]
@@ -403,7 +426,7 @@ def rollup(states):
         return "failed"
     if "in_progress" in states:
         return "running"
-    if states & {"pending", "queued", "requested", "waiting"}:
+    if states & {"pending", "queued", "requested", "waiting", "expected"}:
         return "pending"
     if "cancelled" in states:
         return "cancelled"

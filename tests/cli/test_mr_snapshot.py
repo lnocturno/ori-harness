@@ -40,6 +40,7 @@ class GitLabFixture(GitLab):
                     targetProject=dict(id="gid://gitlab/Project/10"),
                     sourceBranch="topic", targetBranch="release/stable", diffHeadSha="head",
                     diffRefs=dict(baseSha=self.base, startSha=self.start, headSha="head"),
+                    headPipeline=None,
                     approvedBy=dict(nodes=[]))
         rows = dict(nodes=[node], pageInfo=dict(hasNextPage=False))
         repo = dict(id="gid://gitlab/Project/10", fullPath=self.project, mergeRequests=rows)
