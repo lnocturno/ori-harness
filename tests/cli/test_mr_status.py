@@ -496,6 +496,32 @@ class StatusOrderTest(unittest.TestCase):
             self.assertEqual(len(line), len(header))
             self.assertEqual(line.index("Change"), header.index("Title"))
 
+    def test_ci_follows_the_widest_visible_title_even_with_spare_room(self):
+        long = dict(self.row(1, "passed"), title="界" * 20, needs_rebase=True)
+        groups = [self.group("app", self.row(2, "draft")), self.group("engine", long)]
+        for width in (160, 272):
+            output = render(groups, width=width, now=0, color=False, links=False)
+            header, _, short, _, wide, *_ = output.splitlines()
+            self.assertEqual(header.index("CI") - header.index("Title"), 40 + 3)
+            self.assertEqual(short.index("—", header.index("Title")), header.index("CI"))
+            self.assertIn(long["title"] + "   —", wide)
+            self.assertLess(len(header), width)
+
+        narrow = render(groups, width=80, now=0, color=False, links=False)
+        header, _, _, _, clipped, *_ = narrow.splitlines()
+        self.assertIn("…", clipped)
+        self.assertIn("↑ Yes", clipped)
+        self.assertEqual(clipped.index("↑") + clipped.count("界"), header.index("Rebase"))
+        self.assertLessEqual(len(header), 80)
+
+    def test_review_fields_move_below_the_title_when_columns_would_disappear(self):
+        row = dict(self.row(1, "pending"), needs_rebase=True, rounds=9)
+        groups = [self.group("engine", row)]
+        plain = render(groups, width=50, now=0, color=False, links=False)
+        for value in ("Change 1", "CI", "Rebase ↑ Yes", "Agent ◷ Pending", "Human", "Rounds 9"):
+            self.assertIn(value, plain)
+        self.assertLessEqual(max(map(len, plain.splitlines())), 50)
+
     def test_only_wide_terminals_request_names_for_visible_ids(self):
         provider = chat_provider(self)
         ref = ChatRef("example", "topic")

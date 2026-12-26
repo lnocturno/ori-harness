@@ -149,7 +149,10 @@ class ReportStatistics(HostCommands):
         self.assertEqual(checks["by_load"][1]["ratio"], 1.5)
         self.assertIsNone(scans["by_load"][0]["ratio"])
         with redirect_stdout(io.StringIO()) as out:
-            table.display_stats(data, True)
+            code = ori_cli.main(["host", "stats", "--since", "1h", "--hourly"])
+        self.assertEqual(code, 0)
+        self.assertIn("P95", out.getvalue())
+        self.assertIn("CPU-h", out.getvalue())
         self.assertIn("1.50x", out.getvalue())
 
     def test_duplicate_host_samples_partial_rows_and_distinct_scan_plans(self):
