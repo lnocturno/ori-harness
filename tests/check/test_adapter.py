@@ -21,6 +21,22 @@ class AdapterSnapshot(unittest.TestCase):
         self.policy = shutil.copytree(FIXTURES / "app", self.home / "sample adapter")
         self.checks = self.policy / "checks"
 
+    def test_worker_excludes_workstation_commands(self):
+        runner = build_runner(self.home / "worker", self.load())
+        with zipfile.ZipFile(runner) as archive:
+            members = set(archive.namelist())
+            self.assertIn("ori/check/main.py", members)
+            self.assertIn("ori/osak/plan.py", members)
+            self.assertRegex(archive.read("ori/check/workstation.sha256"), rb"^[0-9a-f]{64}$")
+            local = [name for name in members if name.startswith("ori/")
+                     and name != "ori/__init__.py"
+                     and not name.startswith(("ori/check/", "ori/osak/"))]
+            self.assertEqual(local, [])
+            self.assertFalse(any(name.startswith("ori/") and name.endswith("/cli.py")
+                                 for name in members))
+            for module in ("controller", "history", "profile", "transport"):
+                self.assertNotIn(f"ori/check/{module}.py", members)
+
     def load(self):
         return projects.Project.load(self.policy / "project.toml", directory=self.policy)
 
