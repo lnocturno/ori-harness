@@ -14,14 +14,14 @@ from unittest.mock import patch
 
 import mr.state as mr_journal
 import ori_cli
-from tests.fixture_projects import bind_fixture
+from agents.chats import ChatRef
 from git_ops import CheckBlocked, CheckError, git
 from mr import chats
 from mr.fix import Author
 from mr.forge.gitlab import GitLab
 from mr.publish import prepare, publish, verify, verify_commit_gitlinks
 
-from agents.chats import ChatRef
+from tests.fixture_projects import bind_fixture
 
 
 class Project(GitLab):

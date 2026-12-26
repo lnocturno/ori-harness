@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ori_check.profile import config_path
+from ori.check.profile import config_path
 
 from . import config, doctor, live, stats, table
 

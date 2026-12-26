@@ -9,7 +9,7 @@ from git_ops import git, main_checkout
 from task_tree import require
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ori_check.snapshot import reject_private_inputs  # noqa: E402
+from ori.check.snapshot import reject_private_inputs  # noqa: E402
 
 import projects as bundled  # noqa: E402
 

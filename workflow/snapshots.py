@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from git_ops import CheckBlocked, CheckError, git, git_predicate
-from ori_check.common import git as git_bytes
-from ori_check.packs import unpack
-from ori_check.snapshot import check_index_flags, has_untracked
+from ori.check.common import git as git_bytes
+from ori.check.packs import unpack
+from ori.check.snapshot import check_index_flags, has_untracked
 
 
 def resolve_commit(repository: Path, value: str) -> str:

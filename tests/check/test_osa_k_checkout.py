@@ -7,10 +7,10 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-from ori_check import analyzers, controller
-from ori_check.common import dump
-from ori_check.profile import Host
-
+from ori.check import controller
+from ori.check.common import dump
+from ori.check.profile import Host
+from ori.osak import analyzers
 from projects import description
 
 

@@ -4,7 +4,7 @@ import hashlib
 import shutil
 from pathlib import Path
 
-from ori_check.common import read_object
+from ori.check.common import read_object
 
 
 def collect_style(work, directory, status):

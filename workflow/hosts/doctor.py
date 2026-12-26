@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files
 from pathlib import Path
 
-from ori_check.transport import ssh
+from ori.check.transport import ssh
 
 from . import live
 from .table import gib, table

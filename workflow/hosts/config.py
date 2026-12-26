@@ -4,7 +4,7 @@ import os
 import time
 
 from git_ops import CheckError
-from ori_check.profile import configured_host, routes
+from ori.check.profile import configured_host, routes
 
 from . import doctor, history, live
 from .table import table

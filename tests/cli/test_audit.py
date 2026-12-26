@@ -18,8 +18,9 @@ import journal_cli
 import ori_cli
 import project_sources as projects
 from audit import cli, records, runner
-from tests.fixture_projects import FIXTURES, bind_fixture
 from git_ops import CheckError, git
+
+from tests.fixture_projects import FIXTURES, bind_fixture
 
 TEST = "app/parser/tests/test_counter.c"
 SECOND = "app/parser/tests/test_errors.c"

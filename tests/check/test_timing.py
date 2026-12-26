@@ -7,9 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ori_check import resources, timing
-from ori_check.activity import Activity
-from ori_check.occupancy import HostUsage
+from ori.check import resources, timing
+from ori.check.activity import Activity
+from ori.check.occupancy import HostUsage
 
 
 class ScopeUsage(unittest.TestCase):

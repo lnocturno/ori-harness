@@ -4,9 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ori_check.common import git, read_object
-from ori_check.history import lookup, verify_collected
-
+from ori.check.common import git, read_object
+from ori.check.history import lookup, verify_collected
 from tests.check.scst_fixtures import PROJECT, SUITE, ReportFixture
 
 

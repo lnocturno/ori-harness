@@ -14,7 +14,7 @@ import mr.cli
 import project_registry
 import snapshots
 from git_ops import CheckBlocked, CheckError, git
-from ori_check.cli import checks
+from ori.check.cli import checks
 from reports import check_report
 
 import install

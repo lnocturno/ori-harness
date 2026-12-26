@@ -308,7 +308,7 @@ Python unittest summary with a nonzero count and a plain `OK` on success.
 Skipped tests change that footer. A build must exit successfully without
 warnings. List extra worker programs in `tools`, string values in `env` and
 a positive `max_jobs` when concurrency needs a cap. See the
-[command schema](../projects/manifest.py) and [verifiers](../tools/ori_check/commands.py)
+[command schema](../projects/manifest.py) and [verifiers](../ori/check/commands.py)
 for accepted names and outputs. A different evidence format needs a verifier.
 
 ### Local prerequisites and skills
@@ -338,12 +338,12 @@ express. Add `extensions = ["checks", "lint"]` under `[project]` and
 supply the corresponding packages. Enable only the packages you provide.
 
 - `checks/__init__.py` exports `CHECKS`, a
-  [ProjectChecks](../tools/ori_check/project.py) instance. Hooks can probe
+  [ProjectChecks](../ori/check/project.py) instance. Hooks can probe
   prerequisites, collect artifacts and verify results. See the
   [OSA-K self-test adapter](../projects/osa-k/checks/__init__.py) for
   verification of a structured result and resource digests.
-- For kernel tests use [`KernelCheckPlanner`](../tools/ori_check/checks.py) with the
-  [KUnit interface](../tools/ori_check/kunit.py). The worker builds in a
+- For kernel tests use [`KernelCheckPlanner`](../ori/check/checks.py) with the
+  [KUnit interface](../ori/check/kunit.py). The worker builds in a
   private checkout. The guest sees that checkout read-only and runs
   `make kunit-run`. The command hook receives the report directory.
   Leave module selection and loading to the project. Verify the native
@@ -355,7 +355,7 @@ supply the corresponding packages. Enable only the packages you provide.
   `kernel_tree_env` to the variable names for the build directory and
   release. The worker fingerprints the selected tree for guest runs.
 - `lint/__init__.py` implements `run_selected(tree, base, head, paths)`
-  for extra [worker lint](../tools/ori_check/lint.py). Return a process exit
+  for extra [worker lint](../ori/check/lint.py). Return a process exit
   code. The optional `collect(tree, dest)` saves additional evidence in the
   stage directory. The optional `verify(folder, check, manifest)` validates
   each result on the worker and again after transfer. Keep verification

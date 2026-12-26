@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from ori_check import capabilities, kunit, resources
-from ori_check.plan import Coverage, Job, RunPlan, SharedBuild
-from ori_check.schedule import run_tasks
+from ori.check import capabilities, kunit, resources
+from ori.check.plan import Coverage, Job, RunPlan, SharedBuild
+from ori.check.schedule import run_tasks
 
 
 class StageScheduling(unittest.TestCase):

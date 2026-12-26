@@ -5,8 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ori_check.common import dump
-
+from ori.check.common import dump
 from tests.check.compare_reports import compare, inventory, kunit_case, read
 
 

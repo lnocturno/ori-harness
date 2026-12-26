@@ -9,10 +9,9 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from ori_check.bundle import build_runner
-from ori_check.report import runner_digest
-
 import projects
+from ori.check.bundle import build_runner
+from ori.check.report import runner_digest
 from tests.check.check_fixtures import FIXTURES, fixture
 
 
@@ -51,8 +50,8 @@ class AdapterSnapshot(unittest.TestCase):
         script = """
 import sys
 sys.path.insert(0, sys.argv[1])
-from ori_check.project import assigned_project
-from ori_check.report import runner_digest
+from ori.check.project import assigned_project
+from ori.check.report import runner_digest
 for name in ("app", "osak:app"):
     selected = assigned_project(name)
     assert selected.directory is None and selected.check_adapter.VALUE == 1
@@ -74,8 +73,8 @@ for name in ("lib", "ori-harness", "osak:driver"):
 import json
 import sys
 sys.path.insert(0, sys.argv[1])
-from ori_check.project import assigned_project
-from ori_check.report import runner_digest
+from ori.check.project import assigned_project
+from ori.check.report import runner_digest
 project = assigned_project(sys.argv[2])
 checks = project.checks
 print(json.dumps([runner_digest(project), sorted(checks.commands), checks.worker_tools,

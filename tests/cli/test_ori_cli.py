@@ -242,8 +242,8 @@ class GitRepositoryTest(unittest.TestCase):
             self.assertEqual(run(task, "rev-parse", "HEAD"), self.head)
 
     def test_dirty_repair_requires_a_clean_patch_history(self):
-        from ori_check.packs import write_packs
-        from ori_check.snapshot import select_source
+        from ori.check.packs import write_packs
+        from ori.check.snapshot import select_source
 
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.repository / "private.log").write_text("local diagnostics")
@@ -278,7 +278,7 @@ class GitRepositoryTest(unittest.TestCase):
         self.assertEqual((self.repository / "tracked.txt").read_text(), "work in progress")
 
     def test_intermediate_gitlink_cannot_carry_a_temporary_snapshot(self):
-        from ori_check.snapshot import select_source
+        from ori.check.snapshot import select_source
 
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         path = "app/lib"
@@ -310,8 +310,8 @@ class GitRepositoryTest(unittest.TestCase):
         self.assertFalse(run(self.repository, "branch", "--list", "fixed"))
 
     def test_delivered_repair_keeps_the_captured_submodule_after_gc(self):
-        from ori_check.packs import unpack, write_packs
-        from ori_check.snapshot import select_source
+        from ori.check.packs import unpack, write_packs
+        from ori.check.snapshot import select_source
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -355,8 +355,8 @@ class GitRepositoryTest(unittest.TestCase):
             self.assertEqual(run(child, "rev-parse", "HEAD"), original_child)
 
     def test_repair_keeps_relative_nested_remote_after_the_worktree_is_removed(self):
-        from ori_check.packs import write_packs
-        from ori_check.snapshot import select_source
+        from ori.check.packs import write_packs
+        from ori.check.snapshot import select_source
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -398,8 +398,8 @@ class GitRepositoryTest(unittest.TestCase):
             run(store, "--git-dir=.", "--work-tree=.", "fetch", "origin")
 
     def test_sparse_repair_materializes_files_outside_the_callers_cone(self):
-        from ori_check.packs import write_packs
-        from ori_check.snapshot import select_source
+        from ori.check.packs import write_packs
+        from ori.check.snapshot import select_source
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

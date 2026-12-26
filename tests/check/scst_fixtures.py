@@ -2,11 +2,10 @@
 
 from unittest.mock import Mock, patch
 
-from ori_check.common import dump, git, oid
-from ori_check.history import verify_collected
-from ori_check.kunit import BUILD, RUN, Guest
-from ori_check.report import SCHEMA, input_id, outcome, runner_digest
-
+from ori.check.common import dump, git, oid
+from ori.check.history import verify_collected
+from ori.check.kunit import BUILD, RUN, Guest
+from ori.check.report import SCHEMA, input_id, outcome, runner_digest
 from projects import description
 
 PROJECT = description("scst")
@@ -70,7 +69,7 @@ def command_row(folder, name, snapshot):
 
 
 def lint_row(folder, manifest, names):
-    from ori_check.lint import sha
+    from ori.check.lint import sha
 
     dest = folder / "lint"
     dest.mkdir()

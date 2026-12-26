@@ -9,12 +9,12 @@ from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from ori_check import analyzers, kunit, worker
-from ori_check.common import dump, git, oid, read_object
-from ori_check.project import ProjectChecks
-from tests.check.test_source import init
-
+from ori.check import kunit, worker
+from ori.check.common import dump, git, oid, read_object
+from ori.check.project import ProjectChecks
+from ori.osak import analyzers
 from tests.check.check_fixtures import fixture, probe, validation
+from tests.check.test_source import init
 
 
 class Worker(unittest.TestCase):

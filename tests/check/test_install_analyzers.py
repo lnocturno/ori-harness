@@ -10,8 +10,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from ori_check.worker import stage_environment
-
+from ori.check.worker import stage_environment
 from tests.check.check_fixtures import fixture
 
 INSTALLER = Path(__file__).resolve().parents[2] / "tools/install_analyzers.py"

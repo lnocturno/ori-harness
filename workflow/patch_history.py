@@ -3,8 +3,8 @@
 import subprocess
 
 from git_ops import CheckBlocked, CheckError, git
-from ori_check.packs import gitlink_store, module_names, object_store
-from ori_check.snapshot import SNAPSHOT_SUBJECT
+from ori.check.packs import gitlink_store, module_names, object_store
+from ori.check.snapshot import SNAPSHOT_SUBJECT
 
 
 def changed_gitlinks(repo, base, head):

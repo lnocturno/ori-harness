@@ -11,9 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ori_check.bundle import build_runner
-
 from install import ROOT as HARNESS
+from ori.check.bundle import build_runner
 from projects import description
 
 SCST = description("scst")

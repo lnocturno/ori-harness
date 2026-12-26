@@ -267,9 +267,9 @@ include = ["tools/cli-*"]
             (self.repo / path).touch()
         self.git("add", ".")
         self.git("commit", "-qm", "add sources")
-        from ori_check.bundle import build_runner
-        from ori_check.lint import verified_checks
-        from ori_check.project import bound_project
+        from ori.check.bundle import build_runner
+        from ori.check.lint import verified_checks
+        from ori.check.project import bound_project
 
         head = self.git("rev-parse", "HEAD")
         project = bound_project(self.repo, head)

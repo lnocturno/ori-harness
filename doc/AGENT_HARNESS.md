@@ -114,30 +114,30 @@ report. The following files own those steps.
 
 | Step | Files |
 | --- | --- |
-| Parse the command and select a profile | [main.py](../tools/ori_check/main.py) defines the two local commands and the worker ZIP entry point. [cli.py](../tools/ori_check/cli.py) handles user options. [profile.py](../tools/ori_check/profile.py) reads host limits and overrides from the user's copy of [config.example.toml](../tools/profiles/config.example.toml). |
-| Select and deliver sources | [snapshot.py](../tools/ori_check/snapshot.py) resolves a ref or captures worktree contents. [packs.py](../tools/ori_check/packs.py) exports and imports Git objects and submodules. [transport.py](../tools/ori_check/transport.py) manages SSH workspaces and rsync delivery. |
-| Select the project | [project.py](../tools/ori_check/project.py) resolves the clone binding and validates the pinned revision on the workstation. Bundle the selected adapter with the worker and keep workstation paths local. |
-| Plan the run | [plan.py](../tools/ori_check/plan.py) maps jobs to components, report stages and the shared build. [controller.py](../tools/ori_check/controller.py) selects one host using [capabilities.py](../tools/ori_check/capabilities.py) and collects evidence. [schedule.py](../tools/ori_check/schedule.py) prioritizes producers and sizes ready jobs. |
-| Run lint | [lint.py](../tools/ori_check/lint.py) executes independent commands in the worker checkout and verifies the range and logs on the worker and workstation. |
-| Run each stage | [worker.py](../tools/ori_check/worker.py) executes the host's jobs. [analyzers.py](../tools/ori_check/analyzers.py) handles native analyzer reports and the shared build context. [resources.py](../tools/ori_check/resources.py) creates the run slice, applies the memory policy and launches stage scopes. |
-| Collect results and clean up | [report.py](../tools/ori_check/report.py) summarizes stage results and guest failures. [timing.py](../tools/ori_check/timing.py) records controller phases and formats the worker timeline. [history.py](../tools/ori_check/history.py) verifies coverage in saved reports for the runner and `ori report verify`. [fingerprint.py](../tools/ori_check/fingerprint.py) fingerprints the execution host for reuse. [guardian.py](../tools/ori_check/guardian.py) cleans up the remote workspace after disconnects. [common.py](../tools/ori_check/common.py) supplies shared Git, JSON and output helpers. |
-| Inspect hosts | [config.py](../workflow/hosts/config.py) shares [profile resolution](../tools/ori_check/profile.py) with the runner. [doctor.py](../workflow/hosts/doctor.py) checks SSH access and reads [host details](../workflow/hosts/machine.py). |
-| Observe host load | [activity.py](../tools/ori_check/activity.py) samples the run and its stages. [occupancy.py](../tools/ori_check/occupancy.py) reads Linux host counters. The [`ori host` commands](../workflow/hosts/cli.py) use [live SSH snapshots](../workflow/hosts/live.py) and [local statistics](../workflow/hosts/stats.py). |
-| Prepare the hosts | The [Fedora host instructions](ORI_CHECK.md#native-fedora-hosts) use [install_analyzers.py](../tools/install_analyzers.py). [build-rootfs.sh](../tools/container/build-rootfs.sh) builds a Fedora image, [wheel_index.py](../tools/container/wheel_index.py) prepares its offline Python index, and [container.sh](../tools/ori_check/container.sh) starts the tmpfs environment on the target. |
+| Parse the command and select a profile | [main.py](../ori/check/main.py) defines the two local commands and the worker ZIP entry point. [cli.py](../ori/check/cli.py) handles user options. [profile.py](../ori/check/profile.py) reads host limits and overrides from the user's copy of [config.example.toml](../tools/profiles/config.example.toml). |
+| Select and deliver sources | [snapshot.py](../ori/check/snapshot.py) resolves a ref or captures worktree contents. [packs.py](../ori/check/packs.py) exports and imports Git objects and submodules. [transport.py](../ori/check/transport.py) manages SSH workspaces and rsync delivery. |
+| Select the project | [project.py](../ori/check/project.py) resolves the clone binding and validates the pinned revision on the workstation. Bundle the selected adapter with the worker and keep workstation paths local. |
+| Plan the run | [plan.py](../ori/check/plan.py) maps jobs to components, report stages and the shared build. [controller.py](../ori/check/controller.py) selects one host using [capabilities.py](../ori/check/capabilities.py) and collects evidence. [schedule.py](../ori/check/schedule.py) prioritizes producers and sizes ready jobs. |
+| Run lint | [lint.py](../ori/check/lint.py) executes independent commands in the worker checkout and verifies the range and logs on the worker and workstation. |
+| Run each stage | [worker.py](../ori/check/worker.py) executes the host's jobs. [analyzers.py](../ori/osak/analyzers.py) handles native analyzer reports and the shared build context. [resources.py](../ori/check/resources.py) creates the run slice, applies the memory policy and launches stage scopes. |
+| Collect results and clean up | [report.py](../ori/check/report.py) summarizes stage results and guest failures. [timing.py](../ori/check/timing.py) records controller phases and formats the worker timeline. [history.py](../ori/check/history.py) verifies coverage in saved reports for the runner and `ori report verify`. [fingerprint.py](../ori/check/fingerprint.py) fingerprints the execution host for reuse. [guardian.py](../ori/check/guardian.py) cleans up the remote workspace after disconnects. [common.py](../ori/check/common.py) supplies shared Git, JSON and output helpers. |
+| Inspect hosts | [config.py](../workflow/hosts/config.py) shares [profile resolution](../ori/check/profile.py) with the runner. [doctor.py](../workflow/hosts/doctor.py) checks SSH access and reads [host details](../workflow/hosts/machine.py). |
+| Observe host load | [activity.py](../ori/check/activity.py) samples the run and its stages. [occupancy.py](../ori/check/occupancy.py) reads Linux host counters. The [`ori host` commands](../workflow/hosts/cli.py) use [live SSH snapshots](../workflow/hosts/live.py) and [local statistics](../workflow/hosts/stats.py). |
+| Prepare the hosts | The [Fedora host instructions](ORI_CHECK.md#native-fedora-hosts) use [install_analyzers.py](../tools/install_analyzers.py). [build-rootfs.sh](../tools/container/build-rootfs.sh) builds a Fedora image, [wheel_index.py](../tools/container/wheel_index.py) prepares its offline Python index, and [container.sh](../ori/check/container.sh) starts the tmpfs environment on the target. |
 
 ### Adapter boundary
 
 The [manifest parser](../projects/manifest.py) checks capabilities and command
 settings. [Adapter](../projects/adapter.py) snapshots the manifest and declared
-Python packages. [ProjectChecks](../tools/ori_check/project.py) binds hooks to
+Python packages. [ProjectChecks](../ori/check/project.py) binds hooks to
 the selected commands. At transfer time the
-[worker packager](../tools/ori_check/bundle.py) writes the same adapter and
-shared sources into one temporary ZIP. [Report identity](../tools/ori_check/report.py)
+[worker packager](../ori/check/bundle.py) writes the same adapter and
+shared sources into one temporary ZIP. [Report identity](../ori/check/report.py)
 includes the adapter digest and the relevant shared sources.
 
-The [check planner](../tools/ori_check/checks.py) combines worker lint, command jobs
-and an optional [guest](../tools/ori_check/kunit.py). A separate
-[scan plan](../tools/ori_check/scans.py) uses the pinned [OSA-K client](../integrations/osa_k/__init__.py).
+The [check planner](../ori/check/checks.py) combines worker lint, command jobs
+and an optional [guest](../ori/check/kunit.py). A separate
+[scan plan](../ori/osak/plan.py) uses the pinned [OSA-K client](../integrations/osa_k/__init__.py).
 The project controls which of these workflows are available.
 See [Python extensions](PROJECTS.md#python-extensions) for the interface.
 
@@ -181,7 +181,7 @@ findings. Check the separate fixed and ignored counts against the changes.
 For both skills, expect one series preparation after PASS and no push.
 Check the original report against the final branch. A recorded rewrite
 with the same base and tree should need no second worker run. Exercise
-[rewrite tracking](../tools/ori_check/rewrites.py) with an unrecorded
+[rewrite tracking](../ori/check/rewrites.py) with an unrecorded
 commit of the same tree and a newer failure on the final tip. Neither
 should allow the old PASS to authorize publication.
 

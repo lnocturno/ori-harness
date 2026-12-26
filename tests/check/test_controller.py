@@ -11,13 +11,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from ori_check import analyzers, capabilities, controller, kunit, resources
-from ori_check.cli import parser
-from ori_check.plan import Coverage, RunPlan
-from ori_check.profile import Host, load_profile
-from ori_check.schedule import run_tasks
-from ori_check.snapshot import Source
-
+from ori.check import capabilities, controller, kunit, resources
+from ori.check.cli import parser
+from ori.check.plan import Coverage, RunPlan
+from ori.check.profile import Host, load_profile
+from ori.check.schedule import run_tasks
+from ori.check.snapshot import Source
+from ori.osak import analyzers
 from tests.check.check_fixtures import fixture, validation
 
 APP = fixture("app")
@@ -687,7 +687,7 @@ for _ in range(60):
             cmd = [
                 sys.executable,
                 "-c",
-                "from ori_check.main import worker_main; worker_main()",
+                "from ori.check.main import worker_main; worker_main()",
                 "_worker",
                 remote,
             ]
@@ -759,7 +759,7 @@ for _ in range(60):
             def open_run():
                 cmd = [
                     "python3",
-                    Path(__file__).resolve().parents[2] / "tools/ori_check/guardian.py",
+                    Path(__file__).resolve().parents[2] / "ori/check/guardian.py",
                     tmp,
                 ]
                 proc = stack.enter_context(
@@ -790,7 +790,7 @@ for _ in range(60):
                 [
                     sys.executable,
                     "-c",
-                    "import sys; from ori_check.guardian import main; main(sys.argv[1], 0.3)",
+                    "import sys; from ori.check.guardian import main; main(sys.argv[1], 0.3)",
                     tmp,
                 ],
                 stdin=subprocess.PIPE,
@@ -810,7 +810,7 @@ for _ in range(60):
 
 class CompletedEvidence(unittest.TestCase):
     def test_guest_panic_visible_without_native_result(self):
-        from ori_check.report import overview
+        from ori.check.report import overview
 
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -883,8 +883,8 @@ class CompletedEvidence(unittest.TestCase):
 
 class WorktreeSnapshot(unittest.TestCase):
     def test_capture_checks_current_files_and_leaves_the_source_index_alone(self):
-        from ori_check.common import git, oid
-        from ori_check.snapshot import snapshot
+        from ori.check.common import git, oid
+        from ori.check.snapshot import snapshot
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "app"

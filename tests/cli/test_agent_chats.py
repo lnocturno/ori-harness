@@ -8,8 +8,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from agents import chats
 from agents.chats import ChatRef
+
+from agents import chats
 
 
 class ChatTest(unittest.TestCase):

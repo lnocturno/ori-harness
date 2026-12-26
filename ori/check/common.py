@@ -6,8 +6,8 @@ from pathlib import Path
 _output_lock = threading.Lock()
 
 
-# The package lives in tools/ locally and at the root of the ZIP on a worker.
-HERE = Path(__file__).resolve().parents[1]
+# In a worker, ori/check/common.py is inside the executable ZIP.
+HERE = Path(__file__).resolve().parents[2]
 
 
 def git(repo, *args, env=None):

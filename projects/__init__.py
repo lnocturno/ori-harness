@@ -131,7 +131,7 @@ class Project:
     def check_adapter(self):
         adapter = self.adapter.module("checks")
         if adapter is not None:
-            from ori_check.project import ProjectChecks
+            from ori.check.project import ProjectChecks
 
             for field in ("CHECKS", "OSAK"):
                 if field == "OSAK" and not hasattr(adapter, field):
@@ -153,8 +153,8 @@ class Project:
 
     @cached_property
     def checks(self):
-        from ori_check.project import ProjectChecks
-        from ori_check.scans import OsaKPlan
+        from ori.check.project import ProjectChecks
+        from ori.osak.plan import OsaKPlan
 
         if not self.check:
             raise ValueError(f"{self.name} does not support check")

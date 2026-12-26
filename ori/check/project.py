@@ -6,11 +6,11 @@ from importlib.resources import files
 
 import projects
 from integrations.osa_k import discovery
+from ori.osak.plan import ScanPolicy
 
 from .checks import CheckPlanner
 from .commands import Command, CommandHooks
 from .kunit import KUnit
-from .scans import ScanPolicy
 
 
 @dataclass(frozen=True)

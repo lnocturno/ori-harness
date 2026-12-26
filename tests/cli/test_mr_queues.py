@@ -12,10 +12,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import ori_cli
-from tests.fixture_projects import bind_fixture, fixture
 from git_ops import git
+
 from tests.cli.test_mr_github import VIEWER, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab
+from tests.fixture_projects import bind_fixture, fixture
 
 
 class RegisteredQueuesTest(unittest.TestCase):

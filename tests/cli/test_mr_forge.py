@@ -11,11 +11,12 @@ from unittest.mock import patch
 
 import mr.publish as mr_publication
 import ori_cli
-from tests.fixture_projects import FIXTURES, bind_fixture, fixture
 from git_ops import git
 from mr.forge.bind import open_forge, projects
 from mr.forge.gitlab import GitLab
+
 from tests.cli.test_mr_monitor import FakeGitLab
+from tests.fixture_projects import FIXTURES, bind_fixture, fixture
 
 
 class BoundMRTest(unittest.TestCase):

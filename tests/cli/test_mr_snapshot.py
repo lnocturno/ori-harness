@@ -11,6 +11,7 @@ from mr.model import digest
 from mr.publish import read_pinned_mr, source_mr
 from mr.review.plan import classify
 from mr.review.session import Review
+
 from tests.cli.test_mr_github import MESSAGES, Fixture
 
 

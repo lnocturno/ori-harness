@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from entry_points import HARNESS_ENTRY_POINTS
+
 from tests.fixture_projects import FIXTURES
 
 

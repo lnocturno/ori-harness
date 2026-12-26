@@ -10,18 +10,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ori_check import analyzers, cli, controller, transport
-from ori_check.bundle import build_runner
-from ori_check.common import git, oid
-from ori_check.controller import Node
-from ori_check.fingerprint import fingerprint
-from ori_check.profile import Host
-from ori_check.project import bound_project
-from ori_check.snapshot import select_source, snapshot
-from ori_check.transport import prepare_transfer
-from tests.check.test_source import init
-
+from ori.check import cli, controller, transport
+from ori.check.bundle import build_runner
+from ori.check.common import git, oid
+from ori.check.controller import Node
+from ori.check.fingerprint import fingerprint
+from ori.check.profile import Host
+from ori.check.project import bound_project
+from ori.check.snapshot import select_source, snapshot
+from ori.check.transport import prepare_transfer
+from ori.osak import analyzers
 from tests.check.check_fixtures import app_run, fixture
+from tests.check.test_source import init
 
 
 class TransportDeadlines(unittest.TestCase):
@@ -52,7 +52,7 @@ class TransportDeadlines(unittest.TestCase):
     def test_scope_and_build_overrides_invalidate_saved_results(self):
         with (tempfile.TemporaryDirectory() as tmp,
               patch.object(Path, "home", return_value=Path(tmp)),
-              patch("ori_check.fingerprint.shutil.which", return_value=None)):
+              patch("ori.check.fingerprint.shutil.which", return_value=None)):
             for key in ("EXAMPLE_SCOPE", "MAKEFLAGS"):
                 with self.subTest(key=key), patch.dict(os.environ, {key: ""}):
                     original = fingerprint(extra_env=("EXAMPLE_SCOPE",))
@@ -60,7 +60,7 @@ class TransportDeadlines(unittest.TestCase):
                     self.assertNotEqual(original, fingerprint(extra_env=("EXAMPLE_SCOPE",)))
 
     def test_project_overrides_do_not_change_an_unrelated_fingerprint(self):
-        with patch("ori_check.fingerprint.shutil.which", return_value=None):
+        with patch("ori.check.fingerprint.shutil.which", return_value=None):
             tree = ("EXAMPLE_TREE", "EXAMPLE_RELEASE")
             scope = ("EXAMPLE_FLAGS",)
             for key in (*tree, *scope):
@@ -97,7 +97,7 @@ class TransportDeadlines(unittest.TestCase):
     def test_managed_tool_identity_includes_entry_name_and_executability(self):
         with (tempfile.TemporaryDirectory() as tmp,
               patch.object(Path, "home", return_value=Path(tmp)),
-              patch("ori_check.fingerprint.shutil.which", return_value=None)):
+              patch("ori.check.fingerprint.shutil.which", return_value=None)):
             binary = Path(tmp) / "build"
             binary.touch(mode=0o755)
             link = Path(tmp) / ".local/share/osa-k/bin/sparse"

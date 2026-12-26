@@ -10,17 +10,16 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from ori_check import analyzers
-from ori_check.cli import local, parser
-from ori_check.common import dump, git, oid, read_object
-from ori_check.history import lookup, report_directory, verify_collected
-from ori_check.report import SCHEMA, input_id, outcome, runner_digest
-from ori_check.rewrites import directory, record_rewrite
-from ori_check.snapshot import Source
-from tests.check.test_source import init
-
+from ori.check.cli import local, parser
+from ori.check.common import dump, git, oid, read_object
+from ori.check.history import lookup, report_directory, verify_collected
+from ori.check.report import SCHEMA, input_id, outcome, runner_digest
+from ori.check.rewrites import directory, record_rewrite
+from ori.check.snapshot import Source
+from ori.osak import analyzers
 from tests.check.check_fixtures import KIT, fixture, read_export, read_response
 from tests.check.driver_reports import DriverReports, write_guest
+from tests.check.test_source import init
 
 
 class CheckHistory(unittest.TestCase):
@@ -48,11 +47,11 @@ class CheckHistory(unittest.TestCase):
         self.drivers = Source(KIT, "a" * 40, "a" * 40)
         self.enterContext(patch.object(analyzers, "analyzer_source", return_value=self.drivers))
         self.remote_run = self.enterContext(
-            patch("ori_check.controller.with_target", return_value=0)
+            patch("ori.check.controller.with_target", return_value=0)
         )
-        self.environment = self.enterContext(patch("ori_check.cli.environment_key",
+        self.environment = self.enterContext(patch("ori.check.cli.environment_key",
                                                    return_value="b" * 64))
-        self.enterContext(patch("ori_check.controller.confirm_environment"))
+        self.enterContext(patch("ori.check.controller.confirm_environment"))
 
     def options(self, *args):
         base = [] if self.project.osak_only else ["--base", self.reports.base]
@@ -95,7 +94,7 @@ class CheckHistory(unittest.TestCase):
         self.environment.return_value = "c" * 64
         self.fresh(*args)
         self.environment.return_value = "b" * 64
-        with patch("ori_check.history.runner_digest", return_value="d" * 64):
+        with patch("ori.check.history.runner_digest", return_value="d" * 64):
             self.fresh(*args)
         self.saved(0, report)
         path = report / "input.json"
@@ -250,7 +249,7 @@ class CheckHistory(unittest.TestCase):
         self.assertEqual((full / "input.json").read_bytes(), original)
         self.fresh("--fresh")
         self.fresh("--reuse", "--base", final)
-        with patch("ori_check.history.runner_digest", return_value="changed"):
+        with patch("ori.check.history.runner_digest", return_value="changed"):
             self.fresh("--reuse")
         self.environment.return_value = "changed"
         self.fresh("--reuse")

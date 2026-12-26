@@ -13,13 +13,13 @@ from unittest.mock import patch
 import branches
 import mr.publish as publisher
 import ori_cli
-from tests.fixture_projects import bind_fixture, fixture
+from agents.chats import ChatRef
 from git_ops import git
 from mr import chats
-from tests.cli.test_mr_github import Fixture
-from tests.check.driver_reports import DriverReports
 
-from agents.chats import ChatRef
+from tests.check.driver_reports import DriverReports
+from tests.cli.test_mr_github import Fixture
+from tests.fixture_projects import bind_fixture, fixture
 
 UPSTREAM = "https://github.com/example/driver.git"
 DRIVER = "https://github.com/example/sdk.git"
@@ -222,7 +222,7 @@ class CheckedPublicationTest(Publication):
         self.assertFalse(self.path.with_suffix(".json.attempt").exists())
 
     def test_different_range_cannot_authorize_the_same_commit(self):
-        from ori_check.common import dump, read_object
+        from ori.check.common import dump, read_object
 
         folder = self.reports.save()
         manifest = folder / "input.json"

@@ -5,13 +5,13 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from ori_check import analyzers, kunit
-from ori_check.commands import unittest_count
-from ori_check.plan import Coverage, Job, RunPlan, SharedBuild, Stage
-from ori_check.project import ProjectChecks, assignment_key
-from ori_check.report import outcome
-from ori_check.scans import OsaKPlan
-
+from ori.check import kunit
+from ori.check.commands import unittest_count
+from ori.check.plan import Coverage, Job, RunPlan, SharedBuild, Stage
+from ori.check.project import ProjectChecks, assignment_key
+from ori.check.report import outcome
+from ori.osak import analyzers
+from ori.osak.plan import OsaKPlan
 from projects import Project, manifest
 from tests.check.check_fixtures import fixture, validation
 

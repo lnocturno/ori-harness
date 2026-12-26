@@ -4,9 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from ori_check.common import dump
-
 from integrations.osa_k import reports as evidence
+from ori.check.common import dump
 from projects import Project, description
 
 KIT = Path(__file__).resolve().parents[2] / "vendor/osa-k"

@@ -4,9 +4,9 @@ import math
 import time
 from functools import lru_cache
 
-from ori_check.common import read_object
-from ori_check.history import report_root
-from ori_check.report import SCHEMA
+from ori.check.common import read_object
+from ori.check.history import report_root
+from ori.check.report import SCHEMA
 
 
 def folders():

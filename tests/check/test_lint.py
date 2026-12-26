@@ -7,11 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ori_check import lint
-from ori_check.bundle import build_runner
-from ori_check.common import git, oid
-from ori_check.snapshot import series_base
-
+from ori.check import lint
+from ori.check.bundle import build_runner
+from ori.check.common import git, oid
+from ori.check.snapshot import series_base
 from projects import LintPlan, Project
 
 

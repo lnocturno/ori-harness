@@ -8,8 +8,9 @@ from pathlib import Path
 
 from integrations.osa_k import discovery
 from integrations.osa_k import reports as kit_reports
+from ori.osak import analyzers
 
-from . import analyzers, kunit
+from . import kunit
 from .commands import build_warnings
 from .common import git, read_object
 from .plan import Executor

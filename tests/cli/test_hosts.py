@@ -14,7 +14,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import ori_cli
 from hosts import config, doctor, history, live, probe, table
-from ori_check.report import SCHEMA
+
+from ori.check.report import SCHEMA
 
 
 class HostCommands(unittest.TestCase):

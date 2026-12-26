@@ -11,8 +11,8 @@ from types import SimpleNamespace
 
 from git_ops import CheckError, git
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from ori_check.packs import unpack, write_packs  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ori.check.packs import unpack, write_packs  # noqa: E402
 
 
 def require(ok, message):
