@@ -15,7 +15,7 @@ from ori.mr.forge.origin import project_from_origin
 from ori.mr.forge.pages import requests
 from ori.mr.model import CheckResult, DiffRefs, Discussion, Finding, Note, Patch
 from ori.mr.review.anchors import locate
-from ori.mr.snapshot import ReviewSnapshots, describe_request
+from ori.mr.snapshot import ReviewSnapshots, attach_ci, describe_request
 
 OPEN_REQUESTS = """
 query Inventory($path: ID!, $after: String) {
@@ -28,6 +28,7 @@ query Inventory($path: ID!, $after: String) {
         iid title webUrl draft author { id username name }
         sourceProject { id } targetProject { id } sourceBranch targetBranch
         diffHeadSha diffRefs { baseSha startSha headSha }
+        headPipeline { sha status path mergeRequestEventType }
         approvedBy(first: 2) { nodes { id } }
       }
     }
@@ -85,6 +86,7 @@ def listed(row, host, project_id):
         target_repository=f"gitlab/{host}/{project_id}",
         source_branch=row["sourceBranch"], target_branch=row["targetBranch"],
         head=row["diffHeadSha"], refs=row["diffRefs"], approvals=row.get("approvedBy"),
+        pipeline=row["headPipeline"],
     )
 
 
@@ -193,6 +195,15 @@ class GitLab(ReviewSnapshots):
             item = describe_request(row, lambda branch: tips[branch].result(),
                                     lambda: self.diff_refs(row, mr), merge_base)
             item["approvals"] = row["approvals"]
+            pipeline = row["pipeline"]
+            if pipeline:
+                report = pipeline_result(pipeline)
+                if path := pipeline["path"]:
+                    report["url"] = f"https://{self.host}{path}"
+                synthetic = pipeline["mergeRequestEventType"] in ("MERGED_RESULT", "MERGE_TRAIN")
+                attach_ci(item, None if synthetic else report,
+                          report["commit"] if synthetic else None,
+                          self.parents_of, lambda sha: report)
             return item
 
         for row in rows:
@@ -368,11 +379,12 @@ class GitLab(ReviewSnapshots):
 def pipeline_result(pipeline) -> CheckResult | None:
     if not pipeline:
         return None
-    status = pipeline.get("status")
+    status = (pipeline.get("status") or "").lower()
     state = {
         "success": "passed", "failed": "failed", "canceled": "cancelled", "skipped": "skipped",
         "running": "running", "created": "pending", "preparing": "pending", "pending": "pending",
         "waiting_for_resource": "pending", "scheduled": "pending", "manual": "pending",
+        "waiting_for_callback": "pending", "canceling": "running",
     }.get(status, "unknown")
     return CheckResult(commit=pipeline.get("sha"), state=state, url=pipeline.get("web_url"))
 

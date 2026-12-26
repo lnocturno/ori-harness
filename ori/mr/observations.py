@@ -8,9 +8,16 @@ from ori.mr.threads import completion_marker, fingerprint, summarize_threads
 
 
 def compact(item):
-    """Keep the evidence needed for a view, omitting bodies, patches and CI."""
+    """Keep only summary fields, excluding bodies, patches, job details and errors."""
     row = {k: item[k] for k in ("iid", "author", "draft", "title", "web_url", "state",
                                "version", "diff", "order", "target_tip") if k in item}
+    for key in ("ci", "synthetic_ci"):
+        checks = item.get(key)
+        if checks and checks.get("commit"):
+            row[key] = {k: checks[k] for k in ("commit", "state", "url", "current", "parents")
+                        if k in checks}
+        else:
+            row[key] = None
     marker = completion_marker(item["version"])
     row["discussions"] = []
     for discussion in item["discussions"]:
