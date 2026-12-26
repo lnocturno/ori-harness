@@ -10,7 +10,7 @@ from importlib.resources import files
 
 from git_ops import CheckError
 from ori.check.profile import ssh_target
-from ori.check.transport import ssh
+from ori.common.ssh import ssh
 
 from . import history
 

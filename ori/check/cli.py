@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .common import dump, git, read_object, say
+from .common import command_errors, dump, git, read_object, say
 from .history import lookup, report_directory, same_run_settings
 from .profile import config_path, host_settings, load_profile
 from .project import bound_project
@@ -198,3 +198,20 @@ def local(args):
         dump(out / "harness-error.json", failure)
         print(f"Harness error: {out / 'harness-error.json'}", file=sys.stderr)
         raise
+
+
+def check_main():
+    with command_errors():
+        _local(osak=False)
+
+
+def osak_main():
+    with command_errors():
+        _local(osak=True)
+
+
+def _local(*, osak):
+    args = sys.argv[1:]
+    preview = args[:1] == ["plan"]
+    options = parser(preview=preview, osak=osak)
+    sys.exit(local(options.parse_args(args[1:] if preview else args)))

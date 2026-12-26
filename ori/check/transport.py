@@ -12,23 +12,12 @@ import time
 from functools import partial
 from importlib.resources import files
 
+from ori.common.ssh import SSH, ssh
+
 from .packs import write_packs
 
 SETUP_TIMEOUT = 90
 TRANSFER_TIMEOUT = 900
-
-
-SSH = [
-    "ssh",
-    "-oBatchMode=yes",
-    "-oConnectTimeout=6",
-    "-oServerAliveInterval=6",
-    "-oServerAliveCountMax=2",
-]
-
-
-def ssh(host, args):
-    return [*SSH, "--", host, shlex.join([str(x) for x in args])]
 
 
 def bounded(command, label, timeout, *, check=True, **kwargs):

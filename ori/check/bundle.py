@@ -1,5 +1,6 @@
 """Use one snapshot of the shared sources for report identity and worker transfer."""
 
+import hashlib
 import zipfile
 from functools import cache
 from importlib.resources import files
@@ -19,6 +20,18 @@ def runtime_files():
     resources = {"ori/__init__.py": files("ori").joinpath("__init__.py").read_bytes()}
     for package in ("check", "osak"):
         resources.update(sources(files(f"ori.{package}"), f"ori/{package}"))
+    # Report reuse depends on workstation policy too. Send its fingerprint
+    # instead of the controller, SSH transport and local command parsers.
+    identity = "ori/check/workstation.sha256"
+    packaged = files("ori.check") / "workstation.sha256"
+    if packaged.is_file():
+        resources[identity] = packaged.read_bytes()
+    else:
+        digest = hashlib.sha256()
+        for name in ("cli", "controller", "history", "profile", "rewrites", "transport"):
+            digest.update(hashlib.sha256(resources.pop(f"ori/check/{name}.py")).digest())
+        digest.update((files("ori.common") / "ssh.py").read_bytes())
+        resources[identity] = digest.hexdigest().encode()
     resources.update(sources(files("integrations"), "integrations"))
     shared = files("projects")
     for name in ("__init__.py", "adapter.py", "manifest.py", "patch_lint.py"):

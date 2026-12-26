@@ -16,6 +16,7 @@ from functools import cache
 from pathlib import Path
 
 from integrations.osa_k import discovery
+from ori.common.ssh import ssh
 from ori.osak import analyzers
 
 from . import kunit
@@ -35,7 +36,6 @@ from .transport import (
     environment,
     environment_key,
     prepare_transfer,
-    ssh,
     sync,
     workspace,
 )
