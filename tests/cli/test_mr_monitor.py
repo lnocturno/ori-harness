@@ -14,7 +14,6 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import ori.mr.review.passes as mr_passes
-from ori.mr.cli import status_table
 from ori.mr.forge.gitlab import GitLab, discussion_item, note_item
 from ori.mr.forge.origin import project_from_origin
 from ori.mr.inventory import fetch
@@ -22,8 +21,17 @@ from ori.mr.monitor import Monitor, queue_status
 from ori.mr.review.messages import Messages
 from ori.mr.review.session import CLAIM_SECONDS, Review
 from ori.mr.state import digest
+from ori.mr.table import monitor_table
+from ori.ui.console import console
 
 MESSAGES = Messages("ru")
+
+
+def status_table(status):
+    out = console()
+    with out.capture() as result:
+        out.print(monitor_table(status))
+    return result.get()
 
 
 def ori_monitor(api, db):

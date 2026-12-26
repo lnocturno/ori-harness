@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -26,10 +27,31 @@ from ori.mr.review.session import Review
 from ori.mr.threads import completion_marker
 from ori.project import registry as project_registry
 from ori.project.registry import LocalProject
+from ori.ui.console import console
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab
 from tests.cli.test_mr_snapshot import GitLabFixture
 from tests.fixture_projects import fixture
+
+
+def render(groups, *, width, now, color, links):
+    stream = io.StringIO()
+    stream.isatty = lambda: links
+    with redirect_stdout(stream), patch.dict(os.environ, TERM="xterm-256color"):
+        if color:
+            os.environ.pop("NO_COLOR", None)
+        else:
+            os.environ["NO_COLOR"] = "1"
+        out = console()
+        out.width = width
+        mr_table.overview(out, groups, now)
+    return stream.getvalue()
+
+
+def labels(output, url):
+    # Rich gives each link a terminal-specific identifier.
+    plain = re.sub(r"\033\[[0-9;]*m", "", output)
+    return re.findall(r"\033\]8;[^;]*;" + re.escape(url) + r"\033\\(.*?)\033\]8;;\033\\", plain)
 
 
 def thread(tid, author, body, state="open"):
@@ -224,7 +246,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertNotIn("Patch work", json.dumps(row))
         provider.names.assert_not_called()
         result = ori_cli.execute(ori_cli.parse_args(["mr", "status"]))
-        wide = mr_table.table(result["projects"], width=140, now=0, color=False, links=True)
+        wide = render(result["projects"], width=140, now=0, color=False, links=True)
         self.assertIn("↗ Patch work", wide)
         provider.names.assert_called_once_with({"author"})
         chats.database().write_bytes(b"not a database")
@@ -376,20 +398,21 @@ class PersonalStatusTest(unittest.TestCase):
         self.complete()
         row = self.summary()
         row.update(mine=True, title="Fix\ncontrol\033", web_url="https://example.org/1")
-        child = dict(row, iid=2, reference="!2", mine=False,
+        child = dict(row, iid=2, reference="!2", mine=False, web_url="https://example.org/2",
                      version=dict(self.version, source_branch="leaf", target_branch="topic",
                                   target_repository=self.version["source_repository"]))
-        fork = dict(child, iid=3, reference="!3",
+        fork = dict(child, iid=3, reference="!3", web_url="https://example.org/3",
                     version=dict(child["version"], target_repository="fork"))
         rows = mr_status.stack([child, row, fork])
         self.assertEqual([(r["iid"], r["parent"]) for r in rows], [(1, None), (2, 1), (3, None)])
         group = dict(name="app", maintainer=True, errors=[], merge_requests=rows, forge="gitlab")
-        plain = mr_table.table([group], width=80, now=0, color=False, links=False)
+        plain = render([group], width=80, now=0, color=False, links=False)
         self.assertIn("★ 1", plain)
         self.assertIn("└─2", plain)
         self.assertNotIn("\033", plain)
-        rich = mr_table.table([group], width=80, now=0, color=True, links=True)
-        self.assertIn("\033]8;;https://example.org/1\033\\1\033]8;;", rich)
+        rich = render([group], width=80, now=0, color=True, links=True)
+        for iid in (1, 2, 3):
+            self.assertEqual(labels(rich, f"https://example.org/{iid}"), [str(iid)])
         self.assertIn("\033[32m", rich)
         self.assertNotIn("control\033", rich)
 
@@ -417,16 +440,16 @@ class StatusOrderTest(unittest.TestCase):
             dict(self.row(4, "unknown"), ci=None, version=None, needs_rebase=None),
         ]
         groups = [self.group("app", *rows)]
-        plain = mr_table.table(groups, width=80, now=0, color=False, links=False)
+        plain = render(groups, width=80, now=0, color=False, links=False)
         header, _, *lines = plain.splitlines()
         for line, ci, rebase in zip(lines, ["✓ M✗", "?", "—", "?"], ["↑ Yes", "—", "—", "?"]):
-            self.assertEqual(len(line), 80)
-            self.assertEqual(line[header.index("CI"):header.index("REBASE")].strip(), ci)
-            self.assertEqual(line[header.index("REBASE"):header.index("AGENT")].strip(), rebase)
+            self.assertEqual(len(line), len(header))
+            self.assertEqual(line[header.index("CI"):header.index("Rebase")].strip(), ci)
+            self.assertEqual(line[header.index("Rebase"):header.index("Agent")].strip(), rebase)
         self.assertNotIn(url, plain)
-        rich = mr_table.table(groups, width=120, now=0, color=True, links=True)
-        self.assertIn(f"\033]8;;{url}\033\\✓\033]8;;", rich)
-        self.assertIn(f"\033]8;;{url}/merge\033\\M✗\033]8;;", rich)
+        rich = render(groups, width=120, now=0, color=True, links=True)
+        self.assertEqual(labels(rich, url), ["✓", "?"])
+        self.assertEqual(labels(rich, url + "/merge"), ["M✗"])
 
     def test_chat_cell_and_ownership_marker_align_across_stacks(self):
         chat_provider(self)
@@ -435,26 +458,26 @@ class StatusOrderTest(unittest.TestCase):
         child = dict(self.row(2, "passed"), mine=True, parent=1, chat=chat)
         other = dict(self.row(301, "draft"), mine=True)
         groups = [dict(self.group("app", parent, child, other), maintainer=True)]
-        plain = mr_table.table(groups, width=80, now=0, color=False, links=False)
+        plain = render(groups, width=80, now=0, color=False, links=False)
         header, _, first, second, third, _, _ = plain.splitlines()
         self.assertIn("★ └─2", second)
         self.assertIn("★ 301", third)
         self.assertEqual(second.index("★"), third.index("★"))
         self.assertEqual(first.index("1"), header.index("MR"))
-        start = header.index("CHAT")
+        start = header.index("Chat")
         for line, cell in [(first, " —  "), (second, " ↗  "), (third, " —  ")]:
             self.assertEqual(line[start:start + 4], cell)
-            self.assertEqual(line.index("Change"), header.index("TITLE"))
-            self.assertEqual(len(line), 80)
+            self.assertEqual(line.index("Change"), header.index("Title"))
+            self.assertEqual(len(line), len(header))
         self.assertNotIn("\033", plain)
         self.assertNotIn(chat.url, plain)
-        rich = mr_table.table(groups, width=80, now=0, color=True, links=True)
-        self.assertIn("\033]8;;https://example.org/2\033\\2\033]8;;\033\\", rich)
-        cell = f"\033]8;;{chat.url}\033\\ ↗  \033]8;;\033\\"
-        self.assertIn(f"\033[36m{cell}\033[0m", rich)
+        rich = render(groups, width=80, now=0, color=True, links=True)
+        self.assertEqual(labels(rich, "https://example.org/2"), ["2"])
+        self.assertEqual(labels(rich, chat.url), [" ↗  "])
+        self.assertIn("\033[36m", rich)
         self.assertEqual(rich.count("example://"), 1)
-        mono = mr_table.table(groups, width=80, now=0, color=False, links=True)
-        self.assertIn(cell, mono)
+        mono = render(groups, width=80, now=0, color=False, links=True)
+        self.assertEqual(labels(mono, chat.url), [" ↗  "])
         self.assertNotIn("\033[", mono)
 
     def test_deep_stack_with_pending_work_fits_a_narrow_terminal(self):
@@ -464,13 +487,14 @@ class StatusOrderTest(unittest.TestCase):
         rows[0]["agent"]["open"] = 2
         rows[0]["needs_rebase"] = True
         group = self.group("engine", *rows)
-        plain = mr_table.table([group], width=80, now=7201, color=False, links=False)
+        plain = render([group], width=80, now=7201, color=False, links=False)
         header, _, *lines = plain.splitlines()
         self.assertIn("↑ Yes", lines[0])
         self.assertIn("└─1104", lines[4])
+        self.assertLessEqual(len(header), 80)
         for line in lines[:5]:
-            self.assertEqual(len(line), 80)
-            self.assertEqual(line.index("Change"), header.index("TITLE"))
+            self.assertEqual(len(line), len(header))
+            self.assertEqual(line.index("Change"), header.index("Title"))
 
     def test_only_wide_terminals_request_names_for_visible_ids(self):
         provider = chat_provider(self)
@@ -478,19 +502,18 @@ class StatusOrderTest(unittest.TestCase):
         groups = [self.group("app", *(dict(self.row(i, "pending"), chat=ref) for i in (1, 2)))]
 
         def display(width=140, links=True):
-            return mr_table.table(groups, width=width, now=0, color=False, links=links)
+            return render(groups, width=width, now=0, color=False, links=links)
 
-        arrow = f"\033]8;;{ref.url}\033\\ ↗  \033]8;;\033\\"
-        self.assertEqual(display(119).count(arrow), 2)
+        self.assertEqual(labels(display(119), ref.url), [" ↗  "] * 2)
         self.assertNotIn(ref.url, display(links=False))
         provider.names.assert_not_called()
         provider.names.return_value = {"topic": "First name"}
         self.assertEqual(display(120).count("↗ First name"), 2)
         provider.names.assert_called_once_with({"topic"})
         provider.names.return_value = {"topic": "New\nname\033"}
-        self.assertEqual(display().count("↗ New name\033]8;;"), 2)
+        self.assertEqual([s.rstrip() for s in labels(display(), ref.url)], ["↗ New name"] * 2)
         provider.names.return_value = {}
-        self.assertEqual(display().count(arrow), 2)
+        self.assertEqual(labels(display(), ref.url), [" ↗  "] * 2)
 
     def test_wide_chat_cells_clip_names_and_keep_padding_inside_the_link(self):
         provider = chat_provider(self)
@@ -500,13 +523,13 @@ class StatusOrderTest(unittest.TestCase):
                              dict(self.row(2, "passed"), chat=second), self.row(3, "draft"))]
         provider.names.return_value = {"long": "界" * 50, "short": "Dev"}
         for width in (120, 140, 170):
-            rich = mr_table.table(groups, width=width, now=0, color=True, links=True)
-            header = rich.splitlines()[0]
-            size = header.index("TITLE") - header.index("CHAT") - 2
+            rich = render(groups, width=width, now=0, color=True, links=True)
+            short, = labels(rich, second.url)
+            size = len(short)
             self.assertGreaterEqual(size, 12)
             self.assertLessEqual(size, 34)
-            self.assertIn(f"\033]8;;{second.url}\033\\{'↗ Dev':<{size}}\033]8;;\033\\", rich)
-            label = rich.split(f"\033]8;;{first.url}\033\\")[1].split("\033]8;;")[0]
+            self.assertEqual(short, "↗ Dev".ljust(size))
+            label, = labels(rich, first.url)
             self.assertTrue(label.rstrip().endswith("…"))
             self.assertEqual(len(label) + label.count("界"), size)
             self.assertEqual(rich.count("example://"), 2)
@@ -540,32 +563,34 @@ class StatusOrderTest(unittest.TestCase):
         last = self.group("long-name", dict(self.row(301, "pending"), reference="#301", mine=True))
         last["maintainer"] = True
         groups = [first, self.group("unused"), self.group("another"), last]
-        plain = mr_table.table(groups, width=80, now=0, color=False, links=False)
+        plain = render(groups, width=80, now=0, color=False, links=False)
         header, gap, app, child, second_gap, other, _, total, empty = plain.splitlines()
-        self.assertEqual((gap, second_gap), ("", ""))
-        self.assertEqual(header.split(), ["PROJECT", "MR", "CHAT", "TITLE", "CI", "REBASE",
-                                          "AGENT", "HUMAN", "ROUNDS"])
+        self.assertEqual(set(gap), {"─"})
+        self.assertFalse(second_gap.strip())
+        self.assertEqual(header.split(), ["Project", "MR", "Chat", "Title", "CI", "Rebase",
+                                          "Agent", "Human", "Rounds"])
         self.assertTrue(app.startswith("app "))
         self.assertTrue(child.startswith(" "))
         self.assertTrue(other.startswith("long-name "))
         for line in (app, child, other):
-            self.assertEqual(line.index("Change"), header.index("TITLE"))
-            self.assertEqual(len(line), 80)
+            self.assertEqual(line.index("Change"), header.index("Title"))
+            self.assertEqual(len(line), len(header))
         self.assertNotIn("!1", plain)
         self.assertNotIn("#301", plain)
         self.assertEqual(total, "3 open · 1 draft · 1 passed review")
         self.assertEqual(empty, "No open requests in unused, another")
-        term = mr_table.table(groups, width=80, now=0, color=False, links=True)
-        self.assertIn("★ \033]8;;https://example.org/301\033\\301\033]8;;\033\\", term)
+        term = render(groups, width=80, now=0, color=False, links=True)
+        self.assertEqual(labels(term, "https://example.org/301"), ["301"])
+        self.assertIn("★ ", term)
         self.assertEqual(last["merge_requests"][0]["reference"], "#301")
 
     def test_no_header_for_empty_results_and_no_false_empty_on_failure(self):
         first, second = self.group("app"), self.group("driver")
-        plain = mr_table.table([first, second], width=80, now=0, color=False, links=False)
+        plain = render([first, second], width=80, now=0, color=False, links=False)
         self.assertEqual(plain.splitlines(), ["0 open · 0 drafts · 0 passed review",
                                               "No open requests in app, driver"])
         second["errors"].append("offline")
-        text = mr_table.table([first, second], width=80, now=0, color=False, links=False)
+        text = render([first, second], width=80, now=0, color=False, links=False)
         self.assertIn("incomplete", text)
         self.assertIn("! driver  offline", text)
         self.assertIn("No open requests in app\n", text)
