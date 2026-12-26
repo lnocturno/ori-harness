@@ -1,4 +1,4 @@
-"""Manage local projects, findings, branches, merge requests and check reports."""
+"""Manage local projects, findings, branches, merge requests, hosts and check reports."""
 
 import argparse
 import json
@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import branches
+import hosts.cli
 import journal_cli
 import mr.cli
 import project_registry
@@ -178,6 +179,7 @@ def parse_args(argv):
     mr.cli.add_commands(groups.add_parser("mr", help="manage merge or pull requests"), command)
     snapshot_commands(groups.add_parser("snapshot", help="verify or recover a worktree"))
     report_commands(groups.add_parser("report", help="inspect worker evidence"))
+    hosts.cli.add_commands(groups.add_parser("host", help="inspect SSH hosts and runs"), command)
     return parser.parse_args(argv)
 
 
