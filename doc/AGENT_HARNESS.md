@@ -57,27 +57,39 @@ commit the new submodule revision here.
 
 ## Local workflow and forges
 
+[bin/ori](../bin/ori) sets the import root. The [command registry](../ori/cli.py)
+loads `ori.<group>.cli` only for the selected group. New groups implement
+`add_commands(group)`. [Common arguments](../ori/common/cli.py) and
+[result rendering](../ori/common/output.py) handle text, JSON and status
+codes for structured commands. Checks stream progress and agent jobs emit
+their own JSON through a command-specific entry point.
+
+[Host](../ori/host/cli.py) and [MR](../ori/mr/cli.py) own their queries,
+models and views. They share [terminal layout](../ori/common/table.py).
+The host probes and check controller use [the same SSH options](../ori/common/ssh.py).
+See the [package overview](../ori/README.md) for the other groups.
+
 | Files | What they control |
 | --- | --- |
 | [patch_lint.py](../projects/patch_lint.py) | Parse [lint settings](PROJECTS.md#configure-worker-lint), check prerequisites and select Ruff inputs. |
-| [ori/delegate/jobs.py](../ori/delegate/jobs.py), [execution.py](../ori/agents/execution.py), [task_tree.py](../ori/common/task_tree.py) | Standalone delegation, shared execution and private checkouts with Git history and recursive submodules. |
+| [ori/delegate/jobs.py](../ori/delegate/jobs.py), [agents/execution.py](../ori/agents/execution.py), [common/task_tree.py](../ori/common/task_tree.py) | Standalone delegation, shared execution and private checkouts with Git history and recursive submodules. |
 | [Codex](../ori/agents/codex/), [chat.py](../ori/agents/codex/chat.py), [state.py](../ori/agents/codex/state.py) | Decode delegation requests, read the caller's model and effort for new native runs and open the current local state database read-only. |
 | [Chat providers](../ori/agents/chats.py), [Codex threads](../ori/agents/codex/threads.py) | Identify the calling chat and resolve saved references to links and optional names. |
 | [Kimi CLI](../ori/agents/kimi/cli.py), [session.py](../ori/agents/kimi/session.py) | Select the Kimi model, prepare the sandbox and verify the answer and usage from the CLI session. |
 | [audit/cli.py](../ori/audit/cli.py), [investigation.py](../ori/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |
-| [project_sources.py](../ori/project/sources.py) | Pin revisions and enforce export exclusions using the [shared registry](../ori/project/registry.py). |
-| [journal_cli.py](../ori/journal/cli.py), [journal.py](../ori/journal/store.py) | Project findings, sources, lifecycle and the `ori journal` commands. |
+| [project/sources.py](../ori/project/sources.py) | Pin revisions and enforce export exclusions using the [shared registry](../ori/project/registry.py). |
+| [journal/cli.py](../ori/journal/cli.py), [journal/store.py](../ori/journal/store.py) | Project findings, sources, lifecycle and the `ori journal` commands. |
 | [audit/commands.py](../ori/audit/commands.py), [audit/records.py](../ori/audit/records.py) | Assignment-local journal access, independent audit receipts and checkpoints. |
 | [audit/triage.py](../ori/audit/triage.py), [selection.py](../ori/audit/selection.py) | [Independent assessment](AUDIT.md#independent-assessment), private assignment snapshots and saved decisions. |
 | [audit/repair.py](../ori/audit/repair.py) | Select accepted findings for repair on registered branches. |
 | [audit/runner.py](../ori/audit/runner.py), [series.py](../ori/audit/series.py) | Coordinate independent passes, retain reports and transfer the editor’s Git commits to a new local branch. |
-| [git_ops.py](../ori/common/git.py) | Shared Git operations. |
-| [project_registry.py](../ori/project/registry.py) | Read the [workstation registry](CONFIGURATION.md#local-project-registry). Share primary checkout resolution with audits. |
+| [common/git.py](../ori/common/git.py) | Shared Git operations. |
+| [project/registry.py](../ori/project/registry.py) | Read the [workstation registry](CONFIGURATION.md#local-project-registry). Share primary checkout resolution with audits. |
 | [harness_lint](../bin/harness_lint) and [harness_lint.py](../ori/harness_lint.py) | [Instruction and link checks](AGENT_WORKFLOW.md#lint-the-harness), including [Codex skill metadata and role checks](../ori/agents/codex/lint.py). |
-| [ori](../bin/ori), [ori_cli.py](../ori/cli.py) | Parse [local commands](AGENT_WORKFLOW.md#local-workflow-commands) and print text or JSON. |
-| [branches.py](../ori/branch/operations.py) | Deliver detached worktrees, replace a same-tree series and [integrate a local branch](AGENT_WORKFLOW.md#merge-a-local-series). |
-| [snapshots.py](../ori/snapshot/worktree.py), [patch_history.py](../ori/snapshot/history.py) | Validate and restore snapshots. Check source and submodule history for delivery and publication. |
-| [reports.py](../ori/report/verify.py) | Verify local worker evidence for the requested commit and scope, including publication. |
+| [ori](../bin/ori), [cli.py](../ori/cli.py) | Parse [local commands](AGENT_WORKFLOW.md#local-workflow-commands) and print text or JSON. |
+| [branch/operations.py](../ori/branch/operations.py) | Deliver detached worktrees, replace a same-tree series and [integrate a local branch](AGENT_WORKFLOW.md#merge-a-local-series). |
+| [snapshot/worktree.py](../ori/snapshot/worktree.py), [snapshot/history.py](../ori/snapshot/history.py) | Validate and restore snapshots. Check source and submodule history for delivery and publication. |
+| [report/verify.py](../ori/report/verify.py) | Verify local worker evidence for the requested commit and scope, including publication. |
 | [ori/mr/model.py](../ori/mr/model.py) | Defines the shared revision identity, diff coordinates, CI, discussion and publication interfaces. |
 | [ori/mr/snapshot.py](../ori/mr/snapshot.py) | Checks the target ref, diff, discussion inventory and CI evidence for both forges. |
 | [ori/mr/review/messages.py](../ori/mr/review/messages.py) | Renders headers, findings and completion notes in the project's public language. Adds verified model IDs to the [Codex signature](../ori/agents/codex/__init__.py). |
@@ -114,7 +126,7 @@ report. The following files own those steps.
 
 | Step | Files |
 | --- | --- |
-| Parse the command and select a profile | [main.py](../ori/check/main.py) defines the two local commands and the worker ZIP entry point. [cli.py](../ori/check/cli.py) handles user options. [profile.py](../ori/check/profile.py) reads host limits and overrides from the user's copy of [config.example.toml](../tools/profiles/config.example.toml). |
+| Parse the command and select a profile | [check](../ori/check/cli.py) and [osak](../ori/osak/cli.py) share run and plan arguments. [main.py](../ori/check/main.py) is the private worker ZIP entry point. [profile.py](../ori/check/profile.py) reads host limits and overrides from the user's copy of [config.example.toml](../tools/profiles/config.example.toml). |
 | Select and deliver sources | [snapshot.py](../ori/check/snapshot.py) resolves a ref or captures worktree contents. [packs.py](../ori/check/packs.py) exports and imports Git objects and submodules. [transport.py](../ori/check/transport.py) manages SSH workspaces and rsync delivery. |
 | Select the project | [project.py](../ori/check/project.py) resolves the clone binding and validates the pinned revision on the workstation. Bundle the selected adapter with the worker and keep workstation paths local. |
 | Plan the run | [plan.py](../ori/check/plan.py) maps jobs to components, report stages and the shared build. [controller.py](../ori/check/controller.py) selects one host using [capabilities.py](../ori/check/capabilities.py) and collects evidence. [schedule.py](../ori/check/schedule.py) prioritizes producers and sizes ready jobs. |
@@ -133,7 +145,10 @@ Python packages. [ProjectChecks](../ori/check/project.py) binds hooks to
 the selected commands. At transfer time the
 [worker packager](../ori/check/bundle.py) writes the same adapter and
 shared sources into one temporary ZIP. [Report identity](../ori/check/report.py)
-includes the adapter digest and the relevant shared sources.
+includes the adapter digest and the relevant shared sources. The archive
+carries a fingerprint of the local run policy, controller and transport.
+This keeps the worker independent of the workstation command tree while
+invalidating older reports when the launch code changes.
 
 The [check planner](../ori/check/checks.py) combines worker lint, command jobs
 and an optional [guest](../ori/check/kunit.py). A separate
@@ -144,7 +159,7 @@ See [Python extensions](PROJECTS.md#python-extensions) for the interface.
 ## Validate a change
 
 Run `make lint` and `make test` from the harness root. The [test entry
-point](../run_tests.py) runs both workflow and runner suites and rejects skips.
+point](../run_tests.py) runs the [CLI](../tests/cli) and [runner](../tests/check) suites and rejects skips.
 [Fixture projects](../tests/fixtures) are synthetic test inputs. Neither
 installation nor testing requires an external adapter repository.
 

@@ -1,16 +1,27 @@
-# Agent workflow helpers
+# ORI command packages
 
-[ori-series-finish](../skills/ori-series-finish/SKILL.md) checks and repairs the topic before preparing it for publication.
-[harness_lint](../bin/harness_lint) checks [instructions and local links](../doc/AGENT_WORKFLOW.md#lint-the-harness).
-[ori](../bin/ori) validates snapshots, delivers commits, checks reports and
-[publishes requests](../doc/AGENT_WORKFLOW.md#inspect-the-publication-sequence).
-See the [local
-command reference](../doc/AGENT_WORKFLOW.md#local-workflow-commands) for usage.
+Run [bin/ori](../bin/ori) from a checkout or use `ori` after
+[setup](../doc/INSTALLATION.md). The [dispatcher](cli.py) selects one
+package. Each package registers its own arguments and handlers.
 
-## Monitor GitLab merge requests and GitHub pull requests
+| Group | Responsibility |
+| --- | --- |
+| [project](project/cli.py) | Bind a clone and diagnose local prerequisites. |
+| [branch](branch/cli.py) | Deliver or integrate a topic. |
+| [snapshot](snapshot/cli.py) | Verify or restore a worktree. |
+| [check](check/cli.py) | Plan or run the full project checks. |
+| [osak](osak/cli.py) | Select and run standalone OSA-K scans. |
+| [report](report/cli.py) | Verify saved evidence against a revision. |
+| [host](host/cli.py) | Inspect configured SSH hosts, availability and load. |
+| [mr](mr/cli.py) | Review, monitor and publish requests. |
+| [journal](journal/cli.py) | Manage project findings and decisions. |
+| [audit](audit/cli.py) | Investigate a snapshot, triage findings and prepare fixes. |
+| [delegate](delegate/cli.py) | Run a private agent job. |
 
-[ori mr](mr/cli.py) shares the [inventory](mr/inventory.py) between personal
-status and the monitor. [Review sessions](mr/review/session.py) track
-individual assignments, discussions and completion. The [monitor guide](../doc/MR_MONITOR.md) covers the queue, local
-journal and monitoring chat. The [repository map](../doc/AGENT_HARNESS.md#local-workflow-and-forges)
-shows which files implement these commands.
+[common](common/) holds shared Git, SSH and display code.
+[agents](agents/) contains executor and chat integrations.
+[Worker packaging](check/bundle.py) selects the runtime and project
+adapter independently of the installed command tree.
+
+See the [command reference](../doc/AGENT_WORKFLOW.md#local-workflow-commands)
+and the [repository map](../doc/AGENT_HARNESS.md#local-workflow-and-forges).
