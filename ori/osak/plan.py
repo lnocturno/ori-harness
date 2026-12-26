@@ -4,8 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from integrations.osa_k import discovery
+from ori.check import readiness
 from ori.check.plan import Coverage, Executor, Job, RunPlan, SharedBuild, Stage
-from ori.check.readiness import missing, require_zstd
 from projects.manifest import RESERVED_CHECKS
 
 
@@ -21,7 +21,7 @@ class ScanPolicy:
     check_metadata: Callable[[str, dict, dict, bool], None] | None = None
 
 
-class OsaKPlan:
+class OsaKPlan(readiness.Admission):
     """Resolve enabled native scans and one optional compiler database."""
 
     host_tools = ("make", "gcc")
@@ -90,24 +90,26 @@ class OsaKPlan:
             jobs.append(Job(name, "analyzers", (step,)))
         return RunPlan(self.coverage, tuple(jobs), shared)
 
-    def host_issues(self, caps, tasks):
-        issues = {}
-        try:
-            require_zstd(caps)
-        except ValueError as exc:
-            issues["runtime"] = [str(exc)]
-        if self.db_users.intersection(tasks):
-            export = missing(caps, self.export_tools)
-            if not caps["private_mounts"]:
-                export.append("private mount namespace unavailable")
-            if export:
-                issues["analyzer-build"] = export
+    def requirements(self, caps, tasks):
+        yield from prerequisites(caps, self.export_tools if self.db_users.intersection(tasks)
+                                 else None)
         # ProjectOps can select a build tree unrelated to the running kernel.
         for name in sorted(self.scans.intersection(tasks)):
-            tool = caps["analyzers"][name]
-            if tool["state"] != "READY":
-                issues[name] = [tool["error"]]
+            yield from analyzer(caps, name)
             if self.resolved["checks"][name]["family"] == "kbuild":
-                if absent := missing(caps, ("make",)):
-                    issues.setdefault(name, []).extend(absent)
-        return issues
+                yield from readiness.missing(caps, ("make",), name)
+
+
+def prerequisites(caps, export_tools):
+    yield from readiness.probe(caps, "runtime", readiness.require_zstd)
+    if export_tools is not None:
+        yield from readiness.missing(caps, export_tools, "analyzer-build")
+        if not caps["private_mounts"]:
+            yield readiness.Finding("analyzer-build", "private_mounts",
+                                    "private mount namespace unavailable")
+
+
+def analyzer(caps, name):
+    tool = caps["analyzers"][name]
+    if tool["state"] != "READY":
+        yield readiness.Finding(name, name, tool["error"], tool["state"])

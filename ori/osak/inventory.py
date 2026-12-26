@@ -10,6 +10,8 @@ from pathlib import Path
 
 from ori.check.fingerprint import managed_bin
 
+STATES = ("READY", "MISSING", "INCOMPATIBLE", "BLOCKED", "UNKNOWN")
+
 # The standalone view covers the full kit. A project supplies its own selection
 # and executable overrides through the pinned CLI's public capability inventory.
 EXTERNAL = {
@@ -23,6 +25,16 @@ EXTERNAL = {
 CHECKPATCH_RUNTIME = ("git", "perl", "diff")
 TOOLS = ("checkpatch", *EXTERNAL)
 HOST_EXECUTABLES = set(CHECKPATCH_RUNTIME) | {binary for binary, _ in EXTERNAL.values()}
+
+
+class MissingExecutable(ValueError):
+    """The selected analyzer itself is absent."""
+
+
+class IncompatibleVersion(ValueError):
+    def __init__(self, value, message):
+        super().__init__(message)
+        self.value = value
 
 
 def selection(checks, inventory, names, root):
@@ -40,7 +52,7 @@ def selection(checks, inventory, names, root):
 def variant_directory(name, digest):
     directory = managed_bin().parent / "variants" / digest
     if not (directory / name).is_file() or not os.access(directory / name, os.X_OK):
-        raise ValueError(f"{name}: missing worker variant for {digest}")
+        raise MissingExecutable(f"{name}: missing worker variant for {digest}")
     return directory
 
 
@@ -53,7 +65,7 @@ def locate(name, spec, env):
     selected = env.get(override, binary) if override else binary
     path = shutil.which(selected, path=env["PATH"])
     if not path:
-        raise ValueError(f"{selected} missing")
+        raise MissingExecutable(f"{selected} missing")
     return Path(path)
 
 
@@ -68,8 +80,10 @@ def version(name, binary, env):
                  lines[0])
     if name == "cppcheck":
         match = re.match(r"Cppcheck (\d+)\.(\d+)(?:\.\d+)?(?:\s|$)", value)
-        if not match or tuple(map(int, match.groups())) < (2, 22):
-            raise ValueError(f"{value} requires Cppcheck 2.22+")
+        if not match:
+            raise ValueError(f"unrecognized Cppcheck version: {value}")
+        if tuple(map(int, match.groups())) < (2, 22):
+            raise IncompatibleVersion(value.split()[1], "requires Cppcheck 2.22+")
     value = re.sub(r"^.*?\bversion:?\s+|^Cppcheck ", "", value, flags=re.I)
     return value.split(" compiled with ")[0].split(" (")[0][:80]
 
@@ -124,6 +138,10 @@ def inventory(env, selection, *, versions=True):
                 result["revision"] = source_revision(binary)
                 resources(name, binary, env)
             result["state"] = "READY"
+        except MissingExecutable as exc:
+            result.update(state="MISSING", error=str(exc))
+        except IncompatibleVersion as exc:
+            result.update(state="INCOMPATIBLE", version=exc.value, error=str(exc))
         except subprocess.TimeoutExpired:
             result.update(state="UNKNOWN", error="version probe timed out")
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:

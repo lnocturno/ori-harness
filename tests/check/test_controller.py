@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from ori.check import capabilities, controller, kunit, readiness, resources
+from ori.check import capabilities, controller, kunit, resources
 from ori.check.plan import Coverage, RunPlan
 from ori.check.profile import Host, load_profile
 from ori.check.schedule import run_tasks
@@ -34,7 +34,7 @@ def choose(nodes, tasks, parallel):
 
 
 def problems(plan, candidate, tasks):
-    return readiness.problems(plan, candidate.host, candidate.caps, tasks)
+    return plan.host_issues(candidate.caps, tasks, host=candidate.host)
 
 
 def node(name, qemu=True):

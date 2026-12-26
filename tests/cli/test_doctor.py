@@ -8,7 +8,6 @@ import sys
 from contextlib import redirect_stdout
 from unittest.mock import Mock, patch
 
-from ori.check.report import SCHEMA
 from ori.common.git import CheckBlocked
 from ori.host import diagnostics, doctor, inspection
 from ori.osak import inventory
@@ -40,9 +39,7 @@ hosts = [{ host = "one", ram_gib = 4 }]
                                        return_value=fixture("app")))
         self.probe = self.enterContext(patch.object(inspection, "inspect_host"))
         self.info = dict(
-            cpus=8, ram_gib=12, kernel_devel="/headers", kernel="test", system="os", model="cpu",
-            memory_bytes=12 << 30, workspace=dict(path="/var/tmp", mount="/", filesystem="xfs",
-                                                total_bytes=10 << 30, free_bytes=1 << 20),
+            cpus=8, ram_gib=12, kernel_devel="/headers", kernel="test",
             stage_runtime=True, private_mounts=True, python_zstd=True, workspace_writable=True,
             kunit_module="kunit.ko", guest_missing=[],
             tools=dict.fromkeys(("make", "gcc", "git", "python3", "rsync", "uvx"), True),
@@ -68,21 +65,16 @@ hosts = [{ host = "one", ram_gib = 4 }]
         self.assertIn("missing checkout", self.render(result))
         self.assertIn("7/7", self.render(result))
 
-    def test_project_uses_profile_memory_without_scanning_or_trusting_last_pass(self):
-        folder = self.home / "ori-check/app/ref/20261225-120000-id"
-        folder.mkdir(parents=True)
-        data = dict(schema=SCHEMA, target="user@one", project="app", scope="check", seconds=1,
-                    state="PASS", snapshot="a" * 40)
-        (folder / "summary.json").write_text(json.dumps(data))
+    def test_project_uses_profile_memory_without_scanning(self):
         result = self.command("doctor", "--profile", "small", "--project", "app",
                               "--extended", code=1)
         self.assertFalse(self.probe.call_args.args[1]["scans"])
         host, = result["hosts"]
-        self.assertEqual(host["state"], "BLOCKED")
-        self.assertEqual(list(host["issues"]), ["app/kunit"])
-        text = self.render(result)
-        for value in ("needs 5 GiB", "xfs", "aaaaaaaa", "BLOCKED"):
-            self.assertIn(value, text)
+        self.assertEqual(host["projects"], {"app": "BLOCKED"})
+        self.assertEqual(host["jobs"]["kunit"], "BLOCKED")
+        issue, = host["issues"]
+        self.assertEqual((issue["stage"], issue["requirement"]), ("kunit", "ram_gib"))
+        self.assertIn("needs 5 GiB", self.render(result))
         self.command("doctor", "one", "--project", "app")
 
     def test_osak_versions_and_required_python_without_any_project(self):
@@ -105,7 +97,10 @@ hosts = [{ host = "one", ram_gib = 4 }]
             result = self.command("doctor", "one", "--osak", "--project", "app", code=1)
         self.assertFalse(self.probe.call_args.args[1]["shared"])
         self.assertEqual(result["analyzers"], ["checkpatch"])
-        self.assertEqual(result["hosts"][0]["issues"], {"app/checkpatch": ["missing perl"]})
+        issue, = result["hosts"][0]["issues"]
+        self.assertEqual(issue, dict(scope="osak", project="app", stage="checkpatch",
+                                     state="BLOCKED", requirement="checkpatch",
+                                     detail="missing perl"))
 
 
 class Probe(HostCommands):
@@ -133,8 +128,9 @@ class Probe(HostCommands):
                                          env=dict(os.environ, PATH="", HOME=str(self.home)))
         caps = json.loads(output)
         self.assertFalse(caps["stage_runtime"])
-        self.assertEqual(caps["analyzers"]["sparse"]["state"], "BLOCKED")
-        self.assertEqual(caps["workspace"]["path"], "/var/tmp")
+        self.assertEqual(caps["analyzers"]["sparse"]["state"], "MISSING")
+        self.assertIn("workspace_writable", caps)
+        self.assertNotIn("workspace", caps)
 
     def test_version_selection_minimum_and_missing_variant(self):
         with patch.object(inventory.subprocess, "run") as run:

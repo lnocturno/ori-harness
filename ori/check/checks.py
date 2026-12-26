@@ -6,7 +6,7 @@ from . import kunit, readiness
 from .plan import Coverage, Executor, Job, RunPlan, Stage
 
 
-class CheckPlanner:
+class CheckPlanner(readiness.Admission):
     host_tools = ()
     shared_budget = True
     build_job = None
@@ -50,8 +50,7 @@ class CheckPlanner:
     def width(self, jobs, parallel, cpus):
         return min(len(jobs), parallel)
 
-    def host_issues(self, caps, tasks):
-        errors = {}
+    def requirements(self, caps, tasks):
         packages = set(self.checks.packages)
         for task in tasks:
             tools = set()
@@ -70,17 +69,10 @@ class CheckPlanner:
                 tools.update(command.hooks.packages)
                 packages.difference_update(command.hooks.packages)
                 probe = command.hooks.probe
-            issues = readiness.missing(caps, tools)
+            yield from readiness.missing(caps, tools, task)
             if probe:
-                try:
-                    probe(caps)
-                except ValueError as exc:
-                    issues.append(str(exc))
-            if issues:
-                errors[task] = issues
-        if missing := readiness.missing(caps, packages):
-            errors["runtime"] = missing
-        return errors
+                yield from readiness.probe(caps, task, probe)
+        yield from readiness.missing(caps, packages, "runtime")
 
 
 class KernelCheckPlanner(CheckPlanner):
@@ -88,11 +80,11 @@ class KernelCheckPlanner(CheckPlanner):
     build_job = kunit.JOB
     built_in = False
 
-    def host_issues(self, caps, tasks):
-        errors = super().host_issues(caps, tasks)
+    def requirements(self, caps, tasks):
+        yield from super().requirements(caps, tasks)
         if "kunit" in tasks:
             if not caps["kernel_devel"]:
-                errors.setdefault("kunit", []).append("missing matching kernel-devel")
+                yield readiness.Finding("kunit", "kernel-devel", "missing matching kernel-devel",
+                                        "MISSING")
             elif not self.built_in and not caps.get("kunit_module"):
-                errors.setdefault("kunit", []).append("missing loadable KUnit module or tools")
-        return errors
+                yield readiness.Finding("kunit", "kunit", "missing loadable KUnit module or tools")

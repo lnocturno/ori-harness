@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files
 
 from ori.common.ssh import ssh
+from ori.osak.inventory import STATES
 
 # Linux hosts already provide procfs for the worker. Import the probe archive
 # from memory so inspection leaves no files or lease on a candidate.
@@ -61,7 +62,7 @@ def inspect_host(target, request=None, payload=None):
     try:
         info = json.loads(result.stdout)
         if (not isinstance(info, dict) or not isinstance(info.get("kernel"), str)
-                or any(type(info.get(k)) is not int for k in ("cpus", "ram_gib", "memory_bytes"))):
+                or any(type(info.get(k)) is not int for k in ("cpus", "ram_gib"))):
             raise ValueError("invalid capacity")
         if request is not None:
             tools = info.get("analyzers", {})
@@ -69,16 +70,16 @@ def inspect_host(target, request=None, payload=None):
                     or type(info.get("stage_runtime")) is not bool
                     or type(info.get("workspace_writable")) is not bool
                     or type(info.get("python_zstd")) is not bool
-                    or not {"model", "system", "private_mounts", "kernel_devel"} <= info.keys()
-                    or not isinstance(info.get("workspace"), dict)
-                    or not {"path", "mount", "filesystem", "free_bytes", "total_bytes"}
-                    <= info["workspace"].keys()
+                    or not {"private_mounts", "kernel_devel"} <= info.keys()
                     or not isinstance(tools, dict) or set(tools) != set(request["scans"])
                     or any(not isinstance(tool, dict)
-                           or tool.get("state") not in ("READY", "BLOCKED", "UNKNOWN")
+                           or tool.get("state") not in STATES
                            or not {"version", "path", "revision"} <= tool.keys()
-                           or (tool["state"] != "READY" and not tool.get("error"))
-                           for tool in tools.values())):
+                           or (name != "checkpatch"
+                               and tool["state"] in {"READY", "INCOMPATIBLE"}
+                               and not (isinstance(tool["version"], str) and tool["version"]))
+                           or (tool["state"] != "READY" and not isinstance(tool.get("error"), str))
+                           for name, tool in tools.items())):
                 raise ValueError("invalid probe data")
     except (ValueError, TypeError):
         return dict(access="online", error="invalid host inspection response")

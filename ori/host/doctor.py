@@ -1,7 +1,7 @@
 """Plan host checks locally and evaluate each configured route independently."""
 
 import subprocess
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 import projects
 from integrations.osa_k import discovery, pinned
@@ -9,9 +9,10 @@ from ori.check import readiness
 from ori.check.profile import configured_host, routes
 from ori.common.git import CheckBlocked, CheckError
 from ori.osak import analyzers, inventory
+from ori.osak import plan as osak_plan
 from ori.project import registry
 
-from . import history, inspection, live
+from . import inspection, live
 
 
 @dataclass(frozen=True)
@@ -94,50 +95,57 @@ def requirements(args):
     return plans, errors, request
 
 
-def analyzer_issues(caps):
-    errors = {name: [tool["error"]] for name, tool in caps["analyzers"].items()
-              if tool["state"] != "READY"}
-    common = readiness.missing(caps, ("make", "gcc"))
-    try:
-        readiness.require_zstd(caps)
-    except ValueError as exc:
-        common.append(str(exc))
-    if not caps["private_mounts"]:
-        common.append("private mount namespace unavailable for shared exports")
-    if common:
-        errors["tools"] = common
-    return errors
+def verdict(findings):
+    if any(item.state == "UNKNOWN" for item in findings):
+        return "UNKNOWN"
+    return "BLOCKED" if findings else "READY"
 
 
-def evaluate(host, caps, plans, errors, standalone):
-    issues = {}
-    common = []
+def assess_host(row, host, plans, errors, request, args):
+    caps = row.get("machine")
+    projects = dict.fromkeys([*plans, *errors], "UNKNOWN")
+    jobs = dict.fromkeys(plans[args.project].tasks, "UNKNOWN") if args.project in plans else {}
+    result = dict(name=row["name"], target=host.target, access=row["access"], runtime="UNKNOWN",
+                  projects=projects, jobs=jobs, analyzers={}, issues=[])
+    issues = result["issues"]
+
+    def record(findings, scope="host", project=None):
+        issues.extend(dict(scope=scope, project=project, **asdict(item)) for item in findings)
+
+    if not caps:
+        record([readiness.Finding("inspection", "ssh" if row["access"] != "online" else "probe",
+                                  row["error"], "UNKNOWN")])
+        return result
+
     try:
         resolved = host.resolve(caps)
     except ValueError as exc:
-        common.append(str(exc))
         resolved = None
-    common.extend(readiness.runtime(caps, resolved))
-    if common:
-        issues["runtime"] = common
-    states = {name: "UNKNOWN" for name in errors}
-    unknown = any(t["state"] == "UNKNOWN" for t in caps.get("analyzers", {}).values())
+        common = [readiness.Finding("runtime", "limits", str(exc))]
+    else:
+        common = list(readiness.runtime(caps, resolved))
+    result["runtime"] = verdict(common)
+    record(common)
     for name, assessment in plans.items():
-        if not resolved:
-            states[name] = "BLOCKED"
-            continue
-        found = readiness.problems(assessment.plan, resolved, caps, assessment.tasks)
-        for stage, messages in found.items():
-            for message in messages:
-                if stage != "runtime" or message not in common:
-                    issues.setdefault(f"{name}/{stage}", []).append(message)
-        states[name] = "BLOCKED" if found else "READY"
-        if unknown and not standalone:
-            states[name] = "UNKNOWN"
-    if standalone:
-        for tool, messages in analyzer_issues(caps).items():
-            issues[f"osak/{tool}"] = messages
-    return states, issues
+        specific = list(assessment.plan.findings(caps, assessment.tasks, host=resolved))
+        projects[name] = verdict(common + specific)
+        record(specific, "osak" if args.osak else "check", name)
+        for job in jobs:
+            jobs[job] = verdict([item for item in specific if item.stage == job])
+
+    if request["scans"]:
+        tools = result["analyzers"] = {key: caps["analyzers"][key] for key in request["scans"]}
+        if args.project:
+            state = projects[args.project]
+        else:
+            failures = list(osak_plan.prerequisites(caps, ("make", "gcc")))
+            for name in tools:
+                failures.extend(osak_plan.analyzer(caps, name))
+            record(failures, "osak")
+            state = verdict(common + failures)
+        ready = sum(tool["state"] == "READY" for tool in tools.values())
+        result["osak"] = dict(ready=ready, total=len(tools), state=state)
+    return result
 
 
 def doctor(args):
@@ -145,25 +153,19 @@ def doctor(args):
     plans, errors, request = requirements(args)
     names = {host.target: name for name, host in candidates}
     observed = inspection.inspect_hosts(names, request)
-    latest = history.last_passes(names, "osak" if args.osak else "check") if args.extended else {}
     hosts = []
     for name, host in candidates:
         row = dict(observed[host.target], name=name)
-        states = dict.fromkeys([*plans, *errors], "UNKNOWN")
-        issues = {}
-        if "machine" in row:
-            try:
-                states, issues = evaluate(host, row["machine"], plans, errors, not args.project)
-            except (KeyError, TypeError) as exc:
-                row.pop("machine")
-                row["error"] = f"incomplete host facts: {exc}"
-        row.update(projects=states, issues=issues, last_pass=latest.get(host.target, {}))
-        unknown = ("error" in row or errors or any(
-            t["state"] == "UNKNOWN" for t in row.get("machine", {}).get("analyzers", {}).values()))
-        row["state"] = "UNKNOWN" if unknown else "BLOCKED" if issues else "READY"
-        hosts.append(row)
-    status = "INCOMPLETE" if any(h["state"] == "UNKNOWN" for h in hosts) else (
-        "FAIL" if any(h["state"] == "BLOCKED" for h in hosts) else "PASS")
+        try:
+            result = assess_host(row, host, plans, errors, request, args)
+        except (KeyError, TypeError) as exc:
+            row.pop("machine", None)
+            row["error"] = f"incomplete host facts: {exc}"
+            result = assess_host(row, host, plans, errors, request, args)
+        hosts.append(result)
+    issues = [item for row in hosts for item in row["issues"]]
+    incomplete = errors or any(issue["state"] == "UNKNOWN" for issue in issues)
+    status = "INCOMPLETE" if incomplete else "FAIL" if issues else "PASS"
     return dict(status=status, hosts=hosts, profile=args.profile, project=args.project,
                 osak=args.osak, extended=args.extended, project_errors=errors,
                 tasks={name: plan.tasks for name, plan in plans.items()},
