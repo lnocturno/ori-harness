@@ -1,5 +1,6 @@
 """Fresh check statistics are optional evidence, independent of check verdicts."""
 
+import json
 import sys
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 from ori_check import resources, timing
 from ori_check.activity import Activity
+from ori_check.occupancy import HostUsage
 
 
 class ScopeUsage(unittest.TestCase):
@@ -55,6 +57,54 @@ class ScopeUsage(unittest.TestCase):
         activity.finish(dict(name="scan", state="PASS"))
         activity.sample()
         self.assertEqual(activity.peak, 42)
+
+    def test_live_cpu_deltas_and_optional_history_are_separate_from_results(self):
+        run = self.log.parents[2]
+        (run / "reports").mkdir()
+        cfg = dict(project="app", binding="osak:app", snapshot="a" * 40, options=dict(jobs=8),
+                   plan=[{}], profile="fast", ref="topic")
+        activity = Activity(run, cfg, 10)
+        activity.begin("scan", 4, 10)
+        self.enterContext(patch.object(activity.host, "sample", return_value={"busy_cpus": 3}))
+        for now, seconds in [(11, 3), (12, 4)]:
+            for group in self.scope, self.scope.parent:
+                (group / "cpu.stat").write_text(f"usage_usec {seconds * 1000000}")
+                (group / "memory.current").write_text("256")
+            with patch("time.monotonic", return_value=now):
+                activity.sample()
+        live = json.loads((run / "live.json").read_bytes())
+        self.assertEqual(live["kind"], "osak")
+        self.assertEqual(live["cpus"], 1)
+        self.assertEqual(live["average_cpus"], 2)
+        self.assertEqual(live["stages"], [dict(name="scan", jobs=4, seconds=2, cpus=1,
+                                               average_cpus=2, memory_bytes=256)])
+        self.assertEqual(len((run / "reports/usage.jsonl").read_text().splitlines()), 2)
+        activity.finish(dict(name="scan", state="FAIL"))
+        (self.scope.parent / "cpu.stat").unlink()
+        activity.sample()
+        live = json.loads((run / "live.json").read_bytes())
+        self.assertEqual(live["finished"], {"scan": "FAIL"})
+        self.assertEqual(live["stages"], [])
+        self.assertIsNone(live["cpus"])
+        self.assertFalse((run / "reports/progress.json").exists())
+
+
+class HostCounters(unittest.TestCase):
+    def test_guest_time_is_already_in_user_time_and_pressure_can_be_missing(self):
+        proc = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (proc / "meminfo").write_text("MemTotal: 1024 kB\nMemAvailable: 600 kB\n")
+        (proc / "pressure").mkdir()
+        (proc / "pressure/cpu").write_text("some avg10=9.8 avg60=2.2 total=1200")
+        usage = HostUsage(proc)
+        (proc / "stat").write_text("cpu  10 0 0 0 0 0 0 0 5 0\ncpu0\ncpu1\n")
+        self.assertIsNone(usage.sample()["busy_cpus"])
+        (proc / "stat").write_text("cpu  160 0 0 25 25 0 0 0 65 0\ncpu0\ncpu1\n")
+        result = usage.sample()
+        self.assertEqual(result["busy_cpus"], 1.5)
+        self.assertEqual(result["cpus"], 2)
+        self.assertEqual(result["available_bytes"], 600 * 1024)
+        self.assertEqual(result["pressure"], {"cpu": 9.8})
+        self.assertIsNone(usage.sample()["busy_cpus"])
 
 
 class Timings(unittest.TestCase):
