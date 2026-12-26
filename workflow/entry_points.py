@@ -5,6 +5,7 @@ HARNESS_ENTRY_POINTS = {
     "ori-audit-fix": False,
     "ori-audit-triage": True,
     "ori-delegate": True,
+    "ori-mr-autofix": False,
     "ori-mr-fix": False,
     "ori-mr-publish": False,
     "ori-mr-review": False,

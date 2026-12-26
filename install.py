@@ -127,6 +127,7 @@ LINK_CAPABILITIES = {
     "ori-check": "check", "ori-osak": "check",
     "ori-dev": "dev",
     "ori-series": "series",
+    "ori-mr-autofix": "publish",
     "ori-mr-publish": "publish",
     "ori-mr-review": "review",
 }
