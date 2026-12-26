@@ -16,7 +16,7 @@ import mr.forge.bind as mr_forge
 import mr.stacks as mr_stacks
 import mr.state as mr_journal
 import mr.threads as mr_threads
-from mr.model import digest
+from mr.model import LINEAGE, digest
 from mr.review.messages import signed_finding
 
 
@@ -45,6 +45,17 @@ def snapshot(scope, item, thread, notes):
     """Stable across previews, specific to the account, request, diff and discussion."""
     return digest([scope, item["iid"], item["version"], item["target_tip"], item["draft"],
                    thread["id"], thread.get("outdated"), notes])
+
+
+def fix_snapshot(scope, iid, source, owned, discussions):
+    # A restack changes the target tip, merge base and line anchors. Publication
+    # pins the new target separately. Keep the original source and conversation.
+    notes = {
+        d["id"]: (d["status"], [(n["id"], n["author"]["id"], n["body"])
+                                for n in d["notes"] if not n.get("system")])
+        for d in discussions if d["id"] in owned
+    }
+    return digest([scope, iid, [source[k] for k in LINEAGE], source["head"], owned, notes])
 
 
 def require_deferral(project, item, tid, identity):
@@ -99,8 +110,34 @@ class Author:
             threads.append(dict(thread, snapshot=snapshot(self.scope, item, thread, notes)))
         for tid in missing:
             blocked[tid] = "missing or changed root"
+        pin = fix_snapshot(self.scope, iid, item["version"], owned, item["discussions"])
         return dict(iid=iid, web_url=item["web_url"], version=item["version"], draft=item["draft"],
-                    target_tip=item["target_tip"], threads=threads, blocked=blocked)
+                    account=user, target_tip=item["target_tip"], threads=threads, blocked=blocked,
+                    fix_snapshot=pin, review_active=self.review_active(iid))
+
+    def review_active(self, iid):
+        claim = self.state.current_claim(iid)
+        return bool(claim and claim[0] > time.time())
+
+    @mr_journal.mr_write
+    def push(self, iid, expected, plan, send):
+        """Keep new reviewer claims out between the live author check and Git push."""
+        require(not self.review_active(iid), "reviewer is active, retry after release")
+        # A forge may still advertise the old child diff after a parent push.
+        # Check live branch metadata independently of the review diff.
+        owned = mr_threads.registered(self.db, self.scope, iid)
+        discussions = self.api.discussions(iid)
+        item, _ = self.api.read(iid)
+        require(item["iid"] == iid and item["state"] == "open" and not item["draft"]
+                and item["author"]["id"] == self.api.user_id
+                and item["source_repository"] == item["target_repository"]
+                and item["source_branch"] == plan["source"]
+                and item["target_branch"] == plan["target"]
+                and item["head"] == plan["source_tip"],
+                "publication does not match the pinned author request")
+        require(fix_snapshot(self.scope, iid, item, owned, discussions) == expected,
+                "request or discussions changed before publication")
+        send()
 
     def checked(self, iid, tid, expected, body, finding):
         item = self.inspect(iid)
@@ -115,8 +152,7 @@ class Author:
 
     @mr_journal.mr_write
     def respond(self, iid, tid, expected, body, project, finding=None):
-        claim = self.state.current_claim(iid)
-        require(not claim or claim[0] <= time.time(), "reviewer is active, retry after release")
+        require(not self.review_active(iid), "reviewer is active, retry after release")
         item, root, reply = self.checked(iid, tid, expected, body, finding)
         if finding is not None:
             require_deferral(project, item, tid, finding)

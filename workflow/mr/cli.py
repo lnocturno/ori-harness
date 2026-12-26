@@ -110,6 +110,7 @@ def add_commands(group, command):
     state.add_argument("--ready", dest="draft", action="store_false")
     publish.set_defaults(draft=None)
     publish.add_argument("--report-dir", type=Path, required=True, help="passing ori-check report")
+    publish.add_argument("--fix-snapshot", help="guard an update with ori mr fix threads")
     publish.add_argument("--rewrite-from", metavar="SHA",
                          help="expected remote source SHA before authorized series rewrite")
 

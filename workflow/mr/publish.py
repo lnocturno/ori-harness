@@ -6,14 +6,17 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 
-from git_ops import CheckBlocked, CheckError, git
+from git_ops import CheckBlocked, CheckError, git, git_predicate
 from patch_history import changed_gitlinks, require_module_history, require_source_history
 from reports import check_report
 from snapshots import resolve_commit
 
 from mr import chats
+from mr import state as mr_journal
+from mr.fix import Author
 from mr.forge.bind import open_forge
 from mr.forge.origin import publication_origin
 from mr.model import PublicationForge
@@ -217,11 +220,14 @@ def verify(api, plan, attempt):
     return confirm(api, plan, saved["request"], row["iid"], action, read_only=True)
 
 
-def publish(api, plan, title, description, *, attempt, folder, draft=None, rewrite_from=None):
+def publish(api, plan, title, description, *, attempt, folder, draft=None, rewrite_from=None,
+            fix_snapshot=None):
     if attempt.exists():
         raise CheckBlocked("already attempted, use ori mr publish verify with this plan")
     if not title.strip():
         raise CheckError("supply a nonempty title")
+    if fix_snapshot is not None and (not plan["existing"] or draft is not None):
+        raise CheckError("author fixes require an existing request without draft changes")
     if rewrite_from is not None and (not plan["existing"] or rewrite_from != plan["source_tip"]):
         raise CheckError("rewrite requires the pinned source tip of an open request")
     repo = api.repo
@@ -251,6 +257,8 @@ def publish(api, plan, title, description, *, attempt, folder, draft=None, rewri
         return row
 
     row = ready(previous)
+    if fix_snapshot is not None and (row["draft"] or previous == head):
+        raise CheckError("expected a ready request with an unpublished fix")
     if row and draft is True and not row["draft"]:
         api.set_draft(row["iid"], True)
         row = ready(previous)
@@ -260,9 +268,26 @@ def publish(api, plan, title, description, *, attempt, folder, draft=None, rewri
     request["draft"] = desired
     if previous != head:
         ref = f"refs/heads/{source}"
-        lease = [f"--force-with-lease={ref}:{previous}"] if rewrite_from else []
-        git(repo, "push", "--no-follow-tags", "--recurse-submodules=no", *lease,
-            "origin", f"{head}:{ref}")
+
+        def send():
+            if fix_snapshot is not None:
+                check_refs(api, plan, previous)
+                local_source(repo, source, target, head)
+            guarded = rewrite_from or fix_snapshot
+            lease = [f"--force-with-lease={ref}:{previous}"] if guarded else []
+            git(repo, "push", "--no-follow-tags", "--recurse-submodules=no", *lease,
+                "origin", f"{head}:{ref}")
+
+        if fix_snapshot is None:
+            send()
+        else:
+            if not rewrite_from and not git_predicate(
+                repo, "merge-base", "--is-ancestor", previous, head
+            ):
+                raise CheckError("non-fast-forward fix requires --rewrite-from")
+            uri = mr_journal.state_file().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                Author(api, db).push(row["iid"], fix_snapshot, plan, send)
         row = ready(head)
     # After an interrupted create, only verification may use this plan again.
     with attempt.open("x") as stream:
@@ -303,6 +328,6 @@ def run(args):
                 return verify(api, plan, attempt)
             return publish(api, plan, args.title, args.description_file.read_text(),
                            attempt=attempt, draft=args.draft, folder=args.report_dir,
-                           rewrite_from=args.rewrite_from)
+                           rewrite_from=args.rewrite_from, fix_snapshot=args.fix_snapshot)
     except (json.JSONDecodeError, KeyError, TypeError) as exc:
         raise CheckError(f"invalid publication data: {exc}") from exc
