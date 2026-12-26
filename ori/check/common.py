@@ -1,6 +1,8 @@
 import json
 import subprocess as sp
+import sys
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 _output_lock = threading.Lock()
@@ -34,3 +36,13 @@ def dump(path, data):
 def say(message):
     with _output_lock:
         print(message, flush=True)
+
+
+@contextmanager
+def command_errors():
+    try:
+        yield
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, ValueError, RuntimeError, sp.CalledProcessError) as e:
+        sys.exit(f"ERROR: {e}")

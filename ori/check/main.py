@@ -1,8 +1,8 @@
+"""Private commands executed from the worker archive."""
+
 import json
 import os
-import subprocess as sp
 import sys
-from contextlib import contextmanager
 from pathlib import Path
 
 from integrations.osa_k import discovery
@@ -10,8 +10,7 @@ from ori.osak.analyzers import consume_database, shared_build
 
 from . import lint
 from .capabilities import capabilities, managed_path
-from .cli import local, parser
-from .common import dump
+from .common import command_errors, dump
 from .packs import unpack
 from .project import assigned_project
 from .resources import accounted
@@ -22,33 +21,6 @@ from .worker import (
     stage_environment,
     worker,
 )
-
-
-@contextmanager
-def command_errors():
-    try:
-        yield
-    except KeyboardInterrupt:
-        sys.exit(130)
-    except (OSError, ValueError, RuntimeError, sp.CalledProcessError) as e:
-        sys.exit(f"ERROR: {e}")
-
-
-def check_main():
-    with command_errors():
-        _local(osak=False)
-
-
-def osak_main():
-    with command_errors():
-        _local(osak=True)
-
-
-def _local(*, osak):
-    args = sys.argv[1:]
-    preview = args[:1] == ["plan"]
-    options = parser(preview=preview, osak=osak)
-    sys.exit(local(options.parse_args(args[1:] if preview else args)))
 
 
 def worker_main():
