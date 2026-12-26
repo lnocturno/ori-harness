@@ -33,8 +33,10 @@ class CheckPlanTest(unittest.TestCase):
                 plan = project.checks.plan(name)
                 run = plan.resolve(None)
                 stages = products | {"kunit-build", "kunit-run"} if products else {"python"}
+                if name == "scst":
+                    stages.add("checkpatch")
                 self.assertEqual(set(run.stages), stages | {"lint"})
-                self.assertFalse(plan.needs_drivers(None))
+                self.assertEqual(plan.needs_drivers(None), name == "scst")
                 self.assertFalse(run.scans)
                 self.assertIsNone(run.shared)
                 self.assertEqual(run.guest, bool(products))
