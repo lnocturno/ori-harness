@@ -4,10 +4,10 @@ import os
 import shutil
 import sys
 import time
-import unicodedata
 from typing import NamedTuple
 
 from ori.agents import chats
+from ori.common.table import clean, fit, width
 
 LABELS = {
     "passed": ("✓ Passed", "32"),
@@ -20,26 +20,6 @@ LABELS = {
     "draft": ("Draft", "90"),
     "unknown": ("? Unknown", "90"),
 }
-
-
-def clean(text):
-    return "".join(char if char.isprintable() else " " for char in text)
-
-
-def cell_width(char):
-    if unicodedata.combining(char):
-        return 0
-    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
-
-
-def fit(text, width):
-    used = 0
-    for index, char in enumerate(text):
-        cells = cell_width(char)
-        if used + cells > width or (used + cells == width and index + 1 < len(text)):
-            return text[:index] + "…" + " " * (width - used - 1)
-        used += cells
-    return text + " " * (width - used)
 
 
 def elapsed(seconds):
@@ -124,7 +104,7 @@ def chat_column(data, room):
     names = {ref: clean(name).strip() for ref, name in chats.names(refs).items()}
     if not names:
         return 4, {}
-    longest = max(sum(map(cell_width, name)) for name in names.values())
+    longest = max(width(name) for name in names.values())
     limit = min(34, 12 + extra // 2)
     return min(limit, max(4, 2 + longest)), names
 

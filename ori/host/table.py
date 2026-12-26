@@ -2,6 +2,8 @@
 
 import time
 
+from ori.common.table import table
+
 
 def duration(seconds):
     if seconds is None:
@@ -20,16 +22,6 @@ def gib(value):
 
 def pressure(values):
     return "/".join(number(values.get(key)) for key in ("cpu", "memory", "io"))
-
-
-def table(rows):
-    if len(rows) == 1:
-        return
-    cells = [[str(value) for value in row] for row in rows]
-    widths = [max(map(len, column)) for column in zip(*cells)]
-    for row in cells:
-        line = "  ".join(value.ljust(width) for value, width in zip(row, widths))
-        print("".join(c if c.isprintable() else " " for c in line.rstrip()))
 
 
 def cpu_meter(host):

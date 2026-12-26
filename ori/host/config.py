@@ -5,9 +5,9 @@ import time
 
 from ori.check.profile import configured_host, routes
 from ori.common.git import CheckError
+from ori.common.table import table
 
 from . import doctor, history, live
-from .table import table
 
 
 def describe(name, host):
