@@ -35,6 +35,9 @@ skill by itself grants no permission to push or post comments.
   For shell use, configure Kimi for each role you need.
 - **MR and PR review** uses the Codex [read-only reviewer role](../agents/ori_personal_reviewer.toml).
   The monitor signs findings, replies and completion notes with `— LLM Codex`.
+- **[Autonomous author fixes](AGENT_WORKFLOW.md#fix-reviewed-stacks-autonomously)**
+  require a client that can start a fresh executor per stack without the
+  coordinator's chat history.
 
 ## Install the commands
 
@@ -244,7 +247,8 @@ in scripts. Save plans with `ori mr publish prepare --json`. Remove obsolete com
 and skill links only after confirming that they point into this checkout.
 Use [`ori mr monitor`](MR_MONITOR.md) for queue operations and
 `ori mr review` for individual reviews, including `record-pass`. Update scripts
-that respond to findings to use `ori mr fix`. Use `ori mr publish submit` to
+that respond to findings to use `ori mr fix`. Setup installs `$ori-mr-autofix`
+alongside the interactive `$ori-mr-fix`. Use `ori mr publish submit` to
 publish a checked plan. Keep the review journal in place. Scheduled chats
 can follow the [polling guide](MR_MONITOR.md#scheduled-monitoring-chat).
 Repeat project-specific setup for changed project skill links. Open a new
