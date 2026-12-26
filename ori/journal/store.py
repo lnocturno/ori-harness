@@ -469,13 +469,30 @@ def thread_key(mr):
 
 def receipt(db, project, base, kind, *, mr=None):
     """Credit a direct operation to a person or a specific review thread."""
-    reference = thread_key(mr) if mr else None
+    # Only the first observation binds the thread to a finding.
+    reference = thread_key(mr) if mr and kind == "add" else None
     return db.execute(
         """INSERT INTO sources(project,base,source,kind,finished,details,reference)
            VALUES (?,?,?,?,?,?,?)""",
         (project, base, "mr" if mr else "manual", kind, time.time(),
          json.dumps(mr or {}), reference),
     ).lastrowid
+
+
+def recheck_thread(db, project, number, base, mr, reason):
+    """Keep one observation per verified head and base on the original finding."""
+    result = saved(db, number, created=False)
+    if result["state"] != "open" or result["assessment"] != "accepted":
+        return result
+    observations = db.execute(
+        """SELECT details FROM notes JOIN sources ON receipt=sources.id
+           WHERE finding=? AND action='found' AND source='mr' AND base=?""",
+        (number, base),
+    )
+    if not any(json.loads(row["details"]) == mr for row in observations):
+        origin = receipt(db, project, base, "recheck", mr=mr)
+        note(db, number, origin, "found", reason)
+    return result
 
 
 def add(root, project, base, item, priority, reason, *, mr=None):
@@ -489,7 +506,7 @@ def add(root, project, base, item, priority, reason, *, mr=None):
                 (project, thread_key(mr)),
             ).fetchone()
             if prior:
-                return saved(db, prior[0], created=False)
+                return recheck_thread(db, project, prior["finding"], base, mr, reason)
         matches = matching(db, project, item["path"], item["title"], item["description"])
         duplicate = next((row for row in matches if row["closed_by"] is None), None)
         if duplicate and not mr:
