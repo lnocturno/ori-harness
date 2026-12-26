@@ -220,35 +220,52 @@ profile. Use `--profile NAME` to see just its routes and hosts.
   command options and available memory may reduce
   what a run can use.
 
-`doctor` opens one SSH connection per distinct target in parallel. The
-default table evaluates the full `ori check` plan of each locally registered
-check project. **RUNTIME** covers the common worker tools, writable workspace,
-cgroup limits and minimum memory budget. **ANALYZERS** counts ready OSA-K
-tools separately. The `osa-k tests` column refers to the kit's own test suite.
+### Compare readiness
 
-Use `--project NAME` for individual jobs, including the guest resource limits
-for KUnit. By default the command uses the host settings. `--profile NAME`
-applies that profile's route overrides and order. The summary describes
-each candidate independently. A profile can run with just one ready host.
+`ori host doctor` opens one SSH connection per distinct target in parallel.
+Hosts are columns. A check mark means ready, a cross means blocked and `?`
+means unknown. Narrow terminals show successive groups of hosts. **Ready**
+counts eligible routes across the whole selection. Use `NO_COLOR=1` to disable
+colors. Redirected output is plain text.
 
-`--osak` shows installed analyzer versions across hosts. For Checkpatch,
-`READY` means the host provides Git, Perl and `diff`. The pinned OSA-K
-supplies the script and dictionaries, so there is no host path or version
-to display. After transfer, `osa-k project probe` checks the bundled
-script and verifies that Perl can load `JSON::PP`.
+- **SSH** reports connectivity. **Runtime** checks common tools, workspace
+  access, cgroup limits and the minimum memory budget.
+- Each project row evaluates the full `ori check` plan of a registered
+  checkout. **osa-k tests** covers the kit's own suite. The separate **OSA-K**
+  row counts available analyzers on each host.
+- Choose one host to see reasons next to each project. Use `--extended`
+  across hosts to compare missing dependencies. A blank cell means no
+  observed problem for that dependency, `✗` means missing and `?` means
+  the host could not be inspected. Other problems list affected projects.
+- Use `--project NAME` to compare individual jobs, including KUnit guest
+  limits. The final row combines those prerequisites with the common runtime.
+  `--profile NAME` applies route overrides and selection order. Each route is
+  evaluated independently. A profile can run with just one ready host.
 
-Add `--project NAME` to use the registered checkout's enabled analyzers,
-executable overrides, variants and shared build requirements.
-`--extended` adds executable paths,
-hardware, the running kernel, GiB free and total on the filesystem backing
-`/var/tmp` and the last local full PASS for each matching project and target.
-Disk space and prior results are informational.
+`--osak` compares installed versions. **Bundled** means the host supplies Git,
+Perl and `diff` for the kit's Checkpatch. The kit supplies the script and
+dictionaries. After transfer, `osa-k project probe` checks the script and
+verifies that Perl can load `JSON::PP`.
 
-**READY** means the observed prerequisites passed. A known missing requirement
-gives **BLOCKED** and exit code 1. **UNKNOWN** means inspection was incomplete,
-for example after a connection timeout or unreadable local project. No
-checkout is transferred, build started or guest booted. The runner repeats
-admission and checks checkout-specific prerequisites on the actual snapshot.
+Yellow highlights versions that
+differ from the most common ready version. A tie highlights all alternatives.
+`MISSING` means the analyzer is absent. `BLOCKED` means a helper, resource
+or version probe failed. A version with `!` fails the required minimum.
+`UNKNOWN` means the probe was inconclusive. A dash means no inventory.
+`--extended` adds full versions, available Git revisions and executable paths.
+
+Add `--project NAME` to check that project's enabled analyzers, executable
+overrides, variants and shared build requirements. A count such as `7/7 !`
+means all tools are present but another requirement blocks execution.
+See the problem column for the reason. A question mark indicates incomplete inspection.
+
+`--json` returns each route's access, runtime and project decisions, selected
+jobs and analyzer inventory. Each issue records its scope, project, stage,
+requirement, state and detail. Local planning errors appear in `project_errors`.
+A known missing requirement gives `FAIL` and exit code 1. Incomplete inspection
+takes precedence. A successful inspection gives `PASS` and exit code 0.
+The command neither transfers checkouts nor runs builds or guests. The runner
+checks admission again on the selected snapshot.
 
 `config`, `doctor` and `status` accept `--config FILE` and `--json`.
 A failed inspection gives `INCOMPLETE` and exit code 2 while keeping

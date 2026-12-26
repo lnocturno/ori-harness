@@ -8,8 +8,9 @@ link back to that checkout.
 | --- | --- |
 | Delegate a single task | Python 3.11+, Git 2.45+, tar and a compatible [executor](CONFIGURATION.md#executors) |
 | Use `ori` locally | Python 3.11+, Git 2.45+ with `--no-lazy-fetch` and a Git identity for commits |
+| View `ori host doctor` tables | Rich in the workstation's `python3` environment, as specified in [requirements.txt](../requirements.txt). The JSON view and remote probes use no Rich imports. |
 | Use skills on a local project | The prerequisites for `ori` and a [coding agent](#choose-an-agent) with access to the checkout |
-| Develop ori-harness | The full checkout with both submodules, GNU Make and `uvx` for lint. See [test prerequisites](../CONTRIBUTING.md#check-a-change). |
+| Develop ori-harness | The full checkout with both submodules, GNU Make, `uv` and `uvx`. See [test prerequisites](../CONTRIBUTING.md#check-a-change). |
 | Run `ori check` | rsync, OpenSSH and a [host](ORI_CHECK.md#prepare-the-hosts) |
 | Review or publish | [GitHub](#connect-github) or [GitLab](#connect-gitlab) CLI access. Publication also requires passing project checks. |
 | Analyze a supported project | Pinned OSA-K, Python 3.14+ with `compression.zstd` and the [host analyzers](ORI_CHECK.md#install-the-analyzers) |
