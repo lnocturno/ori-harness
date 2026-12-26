@@ -3,17 +3,21 @@
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+import mr.state as mr_journal
 import ori_cli
 from fixture_projects import bind_fixture
 from git_ops import CheckBlocked, CheckError, git
 from mr import chats
+from mr.fix import Author
 from mr.forge.gitlab import GitLab
 from mr.publish import prepare, publish, verify, verify_commit_gitlinks
 
@@ -98,6 +102,84 @@ class PublicationFixture(unittest.TestCase):
         (self.repo / "file").write_text(msg)
         git(self.repo, "add", "file")
         git(self.repo, "-c", "commit.gpgsign=false", "commit", "-qm", msg)
+
+
+class FixPublicationTest(PublicationFixture):
+    def setUp(self):
+        super().setUp()
+        self.api.user_id = 1
+        self.publish(self.plan, "Feature", "body")
+        self.row, = self.api.rows
+        self.row["author"] = dict(id=1)
+        self.old = self.plan["head"]
+        path = mr_journal.state_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = self.enterContext(closing(sqlite3.connect(path)))
+        self.author = Author(self.api, self.db)
+        self.notes = [dict(id=11, author=dict(id=1), body="Missing check")]
+        self.thread = dict(id="one", status="open", notes=self.notes)
+        with self.db:
+            self.db.execute("INSERT INTO agent_threads VALUES (?, 1, 'one', 11)",
+                            (self.api.scope,))
+        self.enterContext(patch.object(self.api, "discussions", return_value=[self.thread]))
+        self.enterContext(patch.object(self.api, "branch_tip", return_value=self.plan["base"]))
+        refs = dict(id=1, head=self.old, base=self.plan["base"], start=self.plan["base"])
+        self.enterContext(patch.object(self.api, "diff_refs", return_value=(refs, 1)))
+        self.pin = self.author.inspect(1)["fix_snapshot"]
+        self.commit("repair")
+        self.plan = prepare(self.api, "topic", "develop")
+
+    def submit(self, **kwargs):
+        return self.publish(self.plan, "Feature", "body", fix_snapshot=self.pin, **kwargs)
+
+    def test_guard_rejects_replies_draft_changes_and_active_review(self):
+        self.notes.append(dict(id=12, author=dict(id=2), body="Wait"))
+        with self.assertRaisesRegex(CheckError, "discussions changed"):
+            self.submit()
+        self.notes.pop()
+        with patch.dict(self.row, draft=True), self.assertRaisesRegex(CheckError, "ready"):
+            self.submit()
+        with patch.dict(self.row, author=dict(id=2)), self.assertRaisesRegex(CheckError, "pinned"):
+            self.submit()
+        with self.db:
+            self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, '{}')",
+                            (self.api.scope,))
+        with self.assertRaisesRegex(CheckError, "reviewer is active"):
+            self.submit()
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+
+    def test_snapshot_cannot_create_or_authorize_a_rewrite(self):
+        with patch.dict(self.plan, existing=None), self.assertRaisesRegex(CheckError, "existing"):
+            self.submit()
+        git(self.repo, "reset", "--hard", self.plan["base"])
+        self.commit("replacement")
+        self.plan = prepare(self.api, "topic", "develop")
+        with self.assertRaisesRegex(CheckError, "rewrite-from"):
+            self.submit()
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+
+    def test_restacks_use_the_original_source_even_with_a_stale_advertised_diff(self):
+        git(self.repo, "switch", "develop")
+        (self.repo / "parent").touch()
+        git(self.repo, "add", "parent")
+        git(self.repo, "commit", "-qm", "parent update")
+        git(self.repo, "push", "origin", "develop")
+        git(self.repo, "switch", "topic")
+        git(self.repo, "rebase", "develop")
+        self.plan = prepare(self.api, "topic", "develop")
+        self.assertNotEqual(self.plan["base"], self.row["diff_refs"]["base_sha"])
+        self.thread["outdated"] = True
+
+        def published(iid, target_tip):
+            head = git(self.origin, "rev-parse", "topic").stdout.strip()
+            self.row.update(sha=head, diff_refs=dict(head_sha=head, base_sha=target_tip))
+            return Project.publication(self.api, iid, target_tip)
+
+        with patch.object(self.api, "publication", side_effect=published):
+            result = self.submit(rewrite_from=self.old)
+        self.assertEqual(result["action"], "reused")
+        self.assertEqual(result["head"], self.plan["head"])
+        self.assertEqual(result["base"], self.plan["target_tip"])
 
 
 class PublicationTest(PublicationFixture):
