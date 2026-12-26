@@ -38,7 +38,14 @@ class PullRequests(Fixture):
         self.open = []
         self.delay = False
 
-    def api(self, path, *, payload=None, paginate=False):
+    def api(self, path, *, payload=None, paginate=False, method="POST"):
+        if method == "PATCH":
+            assert path == self.prefix + "/pulls/1"
+            self.writes.append(payload)
+            self.pr.update(payload)
+            if self.lose_response:
+                raise TimeoutError("lost response")
+            return self.pr
         if path == "graphql":
             assert payload["variables"] == {"id": self.pr["node_id"]}
             self.tip_at_change = git(self.repo, "ls-remote", "origin", SOURCE).stdout.split()[0]
@@ -62,7 +69,7 @@ class PullRequests(Fixture):
             if self.lose_response:
                 raise TimeoutError("lost response")
             return self.pr
-        return super().api(path, payload=payload, paginate=paginate)
+        return super().api(path, payload=payload, paginate=paginate, method=method)
 
 
 class Publication(unittest.TestCase):
@@ -361,15 +368,88 @@ class GitHubPublicationTest(Publication):
         self.assertEqual((len(self.api.writes), len(self.pushes)), (1, 1))
         self.gitlinks.assert_called_once()
 
+    def test_creation_requires_both_text_arguments_before_push(self):
+        self.prepare()
+        for flags in ((), ("--title", "Fix"), ("--description-file", self.body),
+                      ("--title", "  ", "--description-file", self.body)):
+            with self.subTest(flags=flags):
+                result = self.submit(*flags, status="FAIL")
+                self.assertIn("--title and --description-file", result["errors"][0])
+        self.assertFalse(self.pushes or self.api.writes)
+        self.assertFalse(self.path.with_suffix(".json.attempt").exists())
+
+    def test_incomplete_text_update_stops_before_reading_a_file_or_marking_draft(self):
+        self.existing()
+        self.prepare()
+        missing = self.home / "missing"
+        for flags in (("--title", "Fix"), ("--description-file", missing),
+                      ("--title", "  ", "--description-file", missing)):
+            with self.subTest(flags=flags):
+                result = self.submit("--draft", *flags, status="FAIL")
+                self.assertIn("--title and --description-file", result["errors"][0])
+        self.assertFalse(self.pushes or self.api.writes)
+        self.assertFalse(self.path.with_suffix(".json.attempt").exists())
+
     def test_existing_pr_keeps_its_text_and_ready_state(self):
         self.existing()
         self.api.pr.update(title="old", body="edited")
         self.assertEqual(self.prepare()["existing"], 1)
+        self.body.unlink()
         result = self.submit()
         self.assertEqual(result["action"], "reused")
         self.assertFalse(result["draft"])
+        attempt = json.loads(self.path.with_suffix(".json.attempt").read_text())
+        self.assertNotIn("title", attempt["request"])
+        self.assertNotIn("description", attempt["request"])
+        self.api.pr.update(title="new title", body="edited after push")
+        self.assertEqual(self.verify(), result)
+        self.assertNotIn("title_matches", result)
+        self.assertNotIn("description_matches", result)
         self.assertFalse(self.api.writes)
         self.assertEqual(git(self.upstream, "rev-parse", SOURCE).stdout.strip(), self.head)
+
+    def test_update_writes_and_verifies_the_requested_text(self):
+        self.existing()
+        self.prepare()
+        self.body.write_text("New scope\n")
+        result = self.submit("--title", "New title", "--description-file", self.body)
+        self.assertEqual(result["action"], "reused")
+        self.assertTrue(result["title_matches"] and result["description_matches"])
+        self.assertEqual(self.api.writes, [dict(title="New title", body="New scope\n")])
+        self.assertEqual(git(self.upstream, "rev-parse", SOURCE).stdout.strip(), self.head)
+
+    def test_lost_update_response_allows_only_verification_of_the_saved_pair(self):
+        self.existing()
+        self.prepare()
+        self.api.lose_response = True
+        self.body.write_text("Revised\n")
+        args = ("--title", self.api.pr["title"], "--description-file", self.body)
+        self.assertIn("lost response", self.submit(*args, status="BLOCKED")["errors"][0])
+        self.assertIn("already attempted", self.submit(*args, status="BLOCKED")["errors"][0])
+        self.body.unlink()
+        self.assertTrue(self.verify()["description_matches"])
+        self.api.pr["title"] = "Edited later"
+        self.assertIn("title", self.verify(status="FAIL")["errors"][0])
+        self.assertEqual(self.api.writes, [dict(body="Revised\n")])
+        self.assertEqual(len(self.pushes), 1)
+
+    def test_matching_text_needs_no_write(self):
+        self.existing()
+        self.prepare()
+        result = self.submit("--title", "Fix", "--description-file", self.body)
+        self.assertTrue(result["title_matches"] and result["description_matches"])
+        self.assertFalse(self.api.writes)
+
+    def test_unconfirmed_text_keeps_the_pr_in_draft(self):
+        self.existing()
+        self.api.pr.update(draft=True)
+        self.prepare()
+        with patch.object(self.api, "update_text") as update:
+            result = self.submit("--ready", "--title", "New", "--description-file", self.body,
+                                 status="FAIL")
+        update.assert_called_once()
+        self.assertIn("title", result["errors"][0])
+        self.assertFalse(self.api.writes)
 
     def test_existing_pr_base_can_lag_the_pinned_target(self):
         self.existing()
