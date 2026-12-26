@@ -17,7 +17,7 @@ SNAPSHOT = "a" * 40
 
 
 class Planning(unittest.TestCase):
-    def test_project_check_uses_the_entire_native_inventory(self):
+    def test_project_check_runs_the_full_native_plan(self):
         plan = PROJECT.checks.plan("scst")
         self.assertEqual(plan.coverage.scope(None), "check")
         self.assertTrue(plan.resolve(None).guest)
@@ -48,100 +48,20 @@ class GuestEvidence(GuestFixture, unittest.TestCase):
                                 started_at_ns=123, kernel="release",
                                 options=dict(guest_cpus=2, memory=4096)))
 
-    def test_build_and_guest_use_their_own_budgets_and_the_whole_inventory(self):
-        self.build_modules()
+    def test_build_and_guest_use_separate_budgets_and_the_native_targets(self):
         cmd = self.stage.call_args.args[2]
         self.assertEqual(cmd[:3], ["make", "-j6", "kunit-build"])
         self.assertIn("KVER=release", cmd)
         self.assertIn("KUNIT_LABEL=ALL", cmd)
-        self.assertEqual(self.built["modules"], list(kunit.MODULES))
         self.guest.run(self.stage, self.fail, self.work, self.built)
         _, _, guest, jobs = self.stage.call_args.args
         self.assertEqual(jobs, 2)
         for arg in ("virtme-run", "kunit.enable=1", "kunit.autorun=0", "oops=panic"):
             self.assertIn(arg, guest)
-        self.assertIn("scripts/kunit/run.py --config /dev/null", guest[-1])
-        # Only the output path and label cross the kernel command line.
         args = shlex.split(guest[-1])
-        self.assertEqual(args[args.index("scst-kunit") + 1:], [str(self.run), "ALL"])
-        for path in kunit.MODULES:
-            self.assertNotIn(path, guest[-1])
-
-    def test_incomplete_or_replaced_build_cannot_start_a_guest(self):
-        self.paths.write_text("\n".join(kunit.MODULES[:-1]))
-        with self.assertRaisesRegex(ValueError, "inventory"):
-            self.build_modules()
-        self.paths.write_text("\n".join(kunit.MODULES))
-        self.modules[0]["git_commit"] = "b" * 12
-        with self.assertRaisesRegex(ValueError, "commit"):
-            self.build_modules()
-        self.modules[0]["git_commit"] = SNAPSHOT[:12]
-        self.build_modules()
-        (self.work / kunit.MODULES[-1]).unlink()
-        blocked = []
-        self.guest.run(self.stage, blocked.append, self.work, self.built)
-        self.assertEqual(blocked[0]["state"], "BLOCKED")
-        self.assertEqual(self.stage.call_count, 1)
-
-    def test_fcst_sources_require_the_extended_build_and_guest_inventory(self):
-        source = self.work / "fcst/kunit/ft_response_test.c"
-        source.parent.mkdir(parents=True)
-        source.touch()
-        with self.assertRaisesRegex(ValueError, "inventory"):
-            self.build_modules()
-
-        paths = list(kunit.MODULES_WITH_FCST)
-        index = paths.index("fcst/fcst.ko")
-        module = self.work / paths[index]
-        module.touch()
-        self.modules.insert(index, dict(name="fcst", path=str(module), vermagic="release SMP",
-                                        suites=["scst-FCST-response"],
-                                        selected_suites=["scst-FCST-response"]))
-        self.inventory["order"].insert(index, "fcst")
-        self.paths.write_text("\n".join(paths))
-        self.receipt()
-        self.live()
-        self.saved()
-        self.assertEqual(self.built["modules"], paths)
-        self.built["modules"] = list(kunit.MODULES)
-        with self.assertRaisesRegex(ValueError, "build outputs"):
-            kunit.verify_build(self.build, self.cfg, 0, self.built)
-
-    def test_fcst_inventory_rejects_an_extra_or_misplaced_module(self):
-        paths = list(kunit.MODULES_WITH_FCST)
-        self.paths.write_text("\n".join(paths))
-        with self.assertRaisesRegex(ValueError, "inventory"):
-            self.build_modules()
-        source = self.work / "fcst/kunit/ft_response_test.c"
-        source.parent.mkdir(parents=True)
-        source.touch()
-        paths.append(paths.pop(paths.index("fcst/fcst.ko")))
-        self.paths.write_text("\n".join(paths))
-        with self.assertRaisesRegex(ValueError, "inventory"):
-            self.build_modules()
-
-    def test_worker_compares_each_module_with_its_source_before_selection(self):
-        scripts = self.work / "scripts/kunit"
-        scripts.mkdir(parents=True)
-        (scripts / "inventory.py").write_text(
-            "def source_suites(paths): return {p.stem: p.read_text() for p in paths}\n")
-        (scripts / "run.py").write_text(
-            "def module_info(path):\n"
-            "    return dict(name=path.stem, labels={'scst-VDISK-io': 'VDISK'})\n"
-            "def load_composites(): return {'IO': {'labels': ['VDISK']}}\n"
-            "def select_modules(modules, labels, composites):\n"
-            "    assert labels == ['IO'] and labels[0] in composites\n"
-            "    return modules\n")
-        source = self.work / f"scst/src/dev_handlers/kunit/vdisk/{SUITE}.c"
-        source.parent.mkdir(parents=True)
-        source.write_text("VDISK")
-        args = dict(paths=["scst/src/dev_handlers/scst_vdisk.ko"], group="IO")
-        data = kunit.native(self.work, "inventory", **args)
-        self.assertEqual(data["order"], ["scst_vdisk"])
-        self.assertEqual(data["composite_labels"], {"IO": {"labels": ["VDISK"]}})
-        source.write_text("USER")
-        with self.assertRaisesRegex(ValueError, "source registrations"):
-            kunit.native(self.work, "inventory", **args)
+        self.assertEqual(args[-2:], ["scst-kunit", str(self.run)])
+        self.assertIn('make kunit-run KUNIT_LABEL=ALL', args[-3])
+        self.assertIn('--config /dev/null --output $dest', args[-3])
 
     def saved(self, collecting=False):
         with patch.object(kunit, "native", side_effect=AssertionError("ran SCST on reuse")):
@@ -174,7 +94,7 @@ class GuestEvidence(GuestFixture, unittest.TestCase):
         self.saved(collecting=True)
         self.assertEqual(self.row["state"], "INCOMPLETE")
 
-    def test_inventory_must_come_from_the_same_run_and_kernel(self):
+    def test_evidence_must_come_from_the_same_run_and_kernel(self):
         self.receipt()
         self.live()
         for field, altered in (("started_at_ns", 456), ("kernel", "other"),
@@ -182,11 +102,6 @@ class GuestEvidence(GuestFixture, unittest.TestCase):
             with self.subTest(field=field), patch.dict(self.cfg, {field: altered}):
                 with self.assertRaises(ValueError):
                     self.saved()
-
-    def test_a_dependency_without_its_own_suites_cannot_replace_a_suite_owner(self):
-        self.modules[0]["suites"] = []
-        with self.assertRaisesRegex(ValueError, "suite ownership"):
-            self.build_modules()
 
     def test_a_guest_panic_without_a_native_verdict_is_incomplete(self):
         self.receipt(failed=True)
@@ -199,7 +114,7 @@ class GuestEvidence(GuestFixture, unittest.TestCase):
     def test_guest_must_match_selection_cleanup_and_raw_parser(self):
         self.receipt()
         for change in (dict(labels=["IO"]), dict(module_state="retained"),
-                       dict(kunit_state="retained"), dict(commands=self.result["commands"][:-1]),
+                       dict(kunit_state="retained"), dict(not_run_suites=[SUITE]),
                        dict(started_suites=[]), dict(kernel="other"), dict(diagnostics=["BUG:"]),
                        dict(counts=dict(self.parsed["counts"], passed=0))):
             dump(self.directory / "result.json", {**self.result, **change})

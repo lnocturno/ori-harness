@@ -9,4 +9,4 @@ def unused(*args, **kwargs):
 
 OSAK = ProjectChecks()
 CHECKS = ProjectChecks(planner=KernelCheckPlanner, gitlinks=OSAK.gitlinks,
-                       kunit=KUnit(unused, unused, unused, unused))
+                       kunit=KUnit(unused, unused, unused))

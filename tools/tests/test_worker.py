@@ -45,34 +45,32 @@ class Worker(unittest.TestCase):
             self.assertEqual((self.src / relative / "data").read_text(), "committed")
             self.assertEqual(git(self.src / relative, "diff", "--cached"), b"")
 
-    def test_guest_requires_a_successful_build_and_module_but_tolerates_warnings(self):
-        module = Path("sample.ko")
-        policy = kunit.KUnit(Mock(), Mock(return_value=[module]), Mock(return_value=["run"]),
-                             Mock())
+    def test_guest_needs_a_completed_build_and_tolerates_warnings(self):
+        policy = kunit.KUnit(Mock(), Mock(return_value=["make", "kunit-run"]), Mock())
         cfg = dict(container=False, options=dict(memory=4096, guest_cpus=2))
-        for present, rc, launch in ((True, 0, True), (False, 0, False), (True, 1, False)):
-            with self.subTest(present=present, rc=rc), tempfile.TemporaryDirectory() as tmp:
+        for state, rc, launch in (("PASS", 0, True), ("FAIL", 0, True), ("FAIL", 2, False),
+                                  ("INCOMPLETE", 0, False), ("ERROR", None, False)):
+            with self.subTest(state=state, rc=rc), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
-                if present:
-                    (work / module).touch()
                 guest = kunit.Guest(ProjectChecks(kunit=policy), cfg, "test", work)
-                stage = Mock(return_value=dict(state="FAIL", warnings=1, exit_code=rc))
+                stage = Mock()
                 blocked = []
                 guest.build(stage, work, ["export"], 12)
                 self.assertEqual(stage.call_args.args, ("kunit-build", work, ["export"], 12))
-                collect = stage.call_args.kwargs["verify"]
-                if not present:
-                    with self.assertRaisesRegex(ValueError, "missing KUnit module"):
-                        collect(work, {}, [], 0)
-                else:
-                    collect(work, stage.return_value, [], rc)
-                guest.run(stage, blocked.append, work, stage.return_value)
+                built = dict(state=state, warnings=int(state == "FAIL" and not rc), exit_code=rc)
+                if rc == 0:
+                    stage.call_args.kwargs["verify"](work, built, [], rc)
+                    self.assertNotIn("modules", built)
+                policy.command.reset_mock()
+                guest.run(stage, blocked.append, work, built)
                 if launch:
                     self.assertFalse(blocked)
+                    policy.command.assert_called_once_with(work / "kunit-run")
                     self.assertEqual(stage.call_args.args[0], "kunit-run")
                     self.assertEqual(stage.call_args.args[3], 2)
                     self.assertEqual(stage.call_args.kwargs["memory"], 5)
                 else:
+                    policy.command.assert_not_called()
                     self.assertEqual(stage.call_count, 1)
                     self.assertEqual([(r["name"], r["state"]) for r in blocked],
                                      [("kunit-run", "BLOCKED")])

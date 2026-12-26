@@ -19,4 +19,4 @@ OSAK = ProjectChecks(
     packages={"codec": ("sample-core", "sample-io")},
 )
 CHECKS = ProjectChecks(planner=KernelCheckPlanner, gitlinks=OSAK.gitlinks,
-                       kunit=KUnit(unused, unused, unused, unused))
+                       kunit=KUnit(unused, unused, unused))

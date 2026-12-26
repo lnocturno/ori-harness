@@ -28,39 +28,14 @@ class GuestFixture:
         self.plan = CHECKS.plan("scst").resolve(None)
         self.built = dict(name=BUILD, state="PASS", warnings=0, exit_code=0)
         self.row = dict(name=RUN, state="PASS", warnings=0, exit_code=0)
-        self.group = "ALL"
-        self.modules = []
-        for relative in kunit.MODULES:
-            path = self.work / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.touch()
-            name = path.stem.replace("-", "_")
-            selected = [SUITE] if name == "scst_vdisk" else []
-            suites = [] if name == "qla2xxx_scst" else selected or ["scst-" + name]
-            self.modules.append(dict(name=name, path=str(path), suites=suites,
-                                     selected_suites=suites if self.group == "ALL" else selected,
-                                     vermagic="release SMP"))
-        self.modules[0].update(git_commit=self.cfg["snapshot"][:12], kver="release")
-        self.paths = self.work / ".kunit-modules"
-        self.paths.write_text("\n".join(kunit.MODULES))
-        self.required = self.modules if self.group == "ALL" else self.modules[:2]
-        composites = {"IO": {"labels": ["VDISK"]}} if self.group == "IO" else {}
-        self.inventory = dict(modules=self.modules, order=[m["name"] for m in self.required],
-                              composite_labels=composites)
         self.stage = Mock()
         self.guest.build(self.stage, self.work, None, 6)
-        self.collect = self.stage.call_args.kwargs["verify"]
-
-    def build_modules(self):
-        with (patch.object(kunit, "oid", return_value=self.cfg["snapshot"]),
-              patch.object(kunit, "native", return_value=self.inventory.copy())):
-            self.collect(self.build, self.built, [], 0)
+        self.stage.call_args.kwargs["verify"](self.build, self.built, [], 0)
 
     def receipt(self, failed=False):
-        self.build_modules()
         self.directory = self.run / "guest"
         (self.directory / "ktap").mkdir(parents=True)
-        suites = [s for module in self.required for s in module["selected_suites"]]
+        suites = [SUITE, "scst-IO-extra"]
         for name in ("console.log", "dmesg.log", "guest/commands.log", "guest/kernel.log",
                      "guest/messages.log", "guest/report.txt",
                      *(f"guest/ktap/{suite}.ktap" for suite in suites)):
@@ -71,23 +46,12 @@ class GuestFixture:
                            suites=[dict(name=s, status="FAILURE" if failed and not i else "SUCCESS")
                                    for i, s in enumerate(suites)],
                            diagnostics=[], retained_fixtures=[], parse_errors=[])
-        modules = [dict(m, state="unloaded" if m in self.required else "not attempted")
-                   for m in self.modules]
-        commands = []
-        for module in self.required:
-            commands.append(["insmod", module["path"]])
-            for suite in module["selected_suites"]:
-                commands.append(["python3", "-c", "trigger", f"{suite}.ktap",
-                                 f"/sys/kernel/debug/kunit/{suite}/run"])
-        commands.extend(["rmmod", m["name"]] for m in reversed(self.required))
-        self.result = dict(**self.parsed, status=self.parsed["test_status"], labels=[self.group],
-                           composite_labels=self.inventory["composite_labels"],
-                           kernel="release", modules=modules, module_state="unloaded",
-                           kunit_state="built-in", module_paths=[m["path"] for m in modules],
+        self.result = dict(**self.parsed, status=self.parsed["test_status"], labels=["ALL"],
+                           kernel="release", module_state="unloaded", kunit_state="built-in",
                            expected_suites=suites, started_suites=suites, not_run_suites=[],
-                           commands=[dict(argv=c, returncode=0) for c in commands], errors=[])
+                           errors=[])
         dump(self.directory / "result.json", self.result)
-        self.row.update(state=self.result["status"], exit_code=int(failed))
+        self.row.update(state=self.result["status"], exit_code=2 if failed else 0)
 
     def live(self):
         with patch.object(kunit, "native", return_value=self.parsed):

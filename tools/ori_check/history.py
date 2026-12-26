@@ -178,8 +178,7 @@ def verify_stage(folder, stage, manifest, project, run, drivers, verified):
     warnings = 0
     cmd = project.checks.commands.get(name)
     executor = run.steps[name].executor
-    verify_build = project.checks.kunit.verify_build if executor == Executor.MODULE else None
-    if verify_build:
+    if executor == Executor.MODULE:
         warnings = build_warnings(folder / name / "console.log")
         if type(stage.get("warnings")) is not int or stage["warnings"] != warnings:
             raise ValueError(f"{name}: inconsistent build warnings")
@@ -189,8 +188,8 @@ def verify_stage(folder, stage, manifest, project, run, drivers, verified):
         from .lint import verified_checks
         if stage["checks"] != verified_checks(folder / name, status, manifest, project):
             raise ValueError("lint checks differ from the worker report")
-    elif verify_build:
-        verify_build(folder / name, manifest, status, stage)
+    elif executor == Executor.MODULE:
+        kunit.verify_build(folder / name, status)
     elif executor == Executor.COMMAND:
         result = cmd.result(folder / name, status, snapshot)
         # A JSON boolean cannot stand in for a count of one.
@@ -224,13 +223,12 @@ def verify_stage(folder, stage, manifest, project, run, drivers, verified):
             raise ValueError(f"{name}: inconsistent diagnostic counts")
 
 
-def verified_failure(project, run, stage):
+def verified_failure(run, stage):
     if stage["state"] != "FAIL":
         return False
     executor = run.steps[stage["name"]].executor
-    if executor == Executor.MODULE:
-        return project.checks.kunit.verify_build is not None
-    return executor in {Executor.LINT, Executor.COMMAND, Executor.SCAN, Executor.GUEST}
+    return executor in {Executor.LINT, Executor.COMMAND, Executor.SCAN,
+                        Executor.MODULE, Executor.GUEST}
 
 
 def verify_artifacts(repo, folder, selected, manifest, project, run, *, drivers, collecting=False):
@@ -244,7 +242,7 @@ def verify_artifacts(repo, folder, selected, manifest, project, run, *, drivers,
         discovery.validate_plan(inventory["plan"], inventory, run.scans)
     verified = set()
     for stage in selected:
-        if collecting and not (stage_passed(stage) or verified_failure(project, run, stage)):
+        if collecting and not (stage_passed(stage) or verified_failure(run, stage)):
             continue
         try:
             verify_stage(folder, stage, manifest, project, run, drivers, verified)
@@ -325,7 +323,7 @@ def stored_result(repo, folder, manifest, head, required, *, project, drivers, f
                 raise ValueError(f"report does not describe the committed {path} revision")
         verify_artifacts(repo, folder, selected, manifest, project, run, drivers=drivers)
     elif status == "FAIL":
-        failed = {row["name"] for row in failures if verified_failure(project, run, row)}
+        failed = {row["name"] for row in failures if verified_failure(run, row)}
         if failed:
             # A failed consumer depends on the same build evidence as a passing one.
             required_stages = failed | {dep for name, dep in run.dependencies.items()

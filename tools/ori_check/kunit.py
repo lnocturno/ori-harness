@@ -1,11 +1,12 @@
 """Optional two-stage module build and KUnit execution in an isolated QEMU guest."""
 
 import os
+import re
 import shlex
 import shutil
 import subprocess as sp
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from pathlib import Path
 
 from .plan import Executor, Job, Stage
@@ -99,18 +100,25 @@ def guest_command(work, dest, args, kernel, options, container, boot_args=()):
     ]
 
 
+def verify_build(location, status):
+    """Distinguish a failed Make target from an interrupted worker."""
+    if status:
+        failure = re.compile(r"make: \*\*\* \[.*: kunit-build\] Error [12]$")
+        with (location / "console.log").open(errors="replace") as log:
+            if status != 2 or not any(failure.match(line) for line in log):
+                raise ValueError("missing KUnit build failure")
+
+
 @dataclass(frozen=True)
 class KUnit:
-    """Project commands, build inventory and native result contract."""
+    """Project build and guest commands and the native result verifier."""
 
     build: Callable
-    modules: Callable
     command: Callable
     verify: Callable
+    _: KW_ONLY
     probe: Callable | None = None
-    verify_build: Callable | None = None
     boot_args: tuple[str, ...] = ()
-    build_artifacts: tuple[str, ...] = ()
     guest_artifacts: tuple[str, ...] = ()
 
 
@@ -129,34 +137,18 @@ class Guest:
         """Build once on the host, independently of the QEMU topology."""
         policy = self.checks.kunit
 
-        def inventory(location):
-            paths = policy.modules(work, location, self.cfg, self.kernel)
-            if not paths or len(paths) != len(set(paths)):
-                raise ValueError("empty or duplicate KUnit module inventory")
-            for path in paths:
-                target = work / path
-                if (path.is_absolute() or ".." in path.parts or path.suffix != ".ko"
-                        or not target.is_file() or target.resolve() != target):
-                    raise ValueError(f"missing KUnit module or invalid path: {path}")
-            return list(map(str, paths))
-
         def verify(location, fields, examples, status):
-            if status == 0:
-                fields["modules"] = inventory(location)
-            if policy.verify_build:
-                policy.verify_build(location, self.cfg, status, fields)
+            verify_build(location, status)
 
         stage(BUILD, work, shared_build or policy.build(self.kernel, jobs), jobs,
-              build=True, checkout=True, verify=verify, artifacts=policy.build_artifacts)
+              build=True, checkout=True, verify=verify)
 
     def run(self, stage, record, work, built):
         policy = self.checks.kunit
         options = self.cfg["options"]
-        modules = [work / path for path in built.get("modules", ())]
         # Warnings fail the verdict without preventing the guest from running.
-        if (built["exit_code"] != 0 or built["state"] not in ("PASS", "FAIL")
-                or not modules or not all(path.is_file() for path in modules)):
-            record(dict(name=RUN, state="BLOCKED", reason="incomplete KUnit module build",
+        if built["exit_code"] != 0 or built["state"] not in ("PASS", "FAIL"):
+            record(dict(name=RUN, state="BLOCKED", reason="incomplete KUnit build",
                         examples=[], exit_code=None))
             return
 
@@ -165,7 +157,7 @@ class Guest:
 
         dest = self.reports / RUN
         dest.mkdir()
-        args = policy.command(modules, dest)
+        args = policy.command(dest)
         command = guest_command(work, dest, args, self.kernel, options, self.cfg["container"],
                                 policy.boot_args)
         stage(RUN, work, command, self.cpus, memory=guest_memory_gib(options["memory"]),

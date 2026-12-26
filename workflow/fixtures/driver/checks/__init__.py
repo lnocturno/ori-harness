@@ -20,4 +20,4 @@ def verify(directory, manifest, status, *, fields):
 
 OSAK = ProjectChecks(scans=ScanPolicy(variants=(("smatch", "scripts/variant.patch"),)))
 CHECKS = ProjectChecks(planner=KernelCheckPlanner, gitlinks=OSAK.gitlinks,
-                       kunit=KUnit(unused, unused, unused, verify))
+                       kunit=KUnit(unused, unused, verify))
