@@ -24,6 +24,11 @@ class DiffRefs(TypedDict):
     head: str
 
 
+def diff_identity(refs: DiffRefs):
+    """Only the version and commit coordinates pin a comment to a patch."""
+    return refs["id"], refs["base"], refs.get("start"), refs["head"]
+
+
 class Revision(TypedDict):
     """Identity of the code under review, independent of platform diff numbering."""
 
