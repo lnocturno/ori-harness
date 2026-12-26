@@ -78,8 +78,8 @@ to the workstation. Inspect the report for cleanup failures.
 [`ori host config`](ORI_CHECK.md#check-profile-limits-and-access) reads local
 configuration and reports. Its `--extended` mode reads capacity over SSH.
 `ori host doctor` sends a Python probe in memory, selected tool and package
-names and any required analyzer variant digests. It reads system details,
-checks transient systemd limits and, for shared exports, tests private mount
+names and any required analyzer variant digests. It checks the workspace and available host resources,
+tests transient systemd limits and, for shared exports, checks private mount
 namespaces. It can invoke analyzers for their versions. It sends no project
 source and creates no worker workspace or report.
 

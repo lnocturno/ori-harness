@@ -74,9 +74,11 @@ home. Remove the disposable directory after inspecting its contents.
 
 ## Check a change
 
-Use Linux with Git 2.45+, GNU Make, `uvx` and Python 3.14+ with
-`compression.zstd`. The suite runs the pinned OSA-K's bundled Checkpatch
-and requires diffutils and Perl with `JSON::PP`.
+Use Linux with Git 2.45+, GNU Make, `uv`, `uvx` and Python 3.14+ with
+`compression.zstd` for the full suite including the pinned OSA-K CLI.
+Bundled Checkpatch requires diffutils and Perl with `JSON::PP`.
+The test target uses `uv run` with [requirements.txt](requirements.txt).
+Provide a warm cache or access to the package index.
 From the candidate checkout run
 
 ```sh
