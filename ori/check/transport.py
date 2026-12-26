@@ -55,7 +55,7 @@ def sync(*args):
 
 
 def container_command():
-    script = files("ori_check").joinpath("container.sh").read_text()
+    script = files("ori.check").joinpath("container.sh").read_text()
     return ["bash", "-c", script, "ori-check-container"]
 
 
@@ -101,7 +101,7 @@ def workspace_path(guard, host, base):
 
 @contextlib.contextmanager
 def workspace(host, base, *, previous=None):
-    script = files("ori_check").joinpath("guardian.py").read_text()
+    script = files("ori.check").joinpath("guardian.py").read_text()
     with sp.Popen(
         ssh(host, ["python3", "-c", script, base, *([previous] if previous else [])]),
         stdin=sp.PIPE,
@@ -182,7 +182,7 @@ def run_transfer(node, commands, stop, timeout, **kwargs):
 
 def environment_key(host, checks):
     """Check the selected machine without unpacking a snapshot or starting a guest."""
-    script = files("ori_check").joinpath("fingerprint.py").read_text()
+    script = files("ori.check").joinpath("fingerprint.py").read_text()
     inputs = checks.worker_tools, checks.worker_env, checks.kernel_tree_env
     script += f"\nprint(fingerprint(*{inputs!r}))\n"
     command = ["python3", "-c", script]

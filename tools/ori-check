@@ -2,8 +2,10 @@
 """Run the project's full check plan."""
 
 import sys
+from pathlib import Path
 
 sys.dont_write_bytecode = True
-from ori_check.main import check_main  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ori.check.main import check_main  # noqa: E402
 
 check_main()

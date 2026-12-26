@@ -1,6 +1,6 @@
-from ori_check.checks import KernelCheckPlanner
-from ori_check.kunit import KUnit
-from ori_check.project import ProjectChecks
+from ori.check.checks import KernelCheckPlanner
+from ori.check.kunit import KUnit
+from ori.check.project import ProjectChecks
 
 
 def unused(*args, **kwargs):

@@ -6,8 +6,8 @@ import subprocess
 from importlib.resources import files
 from pathlib import Path
 
-from ori_check import kunit
-from ori_check.common import read_object
+from ori.check import kunit
+from ori.check.common import read_object
 
 TOOLS = {*kunit.TOOLS, "bash", "cc", "openssl", "perl", "sha1sum", "modinfo", "modprobe",
          "insmod", "rmmod", "mountpoint", "mount", "dmesg", "sh"}

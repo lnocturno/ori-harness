@@ -8,8 +8,8 @@ from collections import Counter, defaultdict
 from statistics import mean, median
 
 from git_ops import CheckError
-from ori_check.common import read_object
-from ori_check.report import SCHEMA
+from ori.check.common import read_object
+from ori.check.report import SCHEMA
 
 from .history import folders
 from .table import display_stats

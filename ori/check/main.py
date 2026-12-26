@@ -6,9 +6,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from integrations.osa_k import discovery
+from ori.osak.analyzers import consume_database, shared_build
 
 from . import lint
-from .analyzers import consume_database, shared_build
 from .capabilities import capabilities, managed_path
 from .cli import local, parser
 from .common import dump

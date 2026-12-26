@@ -253,9 +253,8 @@ class HarnessProject(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_updating_the_analyzer_needs_no_consumer_checkout(self):
-        from ori_check.bundle import build_runner
-        from ori_check.lint import verified_checks
-
+        from ori.check.bundle import build_runner
+        from ori.check.lint import verified_checks
         from projects import description
 
         config = self.home / "config/ori-harness/config.toml"

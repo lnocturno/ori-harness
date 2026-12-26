@@ -4,15 +4,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ori_check import analyzers
-from ori_check.common import git, oid
-from ori_check.snapshot import (
+from ori.check.common import git, oid
+from ori.check.snapshot import (
     Source,
     input_revision,
     reject_private_inputs,
     select_source,
 )
-
+from ori.osak import analyzers
 from tests.check.check_fixtures import fixture as policy
 
 

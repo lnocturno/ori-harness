@@ -6,12 +6,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ori_check import analyzers
-from ori_check.common import dump, read_object
-
 from integrations import osa_k
 from integrations.osa_k import compilation
 from integrations.osa_k import reports as kit_reports
+from ori.check.common import dump, read_object
+from ori.osak import analyzers
 from tests.check.check_fixtures import (
     DATABASE_USERS,
     KIT,

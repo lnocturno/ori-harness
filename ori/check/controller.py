@@ -16,8 +16,9 @@ from functools import cache
 from pathlib import Path
 
 from integrations.osa_k import discovery
+from ori.osak import analyzers
 
-from . import analyzers, kunit
+from . import kunit
 from .bundle import build_runner
 from .common import dump, git, read_object, say
 from .history import verify_collected

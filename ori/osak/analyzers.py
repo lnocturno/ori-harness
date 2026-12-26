@@ -8,9 +8,8 @@ from pathlib import Path
 from integrations import osa_k
 from integrations.osa_k import cli, compilation, discovery
 from integrations.osa_k import reports as kit_reports
-
-from .common import dump, git, oid, say
-from .snapshot import Source
+from ori.check.common import dump, git, oid, say
+from ori.check.snapshot import Source
 
 DB_NAME = "compile_commands.json"
 

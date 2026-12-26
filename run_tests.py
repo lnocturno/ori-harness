@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def main():
-    sys.path[1:1] = [str(ROOT / "workflow"), str(ROOT / "tools")]
+    sys.path[1:1] = [str(ROOT / "workflow")]
     tests = unittest.TestSuite()
     with chdir(ROOT):
         for suite in ("tests/cli", "tests/check"):

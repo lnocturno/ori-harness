@@ -11,16 +11,16 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from ori_check import analyzers, controller, worker
-from ori_check.common import dump, git, oid, read_object
-from ori_check.profile import Host
-from ori_check.report import analyzer_details
-from tests.check.test_source import init
-
 from integrations import osa_k
 from integrations.osa_k import cli, compilation, discovery
 from integrations.osa_k import reports as evidence
+from ori.check import controller, worker
+from ori.check.common import dump, git, oid, read_object
+from ori.check.profile import Host
+from ori.check.report import analyzer_details
+from ori.osak import analyzers
 from tests.check.check_fixtures import KIT, fixture, observation, probe, validation
+from tests.check.test_source import init
 
 
 class Environment(unittest.TestCase):

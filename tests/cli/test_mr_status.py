@@ -16,7 +16,7 @@ import mr.status as mr_status
 import mr.table as mr_table
 import ori_cli
 import project_registry
-from tests.fixture_projects import fixture
+from agents.chats import ChatRef
 from mr import chats
 from mr.forge.gitlab import GitLab
 from mr.inventory import fetch
@@ -26,11 +26,11 @@ from mr.review.messages import signature
 from mr.review.session import Review
 from mr.threads import completion_marker
 from project_registry import LocalProject
+
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab
 from tests.cli.test_mr_snapshot import GitLabFixture
-
-from agents.chats import ChatRef
+from tests.fixture_projects import fixture
 
 
 def thread(tid, author, body, state="open"):

@@ -7,12 +7,13 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tests.fixture_projects import fixture
 from mr.fix import Author
 from mr.forge.bind import review_messages
 from mr.forge.github import GitHub
 from mr.forge.github_threads import REPLIES, RESOLVE, THREADS
 from mr.review.session import Review
+
+from tests.fixture_projects import fixture
 
 MESSAGES = review_messages(fixture("driver"))
 VIEWER = dict(login="reviewer", node_id="viewer")

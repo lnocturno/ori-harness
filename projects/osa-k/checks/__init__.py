@@ -7,11 +7,10 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
-from ori_check.commands import CommandHooks
-from ori_check.common import read_object
-from ori_check.project import ProjectChecks
-
 from integrations.osa_k.cli import version_check
+from ori.check.commands import CommandHooks
+from ori.check.common import read_object
+from ori.check.project import ProjectChecks
 
 
 def probe(root, env):

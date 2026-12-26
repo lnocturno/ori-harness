@@ -1,7 +1,7 @@
-from ori_check.checks import KernelCheckPlanner
-from ori_check.kunit import KUnit
-from ori_check.project import ProjectChecks
-from ori_check.scans import ScanPolicy
+from ori.check.checks import KernelCheckPlanner
+from ori.check.kunit import KUnit
+from ori.check.project import ProjectChecks
+from ori.osak.plan import ScanPolicy
 
 
 def unused(*args, **kwargs):

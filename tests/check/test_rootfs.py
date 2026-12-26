@@ -5,9 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from container import wheel_index
-
 from projects.patch_lint import RUFF_VERSION
+from tools.container import wheel_index
 
 
 class RootfsTest(unittest.TestCase):

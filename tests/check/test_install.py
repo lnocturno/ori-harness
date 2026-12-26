@@ -10,13 +10,11 @@ from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
-from ori_check.bundle import build_runner
-from ori_check.capabilities import managed_path
-from ori_check.common import git, oid
-from ori_check.project import ProjectChecks
-from ori_check.worker import stage_environment
-from tests.check.test_source import init
-
+from ori.check.bundle import build_runner
+from ori.check.capabilities import managed_path
+from ori.check.common import git, oid
+from ori.check.project import ProjectChecks
+from ori.check.worker import stage_environment
 from projects import Project
 from tests.check.check_fixtures import (
     fixture,
@@ -25,6 +23,7 @@ from tests.check.check_fixtures import (
     validation,
     write_response,
 )
+from tests.check.test_source import init
 
 
 class Installation(unittest.TestCase):
@@ -289,8 +288,8 @@ argv = [{json.dumps(sys.executable)}, "suite.py"]
         script = """
 import contextlib, subprocess, sys
 sys.path.insert(0, sys.argv.pop(1))
-from ori_check import worker
-from ori_check.main import worker_main
+from ori.check import worker
+from ori.check.main import worker_main
 def execute(cmd, work, env, log, timeout, stop, memory):
     with log.open("w") as stream:
         return subprocess.run(cmd, cwd=work, env=env, timeout=timeout,

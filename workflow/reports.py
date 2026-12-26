@@ -4,8 +4,8 @@ import subprocess
 from pathlib import Path
 
 from git_ops import CheckBlocked, CheckError, git
-from ori_check.common import read_object
-from ori_check.history import lookup, report_directory, same_run_settings
+from ori.check.common import read_object
+from ori.check.history import lookup, report_directory, same_run_settings
 from snapshots import resolve_commit
 
 import projects

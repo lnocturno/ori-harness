@@ -9,8 +9,8 @@ import tomllib
 from importlib.resources import files
 
 from git_ops import CheckError
-from ori_check.profile import ssh_target
-from ori_check.transport import ssh
+from ori.check.profile import ssh_target
+from ori.check.transport import ssh
 
 from . import history
 
@@ -38,7 +38,7 @@ def targets(names, selected):
 
 
 def reader_command(target, watch):
-    code = files("ori_check").joinpath("occupancy.py").read_text()
+    code = files("ori.check").joinpath("occupancy.py").read_text()
     code += "\n" + files("hosts").joinpath("probe.py").read_text()
     code += f"\nserve(HostUsage(), {watch!r})\n"
     return ssh(target, ["python3", "-u", "-c", code])

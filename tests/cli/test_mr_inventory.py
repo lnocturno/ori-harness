@@ -11,16 +11,17 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.fixture_projects import fixture
 from git_ops import git
 from mr.forge.bind import client
 from mr.inventory import MAX_AGE, Inventory, age, fetch
 from mr.monitor import Monitor
 from mr.review.session import Review
 from mr.threads import completion_marker
+
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture, page
 from tests.cli.test_mr_monitor import FakeGitLab, note, version
 from tests.cli.test_mr_snapshot import GitLabFixture
+from tests.fixture_projects import fixture
 
 
 class InventoryTest(unittest.TestCase):

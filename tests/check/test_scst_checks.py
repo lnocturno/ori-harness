@@ -6,11 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ori_check import analyzers
-from ori_check.common import dump
-from ori_check.worker import base_environment, stage_environment
-
 from integrations.osa_k import compilation
+from ori.check.common import dump
+from ori.check.worker import base_environment, stage_environment
+from ori.osak import analyzers
 from tests.check.check_fixtures import DATABASE_USERS, validation
 from tests.check.scst_fixtures import CHECKS, PROJECT
 

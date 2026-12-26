@@ -7,7 +7,7 @@ help:
 
 lint:
 	workflow/harness_lint
-	uvx --from ruff==0.12.8 ruff check --no-cache --config workflow/ruff.toml workflow projects tools tests integrations install.py run_tests.py
+	uvx --from ruff==0.12.8 ruff check --no-cache --config workflow/ruff.toml workflow ori projects tools tests integrations install.py run_tests.py
 
 test:
 	python3 -B run_tests.py

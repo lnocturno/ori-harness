@@ -16,7 +16,9 @@ def sources(root, prefix):
 
 @cache
 def runtime_files():
-    resources = dict(sources(files("ori_check"), "ori_check"))
+    resources = {"ori/__init__.py": files("ori").joinpath("__init__.py").read_bytes()}
+    for package in ("check", "osak"):
+        resources.update(sources(files(f"ori.{package}"), f"ori/{package}"))
     resources.update(sources(files("integrations"), "integrations"))
     shared = files("projects")
     for name in ("__init__.py", "adapter.py", "manifest.py", "patch_lint.py"):
@@ -31,7 +33,7 @@ def runtime_files():
 def build_runner(target, project):
     """Package one assignment just before transfer. Workers run it with python3."""
     with zipfile.ZipFile(target, "w") as archive:
-        entry = "from ori_check.main import worker_main\nworker_main()\n"
+        entry = "from ori.check.main import worker_main\nworker_main()\n"
         archive.writestr(zipfile.ZipInfo("__main__.py"), entry)
         for path, data in runtime_files().items():
             archive.writestr(zipfile.ZipInfo(path), data)

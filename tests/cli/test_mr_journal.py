@@ -13,6 +13,7 @@ from mr.review.findings import FindingJournal
 from mr.review.session import Review
 from mr.state import SCHEMA, initialize
 from mr.threads import completion_marker, reply_marker
+
 from tests.cli.test_mr_github import MESSAGES
 from tests.cli.test_mr_snapshot import GitLabFixture
 

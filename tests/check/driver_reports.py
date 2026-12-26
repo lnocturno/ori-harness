@@ -1,13 +1,12 @@
 """Generate complete offline receipts for the synthetic driver and its scan plan."""
 
-from ori_check.cli import parser
-from ori_check.common import dump, git, oid
-from ori_check.history import verify_collected
-from ori_check.lint import sha
-from ori_check.profile import host_settings, load_profile
-from ori_check.project import assignment_key
-from ori_check.report import SCHEMA, input_id, outcome, runner_digest
-
+from ori.check.cli import parser
+from ori.check.common import dump, git, oid
+from ori.check.history import verify_collected
+from ori.check.lint import sha
+from ori.check.profile import host_settings, load_profile
+from ori.check.project import assignment_key
+from ori.check.report import SCHEMA, input_id, outcome, runner_digest
 from tests.check.check_fixtures import archive, fixture, validation, write_scans
 
 

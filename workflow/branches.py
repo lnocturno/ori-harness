@@ -8,8 +8,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from git_ops import CheckBlocked, CheckError, git, git_predicate, read_text
-from ori_check.packs import module_names, object_store
-from ori_check.rewrites import record_rewrite
+from ori.check.packs import module_names, object_store
+from ori.check.rewrites import record_rewrite
 from patch_history import require_patch_history
 from snapshots import check_snapshot, resolve_commit
 

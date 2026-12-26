@@ -2,8 +2,10 @@
 """Run the project's OSA-K analyzers."""
 
 import sys
+from pathlib import Path
 
 sys.dont_write_bytecode = True
-from ori_check.main import osak_main  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ori.check.main import osak_main  # noqa: E402
 
 osak_main()

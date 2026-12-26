@@ -17,8 +17,9 @@ from pathlib import Path
 
 from integrations.osa_k import cli, compilation, discovery
 from integrations.osa_k import reports as kit_reports
+from ori.osak import analyzers
 
-from . import analyzers, kunit, lint
+from . import kunit, lint
 from .activity import Activity
 from .capabilities import managed_path
 from .commands import WARN, build_warnings

@@ -11,10 +11,11 @@ from unittest.mock import patch
 import journal
 import mr.state as mr_journal
 import ori_cli
-from tests.fixture_projects import fixture
 from mr.fix import Author
 from mr.review.messages import signature
+
 from tests.cli.test_mr_monitor import FakeGitLab, note, register_thread
+from tests.fixture_projects import fixture
 
 
 class AuthorTest(unittest.TestCase):

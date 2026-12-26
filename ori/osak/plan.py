@@ -4,9 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from integrations.osa_k import discovery
+from ori.check.plan import Coverage, Executor, Job, RunPlan, SharedBuild, Stage
 from projects.manifest import RESERVED_CHECKS
-
-from .plan import Coverage, Executor, Job, RunPlan, SharedBuild, Stage
 
 
 @dataclass(frozen=True)

@@ -6,9 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ori_check.common import dump, read_object
-from ori_check.history import verify_artifacts
-
+from ori.check.common import dump, read_object
+from ori.check.history import verify_artifacts
 from tests.check.scst_fixtures import PROJECT, SUITE, GuestFixture
 
 kunit = PROJECT.check_adapter.kunit

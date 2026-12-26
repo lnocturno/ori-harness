@@ -1,3 +1,5 @@
+"""Compare two local reports with python3 -m tests.check.compare_reports."""
+
 import argparse
 import hashlib
 import json
@@ -5,14 +7,11 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
-from ori_check import analyzers  # noqa: E402
-from ori_check.project import bound_project  # noqa: E402
-from ori_check.report import result_issues  # noqa: E402
-
-from integrations import osa_k  # noqa: E402
-from integrations.osa_k import reports as kit_reports  # noqa: E402
+from integrations import osa_k
+from integrations.osa_k import reports as kit_reports
+from ori.check.project import bound_project
+from ori.check.report import result_issues
+from ori.osak import analyzers
 
 
 def read(path):
