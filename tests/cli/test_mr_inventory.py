@@ -102,15 +102,89 @@ class InventoryTest(unittest.TestCase):
 
     def test_only_compact_facts_and_exact_markers_survive(self):
         marker = completion_marker(self.item["version"])
-        self.item.update(description="private", ci={"url": "private"}, discussions=[
+        checks = dict(commit="b", state="failed", url="pipeline", current=True)
+        self.item.update(description="private", ci=dict(checks, evidence=["private"]), discussions=[
             dict(id="a", status="open", notes=[note(1, 1, body="private")]),
             dict(id="b", status="comment", notes=[note(2, 1, body="private\n" + marker)]),
         ])
         result = self.cache.load(everyone=True)
         self.assertNotIn("private", json.dumps(self.cache.read()))
+        self.assertEqual(self.cache.read()["requests"][0]["ci"], checks)
         finding, receipt = result["requests"][0]["discussions"]
         self.assertTrue(finding["fingerprint"])
         self.assertEqual(receipt["notes"][0]["body"], marker)
+
+    def test_github_rollups_use_the_listed_commits_without_job_reads(self):
+        api = Fixture()
+        query = api.graphql
+        head = dict(oid="head", statusCheckRollup=dict(state="FAILURE"))
+        merge = dict(oid="merge", statusCheckRollup=dict(state="SUCCESS"),
+                     parents=page([dict(oid="tip"), dict(oid="head")]))
+
+        def response(document, variables):
+            result = query(document, variables)
+            if "query OpenRequests" in document:
+                self.assertIn("statusCheckRollup", document)
+                self.assertIn("potentialMergeCommit", document)
+                pr, = result["data"]["repository"]["pullRequests"]["nodes"]
+                pr.update(commits=page([dict(commit=head)]), potentialMergeCommit=merge)
+            return result
+
+        with (patch.object(api, "graphql", side_effect=response),
+              patch.object(api, "commit_checks", side_effect=AssertionError),
+              patch.object(api, "parents_of", side_effect=AssertionError)):
+            before = fetch(api, everyone=True)
+            row, = before["requests"]
+            self.assertEqual(row["ci"], dict(
+                commit="head", state="failed", current=True,
+                url="https://github.com/example/driver/commit/head/checks",
+            ))
+            self.assertEqual(row["synthetic_ci"]["state"], "passed")
+            self.assertEqual(row["synthetic_ci"]["parents"], ["tip", "head"])
+            self.assertFalse(row["synthetic_ci"]["current"])
+            head.update(oid="older", statusCheckRollup=dict(state="SUCCESS"))
+            api.tip = "advanced"
+            row, = fetch(api, everyone=True, previous=before)["requests"]
+            self.assertFalse(row["ci"]["current"])
+            self.assertEqual(row["synthetic_ci"]["state"], "unknown")
+            self.assertIsNone(row["synthetic_ci"]["url"])
+            head.update(oid="head", statusCheckRollup=None)
+            merge["statusCheckRollup"] = None
+            row, = fetch(api, everyone=True)["requests"]
+            self.assertIsNone(row["ci"])
+            self.assertIsNone(row["synthetic_ci"])
+
+    def test_gitlab_refreshes_pipeline_on_unchanged_head_and_checks_merge_parents(self):
+        api = GitLabFixture()
+        response = api.read_api("graphql")
+        node, = response["data"]["project"]["mergeRequests"]["nodes"]
+        pipeline = dict(sha="head", status="RUNNING", path="/group/driver/-/pipelines/1",
+                        mergeRequestEventType="DETACHED")
+        node["headPipeline"] = pipeline
+        with (patch.object(api, "read_api", return_value=response),
+              patch.object(api, "parents_of", wraps=api.parents_of) as parents):
+            before = fetch(api, everyone=True)
+            self.assertEqual(before["requests"][0]["ci"], dict(
+                commit="head", current=True, state="running",
+                url="https://lab/group/driver/-/pipelines/1",
+            ))
+            pipeline["status"] = "SUCCESS"
+            row, = fetch(api, everyone=True, previous=before)["requests"]
+            self.assertEqual(row["ci"]["state"], "passed")
+            pipeline["sha"] = "old"
+            row, = fetch(api, everyone=True)["requests"]
+            self.assertFalse(row["ci"]["current"])
+            parents.assert_not_called()
+            pipeline.update(sha="synthetic", mergeRequestEventType="MERGED_RESULT")
+            row, = fetch(api, everyone=True)["requests"]
+            parents.assert_called_once_with("synthetic")
+            self.assertIsNone(row["ci"])
+            self.assertEqual(row["synthetic_ci"]["state"], "passed")
+            parents.side_effect = OSError("private")
+            row, = fetch(api, everyone=True)["requests"]
+            self.assertEqual(row["synthetic_ci"]["state"], "unknown")
+            self.assertNotIn("private", json.dumps(row))
+            self.assertEqual(row["version"]["head"], "head")
 
     def test_github_batches_prs_and_shares_target_ref(self):
         api = Fixture()
@@ -189,6 +263,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(first.args[0][-4:], ["POST", "graphql", "--input", "-"])
         payload = json.loads(first.kwargs["input"])
         self.assertIn("query Inventory", payload["query"])
+        self.assertIn("headPipeline", payload["query"])
         self.assertEqual(payload["variables"], dict(path="group/driver", after=None))
         delay.assert_called_once()
 
