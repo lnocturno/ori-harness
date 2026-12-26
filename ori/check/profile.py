@@ -14,7 +14,6 @@ class Host:
     ram_gib: int | None
     guest_cpus: int | None
     guest_mib: int | None
-    image: Path | None
     reserve_gib: float = 0.5
 
     def resolve(self, caps):
@@ -38,26 +37,11 @@ def number(data, key):
 
 
 def host_settings(hosts):
-    settings = []
-    for host in hosts:
-        entry = dict(
-            target=host.target,
-            cpus=host.cpus,
-            ram_gib=host.ram_gib,
-            guest_cpus=host.guest_cpus,
-            memory=host.guest_mib,
-            image=None,
-        )
-        if host.image:
-            entry["image"] = str(host.image)
-            try:
-                info = host.image.stat()
-            except OSError:
-                pass  # The controller can still select another available host.
-            else:
-                entry.update(image_size=info.st_size, image_mtime_ns=info.st_mtime_ns)
-        settings.append(entry)
-    return settings
+    return [
+        dict(target=host.target, cpus=host.cpus, ram_gib=host.ram_gib,
+             guest_cpus=host.guest_cpus, memory=host.guest_mib)
+        for host in hosts
+    ]
 
 
 def config_path():
@@ -66,6 +50,9 @@ def config_path():
 
 
 def ssh_target(spec):
+    unexpected = spec.keys() - {"ssh", "cpus", "ram_gib", "guest_cpus", "guest_mib"}
+    if unexpected:
+        raise ValueError(f"unknown host settings for {spec.get('ssh')!r}: {sorted(unexpected)}")
     target = spec["ssh"]
     if not isinstance(target, str) or not re.fullmatch(r"[a-zA-Z0-9_][\w.@-]*", target):
         raise ValueError(f"invalid SSH target {target!r}")
@@ -78,15 +65,14 @@ def configured_host(spec, *, jobs=None, osak=False, guest_cpus=None, memory=None
     ram = None if spec["ram_gib"] == "auto" else number(spec, "ram_gib")
     if jobs:
         cpus = min(jobs, cpus or jobs)
-    image = Path(spec["image"]).expanduser() if "image" in spec else None
     if osak:
-        return Host(target, cpus, ram, None, None, image)
+        return Host(target, cpus, ram, None, None)
     if guest_cpus is None and "guest_cpus" in spec:
         guest_cpus = number(spec, "guest_cpus")
         if cpus is not None:
             guest_cpus = min(guest_cpus, cpus)
     mib = memory or (number(spec, "guest_mib") if "guest_mib" in spec else None)
-    return Host(target, cpus, ram, guest_cpus, mib, image)
+    return Host(target, cpus, ram, guest_cpus, mib)
 
 
 def routes(data, name, *, targets=None, **overrides):
@@ -101,8 +87,9 @@ def routes(data, name, *, targets=None, **overrides):
             raise ValueError(f"unknown transport {transport!r} in profile {name!r}")
         parallel = number(profile, "parallel")
         for entry in profile["hosts"]:
-            label = entry["host"]
-            spec = {**data["hosts"][label], **entry}
+            limits = entry.copy()
+            label = limits.pop("host")
+            spec = {**data["hosts"][label], **limits}
             target = ssh_target(spec)
             if target in allowed:
                 raise ValueError(f"duplicate host {target!r} in profile {name!r}")

@@ -33,7 +33,6 @@ from .snapshot import Source, select_source
 from .timing import Timeline, collected_bytes, statistics
 from .transport import (
     SETUP_TIMEOUT,
-    environment,
     environment_key,
     prepare_transfer,
     sync,
@@ -46,7 +45,6 @@ class Node:
     host: Host
     folder: Path
     remote: str
-    prefix: list
     caps: dict
     assignment: RunPlan | None = None
     width: int = 1
@@ -61,7 +59,7 @@ class Node:
             issues.append(str(err))
 
     def command(self, *args):
-        return ssh(self.host.target, [*self.prefix, "python3", self.remote + "/ori-check", *args])
+        return ssh(self.host.target, ["python3", self.remote + "/ori-check", *args])
 
 
 def prepare(stack, host, folder, runner, run, project):
@@ -75,10 +73,9 @@ def prepare(stack, host, folder, runner, run, project):
         probe.append("shared")
     if run.commands:
         probe.extend(["commands", *run.commands])
-    base, prefix = environment(host)
-    remote = stack.enter_context(workspace(host.target, base))
+    remote = stack.enter_context(workspace(host.target))
     sync("-a", "--", runner(), f"{host.target}:{remote}/ori-check")
-    node = Node(host, folder, remote, prefix, {})
+    node = Node(host, folder, remote, {})
     node.caps = json.loads(sp.check_output(node.command(*probe), timeout=SETUP_TIMEOUT))
     node.host = host.resolve(node.caps)
     return node
@@ -150,11 +147,10 @@ def confirm_environment(repo, folder, receipt, project, host, required):
         raise ValueError("changed OSA-K revision")
     source = Source(repo, receipt["head"], receipt["snapshot"])
     binding = assignment_key(project)
-    base, prefix = environment(host)
     previous = receipt["remote"] if scans else None
     with (tempfile.TemporaryDirectory(prefix="ori-reprobe-") as tmp,
-          workspace(host.target, base, previous=previous) as remote):
-        node = Node(host, Path(tmp), remote, prefix, {})
+          workspace(host.target, previous=previous) as remote):
+        node = Node(host, Path(tmp), remote, {})
         binary = build_runner(node.folder / "ori-check", project)
         sync("-a", "--", binary, f"{host.target}:{remote}/ori-check")
         send = prepare_transfer(source, node.folder / "packs", drivers=drivers)
@@ -197,8 +193,7 @@ def collect(node, meta, options, out, stop, record):
     downloads = {}
     copier = concurrent.futures.ThreadPoolExecutor(1)
     try:
-        cfg = dict(meta, plan=run.describe(), options=options, container=bool(node.prefix),
-                   assigned=run.tasks)
+        cfg = dict(meta, plan=run.describe(), options=options, assigned=run.tasks)
         dump(node.folder / "input.json", cfg)
         sync("-a", "--", node.folder / "input.json", f"{target}:{node.remote}/")
         if stop.is_set():

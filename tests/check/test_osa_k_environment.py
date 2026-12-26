@@ -122,7 +122,7 @@ class Environment(unittest.TestCase):
 
     def test_reuse_needs_matching_observations_before_and_after_export(self):
         project = fixture("osak:app")
-        host = Host("worker", 4, 8, None, None, None)
+        host = Host("worker", 4, 8, None, None)
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         digest = "a" * 64
         receipt = dict(head="head", snapshot="head", options=dict(only=["cppcheck"], timeout=60),

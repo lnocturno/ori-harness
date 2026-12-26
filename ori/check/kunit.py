@@ -80,14 +80,13 @@ def host_supports(host, caps):
             and host.ram_gib >= guest_memory_gib(host.guest_mib))
 
 
-def guest_command(work, dest, args, kernel, options, container, boot_args=()):
+def guest_command(work, dest, args, kernel, options, boot_args=()):
     command = f"cd {shlex.quote(str(work))} && exec {shlex.join(args)}"
     # QEMU reopens stdout and stderr for several serial ports. A pipe prevents
     # those opens from truncating the log and preserves the runner exit status.
     return [
         "bash", "-o", "pipefail", "-c", '"$@" 2>&1 | cat', "virtme-console",
         "virtme-run",
-        *(["--force-9p"] if container else []),
         "--kimg", f"/boot/vmlinuz-{kernel}",
         "--mods", "auto",
         "--memory", f"{options['memory']}M",
@@ -158,8 +157,7 @@ class Guest:
         dest = self.reports / RUN
         dest.mkdir()
         args = policy.command(dest)
-        command = guest_command(work, dest, args, self.kernel, options, self.cfg["container"],
-                                policy.boot_args)
+        command = guest_command(work, dest, args, self.kernel, options, policy.boot_args)
         stage(RUN, work, command, self.cpus, memory=guest_memory_gib(options["memory"]),
               verify=check_guest,
               artifacts=("*/result.json", "*/ktap/*.ktap", *policy.guest_artifacts))

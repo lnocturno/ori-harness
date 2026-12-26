@@ -96,21 +96,14 @@ def validate_manifest(manifest, project):
     hosts = manifest.get("configured_hosts")
     if not isinstance(hosts, list) or not hosts:
         raise ValueError("missing configured hosts")
+    limits = {"cpus", "ram_gib", "guest_cpus", "memory"}
     for host in hosts:
-        if (not isinstance(host, dict) or not isinstance(host.get("target"), str)
-                or not host["target"] or "image" not in host):
+        if (not isinstance(host, dict) or host.keys() != limits | {"target"}
+                or not isinstance(host["target"], str) or not host["target"]):
             raise ValueError("invalid configured host")
-        image = host["image"]
-        if image is not None and (not isinstance(image, str) or not image.strip()):
-            raise ValueError("invalid host image")
-        if "image_size" in host or "image_mtime_ns" in host:
-            if (image is None or type(host.get("image_size")) is not int
-                    or host["image_size"] < 0 or type(host.get("image_mtime_ns")) is not int):
-                raise ValueError("invalid host image metadata")
-        for key in ("cpus", "ram_gib", "guest_cpus", "memory"):
-            if key in host and host[key] is None:
-                continue
-            if type(host.get(key)) is not int or host[key] <= 0:
+        for key in limits:
+            value = host[key]
+            if value is not None and (type(value) is not int or value <= 0):
                 raise ValueError(f"invalid host {key}")
     for key in ("parallel", "timeout"):
         if type(options.get(key)) is not int or options[key] <= 0:

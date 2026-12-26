@@ -34,12 +34,11 @@ def choose(nodes, tasks, parallel):
 
 
 def node(name, qemu=True):
-    spec = Host(name, 8, 12, 6, 4096, None)
+    spec = Host(name, 8, 12, 6, 4096)
     return controller.Node(
         spec,
         None,
         "/work/ori-check.run",
-        [],
         dict(
             kernel_devel="devel",
             stage_runtime=True,
@@ -83,7 +82,6 @@ class Profiles(unittest.TestCase):
         )
         name, hosts, width = load_profile(args)
         self.assertEqual([host.target for host in hosts], ["worker.example.org"])
-        self.assertIsNone(hosts[0].image)
         caps = {"cpus": 40, "ram_gib": 250}
         host = hosts[0].resolve(caps)
         self.assertEqual(
@@ -94,7 +92,7 @@ class Profiles(unittest.TestCase):
         self.assertEqual(hosts[0].resolve(caps).cpus, 40)
         args.profile = "shared"
         name, hosts, width = load_profile(args)
-        self.assertEqual([host.target for host in hosts], ["container.example.org"])
+        self.assertEqual([host.target for host in hosts], ["large.example.org"])
         self.assertEqual((name, hosts[0].cpus, hosts[0].ram_gib, width), ("shared", 16, 16, 4))
         args.target = ["unlisted"]
         with self.assertRaisesRegex(ValueError, "outside profile"):
@@ -167,8 +165,7 @@ class Profiles(unittest.TestCase):
 
     def test_only_guest_plans_probe_the_kunit_module(self):
         host = node("vm").host
-        with (patch.object(controller, "environment", return_value=("/work", [])),
-              patch.object(controller, "workspace", return_value=contextlib.nullcontext("/run")),
+        with (patch.object(controller, "workspace", return_value=contextlib.nullcontext("/run")),
               patch.object(controller, "sync"),
               patch.object(controller.Node, "command") as command,
               patch.object(controller.sp, "check_output", return_value=b'{"cpus":8,"ram_gib":12}'),
@@ -228,7 +225,7 @@ class Profiles(unittest.TestCase):
     def test_primary_can_shrink_the_build_without_shrinking_the_guest(self):
         first, second = node("small"), node("large")
         for candidate, ram in ((first, 6), (second, 9)):
-            candidate.host = Host(candidate.host.target, 16, ram, 16, 2048, None)
+            candidate.host = Host(candidate.host.target, 16, ram, 16, 2048)
         self.assertEqual(resources.build_memory_gib(16), 9)
         self.assertEqual(choose([first, second], ["kunit"], 1), first)
 
@@ -239,7 +236,7 @@ class Profiles(unittest.TestCase):
                   dependencies=assignment.dependencies, ram_gib=8)
         self.assertEqual(calls, [("analyzer-build", 14), ("csa", 14)])
         tiny, usable = node("tiny"), node("usable")
-        tiny.host = Host("tiny", 8, 1, 4, 1024, None)
+        tiny.host = Host("tiny", 8, 1, 4, 1024)
         tasks = ["smatch", "coccicheck"]
         self.assertEqual(choose([tiny, usable], tasks, 2), usable)
 
@@ -247,7 +244,7 @@ class Profiles(unittest.TestCase):
         first, second = node("small"), node("large")
         for candidate, total in ((first, 10), (second, 16)):
             candidate.caps["ram_gib"] = total
-            configured = Host(candidate.host.target, 8, 10, 4, 8192, None)
+            configured = Host(candidate.host.target, 8, 10, 4, 8192)
             candidate.host = configured.resolve(candidate.caps)
 
         self.assertEqual((first.host.ram_gib, second.host.ram_gib), (8, 10))

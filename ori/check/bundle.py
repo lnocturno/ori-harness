@@ -11,7 +11,7 @@ def sources(root, prefix):
         name = f"{prefix}/{entry.name}"
         if entry.is_dir() and entry.name != "__pycache__":
             yield from sources(entry, name)
-        elif entry.name.endswith((".py", ".sh")):
+        elif entry.name.endswith(".py"):
             yield name, entry.read_bytes()
 
 

@@ -43,7 +43,7 @@ class Planning(unittest.TestCase):
 class GuestEvidence(GuestFixture, unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.prepare(root, dict(snapshot=SNAPSHOT, container=False, remote=str(root),
+        self.prepare(root, dict(snapshot=SNAPSHOT, remote=str(root),
                                 started_at_ns=123, kernel="release",
                                 options=dict(guest_cpus=2, memory=4096)))
 

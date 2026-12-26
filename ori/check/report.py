@@ -25,7 +25,7 @@ def stage_passed(row):
             and not row.get("evidence_lost") and not row.get("missing_artifacts"))
 
 
-SCHEMA = 13
+SCHEMA = 14
 
 
 @cache

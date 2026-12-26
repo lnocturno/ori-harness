@@ -25,7 +25,7 @@ class CheckoutTests(unittest.TestCase):
 
     def test_self_test_reuse_requires_the_correct_named_checkout_probe(self):
         project = description("osa-k")
-        host = Host("worker", 4, 8, None, None, None)
+        host = Host("worker", 4, 8, None, None)
         probes = {"python": {"sha256": {"fixture": "digest"}}}
         receipt = dict(head="head", snapshot="head", options=dict(only=None, timeout=60),
                        checkout_probe=probes)
