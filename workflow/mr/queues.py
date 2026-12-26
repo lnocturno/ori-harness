@@ -63,7 +63,7 @@ def status(args):
                 return dict(view, project_name=name, errors=errors + view["errors"])
             context.update(repository=str(root), project=data["project"],
                            kernel_review=project.kernel_review,
-                           report_language=project.report_language,
+                           report_language=project.chat_language,
                            review_language=project.review_language)
             projects.append(dict(context, account=data["user_id"], **inventory.age(data)))
             rows.extend({**context, **row} for row in view["merge_requests"])

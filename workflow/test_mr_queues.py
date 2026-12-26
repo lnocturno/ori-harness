@@ -133,6 +133,14 @@ review_existing = false
             self.assertTrue(claim["guide"].endswith("/fixtures/driver/review.md"))
             self.assertFalse(api.writes)
 
+    def test_workstation_language_applies_to_queue_and_claim(self):
+        self.config.write_text('report_language = "ru"\n' + self.config.read_text())
+        status = self.cli("status", "--all")
+        for row in status["projects"] + status["merge_requests"]:
+            self.assertEqual(row["report_language"], "ru")
+        claim = self.cli("next", "--all")
+        self.assertEqual(claim["report_language"], "ru")
+
     def test_three_queues_follow_the_claimed_projects_kernel_policy(self):
         with self.config.open("a") as stream:
             stream.write(f'[projects.sdk]\nrepository = "{self.kit.repo}"\nmonitor = true\n')

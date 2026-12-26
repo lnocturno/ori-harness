@@ -68,6 +68,7 @@ monitor = true
 
     def test_invalid_settings_do_not_broaden_monitoring(self):
         for config in (
+            'report_language = "xx"', 'report_language = true',
             'projects = []', '[monitor]\ninclude_own = "false"', '[monitor]\nall = true',
             '[projects.lib]\nrepository = "/path"\nmaintainer = "true"',
             '[projects.bad_name]\nrepository = "/path"', '[projects.lib]\nrepository = "local"',

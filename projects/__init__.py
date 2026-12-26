@@ -176,10 +176,18 @@ class Project:
             raise ValueError(f"missing project guide: {path}")
         return str(path)
 
+    @cached_property
+    def chat_language(self):
+        """Apply the workstation preference only when reporting to the user."""
+        from workflow.project_registry import settings
+
+        _, data = settings()
+        return data.get("report_language", self.report_language)
+
     def review_context(self):
         """Read the local review policy before claiming work."""
         result = dict(kernel_review=self.kernel_review, review_language=self.review_language,
-                      report_language=self.report_language,
+                      report_language=self.chat_language,
                       forge=self.forge, allowed_attributions=self.allowed_attributions)
         if self.github_repository:
             result["github_repository"] = self.github_repository
@@ -337,7 +345,7 @@ def info(root, project, capability=None):
         project=project.name,
         base_branch=project.base_branch,
         forge=project.forge,
-        report_language=project.report_language,
+        report_language=project.chat_language,
         branch_prefix=branch_prefix(root),
         capabilities=list(project.capabilities),
     )

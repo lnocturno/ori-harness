@@ -124,7 +124,7 @@ class TwoVersionReview(unittest.TestCase):
 
             fixture("create")
             env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
-                       XDG_STATE_HOME=str(root / "state"))
+                       XDG_CONFIG_HOME=temp, XDG_STATE_HOME=str(root / "state"))
 
             def run(args, payload=None):
                 out = subprocess.check_output(

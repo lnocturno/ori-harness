@@ -128,20 +128,28 @@ def load() -> Registry:
     return Registry(projects)
 
 
-def configuration():
+def settings():
     home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     path = home / "ori-harness/config.toml"
     if not path.exists():
-        return {}
+        return path, {}
     with path.open("rb") as stream:
         data = tomllib.load(stream)
+
+    if "report_language" in data and data["report_language"] not in ("en", "ru"):
+        raise ValueError(f"{path}: expected report_language en or ru")
+    return path, data
+
+
+def configuration():
+    path, data = settings()
 
     def table(value, section, keys):
         if not isinstance(value, dict) or value.keys() - keys:
             raise ValueError(f"{path}: expected [{section}] with {', '.join(sorted(keys))}")
         return value
 
-    table(data, "config", {"projects", "monitor"})
+    table(data, "config", {"projects", "monitor", "report_language"})
     options = table(data.get("monitor", {}), "monitor", {"include_own", "review_existing"})
     if not all(isinstance(value, bool) for value in options.values()):
         raise ValueError(f"{path}: monitor options must be booleans")
