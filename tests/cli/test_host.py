@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from ori import cli as ori_cli
 from ori.check.report import SCHEMA
-from ori.host import config, history, inspection, live, probe, table
+from ori.host import history, inspection, live, probe, table
 
 
 class HostCommands(unittest.TestCase):
@@ -72,7 +72,7 @@ class LiveHosts(HostCommands):
         self.assertEqual(frame["hosts"][0]["target"], "user@one")
         with redirect_stdout(io.StringIO()) as out:
             table.display_status(frame)
-        for label in ("Hosts", "topic", "FAIL lint", "build", "CPU NOW", "2.5", "10.0/-/-"):
+        for label in ("Hosts", "topic", "FAIL lint", "build", "CPU now", "2.5", "10.0/-/-"):
             self.assertIn(label, out.getvalue())
 
     def test_watch_consumes_two_frames_on_one_connection_and_cleans_up(self):
@@ -221,8 +221,8 @@ hosts = [{host = "one", cpus = 4, ram_gib = 6, guest_mib = 4096}]
         self.assertEqual(route["budget"], dict(cpus=4, ram_gib=6))
         self.assertEqual((route["guest_cpus"], route["guest_mib"]), (4, 4096))
         with redirect_stdout(io.StringIO()) as out:
-            config.display(result)
-        for label in ("* pair", "LAST SEEN", "auto/auto", "4/4096", "12/60"):
+            table.display_config(result)
+        for label in ("* pair", "Last seen", "auto/auto", "4/4096", "12/60"):
             self.assertIn(label, out.getvalue())
 
     def test_extended_routes_probe_only_selected_hosts_and_bound_limits(self):

@@ -1,10 +1,7 @@
 """Show the runner's ordered routes and distinguish limits from host observations."""
 
-import time
-
 from ori.check.profile import configured_host, routes
 from ori.common.git import CheckError
-from ori.common.table import table
 
 from . import history, inspection, live
 
@@ -64,43 +61,3 @@ def config(args):
     return dict(status="INCOMPLETE" if issues else "PASS", config=str(args.config.expanduser()),
                 default=default, hosts=hosts, profiles=results, issues=issues,
                 source="live" if args.extended else "reports", capacity=facts)
-
-
-def limits(row):
-    if not row:
-        return "-"
-    return f"{row['cpus'] or 'auto'}/{row['ram_gib'] or 'auto'}"
-
-
-def guest(row):
-    return f"{row['guest_cpus'] or '-'}/{row['guest_mib'] or '-'}"
-
-
-def display(result):
-    print(f"Config  {result['config']}    Default  {result['default'] or '-'}")
-    online = result["source"] == "live"
-    print("Capacity, limits and budgets in CPUs/GiB    Guest in vCPUs/MiB")
-    print()
-    hosts = [("HOST", "SSH TARGET", "LIMIT", "GUEST",
-              "LIVE" if online else "LAST SEEN", "KERNEL" if online else "REPORT TIME")]
-    for host in result["hosts"]:
-        facts = result["capacity"].get(host["target"])
-        detail = "-"
-        if facts:
-            detail = facts["kernel"] if online else time.strftime(
-                "%Y-%m-%d %H:%M", time.localtime(facts["at"]))
-        hosts.append((host["name"], host["target"], limits(host), guest(host),
-                      limits(facts), detail))
-    table(hosts)
-    print("\nRoutes in selection order   * default")
-    rows = [("PROFILE", "PARALLEL", "#", "HOST", "SSH TARGET", "LIMIT", "GUEST",
-             "LIVE BUDGET" if online else "EST. BUDGET")]
-    for profile in result["profiles"]:
-        mark = "* " if profile["name"] == result["default"] else "  "
-        for index, row in enumerate(profile["hosts"], 1):
-            rows.append((mark + profile["name"], profile["parallel"], index, row["name"],
-                         row["target"], limits(row), guest(row), limits(row.get("budget"))))
-    table(rows)
-    if result["issues"]:
-        print()
-        table([("DIAGNOSTIC",), *((issue,) for issue in result["issues"])])
