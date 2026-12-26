@@ -26,7 +26,7 @@ reader uses Python and HTTPS access to kernel.org. QLogic imports require
 complete local SCST and Linux history and the tracker in the SCST tree.
 
 For remote checks, [provision the host](#scst-host).
-Run `ori-check plan --ref master` in the bound clone to preview the
+Run `ori check plan --ref master` in the bound clone to preview the
 builds and KUnit.
 
 For publication and review, [connect GitHub](INSTALLATION.md#connect-github).
@@ -76,17 +76,17 @@ manual reports and deferred reviews with `ori journal list --project scst`.
 
 Binding SCST registers its primary clone
 and defaults to local `master`. An existing registration keeps its selected
-branch. Run `ori-audit projects` to see the registered source. To examine
+branch. Run `ori audit projects` to see the registered source. To examine
 a different committed series, specify its ref.
 
 ```sh
-ori-audit plan --project scst --ref refs/heads/nightly/update \
+ori audit plan --project scst --ref refs/heads/nightly/update \
     --prompt 'Check how nightly versions reach regression and RPM jobs.' nightly/conf
 ```
 
 The plan selects the revision. Before preparing an audit, assessment or
 repair workspace, the harness checks the selected history for the same
-private paths as `ori-check`.
+private paths as `ori check`.
 A committed `scst/src/certs/*.priv` entry blocks export even after deletion.
 Uncommitted files stay in the user's checkout.
 
@@ -103,7 +103,7 @@ It also builds the core, transport modules and userspace in production
 configuration. The worker runs `make kunit-build` in a separate checkout.
 The guest runs `make kunit-run KUNIT_LABEL=ALL`. SCST selects and loads
 its modules. The adapter checks the reported suites against the KTAP
-files and checks teardown and kernel diagnostics. Use `ori-osak` for
+files and checks teardown and kernel diagnostics. Use `ori osak` for
 a separate analyzer run. See the [acceptance procedure](SCST_ACCEPTANCE.md)
 when maintaining the adapter.
 
@@ -138,7 +138,7 @@ the SCST style command.
 Follow the [analyzer setup](ORI_CHECK.md#install-the-analyzers) and provide
 a configured kernel build tree with
 `CONFIG_KUNIT=y` or `m`. Install SCST's kernel and userspace build dependencies.
-On the host, use the same account as `ori-check`. Copy the reviewed
+On the host, use the same account as `ori check`. Copy the reviewed
 `scripts/sparse_smatch/patches/typeof-address-space.patch` from the target
 SCST revision alongside the standalone installer and run
 

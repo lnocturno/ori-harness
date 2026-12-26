@@ -9,11 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-import journal
-import project_registry
-from git_ops import git
+from ori.common.git import git
+from ori.journal import store as journal
+from ori.project import registry as project_registry
 
-ORI = Path(__file__).resolve().parents[2] / "workflow/ori"
+ORI = Path(__file__).resolve().parents[2] / "bin/ori"
 MR = "https://git.example/group/sample/-/merge_requests/8"
 PR = "https://github.com/example/sample/pull/42"
 

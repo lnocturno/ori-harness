@@ -14,12 +14,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import branches
-import git_ops
-import ori_cli
-from snapshots import check_snapshot, repair_worktree
-
 import projects
+from ori import cli as ori_cli
+from ori.branch import operations as branches
+from ori.common import git as git_ops
+from ori.snapshot.worktree import check_snapshot, repair_worktree
 
 
 def run(repository: Path, *args: str) -> str:

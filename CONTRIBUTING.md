@@ -13,7 +13,7 @@ each command, skill, project rule and verification step.
 
 - Describe a user's goal and constraints in the skill. Put deterministic
   checks in code. Keep one source for each rule.
-- Keep shared operations in `workflow/`, remote execution in `tools/` and
+- Keep command domains in `ori/`, worker code in `ori/check/` and
   project capabilities in `projects/`. Test external adapter policy with
   the adapter that owns it.
 - Give new behavior a focused regression case. For a documentation change,
@@ -39,7 +39,7 @@ git submodule update --init --checkout --recursive
 For agent development follow [AGENTS.md](AGENTS.md) and the
 [development guide](projects/ori-harness/dev.md). `$ori-dev` manages its own
 detached worktree and delivers a local branch. Run candidate scripts by
-path, for example `python3 workflow/ori --help`. Commands on PATH
+path, for example `python3 bin/ori --help`. Commands on PATH
 can still point at the installed revision.
 
 ### Try installation in a disposable home
@@ -63,7 +63,7 @@ sandbox=$(mktemp -d)
     python3 install.py setup
     ori project bind ori-harness . --branch-prefix alice
     ori project show --require dev
-    ori-check plan --ref HEAD
+    ori check plan --ref HEAD
 )
 printf 'Inspect the disposable clone and home under %s\n' "$sandbox"
 ```
@@ -118,7 +118,7 @@ Before merging on GitHub, make sure the branch is up to date with `main`
 and the `harness` check has passed. Maintainers can enforce both conditions
 in the branch protection settings for `main`.
 
-Maintainers run [`ori-check`](doc/ORI_CHECK.md#run-your-first-check)
+Maintainers run [`ori check`](doc/ORI_CHECK.md#run-your-first-check)
 during [local integration](doc/AGENT_WORKFLOW.md#merge-a-local-series).
 After integration, refresh the
 [installed resources](doc/INSTALLATION.md#update-an-existing-installation).
@@ -138,5 +138,5 @@ git diff --submodule=log -- vendor/osa-k
 
 Inspect the range and the affected CLI contracts. Stage `vendor/osa-k`
 and commit the gitlink with any required caller updates. Check the harness
-and, for analyzer changes, try `ori-osak plan --ref HEAD` in a project
+and, for analyzer changes, try `ori osak plan --ref HEAD` in a project
 that exports `OSAK`. This pin is independent of any standalone OSA-K clone.

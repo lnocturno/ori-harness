@@ -7,12 +7,11 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from mr.fix import Author
-from mr.forge.bind import review_messages
-from mr.forge.github import GitHub
-from mr.forge.github_threads import REPLIES, RESOLVE, THREADS
-from mr.review.session import Review
-
+from ori.mr.fix import Author
+from ori.mr.forge.bind import review_messages
+from ori.mr.forge.github import GitHub
+from ori.mr.forge.github_threads import REPLIES, RESOLVE, THREADS
+from ori.mr.review.session import Review
 from tests.fixture_projects import fixture
 
 MESSAGES = review_messages(fixture("driver"))
@@ -150,9 +149,9 @@ class GitHubReviewTest(unittest.TestCase):
         self.api = Fixture()
         self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
         self.monitor = Review(self.api, self.db, MESSAGES)
-        self.enterContext(patch("mr.review.passes.changed_files",
+        self.enterContext(patch("ori.mr.review.passes.changed_files",
                                 return_value=[("old.c", "new.c")]))
-        self.enterContext(patch("mr.review.anchors.unique_line", return_value=1))
+        self.enterContext(patch("ori.mr.review.anchors.unique_line", return_value=1))
 
     def ready(self, *, repeat=False, model="model"):
         claim = self.monitor.start(1, self.version if repeat else None, again=repeat)
@@ -171,7 +170,7 @@ class GitHubReviewTest(unittest.TestCase):
         snap = self.monitor.show(1, self.token)
         return self.monitor.complete(1, self.version, self.token, snap["threads_at"])
 
-    @patch("mr.forge.github.subprocess.run")
+    @patch("ori.mr.forge.github.subprocess.run")
     def test_gh_posts_a_single_comment_to_the_configured_repository(self, run):
         run.return_value.returncode = 0
         run.return_value.stdout = '{"id":10}'
@@ -358,7 +357,7 @@ class GitHubReviewTest(unittest.TestCase):
 
     def test_unmatched_quote_opens_a_file_thread(self):
         self.ready()
-        with patch("mr.review.anchors.unique_line", return_value=None):
+        with patch("ori.mr.review.anchors.unique_line", return_value=None):
             receipt = self.publish()
         self.assertEqual(receipt["discussion"], "t")
         [(path, payload)] = self.api.writes

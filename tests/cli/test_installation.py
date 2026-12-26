@@ -10,8 +10,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from entry_points import HARNESS_ENTRY_POINTS
-
+from ori.entry_points import HARNESS_ENTRY_POINTS
 from tests.fixture_projects import FIXTURES
 
 
@@ -67,12 +66,9 @@ class InstallationTest(unittest.TestCase):
                 installed = codex / "agents" / role.name
                 with os.fdopen(os.open(installed, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
                     self.assertEqual(tomllib.load(stream), tomllib.loads(role.read_text()))
-            for name in ("ori-check", "ori-osak"):
-                entry = home / ".local/bin" / name
-                self.assertEqual(entry.readlink(), harness / "tools" / name)
-                self.assertTrue(os.access(entry, os.X_OK))
+            self.assertEqual(os.listdir(home / ".local/bin"), ["ori"])
             self.assertEqual(
-                (home / ".local/bin/ori").resolve(), harness / "workflow/ori"
+                (home / ".local/bin/ori").resolve(), harness / "bin/ori"
             )
             self.assertTrue(os.access(home / ".local/bin/ori", os.X_OK))
 
@@ -126,7 +122,7 @@ class LocalWorkflowTest(unittest.TestCase):
     def ori(self, *args, cwd=None, status="PASS"):
         command = self.bin / "ori"
         if not command.exists():
-            command = self.harness / "workflow/ori"
+            command = self.harness / "bin/ori"
         result = subprocess.run(
             [sys.executable, "-B", command, *args, "--json"],
             cwd=cwd or self.home, env=self.env, capture_output=True, text=True,
@@ -269,9 +265,10 @@ class LocalWorkflowTest(unittest.TestCase):
     def copy_harness(self):
         original = self.harness
         self.harness = self.home / "harness"
-        for name in ("agents", "integrations", "projects", "skills", "workflow"):
+        for name in ("agents", "integrations", "projects", "skills", "ori", "bin"):
             shutil.copytree(original / name, self.harness / name)
-        shutil.copyfile(original / "install.py", self.harness / "install.py")
+        for name in ("install.py", "ruff.toml"):
+            shutil.copyfile(original / name, self.harness / name)
         shutil.copytree(original / "tools", self.harness / "tools")
 
     def test_setup_only_links_public_skills(self):
@@ -358,7 +355,7 @@ executables = ["run"]
     def test_setup_adds_app_to_a_standalone_journal_only_once(self):
         def audit(*args):
             return json.loads(subprocess.check_output(
-                [self.harness / "workflow/ori-audit", *args], cwd=self.home, env=self.env
+                [self.harness / "bin/ori", "audit", *args], cwd=self.home, env=self.env
             ))
 
         before = audit("projects")
@@ -380,20 +377,20 @@ executables = ["run"]
         self.cli("setup", "--branch-prefix", "user/team").check_returncode()
         self.cli("setup").check_returncode()
         registry = json.loads(subprocess.check_output(
-            [self.bin / "ori-audit", "projects"], cwd=self.home, env=self.env
+            [self.bin / "ori", "audit", "projects"], cwd=self.home, env=self.env
         ))
         self.assertEqual(registry["app"], dict(path=str(self.app), ref="develop"))
         self.assertEqual(set(registry), {"app"})
         self.assertEqual(
             self.git("-C", self.app, "config", "--local", "harness.branchPrefix"), "user/team"
         )
-        self.assertEqual((self.bin / "ori").resolve(), self.harness / "workflow/ori")
+        self.assertEqual((self.bin / "ori").resolve(), self.harness / "bin/ori")
         listed = self.ori("journal", "list", "--all", cwd=self.worktree)
         self.assertEqual(listed["items"], [])
         self.assertFalse((self.bin / "ori-journal").is_symlink())
-        triage = self.bin / "ori-audit-triage"
-        self.assertEqual(triage.resolve(), self.harness / "workflow/ori-audit-triage")
-        empty = subprocess.check_output([triage, "run", "--all"], cwd=self.worktree, env=self.env)
+        empty = subprocess.check_output(
+            [self.bin / "ori", "audit", "triage", "run", "--all"], cwd=self.worktree, env=self.env
+        )
         self.assertEqual(json.loads(empty)["targets"], 0)
         subprocess.run([self.bin / "ori", "mr", "monitor", "--help"],
                        cwd=self.worktree, env=self.env, check=True, capture_output=True)
@@ -406,17 +403,16 @@ executables = ["run"]
         for name in ("ori-series-finish", "ori-mr-publish", "ori-mr-fix", "ori-mr-autofix",
                      "ori-series-osak"):
             (skills / name).unlink()
-        for name in ("ori", "ori-osak"):
-            (self.bin / name).unlink()
+        (self.bin / "ori").unlink()
 
         self.installer("setup").check_returncode()
         for name in ("ori-dev", "ori-series", "ori-series-finish", "ori-series-osak",
                      "ori-mr-publish", "ori-mr-fix", "ori-mr-autofix"):
             self.assertEqual((skills / name).resolve(strict=True), self.harness / "skills" / name)
         self.assertFalse((skills / "ori-osak").is_symlink())
-        for name, option in (("ori-osak", "--only"), ("ori-check", "--base"), ("ori", "mr")):
+        for args, option in ((["osak"], "--only"), (["check"], "--base"), ([], "mr")):
             help_text = subprocess.check_output(
-                [self.bin / name, "--help"], cwd=self.home, env=self.env, text=True
+                [self.bin / "ori", *args, "--help"], cwd=self.home, env=self.env, text=True
             )
             self.assertIn(option, help_text)
 
@@ -446,14 +442,14 @@ executables = ["run"]
 
     def test_link_name_cannot_switch_check_modes(self):
         for command, alias, expected, excluded in (
-            ("ori-check", "ori-osak", "--base", "--only"),
-            ("ori-osak", "ori-check", "--only", "--base"),
+            ("check", "ori-osak", "--base", "--only"),
+            ("osak", "ori-check", "--only", "--base"),
         ):
             with self.subTest(command=command):
                 link = self.home / alias
-                link.symlink_to(self.harness / "tools" / command)
+                link.symlink_to(self.harness / "bin/ori")
                 help_text = subprocess.check_output(
-                    [link, "plan", "--help"], cwd=self.home, env=self.env, text=True
+                    [link, command, "plan", "--help"], cwd=self.home, env=self.env, text=True
                 )
                 self.assertIn(expected, help_text)
                 self.assertNotIn(excluded, help_text)
@@ -468,21 +464,18 @@ executables = ["run"]
         self.assertEqual(alias.readlink(), command)
         self.assertEqual(command.read_text(), "custom command")
 
-    def test_setup_repairs_missing_check_links_and_preserves_personal_commands(self):
+    def test_setup_repairs_missing_command_link_and_preserves_personal_commands(self):
         self.cli("setup").check_returncode()
-        for name in ("ori-check", "ori-osak"):
-            entry = self.bin / name
-            entry.unlink()
-            self.assertIn(str(entry), self.cli("check-setup").stdout)
-            self.cli("setup").check_returncode()
-            self.assertEqual(entry.readlink(), self.harness / "tools" / name)
-            self.assertNotIn(str(entry), self.cli("check-setup").stdout)
-            entry.unlink()
-            entry.write_text("custom")
-            self.assertNotEqual(self.cli("setup").returncode, 0)
-            self.assertEqual(entry.read_text(), "custom")
-            entry.unlink()
-            self.cli("setup").check_returncode()
+        entry = self.bin / "ori"
+        entry.unlink()
+        self.assertIn(str(entry), self.cli("check-setup").stdout)
+        self.cli("setup").check_returncode()
+        self.assertEqual(entry.readlink(), self.harness / "bin/ori")
+        self.assertNotIn(str(entry), self.cli("check-setup").stdout)
+        entry.unlink()
+        entry.write_text("custom")
+        self.assertNotEqual(self.cli("setup").returncode, 0)
+        self.assertEqual(entry.read_text(), "custom")
 
     def test_setup_rejects_invalid_prefix_and_conflicting_installation(self):
         self.assertNotEqual(self.cli("setup", "--branch-prefix", "a..b").returncode, 0)
@@ -608,7 +601,8 @@ executables = ["run"]
             disabled_checks=[], macro_body_layouts=[], line_layouts=[],
         )))
         self.cli("setup", "--branch-prefix", "alice").check_returncode()
-        (self.bin / "ori-check").unlink()
+        skill = self.home / ".agents/skills/ori-series-finish"
+        skill.unlink()
         report = self.cli("check-setup")
         self.assertEqual(report.returncode, 1, report.stdout + report.stderr)
         self.assertIn("dev: PASS", report.stdout)
@@ -617,7 +611,7 @@ executables = ["run"]
         machine = self.ori("project", "doctor", cwd=self.worktree, status="BLOCKED")
         self.assertEqual(machine["branch_prefix"], "alice")
         self.assertEqual(machine["readiness"]["dev"]["errors"], [])
-        self.assertIn(str(self.bin / "ori-check"), str(machine["readiness"]["check"]["errors"]))
+        self.assertIn(str(skill), str(machine["readiness"]["check"]["errors"]))
         self.cli("setup").check_returncode()
 
         for name in ("ori-mr-publish", "ori-mr-autofix"):
@@ -632,17 +626,15 @@ executables = ["run"]
         shadow = self.home / "shadow"
         shadow.mkdir()
         self.env["PATH"] = str(shadow) + os.pathsep + self.env["PATH"]
-        for name in ("ori", "ori-check", "ori-osak"):
-            with self.subTest(shadow=name):
-                other = shadow / name
-                other.write_text("#!/bin/sh\nexit 42\n")
-                other.chmod(0o755)
-                report = self.cli("check-setup")
-                self.assertIn(f"{name} resolves to {other}", report.stdout)
-                if name == "ori":
-                    self.assertIn("review: BLOCKED", report.stdout)
-                self.assertEqual(report.returncode, 1)
-                other.unlink()
+        other = shadow / "ori"
+        other.write_text("#!/bin/sh\nexit 42\n")
+        other.chmod(0o755)
+        report = self.cli("check-setup")
+        self.assertIn(f"ori resolves to {other}", report.stdout)
+        self.assertIn("review: BLOCKED", report.stdout)
+        self.assertIn("check: BLOCKED", report.stdout)
+        self.assertEqual(report.returncode, 1)
+        other.unlink()
 
         (self.home / "codex/agents/ori_personal_reviewer.toml").unlink()
         report = self.cli("check-setup")

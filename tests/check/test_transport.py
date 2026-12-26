@@ -19,6 +19,7 @@ from ori.check.profile import Host
 from ori.check.project import bound_project
 from ori.check.snapshot import select_source, snapshot
 from ori.check.transport import prepare_transfer
+from ori.cli import parse_args
 from ori.osak import analyzers
 from tests.check.check_fixtures import app_run, fixture
 from tests.check.test_source import init
@@ -300,7 +301,7 @@ class GitDelivery(unittest.TestCase):
         head = oid(self.root)
         self.assertEqual(select_source(self.root, None, self.tmp / "wip").commit, head)
         (self.child / "local.h").write_text("uncommitted")
-        args = cli.parser().parse_args(["--repo", str(self.root), "--reuse",
+        args = parse_args(["check", "--repo", str(self.root), "--reuse",
                                         "--output", str(self.tmp / "reports")])
         with patch.object(cli, "prior_result", return_value=0) as saved:
             with self.assertRaisesRegex(ValueError, "uninitialized submodule.*lib"):
@@ -320,7 +321,7 @@ class GitDelivery(unittest.TestCase):
         (self.child / "local.h").write_text("new header")
         revision = cli.input_revision(self.root, None)
         self.assertEqual(revision, (oid(self.root), True))
-        args = cli.parser().parse_args(["--repo", str(self.root), "--reuse"])
+        args = parse_args(["check", "--repo", str(self.root), "--reuse"])
         project = bound_project(self.root, revision[0])
         self.assertIsNone(cli.prior_result(args, self.root, self.tmp, revision, project))
         selected = select_source(self.root, None, self.tmp / "wip")
@@ -445,14 +446,14 @@ class GitDelivery(unittest.TestCase):
         args = ["--repo", str(self.root), "--base", self.base, "--ref", "HEAD"]
         with (patch.object(controller, "build_runner") as build,
               patch.object(cli, "prior_result", return_value=0)):
-            self.assertEqual(cli.local(cli.parser(preview=True).parse_args(args)), 0)
-            self.assertEqual(cli.local(cli.parser().parse_args([*args, "--reuse"])), 0)
+            self.assertEqual(cli.local(parse_args(["check", "plan", *args])), 0)
+            self.assertEqual(cli.local(parse_args(["check", *args, "--reuse"])), 0)
             build.assert_not_called()
 
     def test_reuse_miss_checks_the_ref_resolved_before_lookup(self):
         git(self.root, "branch", "topic", self.base)
         reports = self.tmp / "reports"
-        args = cli.parser().parse_args(["--repo", str(self.root), "--output", str(reports),
+        args = parse_args(["check", "--repo", str(self.root), "--output", str(reports),
                                         "--ref", "topic", "--base", self.base, "--reuse"])
 
         def miss(repo, parent, head, scope, **filters):
@@ -489,7 +490,7 @@ class GitDelivery(unittest.TestCase):
         (self.root / "untracked").write_text("new root edits")
         (self.child / "value").write_text("new child edits")
         task = self.tmp / "repair"
-        cli = Path(__file__).resolve().parents[2] / "workflow/ori"
+        cli = Path(__file__).resolve().parents[2] / "bin/ori"
         command = [sys.executable, "-B", cli, "snapshot", "restore", "--json", out, "--repository",
                    self.root, "--worktree", task]
         # A damaged report must not create a checkout.

@@ -7,10 +7,10 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import mr.review.plan as mr_plan
-from mr.model import ReviewForge, ReviewMessages, Revision
-from mr.review.session import Review
-from mr.threads import completion_marker
+import ori.mr.review.plan as mr_plan
+from ori.mr.model import ReviewForge, ReviewMessages, Revision
+from ori.mr.review.session import Review
+from ori.mr.threads import completion_marker
 
 
 class ReviewContractTest(unittest.TestCase):
@@ -81,7 +81,7 @@ class ReviewContractTest(unittest.TestCase):
 
     def start_review(self, version=None):
         token = self.monitor.start(1, version)["token"]
-        with patch("mr.review.passes.changed_files", return_value=[("README.md", "README.md")]):
+        with patch("ori.mr.review.passes.changed_files", return_value=[("README.md", "README.md")]):
             plan = self.monitor.review_passes(1, token, scope="standard")
         for role in plan["required"]:
             self.monitor.review_passes(1, token, role=role, agent=role, findings=[],

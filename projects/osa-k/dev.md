@@ -14,4 +14,4 @@ diagnostics, report coverage and exit status.
 Follow the [commit conventions](series.md). Add focused regression cases
 for behavior changes. When requested, use `./osa-k self-test` to run the
 driver suite without a consumer checkout.
-`ori-check` runs lint and the autonomous Python suite on one worker.
+`ori check` runs lint and the autonomous Python suite on one worker.

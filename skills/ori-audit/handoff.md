@@ -21,7 +21,7 @@ when using both. Choose one executor for triage or repair.
 Keep the chosen model and effort on retries. Never switch on failure.
 Pass user instructions unchanged via `--prompt -` on literal stdin.
 
-Use one command per run (`ori-audit`, `ori-audit-triage` or `ori-audit-fix`).
+Use one command per run (`ori audit`, `ori audit triage` or `ori audit fix`).
 For mixed audits start with a short yield. The CLI emits the native handoff
 on stderr before running Kimi in the foreground. Launch the native agent immediately,
 keep the CLI session alive and collect its final output.

@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import project_registry
-from git_ops import git
+from ori.common.git import git
+from ori.project import registry as project_registry
 
 
 class LocalRegistryTest(unittest.TestCase):

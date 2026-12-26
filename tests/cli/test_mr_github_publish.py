@@ -10,13 +10,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import branches
-import mr.publish as publisher
-import ori_cli
-from agents.chats import ChatRef
-from git_ops import git
-from mr import chats
-
+import ori.mr.publish as publisher
+from ori import cli as ori_cli
+from ori.agents.chats import ChatRef
+from ori.branch import operations as branches
+from ori.common.git import git
+from ori.mr import chats
 from tests.check.driver_reports import DriverReports
 from tests.cli.test_mr_github import Fixture
 from tests.fixture_projects import bind_fixture, fixture
@@ -95,7 +94,7 @@ class Publication(unittest.TestCase):
         git(self.repo, "commit", "-qam", "feature")
         self.head = git(self.repo, "rev-parse", "HEAD").stdout.strip()
         self.api = PullRequests(self.repo, self.base, self.head)
-        self.enterContext(patch("mr.forge.bind.GitHub", return_value=self.api))
+        self.enterContext(patch("ori.mr.forge.bind.GitHub", return_value=self.api))
         self.pushes = []
 
         def local(repo, *args, **kwargs):
@@ -109,7 +108,7 @@ class Publication(unittest.TestCase):
             result.stdout = result.stdout.replace(str(self.upstream), url)
             return result
 
-        self.enterContext(patch("mr.forge.origin.git", side_effect=urls))
+        self.enterContext(patch("ori.mr.forge.origin.git", side_effect=urls))
 
         self.enterContext(patch.object(publisher, "git", side_effect=local))
 
@@ -243,7 +242,7 @@ class CheckedPublicationTest(Publication):
 class GitHubPublicationTest(Publication):
     def setUp(self):
         super().setUp()
-        self.check = self.enterContext(patch("mr.publish.check_report", return_value=PASS))
+        self.check = self.enterContext(patch("ori.mr.publish.check_report", return_value=PASS))
         self.gitlinks = self.enterContext(patch.object(publisher, "verify_remote_gitlinks"))
 
     def existing(self):
@@ -342,7 +341,7 @@ class GitHubPublicationTest(Publication):
         self.prepare()
         self.api.delay = self.api.lose_response = True
         original = ChatRef("editor", "submitting-chat")
-        with patch("agents.chats.current", return_value=original):
+        with patch("ori.agents.chats.current", return_value=original):
             result = self.publish("--draft", status="BLOCKED")
         self.assertIn("creation unconfirmed", result["errors"][0])
         self.assertIn("already attempted", self.publish(status="BLOCKED")["errors"][0])
@@ -354,7 +353,7 @@ class GitHubPublicationTest(Publication):
         self.assertIn("description", self.verify(status="FAIL")["errors"][0])
         self.assertFalse(chats.database().exists())
         self.api.pr["body"] = "intent"
-        with patch("agents.chats.current", return_value=ChatRef("other", "recovery")):
+        with patch("ori.agents.chats.current", return_value=ChatRef("other", "recovery")):
             self.assertTrue(self.verify()["draft"])
         self.assertEqual(chats.links(), {(self.api.scope, 1): original})
         self.assertNotIn(original.thread_id, json.dumps(self.api.writes))

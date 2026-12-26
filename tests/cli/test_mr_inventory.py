@@ -11,13 +11,12 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from git_ops import git
-from mr.forge.bind import client
-from mr.inventory import MAX_AGE, Inventory, age, fetch
-from mr.monitor import Monitor
-from mr.review.session import Review
-from mr.threads import completion_marker
-
+from ori.common.git import git
+from ori.mr.forge.bind import client
+from ori.mr.inventory import MAX_AGE, Inventory, age, fetch
+from ori.mr.monitor import Monitor
+from ori.mr.review.session import Review
+from ori.mr.threads import completion_marker
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture, page
 from tests.cli.test_mr_monitor import FakeGitLab, note, version
 from tests.cli.test_mr_snapshot import GitLabFixture
@@ -31,10 +30,10 @@ class InventoryTest(unittest.TestCase):
         self.cache = Inventory(self.home, fixture("app"), self.home / "journal")
         self.api = FakeGitLab()
         self.item = self.api.add(1)
-        self.client = self.enterContext(patch("mr.forge.bind.client", return_value=self.api))
+        self.client = self.enterContext(patch("ori.mr.forge.bind.client", return_value=self.api))
 
     def test_views_are_local_until_explicit_refresh_even_when_stale(self):
-        with patch("mr.inventory.time.time", return_value=100):
+        with patch("ori.mr.inventory.time.time", return_value=100):
             initial = self.cache.load(everyone=True)
         self.api.add(2)
         self.assertEqual(self.cache.load(everyone=False), initial)
@@ -98,7 +97,7 @@ class InventoryTest(unittest.TestCase):
                 self.assertEqual(result["version"]["head"], "new")
             self.api.add(2)
             now = self.cache.read()["updated_at"] + MAX_AGE
-            with patch("mr.inventory.time.time", return_value=now):
+            with patch("ori.mr.inventory.time.time", return_value=now):
                 self.assertEqual(monitor.take_next(cache=self.cache)["iid"], 2)
 
     def test_only_compact_facts_and_exact_markers_survive(self):
@@ -159,7 +158,7 @@ class InventoryTest(unittest.TestCase):
         for name, calls in (("app", "read_api"), ("driver", "api")):
             with self.subTest(name=name):
                 project = fixture(name)
-                with patch("mr.forge.gitlab.shutil.which", return_value="glab"):
+                with patch("ori.mr.forge.gitlab.shutil.which", return_value="glab"):
                     api = client(self.home, project, inventory=True)
                 if name == "app":
                     result = GitLabFixture().read_api("graphql")
@@ -176,12 +175,12 @@ class InventoryTest(unittest.TestCase):
 
     def test_gitlab_listing_repeats_the_same_query_after_timeout(self):
         git(self.home, "remote", "add", "origin", "https://lab/group/driver.git")
-        with patch("mr.forge.gitlab.shutil.which", return_value="glab"):
+        with patch("ori.mr.forge.gitlab.shutil.which", return_value="glab"):
             api = client(self.home, fixture("app"), inventory=True)
         page = GitLabFixture().read_api("graphql")
         timeout = subprocess.TimeoutExpired("glab", 30)
-        with (patch("mr.forge.gitlab.time.sleep") as delay,
-              patch("mr.forge.gitlab.subprocess.check_output",
+        with (patch("ori.mr.forge.gitlab.time.sleep") as delay,
+              patch("ori.mr.forge.gitlab.subprocess.check_output",
                     side_effect=[timeout, json.dumps(page).encode()]) as cli):
             row, = api.list_open()
         self.assertEqual(row["iid"], 1)

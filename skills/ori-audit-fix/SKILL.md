@@ -5,7 +5,7 @@ description: Coordinate local repairs of accepted ORI findings by project, run o
 
 # Repair journal findings
 
-Use `ori-audit-fix run` for accepted open findings in the current project.
+Use `ori audit fix run` for accepted open findings in the current project.
 By default select high and normal priorities plus explicitly named IDs.
 Use `--priority high|normal|low` for a single level or `--priority all`
 to include all three levels.

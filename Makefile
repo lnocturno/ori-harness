@@ -6,8 +6,8 @@ help:
 	@echo "test  Run the workflow and runner suites"
 
 lint:
-	workflow/harness_lint
-	uvx --from ruff==0.12.8 ruff check --no-cache --config workflow/ruff.toml workflow ori projects tools tests integrations install.py run_tests.py
+	bin/harness_lint
+	uvx --from ruff==0.12.8 ruff check --no-cache --config ruff.toml bin/ori bin/harness_lint ori projects tools tests integrations install.py run_tests.py
 
 test:
 	python3 -B run_tests.py

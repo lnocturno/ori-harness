@@ -12,22 +12,22 @@ kernel = false
 allowed_attributions = ["introduced", "worsened", "preexisting"]
 
 [repository]
-required_files = ["install.py", "workflow/ori", "workflow/ruff.toml", "skills/ori-dev/SKILL.md"]
+required_files = ["install.py", "bin/ori", "ruff.toml", "skills/ori-dev/SKILL.md"]
 required_submodules = []
 
 [audit]
-required_files = ["workflow/ori", "doc/AGENT_HARNESS.md"]
+required_files = ["bin/ori", "doc/AGENT_HARNESS.md"]
 
 [setup]
-executables = ["workflow/ori", "tools/ori-check", "tools/ori-osak"]
+executables = ["bin/ori"]
 
 [check.commands.python]
 argv = ["python3", "run_tests.py"]
 tools = ["make"]
 
 [lint.scripts]
-harness_lint = "workflow/harness_lint"
+harness_lint = "bin/harness_lint"
 
 [lint.ruff]
-config = "workflow/ruff.toml"
-include = ["workflow/ori", "workflow/ori-*", "workflow/harness_lint", "tools/ori-check", "tools/ori-osak"]
+config = "ruff.toml"
+include = ["bin/ori", "bin/harness_lint"]

@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.fixture_projects import stub_check
+
 
 class OsaKProject(unittest.TestCase):
     def setUp(self):
@@ -40,14 +42,6 @@ class OsaKProject(unittest.TestCase):
         uvx = bindir / "uvx"
         uvx.write_text('#!/bin/sh\necho "$@" > "$HOME/ruff"\nexit "${RUFF_STATUS:-0}"\n')
         uvx.chmod(0o755)
-        runner = bindir / "ori-check"
-        runner.unlink()
-        runner.write_text('#!/bin/sh\nset -eu\n'
-                          'test "$1" = --reuse && test "$2" = --base && test "$4" = --ref\n'
-                          'test "$(git rev-parse HEAD)" = "$5"\n'
-                          'printf "%s %s" "$3" "$5" > "$HOME/checked-range"\n'
-                          'exit "${ORI_CHECK_STATUS:-0}"\n')
-        runner.chmod(0o755)
         self.ori("project", "bind", "osa-k", "--branch-prefix", "alice", cwd=self.task)
 
     def command(self, *args, cwd=None, status=0):
@@ -70,6 +64,7 @@ class OsaKProject(unittest.TestCase):
         return self.git("rev-parse", "HEAD", cwd=root)
 
     def merge_args(self, base, head):
+        stub_check(self.home)
         self.git("branch", "alice/topic", head)
         return ("branch", "merge", "--worktree", self.task, "--branch", "alice/topic",
                 "--base", base, "--head", head)
@@ -185,9 +180,10 @@ class OsaKProject(unittest.TestCase):
         self.assertEqual(review["report_language"], "en")
         self.assertNotIn("kernel references", str(setup["readiness"]["review"]["errors"]))
         self.ori("project", "show", "--require", "check")
-        registry = json.loads(self.command("ori-audit", "projects", cwd=self.home))
+        registry = json.loads(self.command("ori", "audit", "projects", cwd=self.home))
         self.assertEqual(registry["osa-k"], dict(path=str(self.root), ref="main"))
-        plan = json.loads(self.command("ori-audit", "plan", "--prompt", "Inspect", cwd=self.task))
+        plan = self.command("ori", "audit", "plan", "--prompt", "Inspect", cwd=self.task)
+        plan = json.loads(plan)
         self.assertEqual(plan["repository"], "osa-k")
         self.assertNotIn("profile", plan)
         self.assertEqual(plan["base"], self.base)

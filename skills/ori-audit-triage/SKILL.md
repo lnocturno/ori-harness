@@ -6,7 +6,7 @@ description: Coordinate independent assessment of ORI audit findings after a run
 # Assess audit findings
 
 Follow a finished audit's `next_triage` once, or run
-`ori-audit-triage run --run AUDIT_ID` for a requested audit.
+`ori audit triage run --run AUDIT_ID` for a requested audit.
 Keep the selection within that run.
 
 For a separate request select the current project, `--project NAME`, paths

@@ -10,12 +10,13 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from ori.check.cli import local, parser
+from ori.check.cli import local
 from ori.check.common import dump, git, oid, read_object
 from ori.check.history import lookup, report_directory, verify_collected
 from ori.check.report import SCHEMA, input_id, outcome, runner_digest
 from ori.check.rewrites import directory, record_rewrite
 from ori.check.snapshot import Source
+from ori.cli import parse_args
 from ori.osak import analyzers
 from tests.check.check_fixtures import KIT, fixture, read_export, read_response
 from tests.check.driver_reports import DriverReports, write_guest
@@ -55,7 +56,7 @@ class CheckHistory(unittest.TestCase):
 
     def options(self, *args):
         base = [] if self.project.osak_only else ["--base", self.reports.base]
-        return parser(osak=self.project.osak_only).parse_args([
+        return parse_args(["osak" if self.project.osak_only else "check",
             "--config", str(self.reports.config), "--output", str(self.root),
             "--repo", str(self.repo), *base, *args,
         ])

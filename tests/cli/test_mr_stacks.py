@@ -9,14 +9,13 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-import mr.state as mr_journal
-import ori_cli
-from mr.inventory import fetch
-from mr.model import digest
-from mr.review.messages import signature
-from mr.review.session import Review
-from mr.threads import completion_marker
-
+import ori.mr.state as mr_journal
+from ori import cli as ori_cli
+from ori.mr.inventory import fetch
+from ori.mr.model import digest
+from ori.mr.review.messages import signature
+from ori.mr.review.session import Review
+from ori.mr.threads import completion_marker
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab, note, register_thread, version
 from tests.fixture_projects import fixture
@@ -66,8 +65,8 @@ class StackTest(unittest.TestCase):
                 result = self.home, fixture(name), fetch(api, everyone=True)
                 yield name, result, self.errors.get(name)
 
-        with (patch("mr.inventory.registered", return_value=self.projects),
-              patch("mr.inventory.collect", collect)):
+        with (patch("ori.mr.inventory.registered", return_value=self.projects),
+              patch("ori.mr.inventory.collect", collect)):
             return ori_cli.execute(ori_cli.parse_args(["mr", "fix", "stacks", "--json", *args]))
 
     def test_one_executor_gets_the_whole_tree_in_dependency_order(self):

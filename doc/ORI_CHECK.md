@@ -1,17 +1,17 @@
 # Run checks on an SSH host
 
-`ori-check` runs lint, builds and tests on one SSH host. The workstation
+`ori check` runs lint, builds and tests on one SSH host. The workstation
 prepares the snapshot, selects the host and verifies the returned report.
 A worker process on that host executes the stages of one run.
-Use `ori-osak` for separate [source scans](#standalone-osa-k-analysis)
+Use `ori osak` for separate [source scans](#standalone-osa-k-analysis)
 on projects with an analyzer adapter. Both runners keep a local report
 for the exact snapshot they examined.
 
 | Task | Start with |
 | --- | --- |
-| Preview a committed revision locally | `ori-check plan --ref HEAD` |
-| Check a topic without switching branches | `ori-check --ref alice/empty-config` |
-| Include current worktree edits | `ori-check` |
+| Preview a committed revision locally | `ori check plan --ref HEAD` |
+| Check a topic without switching branches | `ori check --ref alice/empty-config` |
+| Include current worktree edits | `ori check` |
 | Inspect running checks and scans | [Monitor hosts](#monitor-hosts) |
 | Understand a failure | [Read the result](#read-the-result) |
 | Use earlier evidence | [Reuse a local report](#reuse-a-local-report) |
@@ -67,14 +67,14 @@ contacting a host.
 
 ```sh
 ori project show --require check
-ori-check plan --ref HEAD
+ori check plan --ref HEAD
 ```
 
 Once the host is ready, check local prerequisites and run the plan.
 
 ```sh
 ori project doctor
-ori-check --ref HEAD
+ori check --ref HEAD
 ```
 
 The runner uses `~/.config/ori-check/config.toml` by default, or
@@ -90,7 +90,7 @@ The controller resolves the revision once, including for local branches you have
 not pushed. With `--reuse`, a cache miss runs the same commit used for the lookup
 even if the branch moves. The selected host receives that commit and its recorded submodule revisions.
 Your current edits are excluded. To check the current worktree including edits, run
-`ori-check` without `--ref`. A clean worktree uses `HEAD` directly. For local changes,
+`ori check` without `--ref`. A clean worktree uses `HEAD` directly. For local changes,
 the controller makes a temporary commit containing the current contents of tracked
 files, deletions, nonignored new files and changes inside initialized submodules.
 The source branch and index stay intact. For an uninitialized submodule,
@@ -129,7 +129,7 @@ Plans that include KUnit require KVM and QEMU. Repeat `--target` to select
 a subset of the profile's SSH aliases. The TOML `hosts` list sets their order of preference.
 
 ```sh
-ori-check --profile shared --target container.example.org --ref HEAD
+ori check --profile shared --target container.example.org --ref HEAD
 ```
 
 To use your own VMs, add a `[hosts.NAME]` section for each VM in the local
@@ -175,7 +175,7 @@ Checkpatch requests one. The three database readers get fourteen jobs
 each as soon as the export completes, even if other scans are still busy.
 These are pool sizes. Linux shares CPU time across the overlapping stages.
 Running multiple projects on one host increases contention and memory use.
-`ori-check` also uses a shared run budget. Independent builds start together.
+`ori check` also uses a shared run budget. Independent builds start together.
 Each KUnit guest starts as soon as its module build succeeds and keeps the
 configured vCPU count. Lint runs in a private checkout alongside independent
 builds and tests. Its commands share a stage timeout and the run's resource
@@ -310,10 +310,10 @@ code and history unchanged.
 The CLI runs analysis and produces reports without editing the source.
 
 ```sh
-ori-osak plan --ref HEAD --format json
-ori-osak --ref HEAD --profile fast --fresh
-ori-osak --ref HEAD --only csa,clang-tidy
-ori-osak --ref HEAD --only smatch
+ori osak plan --ref HEAD --format json
+ori osak --ref HEAD --profile fast --fresh
+ori osak --ref HEAD --only csa,clang-tidy
+ori osak --ref HEAD --only smatch
 ori report verify --require osak --head "$(git rev-parse HEAD)"
 ```
 
@@ -338,9 +338,9 @@ Project checks and publication use separate evidence.
 
 ## Select checks
 
-`ori-check` runs the entire project plan and reports scope `check`.
+`ori check` runs the entire project plan and reports scope `check`.
 Each kernel adapter supplies its own guest command and verifies the
-suite inventory in the result. Use `ori-check plan --ref HEAD`
+suite inventory in the result. Use `ori check plan --ref HEAD`
 to see the jobs before contacting the host. Use `--base REV` for a known
 series boundary. Otherwise the runner takes the unique merge base with
 the configured base branch. All stages use the same snapshot.
@@ -490,7 +490,7 @@ paths. Inspect `comparison.differences` separately from diagnostic changes.
 Use `--reuse` to return the latest applicable PASS or FAIL. A miss or
 incomplete attempt starts a new run. Use `--fresh` after repairs. A clean
 committed snapshot, matching plan, execution digest, profile, host settings
-and verified evidence are required. The base must match for `ori-check`.
+and verified evidence are required. The base must match for `ori check`.
 The runner also checks the host fingerprint and applicable probe results.
 
 Project check reports live at `$XDG_STATE_HOME/ori-check/PROJECT/SHA/`.
@@ -504,7 +504,7 @@ original build. Use `--fresh` to test a binary built from the new commit.
 Only a verified PASS can transfer. A matching newer failure or incomplete
 attempt on either tip blocks the older PASS. An unrecorded rewrite or a
 change to the base or tree requires a check of the new input. A publication
-still pins the final local and remote refs and requires a full `ori-check`
+still pins the final local and remote refs and requires a full `ori check`
 report. Analyzer reports cannot authorize a push.
 
 ## Verify or recover a snapshot

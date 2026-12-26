@@ -1,7 +1,6 @@
 import argparse
 import json
 import os
-import re
 import subprocess as sp
 import sys
 import tempfile
@@ -24,22 +23,38 @@ def positive(value):
     return n
 
 
-def checks(value):
-    names = value.split(",")
-    if len(names) != len(set(names)) or not all(
-        re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", n) for n in names
-    ):
-        raise argparse.ArgumentTypeError("use distinct comma-separated check names")
-    return names
+def add_commands(group):
+    run_commands(group, osak=False, options=check_options)
 
 
-def parser(*, preview=False, osak=False):
-    p = argparse.ArgumentParser(
-        description=("Run OSA-K analyzers on a bound project's worktree or revision."
-                     if osak else "Run lint, builds and tests on one SSH worker."),
-        epilog="Use %(prog)s plan for local planning.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+def check_options(p):
+    p.add_argument("--base", help="committed series base for lint")
+    p.add_argument(
+        "--guest-cpus",
+        type=positive,
+        help="QEMU vCPUs, independent of host compilation jobs (default: profile setting)",
     )
+    p.add_argument("--memory", type=positive, help="guest RAM in MiB within the host budget")
+
+
+def run_commands(group, *, osak, options):
+    plan = group.add_subparsers().add_parser(
+        "plan", help="show the execution plan locally", argument_default=argparse.SUPPRESS,
+    )
+    plan.add_argument("--format", choices=("text", "json"), default="text")
+    for parser in (group, plan):
+        run_options(parser)
+        options(parser)
+    group.set_defaults(entrypoint=run, reuse=False, osak=osak, only=None, base=None,
+                       config=config_path(), repo=Path.cwd(), timeout=10800)
+
+
+def run(args):
+    with command_errors():
+        return local(args)
+
+
+def run_options(p):
     reuse = p.add_mutually_exclusive_group()
     reuse.add_argument(
         "--reuse",
@@ -53,16 +68,11 @@ def parser(*, preview=False, osak=False):
         action="store_false",
         help="run again even if a matching report exists (default)",
     )
-    p.set_defaults(reuse=False, osak=osak, only=None, base=None)
     p.add_argument("--profile", help="profile name in the user configuration")
-    p.add_argument(
-        "--config",
-        type=Path,
-        default=config_path(),
-    )
+    p.add_argument("--config", type=Path)
     p.add_argument("--target", action="append", help="select an allowed SSH target (repeatable)")
     p.add_argument(
-        "--repo", type=Path, default=Path.cwd(),
+        "--repo", type=Path,
         help="worktree of a clone bound by ori project bind (default: current directory)",
     )
     p.add_argument(
@@ -73,26 +83,9 @@ def parser(*, preview=False, osak=False):
     p.add_argument(
         "--parallel", type=positive, help="reduce the profile limit on simultaneous checks"
     )
-    if osak:
-        p.add_argument(
-            "--only",
-            type=checks, metavar="NAME[,NAME...]",
-            help="run only the named OSA-K analyzers (default: all enabled)",
-        )
-    if not osak:
-        p.add_argument("--base", help="committed series base for lint")
-        p.add_argument(
-            "--guest-cpus",
-            type=positive,
-            help="QEMU vCPUs, independent of host compilation jobs (default: profile setting)",
-        )
-        p.add_argument("--memory", type=positive, help="guest RAM in MiB within the host budget")
     p.add_argument(
-        "--timeout", type=positive, default=10800, help="wall time per check, in seconds"
+        "--timeout", type=positive, help="wall time per check, in seconds"
     )
-    if preview:
-        p.add_argument("--format", choices=("text", "json"), default="text")
-    return p
 
 
 def prior_result(args, root, parent, revision, project):
@@ -198,20 +191,3 @@ def local(args):
         dump(out / "harness-error.json", failure)
         print(f"Harness error: {out / 'harness-error.json'}", file=sys.stderr)
         raise
-
-
-def check_main():
-    with command_errors():
-        _local(osak=False)
-
-
-def osak_main():
-    with command_errors():
-        _local(osak=True)
-
-
-def _local(*, osak):
-    args = sys.argv[1:]
-    preview = args[:1] == ["plan"]
-    options = parser(preview=preview, osak=osak)
-    sys.exit(local(options.parse_args(args[1:] if preview else args)))

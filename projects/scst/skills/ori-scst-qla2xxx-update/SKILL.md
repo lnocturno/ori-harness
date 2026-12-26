@@ -91,7 +91,7 @@ Inspect actual readers of interface magic and both sides of shared callback
 contracts. Keep this import confined to the selected driver. Check feature
 availability against the maintained kernel inventory.
 
-When checks are requested, use `ori-check` for the final range. Inspect
+When checks are requested, use `ori check` for the final range. Inspect
 worker lint diagnostics without relaxing ignore rules. Run additional
 checks only on explicit request.
 For tracker tests follow the pinned guide. For a requested build use

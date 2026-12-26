@@ -1,12 +1,12 @@
 """Generate complete offline receipts for the synthetic driver and its scan plan."""
 
-from ori.check.cli import parser
 from ori.check.common import dump, git, oid
 from ori.check.history import verify_collected
 from ori.check.lint import sha
 from ori.check.profile import host_settings, load_profile
 from ori.check.project import assignment_key
 from ori.check.report import SCHEMA, input_id, outcome, runner_digest
+from ori.cli import parse_args
 from tests.check.check_fixtures import archive, fixture, validation, write_scans
 
 
@@ -57,7 +57,8 @@ class DriverReports:
         folder = self.root / str(self.sequence)
         folder.mkdir()
         project = fixture("osak:driver" if drivers else "driver")
-        args = parser(osak=project.osak_only).parse_args(["--config", str(self.config)])
+        args = parse_args(["osak" if project.osak_only else "check",
+                           "--config", str(self.config)])
         profile, hosts, parallel = load_profile(args)
         checks = project.checks
         data = validation(project.name) if drivers else None
