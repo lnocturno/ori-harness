@@ -176,29 +176,39 @@ remote tip, finalizes the branch and verifies the origin, source history,
 submodule revisions and the `ori check` report for the final base and head.
 You can go directly from development to this step.
 
-New requests are ready by default. Reuse preserves the existing title,
-description and draft state. Ask for the published text to get the verified
-body. The chat report uses the [effective report language](CONFIGURATION.md#personal-report-language)
-and distinguishes
-a pushed branch from a confirmed request.
+New requests are ready by default. Updates skip drafting and preserve the
+title, description and draft state. To refresh the text after reworking a
+series, ask the agent to publish and update the title and description.
+It can keep the same title. Request a draft state change separately.
+The chat report uses the [effective report language](CONFIGURATION.md#personal-report-language)
+and distinguishes a pushed branch from a confirmed request.
 
 ### Inspect the publication sequence
 
 Run these commands in the bound clone or add `--repository PATH` after
-the action. The skill uses private paths outside the checkout for the
-plan and description. Only `publish submit` writes to the remote.
+the action. Keep the plan and any publication text in a private directory
+outside the checkout. Only `publish submit` writes to the remote.
 
 ```sh
 ori mr publish prepare --source BRANCH --target TARGET
 # Finalize the topic. Use the final SHA and the original report directory.
-ori mr publish prepare --source BRANCH --target TARGET --head SHA --json > PLAN &&
-    ori mr publish submit --plan PLAN --report-dir DIR --title TITLE --description-file BODY
+ori mr publish prepare --source BRANCH --target TARGET --head SHA --json > PLAN
 ```
 
 The first `prepare` displays the pinned range. Save the complete JSON from
-the second one in a new file. A successful preparation only pins the plan.
-A successful `submit` confirms the remote request and reports its URL,
-revision and action (`created`, `reused` or `recovered`).
+the second one in a new file. Check that the remote tips, merge base and
+request still match. Choose one command and submit once.
+
+| Intent | Command |
+| --- | --- |
+| Push to an existing request and keep its text | `ori mr publish submit --plan PLAN --report-dir DIR` |
+| Open a request (`existing` is `null`) or refresh its text | `ori mr publish submit --plan PLAN --report-dir DIR --title TITLE --description-file BODY` |
+
+Supply both text arguments together. On an existing request the pair
+authorizes an update to any differing fields. Autofix always omits both.
+A successful `submit` confirms the request and reports its URL, revision
+and action (`created`, `reused` or `recovered`). If you supplied text,
+both `submit` and `verify` compare it with the published title and body.
 
 When a chat provider identifies the calling conversation, `submit` saves
 the provider, thread ID and forge account scope in the private attempt
@@ -210,7 +220,7 @@ after a successful publication.
 
 A non-fast-forward update requires explicit authorization and
 `--rewrite-from SHA` matching the pinned previous remote tip. A moved
-remote requires reassessment. If creation was interrupted, keep both
+remote requires reassessment. If submission was interrupted, keep both
 `PLAN` and `PLAN.attempt` together. Run `ori mr publish verify --plan PLAN` to
 read back the result without sending another request.
 
