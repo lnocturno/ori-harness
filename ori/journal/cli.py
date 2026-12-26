@@ -38,7 +38,10 @@ def add_commands(group):
 
     def action(name, help_text):
         parser = command(actions, name, help_text, run_journal)
-        parser.set_defaults(display=display)
+        if name in {"list", "show"}:
+            parser.set_defaults(view="ori.journal.table.display")
+        else:
+            parser.set_defaults(display=print_payload)
         return parser
 
     for name, description in (
@@ -150,25 +153,8 @@ def dispatch(cwd, args):
                           project=args.project)
 
 
-def display(result):
-    if "items" not in result:
-        print(json.dumps(result, ensure_ascii=False))
-        return
-    for row in result["items"]:
-        level = row.get("priority") or row["assessment"]
-        print(f"{row['id']}  {row['project']:<14} {row['source']:<7} {level:<9} {row['title']}")
-        if "description" in row:
-            print(f"  {row['status']}  {row['path']} at {row['base']}")
-            print(row["description"].rstrip())
-            for note in row["notes"]:
-                if note.get("mr") and note["action"] == "found":
-                    print(f"  {note['mr']} thread {note['thread']} at {note['head']}")
-                if note["action"] != "found" or note["evidence"]:
-                    print(f"  {note['action']}  {note['evidence']}".rstrip())
-    if not result["items"]:
-        print("No matching findings")
-    if result["next_page"]:
-        print(f"Next page: {result['next_page']}")
+def print_payload(result):
+    print(json.dumps(result, ensure_ascii=False))
 
 
 def run_journal(args):
@@ -177,6 +163,6 @@ def run_journal(args):
         if path.name == "work" and (path.parent / "job.json").is_file():
             from ori.audit import commands
 
-            args.display = lambda result: print(json.dumps(result, ensure_ascii=False))
+            args.display = print_payload
             return dict(status="PASS", **commands.dispatch(path.parent, args))
     return dict(status="PASS", **dispatch(cwd, args))

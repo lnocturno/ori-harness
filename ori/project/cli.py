@@ -3,7 +3,6 @@
 import sys
 from pathlib import Path
 
-import install
 import projects
 from ori.common.cli import command, root
 
@@ -35,7 +34,8 @@ def doctor(args):
     else:
         repo = root(args)
         result = diagnose(repo, projects.select(repo), bindir)
-    args.display = args.display_failure = print_doctor
+    if not args.json:
+        args.display_failure = args.display
     return result
 
 
@@ -57,21 +57,8 @@ def add_commands(group):
     remove.add_argument("repository", type=Path, nargs="?", help="default: registered checkout")
 
     inspect = command(actions, "doctor", "Check local installation and project readiness", doctor)
+    inspect.set_defaults(view="ori.project.table.display")
     scope = inspect.add_mutually_exclusive_group()
     scope.add_argument("--repository", type=Path)
     scope.add_argument("--all", action="store_true", help="inspect all registered checkouts")
     inspect.add_argument("--bin-dir", type=Path, help="override the installed command directory")
-
-
-def print_doctor(result):
-    if "projects" in result:
-        print(f"{result['status']}  {len(result['projects'])} registered projects")
-        for label, revision in result["checkout"].items():
-            print(f"{label}: {revision or 'unknown'}")
-        for name, row in result["projects"].items():
-            print(f"{row['status']:8} {name:20} {row.get('repository', '')}")
-            for error in row["errors"]:
-                print(f"  {error}")
-        return
-    print(result["status"])
-    install.print_setup(result)
