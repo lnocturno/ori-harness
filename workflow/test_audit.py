@@ -823,7 +823,7 @@ class Audit(unittest.TestCase):
         self.assertEqual(sorted(job["context_only"]), ["F-0001", "F-0002"])
         self.assertEqual(len(self.findings("--all")), 2)
 
-    def harness(self):
+    def harness(self, *, register=True):
         harness = self.home / "other"
         harness.mkdir()
         git(harness, "init", "-q", "-b", "main")
@@ -845,7 +845,8 @@ class Audit(unittest.TestCase):
         git(harness, "add", ".")
         git(harness, "commit", "-qm", "h")
         (harness / "script").write_text("dirty")
-        self.enterContext(patch.object(projects, "HARNESS", harness))
+        if register:
+            self.call("register", "ori-harness", str(harness), repo=self.home)
         return harness
 
     def audit_file(self, name, path):
@@ -920,7 +921,15 @@ class Audit(unittest.TestCase):
         self.assertEqual(done["findings"][0]["action"], "base-changed")
         self.assertEqual(len(self.findings()[0]["notes"]), 2)
 
-    def test_first_use_outside_git_does_not_guess_a_sibling_app(self):
+    def test_bundled_markers_do_not_register_a_checkout(self):
+        harness = self.harness(register=False)
+        self.assertEqual(self.call("projects", repo=self.home), {})
+        self.assertEqual(self.call("projects", repo=harness), {})
+        with self.assertRaisesRegex(CheckError, "--project"):
+            self.call("plan", *TASK, repo=harness)
+        self.assertEqual(self.call("projects", repo=self.home), {})
+
+    def test_registered_harness_does_not_register_a_sibling_app(self):
         harness = self.harness()
         self.assertEqual(
             self.call("projects", repo=self.home),

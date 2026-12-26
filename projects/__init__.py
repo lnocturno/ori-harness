@@ -312,23 +312,6 @@ def declared_project(root, requested=None):
     return project
 
 
-def audit_project(root):
-    """Use a clone binding first. Recognize an unbound checkout only by unique markers."""
-    current = binding(root)
-    if current:
-        project = declared_project(root)
-        return project if project and project.audit_files else None
-    matches = []
-    for name in BUNDLED:
-        project = description(name)
-        if project.audit_files and any(
-            files and all((root / path).is_file() for path in files)
-            for files in (project.required_files, project.audit_files)
-        ):
-            matches.append(project)
-    return matches[0] if len(matches) == 1 else None
-
-
 def select(root, requested=None, *, capability=None, revision=None):
     """Check the selected worktree or pinned revision against the project description."""
     project = declared_project(root, requested)

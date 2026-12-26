@@ -8,8 +8,7 @@ import project_registry
 from git_ops import git, main_checkout
 from task_tree import require
 
-HARNESS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(HARNESS))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ori_check.snapshot import reject_private_inputs  # noqa: E402
 
 import projects as bundled  # noqa: E402
@@ -98,8 +97,8 @@ def discover(caller, repos, requested=None, *, register=True):
     for name, entry in repos.items():
         if entry["path"] == main:
             return requested or name
-    project = bundled.audit_project(Path(result.stdout.rstrip("\n")))
-    if not project or (requested and requested != project.name):
+    project = bundled.declared_project(Path(main))
+    if not project or not project.audit_files or (requested and requested != project.name):
         return requested
     # A submodule can select the project but cannot stand in for its integration branch.
     if not register or project.name in repos or git(

@@ -187,7 +187,6 @@ def dispatch(repo, args, stdin):
     root = journal.directory()
     run_dir = project_registry.state_file().parent / "audit/runs"
     if not run_dir.is_dir():
-        project_registry.register("ori-harness", projects.HARNESS, "main")
         run_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         run_dir.mkdir(mode=0o700, exist_ok=True)
     if args.action == "register":
