@@ -92,6 +92,7 @@ def listed(row, host, project_id):
 
 class GitLab(ReviewSnapshots):
     diff_wait = 30
+    draft_prefix = re.compile(r"^(?:draft:|\[draft\]|\(draft\))\s*", re.IGNORECASE)
 
     def __init__(self, repo, *, inventory=False):
         url = subprocess.check_output(
@@ -357,6 +358,14 @@ class GitLab(ReviewSnapshots):
             title=("Draft: " if draft else "") + title, description=description, squash=False,
         ))
 
+    def update_text(self, row, changes):
+        payload = changes.copy()
+        if "title" in payload and row["draft"]:
+            payload["title"] = "Draft: " + payload["title"]
+        if "lock_version" in row:
+            payload["lock_version"] = row["lock_version"]
+        self.post(f"{self.mrs}/{row['iid']}", payload, method="PUT")
+
     def disable_squash(self, iid):
         self.post(f"{self.mrs}/{iid}", {"squash": False}, method="PUT")
 
@@ -370,10 +379,11 @@ class GitLab(ReviewSnapshots):
     def publication(self, iid, target_tip):
         mr = self.get(f"{self.mrs}/{iid}")
         refs = mr.get("diff_refs") or {}
+        title = self.draft_prefix.sub("", mr["title"]) if mr["draft"] else mr["title"]
         return dict(mr, state="open" if mr["state"] == "opened" else "closed",
                     head=mr["sha"] if refs.get("head_sha") == mr["sha"] else None,
                     base=refs.get("base_sha"), squash=mr["squash_on_merge"],
-                    title=mr["title"].removeprefix("Draft: "), description=mr["description"] or "")
+                    title=title, description=mr["description"] or "")
 
 
 def pipeline_result(pipeline) -> CheckResult | None:

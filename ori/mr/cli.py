@@ -102,8 +102,9 @@ def add_commands(group):
 
     publish = command(publication, "submit", "Push a branch and open or reuse its request",
                       mr_publication.run)
-    publish.add_argument("--title", required=True)
-    publish.add_argument("--description-file", type=Path, required=True)
+    text = publish.add_argument_group("request text (supply both to create or refresh)")
+    text.add_argument("--title", help="request title")
+    text.add_argument("--description-file", type=Path, help="Markdown body")
     state = publish.add_mutually_exclusive_group()
     state.add_argument("--draft", dest="draft", action="store_true")
     state.add_argument("--ready", dest="draft", action="store_false")

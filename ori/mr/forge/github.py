@@ -101,6 +101,7 @@ def public_note(row):
 class GitHub(ReviewSnapshots):
     host = "github.com"
     diff_wait = 0
+    draft_prefix = None
 
     def __init__(self, repo, project, *, inventory=False):
         self.repo = repo
@@ -249,6 +250,12 @@ class GitHub(ReviewSnapshots):
     def create_mr(self, source, target, title, description, draft):
         request = dict(head=source, base=target, title=title, body=description, draft=draft)
         return dict(iid=self.api(f"{self.prefix}/pulls", payload=request)["number"])
+
+    def update_text(self, row, changes):
+        payload = changes.copy()
+        if "description" in payload:
+            payload["body"] = payload.pop("description")
+        self.api(f"{self.prefix}/pulls/{row['iid']}", payload=payload, method="PATCH")
 
     def set_draft(self, iid, draft):
         _, pr = self.read(iid)
