@@ -92,9 +92,13 @@ class PublicationFixture(unittest.TestCase):
         self.api = Project(self.repo)
         self.plan = prepare(self.api, None, "develop")
 
-    def publish(self, plan, *args, **kwargs):
+    def publish(self, plan, title=None, description=None, **kwargs):
         with tempfile.TemporaryDirectory() as tmp:
-            return publish(self.api, plan, *args, folder=Path(tmp),
+            body = None
+            if description is not None:
+                body = Path(tmp) / "body"
+                body.write_text(description)
+            return publish(self.api, plan, title=title, description_file=body, folder=Path(tmp),
                            attempt=Path(tmp) / "attempt", **kwargs)
 
     def commit(self, msg):
@@ -132,7 +136,7 @@ class FixPublicationTest(PublicationFixture):
         self.plan = prepare(self.api, "topic", "develop")
 
     def submit(self, **kwargs):
-        return self.publish(self.plan, "Feature", "body", fix_snapshot=self.pin, **kwargs)
+        return self.publish(self.plan, fix_snapshot=self.pin, **kwargs)
 
     def test_guard_rejects_replies_draft_changes_and_active_review(self):
         self.prepare_fix()
@@ -216,8 +220,8 @@ class PublicationTest(PublicationFixture):
         self.assertNotIn(first.thread_id, json.dumps(self.api.rows))
         plan = prepare(self.api, "topic", "develop")
         with patch("ori.agents.chats.current", return_value=ChatRef("other", "update")):
-            self.publish(plan, "Feature", "body")
-            self.publish(plan, "Feature", "body")
+            self.publish(plan)
+            self.publish(plan)
         self.assertEqual(chats.links(), {(self.api.scope, 1): first})
 
     def test_publication_without_a_calling_chat_creates_no_link(self):
@@ -278,8 +282,8 @@ class PublicationTest(PublicationFixture):
         self.assertEqual(cli(*args)["action"], "created")
         saved = self.repo.parent / "reuse.json"
         saved.write_text(json.dumps(cli("prepare")))
-        args = (*args[:2], str(saved), *args[3:])
-        self.assertEqual(cli(*args)["action"], "reused")
+        result = cli("submit", "--plan", str(saved), "--report-dir", str(self.repo))
+        self.assertEqual(result["action"], "reused")
         row, = self.api.rows
         self.assertEqual(row["target_branch"], "main")
         self.assertEqual(row["sha"], plan["head"])
@@ -300,12 +304,12 @@ class PublicationTest(PublicationFixture):
         with self.assertRaisesRegex(CheckError, "changed since preparation"):
             self.publish(self.plan, "Different title", "Replacement")
         updated = prepare(self.api, "topic", "develop")
-        second = self.publish(updated, "Different title", "Replacement")
+        second = self.publish(updated)
         self.assertEqual(first["action"], "recovered")
         self.assertTrue(first["title_matches"] and first["description_matches"])
         self.assertEqual(second["action"], "reused")
-        self.assertFalse(second["title_matches"])
-        self.assertFalse(second["description_matches"])
+        self.assertNotIn("title_matches", second)
+        self.assertNotIn("description_matches", second)
         self.assertEqual(first["url"], second["url"])
         self.assertEqual(len(self.api.rows), 1)
         self.assertFalse(self.api.rows[0]["squash_on_merge"])
@@ -323,11 +327,11 @@ class PublicationTest(PublicationFixture):
         self.commit("rewritten patch")
         plan = prepare(self.api, "topic", "develop")
         with self.assertRaisesRegex(CheckError, "pinned source tip"):
-            self.publish(plan, "Feature", "body", rewrite_from=plan["head"])
+            self.publish(plan, rewrite_from=plan["head"])
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), old)
         row = self.api.rows[0]
         row.update(sha=plan["head"], diff_refs=dict(head_sha=plan["head"], base_sha=plan["base"]))
-        result = self.publish(plan, "Feature", "body", rewrite_from=old)
+        result = self.publish(plan, rewrite_from=old)
         self.assertEqual(result["action"], "reused")
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), plan["head"])
 
@@ -348,23 +352,26 @@ class PublicationTest(PublicationFixture):
         self.assertTrue(result["draft"] and result["title_matches"])
         plan = prepare(self.api, "topic", "develop")
         with patch.object(self.api, "set_draft") as change:
-            result = self.publish(plan, "Feature", "body")
+            result = self.publish(plan)
             self.assertTrue(result["draft"])
             change.assert_not_called()
             change.side_effect = lambda iid, draft: self.api.rows[0].update(draft=draft)
-            result = self.publish(plan, "Feature", "body", draft=False)
+            result = self.publish(plan, draft=False)
             change.assert_called_once_with(1, False)
             self.assertFalse(result["draft"])
 
     def test_verify_gitlab_attempt_only_reads_the_published_request(self):
         attempt = self.repo.parent / "plan.attempt"
-        result = publish(self.api, self.plan, "Feature", "body", folder=self.repo, attempt=attempt)
+        body = self.repo.parent / "body"
+        body.write_text("body")
+        args = dict(title="Feature", description_file=body, folder=self.repo, attempt=attempt)
+        result = publish(self.api, self.plan, **args)
         with patch.object(self.api, "post") as write:
             readback = verify(self.api, self.plan, attempt)
             self.assertEqual(readback["url"], result["url"])
             self.assertEqual(readback["action"], "recovered")
             with self.assertRaisesRegex(CheckBlocked, "already attempted"):
-                publish(self.api, self.plan, "Feature", "body", folder=self.repo, attempt=attempt)
+                publish(self.api, self.plan, **args)
             write.assert_not_called()
 
     def test_existing_mr_is_draft_even_if_diff_refresh_times_out(self):
@@ -381,7 +388,7 @@ class PublicationTest(PublicationFixture):
         with (patch.object(GitLab, "set_draft", autospec=True, side_effect=mark_draft),
               patch("ori.mr.publish.time.monotonic", side_effect=[0, 60]),
               self.assertRaisesRegex(CheckError, "mr/1: expected")):
-            self.publish(plan, "Title", "body", draft=True)
+            self.publish(plan, draft=True)
         self.assertTrue(self.api.rows[0]["draft"])
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), plan["head"])
 
@@ -391,7 +398,7 @@ class PublicationTest(PublicationFixture):
         plan = prepare(self.api, "topic", "develop")
         with (patch.object(GitLab, "set_draft", autospec=True) as update,
               self.assertRaisesRegex(CheckError, "confirm Draft")):
-            self.publish(plan, "Title", "body", draft=True)
+            self.publish(plan, draft=True)
         update.assert_called_once_with(self.api, 1, True)
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.plan["head"])
 
@@ -402,7 +409,7 @@ class PublicationTest(PublicationFixture):
         with (patch.object(GitLab, "set_draft", autospec=True) as update,
               patch("ori.mr.publish.time.monotonic", side_effect=[0, 60]),
               self.assertRaisesRegex(CheckError, "mr/1: expected")):
-            self.publish(plan, "Title", "body")
+            self.publish(plan)
         update.assert_not_called()
         self.assertTrue(self.api.rows[0]["draft"])
 
@@ -440,7 +447,7 @@ class PublicationTest(PublicationFixture):
         self.api.rows[0]["diff_refs"]["base_sha"] = "different"
         with patch("ori.mr.publish.time.monotonic", side_effect=[0, 60]):
             with self.assertRaisesRegex(CheckError, "mr/1: expected"):
-                self.publish(prepare(self.api, "topic", "develop"), "New title", "Replacement")
+                self.publish(prepare(self.api, "topic", "develop"))
         self.assertEqual(self.api.rows[0]["description"], "body")
 
     def test_prepare_requires_the_checked_sha_even_when_the_tree_is_unchanged(self):

@@ -172,13 +172,29 @@ def evidence(api, plan, request):
 
 
 def confirm(api, plan, request, iid, action, *, read_only=False):
+    def matches(key):
+        expected = request[key].replace("\r\n", "\n").rstrip()
+        return row[key].replace("\r\n", "\n").rstrip() == expected
+
+    def require_text():
+        if not (matches("title") and matches("description")):
+            raise CheckError(f"{row['web_url']}: title or description differs from request")
+
     row = read_pinned_mr(api, iid, plan)
     if not read_only:
         if row.get("squash"):
             api.disable_squash(iid)
             row = read_pinned_mr(api, iid, plan)
+        if action == "reused" and "title" in request:
+            changes = {key: request[key] for key in ("title", "description") if not matches(key)}
+            if changes:
+                check_refs(api, plan, plan["head"])
+                api.update_text(row, changes)
+                row = read_pinned_mr(api, iid, plan)
         if row["draft"] and request["ready"] and action == "reused":
-            # Never expose a draft to reviewers before its new diff is available.
+            # Confirm the new diff and any requested text before notifying reviewers.
+            if "title" in request:
+                require_text()
             check_refs(api, plan, plan["head"])
             api.set_draft(iid, False)
             row = read_pinned_mr(api, iid, plan)
@@ -187,18 +203,13 @@ def confirm(api, plan, request, iid, action, *, read_only=False):
     checked = evidence(api, plan, request)
     check_refs(api, plan, plan["head"])
 
-    def matches(key):
-        expected = request[key].replace("\r\n", "\n").rstrip()
-        return row[key].replace("\r\n", "\n").rstrip() == expected
-
     result = dict(status="PASS", url=row["web_url"], head=plan["head"], base=plan["base"],
-                  report=checked["report"], action=action, draft=row["draft"],
-                  title_matches=matches("title"),
-                  description_matches=matches("description"))
+                  report=checked["report"], action=action, draft=row["draft"])
     if checked.get("checked_head", plan["head"]) != plan["head"]:
         result["checked_head"] = checked["checked_head"]
-    if action != "reused" and not (result["title_matches"] and result["description_matches"]):
-        raise CheckError(f"{row['web_url']}: created title or description differs from request")
+    if plan["existing"] is None or "title" in request:
+        require_text()
+        result.update(title_matches=True, description_matches=True)
     if chat := request.get("chat"):
         try:
             chats.remember(chat, iid)
@@ -219,18 +230,25 @@ def verify(api, plan, attempt):
     return confirm(api, plan, saved["request"], row["iid"], action, read_only=True)
 
 
-def publish(api, plan, title, description, *, attempt, folder, draft=None, rewrite_from=None,
-            fix_snapshot=None):
+def publish(api, plan, *, attempt, folder, title=None, description_file=None, draft=None,
+            rewrite_from=None, fix_snapshot=None):
     if attempt.exists():
         raise CheckBlocked("already attempted, use ori mr publish verify with this plan")
-    if not title.strip():
-        raise CheckError("supply a nonempty title")
-    if fix_snapshot is not None and (not plan["existing"] or draft is not None):
-        raise CheckError("author fixes require an existing request without draft changes")
+    has_text = title is not None or description_file is not None
+    if fix_snapshot is not None and (not plan["existing"] or draft is not None or has_text):
+        raise CheckError("author fixes require an existing request without draft or text changes")
     if fix_snapshot is not None and plan["base"] != plan["target_tip"]:
         raise CheckError("rebase the author update onto the pinned target before publishing")
     if rewrite_from is not None and (not plan["existing"] or rewrite_from != plan["source_tip"]):
         raise CheckError("rewrite requires the pinned source tip of an open request")
+    request = dict(ready=draft is False, folder=str(folder.resolve()))
+    if plan["existing"] is None or has_text:
+        if not title or not title.strip() or description_file is None:
+            raise CheckError("request text requires a nonempty --title and --description-file")
+        if api.draft_prefix and api.draft_prefix.match(title.lstrip()):
+            raise CheckError("omit the draft marker from --title, use --draft to change state")
+        request.update(title=title, description=description_file.read_text())
+
     repo = api.repo
     source, target, head = plan["source"], plan["target"], plan["head"]
     current = prepare(api, source, target, head)
@@ -245,8 +263,6 @@ def publish(api, plan, title, description, *, attempt, folder, draft=None, rewri
         raise CheckBlocked("remote source branch moved since preparation")
     origin = publication_origin(repo, api.matches_origin)
     verify_remote_gitlinks(repo, plan["base"], head, origin)
-    request = dict(title=title, description=description, ready=draft is False,
-                   folder=str(folder.resolve()))
     if chat := chats.publication_chat(api.scope):
         request["chat"] = chat
 
@@ -290,13 +306,13 @@ def publish(api, plan, title, description, *, attempt, folder, draft=None, rewri
             with closing(sqlite3.connect(uri, uri=True)) as db:
                 Author(api, db).push(row["iid"], fix_snapshot, plan, send)
         row = ready(head)
-    # After an interrupted create, only verification may use this plan again.
+    # After an interrupted submission, only verification may use this plan again.
     with attempt.open("x") as stream:
         json.dump(dict(plan=plan, request=request), stream)
     action = "reused"
     if row is None:
         try:
-            row = api.create_mr(source, target, title, description, desired)
+            row = api.create_mr(source, target, request["title"], request["description"], desired)
             action = "created"
         except (subprocess.SubprocessError, ValueError, OSError, KeyError, TypeError):
             row = source_mr(api, source, target)
@@ -327,8 +343,8 @@ def run(args):
             attempt = args.plan.with_name(args.plan.name + ".attempt")
             if args.command == "verify":
                 return verify(api, plan, attempt)
-            return publish(api, plan, args.title, args.description_file.read_text(),
-                           attempt=attempt, draft=args.draft, folder=args.report_dir,
+            return publish(api, plan, attempt=attempt, folder=args.report_dir, draft=args.draft,
+                           title=args.title, description_file=args.description_file,
                            rewrite_from=args.rewrite_from, fix_snapshot=args.fix_snapshot)
     except (json.JSONDecodeError, KeyError, TypeError) as exc:
         raise CheckError(f"invalid publication data: {exc}") from exc
