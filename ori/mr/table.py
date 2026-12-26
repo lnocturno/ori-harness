@@ -20,6 +20,15 @@ LABELS = {
     "draft": ("Draft", "90"),
     "unknown": ("? Unknown", "90"),
 }
+CI_LABELS = {
+    "passed": ("✓", "32"),
+    "failed": ("✗", "31"),
+    "pending": ("◷", "33"),
+    "running": ("↻", "34"),
+    "skipped": ("⊘", "90"),
+    "cancelled": ("⊘", "90"),
+    "unknown": ("?", "90"),
+}
 
 
 def elapsed(seconds):
@@ -113,6 +122,17 @@ def table(groups, *, width, now, color, links):
     def paint(text, style):
         return f"\033[{style}m{text}\033[0m" if color else text
 
+    def check_label(checks, *, merge=False):
+        if not checks:
+            return paint("—", "90")
+        state = checks["state"] if merge or checks["current"] else "unknown"
+        symbol, style = CI_LABELS[state]
+        label = "M" + symbol if merge else symbol
+        url = checks["url"]
+        if url and url.startswith(("https://", "http://")):
+            label = hyperlink(url, label, links)
+        return paint(label, style)
+
     if not groups:
         return "No registered projects with review support."
     data = list(request_lines(groups, now))
@@ -122,13 +142,20 @@ def table(groups, *, width, now, color, links):
         ref_width = max(2, *(line.number_width for line in data))
         agent_width = max(5, *(len(line.agent) for line in data))
         human_width = max(5, *(len(line.human) for line in data))
-        # Six two-space gaps plus fixed widths for "★ " and "ROUNDS".
-        room = width - project_width - ref_width - agent_width - human_width - 20
+        ci_width = 4 if any(line.row.get("synthetic_ci") for line in data) else 2
+        # Eight two-space gaps plus fixed widths for "★ ", "REBASE" and "ROUNDS".
+        room = width - project_width - ref_width - agent_width - human_width - ci_width - 30
+        gap = "  "
+        if room < 4 + 16:  # Keep more of the title visible in deep stacks.
+            gap = " "
+            room += 8
         chat_width, names = chat_column(data, room) if links and width >= 120 else (4, {})
-        title_width = max(8, room - chat_width)
-        lines.append(f"{'PROJECT':<{project_width}}    {'MR':<{ref_width}}  "
-                     f"{'CHAT':<{chat_width}}  {'TITLE':<{title_width}}  {'AGENT':<{agent_width}}  "
-                     f"{'HUMAN':<{human_width}}  ROUNDS")
+        title_width = max(5, room - chat_width)
+        lines.append(gap.join((
+            "PROJECT".ljust(project_width), "  " + "MR".ljust(ref_width),
+            "CHAT".ljust(chat_width), "TITLE".ljust(title_width), "CI".ljust(ci_width),
+            "REBASE", "AGENT".ljust(agent_width), "HUMAN".ljust(human_width), "ROUNDS",
+        )))
         for line in data:
             if line.project:
                 lines.append("")
@@ -151,12 +178,20 @@ def table(groups, *, width, now, color, links):
                 chat = icon.center(chat_width)
             chat = paint(hyperlink(chat_url, chat, links), "36") if chat_url else paint(chat, "90")
             title = fit(clean(row["title"]), title_width)
+            ci = check_label(row.get("ci")) if row["version"] else paint("?", "90")
+            if merge := row.get("synthetic_ci"):
+                ci += " " + check_label(merge, merge=True)
+            else:
+                ci += " " * (ci_width - 1)
+            behind = row.get("needs_rebase")
+            rebase = paint({True: "↑ Yes", False: "—", None: "?"}[behind].ljust(6),
+                           "33" if behind else "90")
             agent = paint(line.agent.ljust(agent_width), line.style)
             human = paint(line.human.ljust(human_width), "33" if "●" in line.human else
                           "32" if line.human == "✓" else "90")
             rounds = row["rounds"] if row["rounds"] is not None else "?"
-            lines.append(f"{project}  {star} {number}  {chat}  {title}  "
-                         f"{agent}  {human}  {rounds:>6}")
+            lines.append(gap.join((project, f"{star} {number}", chat, title, ci, rebase,
+                                   agent, human, f"{rounds:>6}")))
         lines.append("")
 
     errors = [f"{group['name']}  {clean(error)}" for group in groups for error in group["errors"]]
@@ -165,7 +200,7 @@ def table(groups, *, width, now, color, links):
     passed = sum(line.row["agent"]["state"] == "passed" for line in data)
     count = f"{len(data)} shown · incomplete" if errors else f"{len(data)} open"
     draft_count = "1 draft" if drafts == 1 else f"{drafts} drafts"
-    lines.append(f"{count} · {draft_count} · {passed} passed" + freshness(groups))
+    lines.append(f"{count} · {draft_count} · {passed} passed review" + freshness(groups))
     if empty:
         lines.append("No open requests in " + ", ".join(empty))
     lines.extend(paint(f"! {error}", "31") for error in errors)

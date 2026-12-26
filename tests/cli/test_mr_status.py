@@ -470,8 +470,8 @@ class StatusOrderTest(unittest.TestCase):
         plain = mr_table.table(groups, width=80, now=0, color=False, links=False)
         header, gap, app, child, second_gap, other, _, total, empty = plain.splitlines()
         self.assertEqual((gap, second_gap), ("", ""))
-        self.assertEqual(header.split(),
-                         ["PROJECT", "MR", "CHAT", "TITLE", "AGENT", "HUMAN", "ROUNDS"])
+        self.assertEqual(header.split(), ["PROJECT", "MR", "CHAT", "TITLE", "CI", "REBASE",
+                                          "AGENT", "HUMAN", "ROUNDS"])
         self.assertTrue(app.startswith("app "))
         self.assertTrue(child.startswith(" "))
         self.assertTrue(other.startswith("long-name "))
@@ -480,7 +480,7 @@ class StatusOrderTest(unittest.TestCase):
             self.assertEqual(len(line), 80)
         self.assertNotIn("!1", plain)
         self.assertNotIn("#301", plain)
-        self.assertEqual(total, "3 open · 1 draft · 1 passed")
+        self.assertEqual(total, "3 open · 1 draft · 1 passed review")
         self.assertEqual(empty, "No open requests in unused, another")
         term = mr_table.table(groups, width=80, now=0, color=False, links=True)
         self.assertIn("★ \033]8;;https://example.org/301\033\\301\033]8;;\033\\", term)
@@ -489,7 +489,7 @@ class StatusOrderTest(unittest.TestCase):
     def test_no_header_for_empty_results_and_no_false_empty_on_failure(self):
         first, second = self.group("app"), self.group("driver")
         plain = mr_table.table([first, second], width=80, now=0, color=False, links=False)
-        self.assertEqual(plain.splitlines(), ["0 open · 0 drafts · 0 passed",
+        self.assertEqual(plain.splitlines(), ["0 open · 0 drafts · 0 passed review",
                                               "No open requests in app, driver"])
         second["errors"].append("offline")
         text = mr_table.table([first, second], width=80, now=0, color=False, links=False)
