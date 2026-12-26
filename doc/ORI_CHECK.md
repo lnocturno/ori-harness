@@ -2,7 +2,8 @@
 
 `ori check` runs lint, builds and tests on one SSH host. The workstation
 prepares the snapshot, selects the host and verifies the returned report.
-A worker process on that host executes the stages of one run.
+The worker uses the tools installed for the SSH account. It runs each
+stage under systemd resource limits. KUnit runs in a QEMU guest with KVM.
 Use `ori osak` for separate [source scans](#standalone-osa-k-analysis)
 on projects with an analyzer adapter. Both runners keep a local report
 for the exact snapshot they examined.
@@ -36,26 +37,26 @@ mkdir -p "$config_dir"
 test -e "$config_dir/config.toml" || cp tools/profiles/config.example.toml "$config_dir/config.toml"
 ```
 
-Edit `$config_dir/config.toml`. For a first native host you can use
+Edit `$config_dir/config.toml`. For a first host you can use
 just these tables. Replace `worker.example.org` with your SSH destination
 or an alias from your SSH configuration. Choose limits for your host.
 
 ```toml
 default = "fast"
 
-[hosts.native]
+[hosts.primary]
 ssh = "worker.example.org"
 cpus = "auto"
 ram_gib = "auto"
 
 [profiles.fast]
 parallel = 8
-hosts = [{host = "native"}]
+hosts = [{host = "primary"}]
 ```
 
 This minimal profile covers commands without a KUnit guest. The
 [full example](../tools/profiles/config.example.toml) adds guest limits and
-a second profile for a [container image](#server-with-tmpfs). For scans
+a second profile with tighter limits on a shared host. For scans
 keep `vendor/osa-k` at the pinned revision and use Python 3.14+ with
 `compression.zstd`. See [what is transferred](DATA.md#worker-inputs).
 
@@ -108,15 +109,15 @@ Project-defined gitlink fields record additional submodule revisions.
 
 ## Choose a profile and hosts
 
-In the [example file](../tools/profiles/config.example.toml), `native`
-and `container` name host tables. The command-line `--target` matches the
+In the [example file](../tools/profiles/config.example.toml), `primary`
+and `large` name host tables. The command-line `--target` matches the
 **value of `ssh`** in a host table. Replace the example destinations
 in both the file and commands before running them.
 
 | Example profile | SSH target | Logical CPUs / GiB | Concurrent stages | QEMU vCPUs / GiB |
 | --- | --- | --- | ---: | --- |
 | `fast` (default) | `worker.example.org` | All available CPUs / host RAM less reserve | 8 | 8 / 8 |
-| `shared` | `container.example.org` | 16 / 16 | 4 | 8 / 4 |
+| `shared` | `large.example.org` | 16 / 16 | 4 | 8 / 4 |
 
 `--profile` selects a profile for this run. If you omit it, the runner uses the
 configuration's `default`. Host selection stays within that profile. The first
@@ -129,12 +130,11 @@ Plans that include KUnit require KVM and QEMU. Repeat `--target` to select
 a subset of the profile's SSH aliases. The TOML `hosts` list sets their order of preference.
 
 ```sh
-ori check --profile shared --target container.example.org --ref HEAD
+ori check --profile shared --target large.example.org --ref HEAD
 ```
 
 To use your own VMs, add a `[hosts.NAME]` section for each VM in the local
-configuration. Omit `image` for a host with the native tools installed. Add a
-profile listing those hosts in preference order, for example
+configuration. Add a profile listing those hosts in preference order, for example
 `hosts = [{host = "lab_a"}, {host = "lab_b"}]` under `[profiles.lab]` with
 `parallel = 4`. Select it with `--profile lab`.
 
@@ -147,7 +147,8 @@ Each `[hosts.*]` section defines `ssh`, `cpus` and `ram_gib`. For KUnit, set
 both `guest_cpus` and `guest_mib` or supply the corresponding CLI options.
 Without both limits the host remains eligible for analyzer-only plans and
 the controller skips it for KUnit. An entry in `profiles.*.hosts` can override
-these values for that profile. Set `cpus = "auto"` to use the target's full CPU affinity. Set
+these values for that profile. Unknown host settings in a host table or
+a route cause an error. Set `cpus = "auto"` to use the target's full CPU affinity. Set
 `ram_gib = "auto"` to reserve one sixteenth of physical RAM for the host, rounded
 up to whole GiB (at least 2 GiB). The rest is available to the run.
 A fixed `ram_gib` caps the budget at the smaller of the configured limit and
@@ -183,24 +184,24 @@ limits. If the host is unavailable, no lint commands run.
 
 ## Monitor hosts
 
-Use the following commands from any directory. Replace `native` with a
+Use the following commands from any directory. Replace `primary` with a
 host name from `[hosts.NAME]` or its configured SSH target.
 
 ```sh
 ori host config
 ori host config --profile shared --extended
 ori host doctor
-ori host doctor native --extended
+ori host doctor primary --extended
 ori host status
-ori host status native --watch
-ori host status native --json
+ori host status primary --watch
+ori host status primary --json
 ori host stats --since 7d
 ori host stats --since 24h --hourly
 ```
 
 ### Check profile limits and access
 
-`config` reads the local host configuration and checks image paths. The first
+`config` reads the local host configuration and reports. The first
 table shows the host defaults. The second shows each profile's candidates
 in selection order after applying overrides. A star marks the default
 profile. Use `--profile NAME` to see just its routes and hosts.
@@ -213,18 +214,15 @@ profile. Use `--profile NAME` to see just its routes and hosts.
   CPU ceiling and RAM reserve to that observation.
 - With `--extended`, **LIVE** and **LIVE BUDGET** use fresh SSH readings
   from the selected hosts. Budgets are upper bounds. Project limits,
-  command options, container constraints and available memory may reduce
+  command options and available memory may reduce
   what a run can use.
 
 `doctor` checks SSH access, Python and rsync on all configured targets
 or one selected host. It shows online logical CPUs, total and available
 RAM, the running kernel and KVM access. An online host can still have
 a failed inspection. Use `--extended` for the CPU model, architecture,
-OS, Python version, CPU affinity, cgroups and host tools. For container
-hosts it also checks Podman and looks for the running kernel's headers
-in the local image archive. This may take a few seconds per image.
-It leaves containers stopped if they were stopped. A full project check
-still performs its own readiness checks inside the execution environment.
+OS, Python version, CPU affinity, cgroups and host tools. Each run probes
+the selected project's requirements before transferring sources.
 
 `config`, `doctor` and `status` accept `--config FILE` and `--json`.
 A failed inspection gives `INCOMPLETE` and exit code 2 while keeping
@@ -236,7 +234,7 @@ the other hosts visible.
 in parallel. Pass `--config FILE` to select another configuration. Selecting
 one host limits SSH access to that target and adds a table of active stages.
 The reader uses Python on the host. It needs no project binding, installed
-service, container startup or probe run.
+service or probe run.
 
 `--watch` keeps a connection per target, refreshes the screen about every
 two seconds and retries disconnected targets. Ctrl+C closes the monitor.
@@ -255,8 +253,8 @@ snapshot gives `INCOMPLETE` and exit code 2 while preserving available rows.
 
 A dash means no measurement. Elapsed time is in minutes and seconds.
 The live table covers the worker process, from startup through execution.
-The worker updates a temporary snapshot about once a second in the native
-workspace or the managed container's shared workspace. The reader requires
+The worker updates a snapshot in its temporary workspace under `/var/tmp`
+about once a second. The reader requires
 a held worker lock and a snapshot at most five seconds old. It can see runs
 from other workstations using the same account. The three recent results
 come from local reports on this workstation, ordered by summary file time.
@@ -394,8 +392,8 @@ when one was requested, and complete results. After collection the runner remove
 temporary workspaces. If the connection drops, a process on the host handles cleanup.
 
 Host probes, workspace startup and cleanup each have a 90-second deadline.
-Provisioning the container and each auxiliary rsync transfer can take up to
-15 minutes. Rsync also stops after 90 seconds without I/O. Source transfer
+Each auxiliary rsync transfer can take up to 15 minutes. Rsync also stops
+after 90 seconds without I/O. Source transfer
 uses the run's `--timeout`. The worker watchdog allows two such intervals
 plus 90 seconds for RAM admission and execution. Only a
 new stage completion resets this deadline. Periodic scheduler messages do
@@ -547,8 +545,9 @@ and successful runs need no repair packs.
 
 ### Native Fedora hosts
 
-Start with a host reachable through noninteractive SSH. Make Git, Make,
-rsync and Python 3 available to the checking account. Verify that account
+The host administrator prepares the tools and dependencies before the
+first run. Choose a host reachable through noninteractive SSH. Give the
+checking account access to Git, Make, rsync and Python 3. Verify that it
 can create transient systemd slices and scopes. For example, after
 substituting your destination, check the tools from the workstation.
 
@@ -559,7 +558,7 @@ ssh -o BatchMode=yes worker.example.org 'command -v git make rsync python3 syste
 This checks command discovery. The runner probes the actual runtime.
 All hosts need cgroup v2 with CPU and memory control, `busctl`, `systemd-run`
 and `systemctl`. The host probe verifies a one-CPU quota on a temporary slice and
-a 1 GiB memory limit on a scope inside it. The same requirements apply inside a managed container.
+a 1 GiB memory limit on a scope inside it.
 
 For ori-harness, use Git 2.45+, GNU Make, `uvx` and Python 3.14+ with
 `compression.zstd` for the pinned OSA-K CLI.
@@ -597,33 +596,8 @@ Use `check-updates` to inspect all seven tools. Repeat `install` to update
 the RPMs, refresh the links and build changed sources. Use `rebuild` to
 force fresh source builds. The runner prepends `~/.local/share/osa-k/bin`
 to `PATH`. Install the selected project's additional headers separately.
-The container builder uses the same analyzer installer.
 See [OSA-K's recommended sources](https://github.com/lnocturno/osa-k/blob/main/doc/INSTALLATION.md#recommended-sources).
 Check the SSH user's environment with `project probe` after provisioning.
 
 For scans the controller sends the
 [workstation's driver snapshot](#install-on-the-workstation) with the project snapshot.
-
-### Server with tmpfs
-
-The server needs rootful Podman, KVM and a tmpfs mounted at `/tmp`. The profile's
-`image` field points to a root filesystem archive on the workstation. Build the
-archive on a Fedora machine running the same kernel as the server, with access to
-matching signed RPMs. Run the builder from the harness's `tools/` directory.
-Supply a new archive filename in an existing directory. Repeat
-`--package NAME` after the filename for additional Fedora packages specified
-by the project. If a project uses scripts with PEP 723 dependencies, append
-their directories after the package options. The builder
-mounts each directory read-only and builds an offline Python index with
-the harness and OSA-K Ruff versions. Append the adapter directory for a
-different `lint.ruff.version`. Rebuild images that lack these wheels.
-
-```sh
-sudo container/build-rootfs.sh /path/to/new-fedora-rootfs.tar.zst
-```
-
-On first use the runner extracts the archive on the server's tmpfs and starts a rootful Podman
-container. In that container QEMU loads the module with a read-only 9p mount of the
-built worktree and a separate writable result directory. Subsequent runs reuse the
-environment for the same archive and kernel. A reboot clears the tmpfs cache, which
-the next run repopulates. A kernel change requires a matching archive.

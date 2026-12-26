@@ -76,9 +76,8 @@ An execution workspace is temporary. Logs and collected evidence return
 to the workstation. Inspect the report for cleanup failures.
 
 [`ori host config`](ORI_CHECK.md#check-profile-limits-and-access) reads local
-configuration, image metadata and reports. Its `--extended` mode and
-`ori host doctor` read system details over SSH. `doctor --extended`
-also lists kernel headers in local archives without uploading the images.
+configuration and reports. Its `--extended` mode and `ori host doctor`
+read system details over SSH.
 
 [`ori host status`](ORI_CHECK.md#monitor-hosts) sends a read-only Python
 reader over SSH to the selected host or each configured target. Anyone
