@@ -1,0 +1,40 @@
+[project]
+extensions = ["checks", "lint"]
+name = "scst"
+report_language = "en"
+base_branch = "master"
+forge = "github"
+github_repository = "SCST-project/scst"
+capabilities = ["dev", "series", "lint", "check", "review", "publish"]
+
+[review]
+language = "en"
+allowed_attributions = ["introduced", "worsened"]
+
+[repository]
+required_files = ["Makefile", "scst/include/scst.h", ".conform.yaml", "scripts/policy/project.json"]
+required_submodules = []
+private_paths = ["scst/src/certs/*.priv"]
+
+[setup]
+skills = ["ori-scst-kernel-update", "ori-scst-qla2xxx-update"]
+
+[lint]
+tools = ["bash", "sh", "shellcheck", "gofmt", "perl", "uv", "conform"]
+
+[lint.scripts]
+scs_lint = "scripts/scs_lint/run_scs_lint.sh"
+
+[check]
+config_dir = "scripts/policy"
+
+[check.commands.kernel]
+component = "build"
+argv = ["sh", "-ec", "make scst && make -C iscsi-scst mods && make BUILD_2X_MODULE=y qla srpt scst_local fcst"]
+tools = ["make"]
+env = { WERROR = "y" }
+
+[check.commands.userspace]
+component = "build"
+argv = ["sh", "-ec", "make -C scst/src ../include/scst_itf_ver.h && make -C iscsi-scst progs && make usr"]
+env = { WERROR = "y" }

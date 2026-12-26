@@ -1,0 +1,7 @@
+interface:
+  display_name: "SCST qla2xxx update"
+  short_description: "Track and import a Linux qla2xxx release into SCST"
+  default_prompt: "Use $ori-scst-qla2xxx-update to import the requested Linux qla2xxx release into SCST."
+
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,7 @@
+interface:
+  display_name: "SCST kernel update"
+  short_description: "Refresh SCST nightly and CI kernel versions"
+  default_prompt: "Use $ori-scst-kernel-update to refresh the existing SCST kernel series on nightly/update."
+
+policy:
+  allow_implicit_invocation: true

@@ -16,7 +16,7 @@ from .adapter import Adapter
 from .manifest import Prerequisites
 from .patch_lint import LintPlan
 
-BUNDLED = ("ori-harness", "osa-k")
+BUNDLED = ("ori-harness", "osa-k", "scst")
 GUIDED_CAPABILITIES = ("dev", "series", "publish", "review")
 
 
