@@ -18,6 +18,10 @@ after returning the text in chat.
    Pin the request, both remote tips, merge base and original local SHA. Honor a
    user-pinned SHA. If the range is ambiguous or would discard remote work,
    stop before rewriting. Preserve local edits outside the committed range.
+   For an [autonomous fix](../ori-mr-autofix/SKILL.md), require
+   the assigned existing IID, source and target names, original remote head,
+   expected target tip and prepared local tip. Check the planned base against
+   the assignment or its verified parent replay. Stop on any mismatch.
 2. For both creation and update, run [ori-series-finish](../ori-series-finish/SKILL.md)
    with that branch, original tip, merge base and any user constraints.
    Require a verified PASS. Keep the checked SHA, final SHA and report directory.
@@ -60,11 +64,17 @@ SHA, including after a recorded same-tree rewrite. Report both SHAs when
 they differ. New requests default to ready. Reuse preserves title, description and draft state.
 Use `--draft` or `--ready` only when requested. Keep GitLab squash disabled.
 
-Use ordinary push for fast-forwards. Only when series rewriting is authorized,
-the original local tip includes the previously published tip and the same open
-request needs a non-fast-forward update, add `--rewrite-from ORIGINAL_REMOTE_SHA`.
-Never replace that lease with a refreshed remote value. On movement, stop and
-reassess the changed range. Never force a different branch.
+For an autonomous fix, always add `--fix-snapshot FIX_SNAPSHOT` from the
+executor's saved inventory. Do not change draft state or retry without
+the guard. The command leases even a fast-forward in this mode.
+
+For a non-fast-forward update, require rewrite authority and an existing
+request. The original local tip must include the previously published tip.
+For an authorized stack replay check this on the pre-rebase tip and verify
+the range comparison before using the replayed tip. Add
+`--rewrite-from ORIGINAL_REMOTE_SHA`. Never replace that lease with a
+refreshed remote value. On movement, stop and reassess the changed range.
+Never force a different branch.
 
 After an interrupted create use `ori mr publish verify --json --plan PLAN` with the
 original attempt file. Avoid a duplicate create. Require PASS from publication
