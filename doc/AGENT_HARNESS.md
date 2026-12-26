@@ -215,6 +215,14 @@ It can explain the regression test. Exclude chat labels, a `Validation`
 heading and the supplied test count. Check that the chat report follows
 the project's report language. Verify that neither branch nor forge changed.
 
+In a disposable project, ask `$ori-mr-publish` to open a request, then to
+publish another commit on the same branch. Expect drafting only on creation.
+The update should use the existing request number and submit without text
+arguments or a body file. Check that edits to the title and description
+on the forge survive the push. Then ask to publish with a refreshed
+description, keeping the title. Expect both text arguments and verify
+that the same request shows the new description and original title.
+
 For a separate review exercise choose different `review.language` and
 `project.report_language` values. Inspect `ori project show --require review`
 and check that drafts and chat reports follow their respective settings.
