@@ -252,20 +252,3 @@ hosts = [{host = "one", cpus = 4, ram_gib = 6, guest_mib = 4096}]
             run.return_value = Mock(returncode=0, stdout='{"tools": {}}')
             response = self.command("doctor", code=2)
             self.assertIn("invalid", response["hosts"][0]["error"])
-
-    def test_doctor_compares_host_kernel_with_local_container_headers(self):
-        image = self.home / "image.tar.zst"
-        image.touch()
-        with self.config.open("a") as out:
-            out.write(f'\n[hosts.container]\nssh = "third"\nimage = "{image}"\n')
-        facts = dict(kernel="running", tools=dict(rsync=True, podman=True))
-        with (patch.object(doctor, "inspect_host", return_value=dict(online=True, machine=facts)),
-              patch.object(doctor.subprocess, "run") as listing):
-            self.command("doctor", "third")
-            listing.assert_not_called()
-            listing.return_value = Mock(stdout="./usr/src/kernels/other/Makefile\n")
-            host, = self.command("doctor", "third", "--extended", code=2)["hosts"]
-            self.assertEqual(host["image"]["kernels"], ["other"])
-            self.assertIn("no matching headers", host["problems"][0])
-            listing.return_value = Mock(stdout="usr/src/kernels/running/Makefile\n")
-            self.command("doctor", "third", "--extended")

@@ -1,4 +1,4 @@
-"""Read host facts over SSH without entering a container or creating a systemd unit."""
+"""Read host facts over SSH without creating a systemd unit."""
 
 import os
 import platform
@@ -28,5 +28,5 @@ def machine():
         python=platform.python_version(), kvm=os.access("/dev/kvm", os.R_OK | os.W_OK),
         cgroup_v2=controllers.is_file(), headers=any((p / "Makefile").is_file() for p in headers),
         tools={name: bool(shutil.which(name)) for name in
-               ("rsync", "podman", "systemd-run", "qemu-system-x86_64", "virtme-run")},
+               ("rsync", "systemd-run", "qemu-system-x86_64", "virtme-run")},
     )
