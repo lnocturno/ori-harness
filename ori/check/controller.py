@@ -130,16 +130,15 @@ def confirm_environment(repo, folder, receipt, project, host, required):
     selected = run.rows(read_object(folder / "summary.json")["stages"], components)
     names = {row["name"] for row in selected}
     scans = run.scans & names
-    checkout = [n for n in run.commands if n in names and checks.commands[n].hooks.checkout_probe]
+    checkout = [n for n in checks.checkout_probes if n in names]
     if not scans and not checkout:
         return
-    kit = scans
-    drivers = analyzers.analyzer_source() if kit else None
+    drivers = analyzers.analyzer_source() if run.native & names else None
     if drivers and drivers.commit != receipt["osa_k"]:
         raise ValueError("changed OSA-K revision")
     source = Source(repo, receipt["head"], receipt["snapshot"])
     binding = assignment_key(project)
-    previous = receipt["remote"] if scans else None
+    previous = receipt["remote"] if drivers else None
     with (tempfile.TemporaryDirectory(prefix="ori-reprobe-") as tmp,
           workspace(host.target, previous=previous) as remote):
         node = Node(host, Path(tmp), remote, {})
@@ -436,8 +435,7 @@ def with_target(args, root, out, *, project, revision=None, timer=None):
                         send = prepare_transfer(source, tmp / "packs", drivers=drivers)
                     timer.switch("upload")
                     send(n, stop, options["timeout"])
-                    probes = [name for name in run.commands
-                              if project.checks.commands[name].hooks.checkout_probe]
+                    probes = project.checks.checkout_probes
                     if probes:
                         timer.switch("probe")
                         meta["checkout_probe"] = probe_checkout(n, meta["binding"], probes)

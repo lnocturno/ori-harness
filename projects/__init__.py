@@ -125,7 +125,10 @@ class Project:
 
     @property
     def config_dir(self):
-        return (self.check or {}).get("config_dir", DEFAULT_CONFIG)
+        settings = self.check or {}
+        if "checkpatch" in settings:
+            return settings["checkpatch"][self.name]
+        return settings.get("config_dir", DEFAULT_CONFIG)
 
     @cached_property
     def check_adapter(self):
@@ -161,7 +164,7 @@ class Project:
         if self.osak_only:
             return replace(self.check_adapter.OSAK, planner=OsaKPlan)
         policy = self.check_adapter.CHECKS if self.check_adapter else ProjectChecks()
-        return policy.configured(self.check, self.lint)
+        return policy.configured(self.name, self.check, self.lint)
 
     @property
     def lint_adapter(self):

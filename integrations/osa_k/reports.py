@@ -61,11 +61,11 @@ def verify_report(drivers, directory, name, manifest, *, status=0, database=None
                    scope=manifest["osa_k_project"]["plan"]["export_scope"] if database else None)
 
 
-def verify_diff(kit, directory, project, base, head, status):
+def verify_diff(drivers, directory, project, manifest, status):
     """Only OSA-K can certify a skipped diff has an empty source selection."""
-    manifest = dict(project=project, snapshot=head, osa_k=kit.commit)
-    return _verify(kit.root, directory, "checkpatch", manifest, status,
-                   ["--mode", "diff", "--base", base])
+    return _verify(drivers, directory, "checkpatch", dict(manifest, project=project), status,
+                   ["--mode", "diff", "--base", manifest["base"], "--require-clean-worktrees",
+                    "--examples", "3"])
 
 
 def _verify(drivers, directory, name, manifest, status, require, *, scope=None):

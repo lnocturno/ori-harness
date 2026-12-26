@@ -239,14 +239,14 @@ def worker(run):
         # must not become a reusable failure for any executor.
         incomplete = (invalid_receipt or type(rc) is not int or not 0 <= rc < 128
                       or (rc == 0 and bool(reason) and not warnings)
-                      or (name in assignment.scans and rc not in (0, 1)))
+                      or (name in assignment.native and rc not in (0, 1)))
         if native and rc is not None:
             try:
                 if project_cmd:
                     if project_cmd.hooks.collect:
                         project_cmd.hooks.collect(work, location, rc)
                     fields["result"] = project_cmd.result(location, rc, cfg["snapshot"])
-                elif name in assignment.scans:
+                elif name in assignment.native:
                     database_stage = assignment.database_for(name)
                     if database_stage:
                         probe = read_object(location / "compiler-probe.json")
@@ -280,7 +280,7 @@ def worker(run):
                     subprocess.SubprocessError) as err:
                 incomplete = True
                 reason = "; ".join(filter(None, (reason, str(err) or type(err).__name__)))
-        if reason and name not in assignment.scans:
+        if reason and name not in assignment.native:
             files = [*location.glob("*/report.txt"), log]
             for path in files:
                 if not path.is_file():
@@ -383,6 +383,9 @@ def worker(run):
                 ]
             if kind == Executor.LINT:
                 lint.stage(stage, work, project, cfg, jobs, reports / name)
+            elif kind == Executor.CHECKPATCH:
+                cmd = analyzers.diff_command(project, name, drivers, reports, cfg["base"])
+                stage(name, work, cmd, jobs, native=True, checkout=True)
             elif kind == Executor.MODULE:
                 guest.build(stage, work, build, jobs)
             elif kind == Executor.GUEST:

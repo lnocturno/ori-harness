@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from importlib.resources import files
 
 import projects
-from ori.osak.inventory import HOST_EXECUTABLES
+from ori.osak.inventory import CHECKPATCH_RUNTIME, HOST_EXECUTABLES
 from ori.osak.plan import ScanPolicy
 
 from .checks import CheckPlanner
@@ -28,8 +28,9 @@ class ProjectChecks:
     commands: dict[str, Command] = field(default_factory=dict)
     kunit: KUnit | None = None
     lint_tools: tuple[str, ...] = ()
+    patches: dict[str, tuple[str, str]] = field(default_factory=dict)
 
-    def configured(self, settings, lint):
+    def configured(self, project, settings, lint):
         scans = replace(self.scans, enabled=False)
         specs = settings.get("commands", {})
         if unknown := self.hooks.keys() - specs.keys():
@@ -39,8 +40,18 @@ class ProjectChecks:
                 raise ValueError(f"{name}: undefined packages {sorted(missing)}")
         commands = {name: Command(**spec, hooks=self.hooks.get(name, CommandHooks()))
                     for name, spec in sorted(specs.items())}
-        return replace(self, scans=scans, commands=commands,
+        patches = {}
+        for name, directory in settings.get("checkpatch", {}).items():
+            stage = "checkpatch" if name == project else f"checkpatch-{name}"
+            if stage in commands:
+                raise ValueError(f"{stage}: conflicts with a Checkpatch stage")
+            patches[stage] = (name, directory)
+        return replace(self, scans=scans, commands=commands, patches=patches,
                        lint_tools=lint.required_tools if lint else ())
+
+    @property
+    def checkout_probes(self):
+        return [*self.patches, *(n for n, cmd in self.commands.items() if cmd.hooks.checkout_probe)]
 
     @property
     def coverage(self):
@@ -56,6 +67,8 @@ class ProjectChecks:
     @property
     def required_tools(self):
         names = {"git", "python3", *self.planner.host_tools, *self.lint_tools}
+        if self.patches:
+            names.update(CHECKPATCH_RUNTIME)
         for command in self.commands.values():
             names.update(command.required_tools)
         return names

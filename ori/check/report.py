@@ -30,7 +30,7 @@ SCHEMA = 14
 
 @cache
 def runtime_digest(drivers):
-    """Only analyzer runs depend on the full OSA-K integration."""
+    """Include the OSA-K integration for full scans and Checkpatch diffs."""
     digest = hashlib.sha256()
     for path, data in sorted(runtime_files().items()):
         if (not drivers and path.startswith("integrations/osa_k/")
