@@ -31,6 +31,8 @@ or a checking host may still process source while producing it.
 | `$ori-mr-publish` with publication requested | Can prepare commits, run checks and save a publication plan. | Pushes a branch and opens or reuses a pull or merge request. |
 | `$ori-mr-review … drafts only` | Inspects pinned source and drafts findings. | Reads the forge without posting feedback. |
 | Explicit `$ori-mr-review` on a ready request | Records assignments, decisions and receipts. | Can post findings and a completion note. Replies and resolutions require their own authorization. |
+| [`$ori-mr-fix`](AGENT_WORKFLOW.md#respond-to-an-agent-finding) | Plans one request. Can commit fixes and record deferrals after approval. | Can post approved replies and resolve deferred threads. |
+| [`$ori-mr-autofix`](AGENT_WORKFLOW.md#fix-reviewed-stacks-autonomously) | Refreshes the inventory and delegates decisions per stack. Can commit, rebase and send source to a check worker. | Within the authorized scope, can reply, resolve deferrals and push to existing requests, including authorized rewrites. |
 
 [Queue selection](MR_MONITOR.md#queue-selection) and permission to post
 are separate decisions. Give scheduled chats a scope and a list of permitted

@@ -16,6 +16,7 @@ picker in the desktop app or the equivalent invocation in
 | A title and description, or a published request | [Open a merge request or pull request](#open-a-merge-request-or-pull-request) |
 | Draft feedback or published findings | [Review a change](#review-a-change) |
 | Local fixes or replies to agent findings | [Respond to an agent finding](#respond-to-an-agent-finding) |
+| Checked updates across your reviewed branches | [Fix reviewed stacks autonomously](#fix-reviewed-stacks-autonomously) |
 | An overview of your open MRs and PRs | [View personal status](MR_MONITOR.md#view-personal-status) |
 | A single answer or an unapplied patch | [Delegate a task](#delegate-a-task) |
 | A persistent set of findings and decisions | [Audit, assess and repair](AUDIT.md) |
@@ -299,6 +300,65 @@ inspect the thread and retry with the original inputs only if still valid.
 
 Before relying on a completion note compare its target branch, base and
 head with the current request. Inspect new and reopened threads too.
+
+### Fix reviewed stacks autonomously
+
+Run [ori-mr-autofix](../skills/ori-mr-autofix/SKILL.md) in one separate
+author chat for the projects you authorize. It can start
+in a neutral directory on the review machine with the same accounts,
+[registry](CONFIGURATION.md#local-project-registry) and review journal.
+Use a client that supports fresh executors without parent chat history.
+You can preview the assignments from any directory.
+
+```sh
+ori mr fix stacks --json
+ori mr fix stacks --project sample --json
+```
+
+This refreshes the inventory and reads the journal without reserving work.
+It selects your open, non-draft branches in the bound repository. A stack
+needs at least one open registered agent finding without other participants.
+All members must have finished review at their current revisions. A clean
+parent, child or sibling stays in the assignment. Drafts, forks and other
+authors' branches are outside the assignment. The author scope is independent
+of maintainer visibility and review scheduling.
+
+Each entry in `stacks` includes the bound checkout, account and parent-first
+`requests` with their revisions, target tips and eligible discussion IDs.
+`waiting` explains pending reviews or moving targets. A failed refresh,
+unknown revision, ambiguous source or cycle excludes the affected project
+and returns `INCOMPLETE` with errors and the other projects' assignments.
+
+For one pass or an hourly timer, use this prompt if you want to authorize
+the complete workflow. Replace “all registered projects” with specific names
+to narrow the scope.
+
+```text
+Run one $ori-mr-autofix pass on my reviewed requests in all registered
+projects. Decide and apply fixes, objections and deferrals, including journal
+entries, replies and deferral resolutions. Rebase dependent branches and
+publish checked updates through $ori-mr-publish. I authorize rewriting these
+existing source branches with their pinned leases. Report here.
+```
+
+The coordinator sends each stack to one fresh executor. It uses the
+[investigation, planning and application steps](../skills/ori-mr-fix/SKILL.md#investigate)
+for the requests in the stack and makes the decisions itself. It can fix a
+cause in the parent and replay the descendants, including branches without
+findings. It checks and publishes each changed branch before processing its
+children.
+
+The `--fix-snapshot` argument to `ori mr publish submit` uses the request-level
+`fix_snapshot` from `ori mr fix threads`. This guards the original source
+and registered conversations while the publication plan pins the expected
+target. Individual replies still use the per-thread `snapshot`.
+
+Publication is per branch. If a later update fails, inspect the reported
+published tips and remaining local work before resuming. Keep the
+[review chats](MR_MONITOR.md#scheduled-monitoring-chat) separate and enable
+`include_own` there for automatic rechecks. Follow `ROUNDS` in
+[`ori mr status`](MR_MONITOR.md#view-personal-status). The author pass has
+no round limit. Approval and merging stay with people.
 
 ## Delegate a task
 

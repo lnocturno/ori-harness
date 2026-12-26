@@ -15,6 +15,7 @@ selected project.
 | Task | Command or guide | Effect |
 | --- | --- | --- |
 | View your open work | [`ori mr status`](#view-personal-status) | Group personal and maintainer requests without updating the queue. |
+| Find your reviewed stacks | [`ori mr fix stacks`](AGENT_WORKFLOW.md#fix-reviewed-stacks-autonomously) | Refresh the inventory and group author work without taking review claims. |
 | Inspect one request | `ori mr review show 123` | Read the remote state and reconcile local observations. |
 | Inspect monitored projects | `ori mr monitor status --all` | See queue status without taking work. |
 | Establish a baseline | [`scan`](#queue-selection) | Record what was already open. |

@@ -84,6 +84,7 @@ start audits from any registered project.
 | [`$ori-mr-publish`](doc/AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request) | A pushed branch and a new or existing MR or PR |
 | [`$ori-mr-review`](doc/AGENT_WORKFLOW.md#review-a-change) | Static review with findings and follow-up across revisions |
 | [`$ori-mr-fix`](doc/AGENT_WORKFLOW.md#respond-to-an-agent-finding) | A plan for agent findings on your request, then approved local fixes or replies |
+| [`$ori-mr-autofix`](doc/AGENT_WORKFLOW.md#fix-reviewed-stacks-autonomously) | One autonomous pass over your reviewed stacks, with authorized updates published from parent to child |
 | [`$ori-delegate`](doc/AGENT_WORKFLOW.md#delegate-a-task) | An answer or patch from a separate agent or CLI |
 | [`$ori-audit`, `$ori-audit-triage`, `$ori-audit-fix`](doc/AUDIT.md) | Recorded findings, independent decisions and optional local fixes |
 
