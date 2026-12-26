@@ -115,15 +115,18 @@ class FixPublicationTest(PublicationFixture):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = self.enterContext(closing(sqlite3.connect(path)))
         self.author = Author(self.api, self.db)
+        self.enterContext(patch.object(self.api, "discussions", return_value=[]))
+        self.enterContext(patch.object(self.api, "branch_tip", return_value=self.plan["base"]))
+        refs = dict(id=1, head=self.old, base=self.plan["base"], start=self.plan["base"])
+        self.enterContext(patch.object(self.api, "diff_refs", return_value=(refs, 1)))
+
+    def prepare_fix(self):
         self.notes = [dict(id=11, author=dict(id=1), body="Missing check")]
         self.thread = dict(id="one", status="open", notes=self.notes)
         with self.db:
             self.db.execute("INSERT INTO agent_threads VALUES (?, 1, 'one', 11)",
                             (self.api.scope,))
-        self.enterContext(patch.object(self.api, "discussions", return_value=[self.thread]))
-        self.enterContext(patch.object(self.api, "branch_tip", return_value=self.plan["base"]))
-        refs = dict(id=1, head=self.old, base=self.plan["base"], start=self.plan["base"])
-        self.enterContext(patch.object(self.api, "diff_refs", return_value=(refs, 1)))
+        self.api.discussions.return_value = [self.thread]
         self.pin = self.author.inspect(1)["fix_snapshot"]
         self.commit("repair")
         self.plan = prepare(self.api, "topic", "develop")
@@ -132,6 +135,7 @@ class FixPublicationTest(PublicationFixture):
         return self.publish(self.plan, "Feature", "body", fix_snapshot=self.pin, **kwargs)
 
     def test_guard_rejects_replies_draft_changes_and_active_review(self):
+        self.prepare_fix()
         self.notes.append(dict(id=12, author=dict(id=2), body="Wait"))
         with self.assertRaisesRegex(CheckError, "discussions changed"):
             self.submit()
@@ -148,6 +152,7 @@ class FixPublicationTest(PublicationFixture):
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
 
     def test_snapshot_cannot_create_or_authorize_a_rewrite(self):
+        self.prepare_fix()
         with patch.dict(self.plan, existing=None), self.assertRaisesRegex(CheckError, "existing"):
             self.submit()
         git(self.repo, "reset", "--hard", self.plan["base"])
@@ -157,17 +162,39 @@ class FixPublicationTest(PublicationFixture):
             self.submit()
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
 
-    def test_restacks_use_the_original_source_even_with_a_stale_advertised_diff(self):
+    def advance_target(self):
         git(self.repo, "switch", "develop")
         (self.repo / "parent").touch()
         git(self.repo, "add", "parent")
         git(self.repo, "commit", "-qm", "parent update")
         git(self.repo, "push", "origin", "develop")
         git(self.repo, "switch", "topic")
+
+    def test_autofix_cannot_push_even_a_fast_forward_missing_the_target_tip(self):
+        self.prepare_fix()
+        self.advance_target()
+        self.plan = prepare(self.api, "topic", "develop")
+        with self.assertRaisesRegex(CheckError, "rebase"):
+            self.submit()
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+
+    def test_rebase_alone_can_update_a_request_without_findings(self):
+        self.pin = self.author.inspect(1)["fix_snapshot"]
+        self.advance_target()
+        self.publish_rebase()
+        self.assertEqual(git(self.origin, "rev-list", "--count", "develop..topic").stdout.strip(),
+                         "1")
+
+    def test_restacks_use_the_original_source_even_with_a_stale_advertised_diff(self):
+        self.prepare_fix()
+        self.advance_target()
+        self.thread["outdated"] = True
+        self.publish_rebase()
+
+    def publish_rebase(self):
         git(self.repo, "rebase", "develop")
         self.plan = prepare(self.api, "topic", "develop")
         self.assertNotEqual(self.plan["base"], self.row["diff_refs"]["base_sha"])
-        self.thread["outdated"] = True
 
         def published(iid, target_tip):
             head = git(self.origin, "rev-parse", "topic").stdout.strip()
