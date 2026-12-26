@@ -75,6 +75,14 @@ class Worker(unittest.TestCase):
                     self.assertEqual([(r["name"], r["state"]) for r in blocked],
                                      [("kunit-run", "BLOCKED")])
 
+    def test_a_failed_kunit_build_needs_the_terminal_make_diagnostic(self):
+        log = self.root / "console.log"
+        log.write_text("make: *** [Makefile:7: kunit-build] Error 2\n")
+        kunit.verify_build(self.root, 2)
+        log.write_text("interrupted\n")
+        with self.assertRaisesRegex(ValueError, "build failure"):
+            kunit.verify_build(self.root, 2)
+
     def dispatch(self, only, fail_export=False):
         root = self.root
         data = validation()

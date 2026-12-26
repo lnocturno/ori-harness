@@ -68,6 +68,22 @@ class GuestEvidence(GuestFixture, unittest.TestCase):
             verify_artifacts(self.work, self.root, [self.built, self.row], self.cfg, PROJECT,
                              self.plan, drivers=None, collecting=collecting)
 
+    def test_make_failure_needs_a_matching_native_failure(self):
+        self.receipt()
+        with self.assertRaisesRegex(ValueError, "verdict"):
+            kunit.verify(self.run, self.cfg, 2, fields=self.row, work=self.work)
+
+    def test_selection_must_be_complete_unique_and_backed_by_ktap(self):
+        self.receipt()
+        for suites in ([], [SUITE, SUITE], [SUITE], [SUITE, "scst-other"]):
+            with self.subTest(suites=suites), self.assertRaises(ValueError):
+                dump(self.directory / "result.json", dict(self.result, expected_suites=suites))
+                self.live()
+        dump(self.directory / "result.json", self.result)
+        (self.directory / "ktap" / f"{SUITE}.ktap").unlink()
+        with self.assertRaisesRegex(ValueError, "KTAP"):
+            self.live()
+
     def test_raw_ktap_and_kernel_logs_remain_bound_to_the_worker_verdict(self):
         self.receipt()
         self.live()
@@ -98,7 +114,7 @@ class GuestEvidence(GuestFixture, unittest.TestCase):
         self.receipt()
         self.live()
         for field, altered in (("started_at_ns", 456), ("kernel", "other"),
-                               ("remote", "/other/run")):
+                               ("remote", "/other/run"), ("snapshot", "b" * 40)):
             with self.subTest(field=field), patch.dict(self.cfg, {field: altered}):
                 with self.assertRaises(ValueError):
                     self.saved()
