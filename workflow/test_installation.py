@@ -361,7 +361,7 @@ executables = ["run"]
             ))
 
         before = audit("projects")
-        self.assertEqual(set(before), {"ori-harness"})
+        self.assertEqual(before, {})
         self.cli("setup").check_returncode()
         expected = dict(before, app=dict(path=str(self.app), ref="develop"))
         self.assertEqual(audit("projects"), expected)
@@ -379,10 +379,10 @@ executables = ["run"]
         self.cli("setup", "--branch-prefix", "user/team").check_returncode()
         self.cli("setup").check_returncode()
         registry = json.loads(subprocess.check_output(
-            [self.bin / "ori-audit", "projects"], cwd=self.harness, env=self.env
+            [self.bin / "ori-audit", "projects"], cwd=self.home, env=self.env
         ))
         self.assertEqual(registry["app"], dict(path=str(self.app), ref="develop"))
-        self.assertEqual(registry["ori-harness"], dict(path=str(self.harness), ref="main"))
+        self.assertEqual(set(registry), {"app"})
         self.assertEqual(
             self.git("-C", self.app, "config", "--local", "harness.branchPrefix"), "user/team"
         )
