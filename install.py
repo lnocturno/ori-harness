@@ -258,7 +258,7 @@ def main():
             projects.bind(root, project, args)
             print(f"Bound {root} to {project.name}.")
         if importlib.util.find_spec("rich") is None:
-            print("For host doctor tables install Rich from requirements.txt for python3.",
+            print("For terminal tables install Rich from requirements.txt for python3.",
                   file=sys.stderr)
         print(f"User workflow installed. Add {bindir} to PATH.")
 

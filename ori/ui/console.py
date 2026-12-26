@@ -5,25 +5,36 @@ import shutil
 import sys
 
 from rich.console import Console
+from rich.style import Style
 from rich.text import Text
 
-from ori.common.table import clean
-
-from .theme import PALETTE
+from .theme import MONOCHROME, PALETTE
 
 
-def console():
-    terminal = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
+def console(*, stderr=False):
+    file = sys.stderr if stderr else sys.stdout
+    terminal = file.isatty() and os.environ.get("TERM") != "dumb"
     colors = terminal and "NO_COLOR" not in os.environ
     columns = shutil.get_terminal_size().columns if terminal else 110
-    return Console(file=sys.stdout, width=columns, theme=PALETTE, markup=False, highlight=False,
-                   force_terminal=terminal, force_jupyter=False, color_system="auto" if colors
-                   else None)
+    return Console(file=file, width=columns, theme=PALETTE if colors else MONOCHROME,
+                   markup=False, highlight=False, emoji=False, force_terminal=terminal,
+                   force_jupyter=False, color_system="auto" if terminal else None)
+
+
+def clean(value):
+    return "".join(char if char.isprintable() else " " for char in str(value))
+
+
+def link(label, url):
+    """Attach the URL after formatting so it never consumes display columns."""
+    if url and url.isprintable():
+        label.stylize(Style(link=url))
+    return label
 
 
 def text(value, style=""):
     """Never interpret values from a remote host as markup or terminal commands."""
-    return Text(clean(str(value)), style=style, overflow="fold")
+    return Text(clean(value), style=style, overflow="fold")
 
 
 def context(out, *fields):

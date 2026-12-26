@@ -66,6 +66,16 @@ def main(argv):
 
 def execute(args):
     try:
+        if hasattr(args, "view") and not args.json:
+            module, name = args.view.rsplit(".", 1)
+            try:
+                args.display = getattr(import_module(module), name)
+                if getattr(args, "view_errors", False):
+                    args.display_failure = args.display
+            except ImportError as exc:
+                if (exc.name or "").split(".")[0] != "rich":
+                    raise
+                raise ValueError("Install Rich from requirements.txt or use --json") from exc
         return args.handler(args)
     except CheckError as exc:
         return dict(status="FAIL", errors=[str(exc)])
