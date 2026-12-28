@@ -274,7 +274,7 @@ sample = "rules/sample"
 tools = "rules/tools"
 [check.commands.build-sample]
 component = "build"
-argv = ["true"]
+argv = ["sh", "-c", 'test "$MAKEFLAGS/$BUILD_JOBS/$PYTHON_CPU_COUNT/$j" = "-j3/3/3/3"']
 """)
         project = Project.load(manifest, directory=root)
         build_runner(runner, project)
@@ -295,6 +295,9 @@ argv = ["true"]
         summary = self.run_worker(root, runner, failed=True)
         rows = {r["name"]: r for r in summary["stages"]}
         self.assertEqual(rows["checkpatch"]["state"], "PASS")
+        self.assertEqual(rows["build-sample"]["state"], "PASS")
+        self.assertEqual(rows["build-sample"]["jobs"], 3)
+        self.assertEqual(rows["lint"]["jobs"], 1)
         finding = rows["checkpatch-tools"]
         self.assertEqual(finding["state"], "FAIL", finding)
         self.assertIn("SPACING", str(finding["examples"]))
@@ -353,7 +356,7 @@ argv = [{json.dumps(sys.executable)}, "suite.py"]
                 self.assertIn("run_seconds", lint)
 
     def run_worker(self, tmp, runner, *, failed):
-        # Keep the controller pipe open and replace only the host's systemd runtime.
+        # Keep the controller pipe open and control the host topology and systemd runtime.
         script = """
 import contextlib, subprocess, sys
 sys.path.insert(0, sys.argv.pop(1))
@@ -363,6 +366,7 @@ def execute(cmd, work, env, log, timeout, stop, memory, weight):
     with log.open("w") as stream:
         return subprocess.run(cmd, cwd=work, env=env, timeout=timeout,
                               stdout=stream, stderr=subprocess.STDOUT).returncode
+worker.physical_cores = lambda: 3
 worker.execute = execute
 worker.run_slice = lambda *a, **kw: contextlib.nullcontext()
 worker_main()
