@@ -7,26 +7,44 @@ from ori.common.git import git, git_predicate
 from ori.common.task_tree import require
 from ori.mr import state
 from ori.mr.forge import bind
+from ori.mr.observations import compact
 from ori.snapshot.worktree import resolve_commit
 
+from . import plan
 from .store import ledger, path, task
 
 
-def capture(db, ident, job, root, group):
-    """Pin every original range before the first parent can be rewritten."""
+def start(db, ident, job, project, api):
+    """Revalidate only the reserved tree, including dependency-only members."""
     from ori.mr.fix import Author
 
-    _, api = bind.open_forge(root, "review", expected=job.project)
     require(api.scope == job.scope, "author project or account changed")
+    items = {}
+    for iid in job.members:
+        item = api.author_snapshot(iid)
+        if (not item or item["iid"] != iid or item["state"] != "open" or item["draft"]
+                or not item["version"] or item["author"]["id"] != api.user_id):
+            return None
+        items[iid] = item
+    data = dict(scope=api.scope, user_id=api.user_id,
+                requests=[compact(item) for item in items.values()])
+    with state.reader() as source:
+        worker = Author(api, source)
+        for candidate, group in plan.autofixes(job.project, project, data, worker.state):
+            if candidate.key == job.key and candidate.members == tuple(job.members):
+                capture(db, ident, worker, group, items)
+                return group
+
+
+def capture(db, ident, worker, group, items):
+    """Pin every original range from the same reads that validated the assignment."""
     for member in group:
         if not member["review_started"]:
             continue
-        with state.reader() as source:
-            snapshot = Author(api, source).inspect(member["iid"])
-        require(not snapshot["draft"] and snapshot["version"] == member["version"]
-                and snapshot["target_tip"] == member["target_tip"], "author stack moved")
+        iid = member["iid"]
+        snapshot = worker.inspect_snapshot(iid, items[iid])
         ref = snapshot["prepared_ref"]
-        saved = git(root, "rev-parse", "--verify", "--quiet", ref, check=False)
+        saved = git(worker.api.repo, "rev-parse", "--verify", "--quiet", ref, check=False)
         require(saved.returncode in (0, 1), "could not inspect prepared ref")
         member.update(fix_snapshot=snapshot["fix_snapshot"], prepared_ref=ref,
                       prepared_sha=saved.stdout.strip())

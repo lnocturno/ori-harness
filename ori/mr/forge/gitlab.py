@@ -335,6 +335,10 @@ class GitLab(ReviewSnapshots):
             return report, report["commit"]
         return report, None
 
+    def author_snapshot(self, iid):
+        # GitLab includes the head pipeline in the MR response.
+        return self.review_snapshot(iid)
+
     def parents_of(self, merge):
         commit = self.get(f"/projects/{self.project_id}/repository/commits/{merge}")
         return commit["parent_ids"]

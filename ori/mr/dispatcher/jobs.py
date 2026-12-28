@@ -13,7 +13,7 @@ from ori.mr.forge import bind
 from ori.mr.review.session import Claims, Review, StaleReview
 from ori.project import registry
 
-from . import author, plan, store
+from . import author, store
 from .store import task
 
 START_TIMEOUT = 600
@@ -105,21 +105,15 @@ def acquire(db, ident, thread, job):
             if result["claimed"]:
                 return {**result, **context, "repository": str(root), "project_name": job.project,
                         "project": review.api.project, "status": "PASS"}
+        reason = result["reason"]
     else:
-        entries = inventory.registered(job.project)
-        for name, result, error in inventory.collect(entries, refresh=True, required=True):
-            if error or not result:
-                raise ValueError(error or "missing project inventory")
-            root, project, data = result
-            with journal.reader() as source:
-                state = journal.ReviewJournal(source, data["scope"])
-                _, groups, _ = plan.candidates(name, entries[name], project, data, state)
-            for candidate, group in groups:
-                if candidate.key == job.key:
-                    author.capture(db, ident, job, root, group)
-                    return dict(status="PASS", project=name, repository=str(root),
-                                forge=project.forge, account=data["user_id"], requests=group)
-    reason = result["reason"] if job.kind == "review" else "stack changed"
+        root = registry.load().projects[job.project].checkout()
+        project, api = bind.open_forge(root, "review", expected=job.project)
+        group = author.start(db, ident, job, project, api)
+        if group:
+            return dict(status="PASS", project=job.project, repository=str(root),
+                        forge=project.forge, account=api.user_id, requests=group)
+        reason = "stack changed"
     report(db, ident, reason)
     return dict(status="PASS", claimed=False, reason=reason)
 

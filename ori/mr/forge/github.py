@@ -12,6 +12,18 @@ from ori.mr.model import CheckResult, Patch
 from ori.mr.review.anchors import locate
 from ori.mr.snapshot import ReviewSnapshots, attach_ci, describe_request
 
+REQUEST = """
+fragment Request on PullRequest {
+  iid: number title url isDraft createdAt author { login ... on Node { id } }
+  baseRefName baseRefOid baseRef { name target { oid } }
+  headRefName headRefOid headRepository { nameWithOwner }
+  commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+  potentialMergeCommit {
+    oid statusCheckRollup { state }
+    parents(first: 3) { nodes { oid } }
+  }
+}
+"""
 OPEN_REQUESTS = """
 query OpenRequests($owner: String!, $name: String!, $after: String) {
   viewer { id }
@@ -20,20 +32,20 @@ query OpenRequests($owner: String!, $name: String!, $after: String) {
     pullRequests(states: OPEN, first: 50, after: $after,
                  orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
-      nodes {
-        iid: number title url isDraft createdAt author { login ... on Node { id } }
-        baseRefName baseRefOid baseRef { name target { oid } }
-        headRefName headRefOid headRepository { nameWithOwner }
-        commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
-        potentialMergeCommit {
-          oid statusCheckRollup { state }
-          parents(first: 3) { nodes { oid } }
-        }
-      }
+      nodes { ...Request }
     }
   }
 }
-"""
+""" + REQUEST
+STACK_MEMBER = """
+query StackMember($owner: String!, $name: String!, $number: Int!) {
+  viewer { id }
+  repository(owner: $owner, name: $name) {
+    id nameWithOwner
+    pullRequest(number: $number) { state ...Request }
+  }
+}
+""" + REQUEST
 
 
 def branch_request(pr):
@@ -93,6 +105,21 @@ def listed(pr, project):
     )
 
 
+def revision(row, merge_base):
+    def refs():
+        base = row["advertised"]
+        head = row["head"]
+        if not base:
+            return None, None
+        return dict(base=merge_base(base, head), head=head), None
+
+    item = describe_request(row, lambda branch: row["tip"], refs, merge_base)
+    merge = row["merge_checks"]
+    attach_ci(item, row["checks"], merge and merge["commit"],
+              lambda sha: row["parents"], lambda sha: merge)
+    return item
+
+
 def public_note(row):
     return dict(id=row["id"], author=author(row["user"]), body=row["body"] or "",
                 url=row["html_url"], created_at=row.get("submitted_at", row.get("created_at")),
@@ -146,18 +173,38 @@ class GitHub(ReviewSnapshots):
     def reference(self, iid):
         return f"#{iid}"
 
-    def list_open(self):
+    def repository(self, query, **variables):
         owner, name = self.project.split("/")
+        result = self.threads.query(query, owner=owner, name=name, **variables)
+        repo = result["repository"]
+        if not repo or repo["nameWithOwner"].lower() != self.project.lower():
+            raise ValueError("unexpected GitHub repository")
+        self.identify(repo["id"], result["viewer"]["id"])
+        return repo
 
+    def list_open(self):
         def page(cursor):
-            result = self.threads.query(OPEN_REQUESTS, owner=owner, name=name, after=cursor)
-            repo = result["repository"]
-            if not repo or repo["nameWithOwner"].lower() != self.project.lower():
-                raise ValueError("unexpected GitHub repository")
-            self.identify(repo["id"], result["viewer"]["id"])
-            return repo["pullRequests"]
+            return self.repository(OPEN_REQUESTS, after=cursor)["pullRequests"]
 
         return [listed(pr, self.project) for pr in requests(page)]
+
+    def author_snapshot(self, iid):
+        """Use dispatch's check rollups on both sides of one live discussion read."""
+        def read():
+            pr = self.repository(STACK_MEMBER, number=iid)["pullRequest"]
+            if not pr or pr["iid"] != iid:
+                raise ValueError("missing or unexpected GitHub pull request")
+            if pr["state"] != "OPEN":
+                return None
+            return revision(listed(pr, self.project), self.merge_base)
+
+        item = read()
+        if item:
+            notes = self.discussions(iid)
+            if read() != item:
+                raise ValueError("pull request changed during author snapshot")
+            item["discussions"] = notes
+        return item
 
     def batch(self, rows, submit, bases):
         # The advertised base and the live ref can differ. Compare both to
@@ -169,20 +216,6 @@ class GitHub(ReviewSnapshots):
                 return bases[tip, head]
             return pairs[tip, head].result()
 
-        def revision(row):
-            def refs():
-                base = row["advertised"]
-                head = row["head"]
-                if not base:
-                    return None, None
-                return dict(base=merge_base(base, head), head=head), None
-
-            item = describe_request(row, lambda branch: row["tip"], refs, merge_base)
-            merge = row["merge_checks"]
-            attach_ci(item, row["checks"], merge and merge["commit"],
-                      lambda sha: row["parents"], lambda sha: merge)
-            return item
-
         for start in range(0, len(rows), 10):
             group = rows[start:start + 10]
             page = submit(self.threads.batch, [r["iid"] for r in group])
@@ -193,7 +226,7 @@ class GitHub(ReviewSnapshots):
                         if tip and (tip, head) not in bases and (tip, head) not in pairs:
                             pairs[tip, head] = submit(self.compare, tip, head)
             for row in group:
-                yield row, submit(revision, row), submit(self.feedback, row, page)
+                yield row, submit(revision, row, merge_base), submit(self.feedback, row, page)
 
     def feedback(self, row, page):
         iid = row["iid"]
