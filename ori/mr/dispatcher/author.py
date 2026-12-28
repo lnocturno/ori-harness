@@ -99,7 +99,8 @@ def guard(api, plan, supplied=None):
 
 
 def record(db, ident, iid, result, sha=None, reason=None):
-    saved = db.execute("""UPDATE author_work SET result=?, sha=?, reason=?
+    saved = db.execute("""UPDATE author_work SET result=?, sha=?, reason=?,
+                          pin=json_set(pin, '$.recorded_at', unixepoch())
                           WHERE job=? AND iid=? AND result IS NULL""",
                        (result, sha, reason, ident, iid))
     require(saved.rowcount, "author result already recorded")

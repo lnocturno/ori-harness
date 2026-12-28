@@ -280,7 +280,8 @@ class Review(Claims):
                     last["version"] if last else None,
                     self.api.repo, thread_ids=thread_ids, changes=changes,
                 )
-                passes = dict(scope=scope, required=required, results={})
+                passes = dict(scope=scope, required=required, results={},
+                              planned_at=int(time.time()))
                 if plan["action"] == "full_review":
                     passes["paths"] = [new for _, new in changes]
                 else:
@@ -305,6 +306,8 @@ class Review(Claims):
                     raise ValueError("prepare this round with ori mr review tasks first")
                 mr_passes.record(passes, role, agent, models=models, coverage=coverage,
                                  findings=findings, thread_verdicts=thread_verdicts)
+                if first_result:
+                    passes.setdefault("recorded_at", {})[role] = int(time.time())
                 if role == "threads" and first_result:
                     for tid, verdict in (thread_verdicts or {}).items():
                         if "seen_at" in verdict:
@@ -466,7 +469,8 @@ class Review(Claims):
             files = mr_passes.coverage_for(own)
             published = {d["discussion"] for d in (own or {}).get("decisions", {}).values()
                          if d["status"] == "published"}
-            summary = dict(action=plan["action"], published=len(published),
+            summary = dict(action=plan["action"], completed_at=int(time.time()),
+                           published=len(published),
                            resolved=len(set(plan.get("resolved", []))))
             if files:
                 summary.update(reviewed=files["reviewed"], total=files["total"])
