@@ -196,7 +196,9 @@ ori host status
 ori host status primary --watch
 ori host status primary --json
 ori host stats --since 7d
+ori host stats --project engine --stages
 ori host stats --since 24h --hourly
+ori host stats --project engine --json
 ```
 
 ### Inspect the host configuration
@@ -300,45 +302,74 @@ The worker updates a snapshot in its temporary workspace under `/var/tmp`
 about once a second. The reader requires
 a held worker lock and a snapshot at most five seconds old. It can see runs
 from other workstations using the same account. The three recent results
-come from local reports on this workstation, ordered by summary file time.
+come from local telemetry on this workstation, newest file first.
 
 ### Compare runs over time
 
-`stats` works offline. The default window is seven days. Use a positive
-number of minutes, hours or days with `--since`. The command reads current
-schema summaries for runs started in the window under the default
-`ori-check` and `ori-osak` state directories. Reusing an existing report
-adds no run. Custom output directories, unfinished attempts without a summary
-and runs from other workstations are outside this history.
+`ori host stats` works offline. The default window is seven days. Use a
+positive number of minutes, hours or days with `--since`. The command
+selects runs started in the window. `--project NAME` selects a project
+by its recorded name, even outside a checkout. All SSH targets with
+matching runs appear in the output.
 
-- **ACTIVE** counts time with at least one worker phase on the target.
-  **OVERLAP** counts time with at least two. Each interval counts once.
-  **PEAK RUNS** is the highest simultaneous count. The workstation estimates
-  these intervals from the [controller phases](#read-the-timing-breakdown).
-- **SAMPLES** counts distinct target seconds with a host measurement.
-  **BUSY %** averages those samples. **≥90%** counts samples at or above
-  90% busy. **Min GiB** and **PSI** show the lowest available memory and
-  mean pressure readings. `--hourly` breaks them down by local hour.
-  The worker records samples in `_worker/usage.jsonl` during execution only.
-  Intervals without measurements provide no evidence about idle capacity.
-- Duration and resource tables group runs by project, scope, effective CPU and
-  memory limits, weight and stage inventory. **P50/P90/P95** describe successful end-to-end
-  durations. **CPU** is the median of those runs' average CPU counts.
-  **LAST** counts which stages finished last on successful runs.
-- **MAX GiB** is the largest sampled run peak. **CPU-h** sums measured
-  stage CPU time across all outcomes. **COVERED** counts runs with complete
-  CPU measurements out of all runs. **AFTER FAIL** sums worker time after
+- **Active** counts time with at least one selected worker phase on the
+  target. **Overlap** counts the part with another worker active. **Peak
+  runs** is the largest simultaneous count during selected work. Each
+  interval counts once. Runs from other projects and those already in
+  progress at the start of the window still contribute to contention.
+  Intervals use the workstation's [controller phases](#read-the-timing-breakdown).
+- **Samples** counts distinct target seconds measured during selected
+  runs. **Busy %** averages those readings. **≥90%** counts samples at
+  or above 90% busy. **Min RAM** and **Min disk** show the lowest
+  available memory and free space on the filesystem containing `/var/tmp`,
+  in GiB. If several runs sample the same second, both minima include all
+  observations. CPU and PSI use one reading per second. `--hourly` breaks
+  these values down by local hour. Unsampled time gives no evidence about
+  idle capacity.
+- Tables group runs by project, scope, stage inventory, effective CPU and
+  memory limits, weight and KUnit VM size. **P50/P90/P95** describe successful
+  end-to-end durations. **Avg CPU** is the median of those runs' average
+  CPU counts. **Last** counts which stages finished last.
+- **Peak GiB** is the largest sampled run peak. **CPU-h** sums measured
+  stage CPU time across all outcomes. **Covered** counts runs with complete
+  CPU measurements out of all runs. **After fail** sums worker time after
   the first failed stage in runs with a final FAIL and recorded timings.
-- **OTHER RUNS** groups successes by observed overlap. Any concurrent
+- **Other runs** groups successes by observed overlap. Any concurrent
   scan takes precedence, with the maximum number of other simultaneous
-  scans shown. Otherwise the count refers to other checks. **VS ALONE**
+  scans shown. Otherwise the count refers to other checks. **Vs alone**
   compares median duration with the same group's isolated runs. Compare
   the counts and plans before attributing a slowdown to another run.
   Inputs, tool versions and unrelated host load can also differ.
 
-Use `ori host stats --json` for the full inventory and hourly breakdown.
-Unreadable reports or malformed samples yield partial results with exit
-code 2. Missing optional measurements leave the report verdict unchanged.
+`--stages` shows timed stages of successful runs, slowest median first.
+Each job count gets a separate row. P50 and P95 measure execution in seconds,
+excluding waits. **Queue ms** is the median scheduler wait after prerequisites
+finish. **Avg CPU** is the median of CPU seconds divided by execution seconds.
+**Peak GiB** is the highest recorded stage peak. Parallel stages overlap,
+so adding their times overstates elapsed time. Missing counters do not
+contribute zeroes.
+
+### Reuse telemetry
+
+For automation, `ori host stats --json` always includes hourly measurements
+in `hosts[].hours` and stage metrics in `hosts[].groups[].stages`. Durations
+are in seconds and memory and disk sizes are in bytes. Use `cpu_samples`
+and `memory_samples` to check stage coverage and `disk_samples` to check
+disk coverage. Stage rows also include median dependency wait and P90.
+
+Each fresh check or OSA-K scan with a final verdict writes a versioned
+`telemetry.json` beside `summary.json`. Version 1 records the project,
+snapshot, SSH target, result, controller times, budget, VM size and stage
+measurements. The optional per-second samples live in `_worker/usage.jsonl`.
+Telemetry has its own format independent of the verification schema.
+Failure to save telemetry leaves the check verdict intact.
+
+History begins with the first fresh run using this format. Both local views
+read the default `ori-check` and `ori-osak` state directories. Reusing an
+existing report adds no run. Custom output directories, runs from other
+workstations and attempts without telemetry are outside this history.
+Unsupported or corrupt records and malformed samples produce partial
+statistics with exit code 2. A missing optional measurement appears as a dash.
 
 ## Standalone OSA-K analysis
 

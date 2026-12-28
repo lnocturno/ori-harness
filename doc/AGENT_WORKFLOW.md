@@ -505,7 +505,7 @@ The [publication commands](#inspect-the-publication-sequence)
 prepare, publish and verify a single topic on GitHub or GitLab.
 
 Use [`ori host status`](ORI_CHECK.md#monitor-hosts) for live checks and
-scans. `ori host stats --since 24h` summarizes local reports across projects.
+scans. [`ori host stats --since 24h`](ORI_CHECK.md#compare-runs-over-time) summarizes local telemetry across projects.
 Both commands work outside a bound checkout.
 
 Use `ori report verify DIR --head SHA --base BASE` to verify an
