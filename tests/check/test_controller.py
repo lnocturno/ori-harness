@@ -12,9 +12,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from ori.check import capabilities, controller, kunit, resources
+from ori.check.checks import check_pools
 from ori.check.hosts import Host, load_config, run_settings
 from ori.check.plan import Coverage, RunPlan
-from ori.check.schedule import run_tasks
 from ori.check.snapshot import Source
 from ori.cli import parse_args
 from ori.osak import analyzers
@@ -175,10 +175,8 @@ class Hosts(unittest.TestCase):
             controller.admit(plan, first, run, dict(kunit=SIZE))
 
     def test_fixed_stage_width_cannot_be_silently_truncated(self):
-        launch = Mock()
         with self.assertRaisesRegex(ValueError, "budget of 4"):
-            run_tasks(["vm"], 4, {"vm": 6}, launch, dependencies={})
-        launch.assert_not_called()
+            check_pools(KUNIT, cpus=4, cores=8, guest_cpus=6)
 
     def test_only_guest_plans_probe_the_kunit_module(self):
         host = node("vm").host

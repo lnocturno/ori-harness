@@ -1,12 +1,30 @@
 """Plan OSA-K scans independently of a project's build and regression commands."""
 
+import math
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from integrations.osa_k import discovery
 from ori.check import readiness
 from ori.check.plan import Coverage, Executor, Job, RunPlan, SharedBuild, Stage
+from ori.check.resources import StagePool
 from projects.manifest import RESERVED_CHECKS
+
+
+def scan_pools(run, cpus):
+    """Split the logical CPU budget among parallel scans with the same prerequisite."""
+    after = run.dependencies
+    peers = Counter(after.get(n) for n, step in run.steps.items() if step.max_jobs != 1)
+    pools = {}
+    for name, step in run.steps.items():
+        jobs = 1
+        if step.max_jobs != 1:
+            width = math.ceil(cpus / peers[after.get(name)])
+            jobs = min(width, step.max_jobs or width)
+        # Keep serial analyzers running alongside wide pools.
+        pools[name] = StagePool(jobs, max(1, 10000 // jobs))
+    return pools
 
 
 @dataclass(frozen=True)

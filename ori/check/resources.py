@@ -33,6 +33,26 @@ class Budget:
         return self.memory_bytes / (1 << 30)
 
 
+@dataclass(frozen=True)
+class StagePool:
+    jobs: int
+    cpu_weight: int
+
+
+def physical_cores():
+    """Count each core once, including when only one of its siblings is allowed."""
+    siblings = set()
+    for cpu in os.sched_getaffinity(0):
+        path = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/core_cpus_list")
+        try:
+            group = path.read_text().strip()
+        except OSError:
+            group = ""
+        # A guest may expose no topology. Count each such CPU independently.
+        siblings.add(group or str(cpu))
+    return len(siblings)
+
+
 def slice_name(run):
     # A dash has a structural meaning in a systemd slice name.
     return f"oricheck-{run.name.split('.')[-1].encode().hex()}.slice"
@@ -63,10 +83,7 @@ def run_slice(name, budget):
         sp.run(["systemctl", "stop", name], check=True, timeout=20)
 
 
-def scope_command(parent, memory, *, jobs=1):
-    # Under load, keep single-threaded analyzers running alongside wide pools.
-    # CPUWeight is relative within this run and never caps idle CPU use.
-    weight = max(1, 10000 // jobs) if memory is None else 100
+def scope_command(parent, memory, *, weight=100):
     cmd = ["systemd-run", "--quiet", "--collect", "--scope", f"--slice={parent}",
            "-p", f"CPUWeight={weight}"]
     if memory is not None:
@@ -116,11 +133,11 @@ def stage_usage(log):
     return {}
 
 
-def execute(cmd, cwd, env, log, timeout, stop, memory):
+def execute(cmd, cwd, env, log, timeout, stop, memory, weight):
     with log.open("w") as stream:
         parent, unit = stage_scope(log).split("/")
         cmd = [
-            *scope_command(parent, memory, jobs=int(env["BUILD_JOBS"])),
+            *scope_command(parent, memory, weight=weight),
             "--unit", unit,
             "-p", f"RuntimeMaxSec={timeout}s",
             "-p", "TimeoutStopSec=8s",

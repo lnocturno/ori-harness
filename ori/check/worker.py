@@ -19,16 +19,18 @@ from integrations.osa_k import cli, compilation, discovery
 from integrations.osa_k import reports as kit_reports
 from ori.osak import analyzers
 from ori.osak.inventory import variant_directory
+from ori.osak.plan import scan_pools
 
 from . import kunit, lint
 from .activity import Activity
 from .capabilities import managed_path
+from .checks import check_pools
 from .commands import WARN, build_warnings
 from .common import HERE, dump, git, oid, read_object, say
 from .plan import Executor
 from .project import assigned_project
 from .report import stage_passed, successful_execution
-from .resources import Budget, execute, run_slice, slice_name, stage_usage
+from .resources import Budget, execute, physical_cores, run_slice, slice_name, stage_usage
 from .schedule import run_tasks
 
 DIAG = re.compile(
@@ -114,8 +116,11 @@ def worker(run):
     dependencies = assignment.dependencies
     kernel = platform.release()
     guest = kunit.Guest(checks, cfg, kernel, reports) if assignment.guest else None
-    fixed_jobs = {kunit.RUN: guest.cpus} if guest else {}
-    limits = {n: step.max_jobs for n, step in assignment.steps.items() if step.max_jobs}
+    if assignment.scans:
+        pools = scan_pools(assignment, budget.cpus)
+    else:
+        pools = check_pools(assignment, budget.cpus, physical_cores(),
+                            guest.cpus if guest else None)
     environment = base_environment(run, checks)
     drivers = None
     scan_env = environment
@@ -186,7 +191,7 @@ def worker(run):
                     work.mkdir()
                     command = [sys.executable, str(HERE), "_stage_checkout", str(src), *cmd]
                 rc = execute(command, work, job_environment(env, jobs), log,
-                             a.timeout, stop, memory)
+                             a.timeout, stop, memory, pools[name].cpu_weight)
             finally:
                 fields["run_seconds"] = round(time.monotonic() - started, 3)
                 fields.update(stage_usage(log))
@@ -303,7 +308,8 @@ def worker(run):
     def unfinished(name, state, reason):
         record(dict(name=name, state=state, reason=reason, examples=[], exit_code=None))
 
-    def task(name, jobs):
+    def task(name):
+        jobs = pools[name].jobs
         owner = owners[name]
         work = run / ("work-" + owner)
         try:
@@ -381,8 +387,7 @@ def worker(run):
     scheduled = time.monotonic()
     try:
         with run_slice(slice_name(run), budget):
-            run_tasks(stages, budget.cpus, fixed_jobs, task, dependencies=dependencies,
-                      max_jobs=limits)
+            run_tasks(stages, task, dependencies=dependencies)
         rows = list(results.values())
         state = (
             "PASS"
