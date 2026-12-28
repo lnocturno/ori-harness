@@ -14,6 +14,7 @@ from ori.check.checks import check_pools
 from ori.check.plan import Coverage, Executor, Job, RunPlan, SharedBuild, Stage
 from ori.check.schedule import run_tasks
 from ori.osak.plan import scan_pools
+from tests.check.check_fixtures import fixture
 
 
 class StageScheduling(unittest.TestCase):
@@ -45,6 +46,35 @@ class StageScheduling(unittest.TestCase):
 
 
 class StagePools(unittest.TestCase):
+    def test_only_cores_reachable_from_the_affinity_mask_count(self):
+        def topology(path):
+            siblings = {"cpu1": "1,21", "cpu21": "1,21", "cpu25": "5,25"}
+            self.assertEqual(path.name, "core_cpus_list")
+            if path.parents[1].name not in siblings:
+                raise FileNotFoundError(path)
+            return siblings[path.parents[1].name] + "\n"
+
+        with (patch.object(os, "sched_getaffinity", return_value={1, 21, 25, 30, 35}),
+              patch.object(Path, "read_text", autospec=True, side_effect=topology)):
+            # One SMT pair, one partial pair and two CPUs without topology.
+            self.assertEqual(resources.physical_cores(), 4)
+
+    def test_independent_builds_do_not_shrink_the_module_pool(self):
+        plan = fixture("app").checks.plan("app").resolve(None)
+        for cores, width in ((20, 20), (40, 40), (4, 4)):
+            with self.subTest(cores=cores):
+                pools = check_pools(plan, cpus=40, cores=cores, guest_cpus=8)
+                for name in (kunit.BUILD, "kernel", "cli", "plugin"):
+                    self.assertEqual(pools[name], resources.StagePool(width, 1000))
+                self.assertEqual(pools[kunit.RUN], resources.StagePool(8, 100))
+
+    def test_command_caps_and_sub_cpu_quota(self):
+        step = Stage("small", Executor.COMMAND, max_jobs=2)
+        plan = RunPlan(Coverage(("build",)), (Job("small", "build", (step,)),))
+        for cpus, width in ((40, 2), (0.25, 1)):
+            pools = check_pools(plan, cpus=cpus, cores=20, guest_cpus=None)
+            self.assertEqual(pools["small"], resources.StagePool(width, 1000))
+
     def test_fractional_budget_rounds_up_the_pool_but_preserves_the_guest(self):
         plan = RunPlan(Coverage(("build", "test")), (kunit.JOB,))
         pools = check_pools(plan, cpus=8.5, cores=12, guest_cpus=8)
@@ -102,6 +132,8 @@ class RunSlices(unittest.TestCase):
         self.assertIn("--slice=test.slice", command)
         self.assertIn("CPUWeight=100", command)
         self.assertIn("MemoryMax=9G", command)
+        command = resources.scope_command("test.slice", None, weight=1000)
+        self.assertIn("CPUWeight=1000", command)
 
     def test_probe_rejects_missing_or_ineffective_controllers(self):
         with (tempfile.TemporaryDirectory() as tmp,
