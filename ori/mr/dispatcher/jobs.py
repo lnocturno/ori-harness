@@ -83,7 +83,7 @@ def start(db, ident):
     except inventory.ERRORS as exc:
         # Never copy subprocess arguments, API bodies or tokens into the queue.
         timeout = isinstance(exc, (TimeoutError, subprocess.TimeoutExpired))
-        timeout |= any(w in str(exc).lower() for w in ("timeout", "timed out"))
+        timeout |= any(w in str(exc).lower() for w in ("timeout", "timed out", "deadline exceeded"))
         detail = "timeout" if timeout else type(exc).__name__
         service = "GitHub" if "#" in job.title else "GitLab"
         report(db, ident, f"{service} start {detail}")
