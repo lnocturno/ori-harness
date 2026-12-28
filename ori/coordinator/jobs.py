@@ -255,7 +255,7 @@ def reconcile(db, state):
                 outcome = terminal
             info = dict(finish(db, row, outcome), released=released)
             if job.kind == "autofix":
-                info["members"] = members
+                info["members"] = [{k: m[k] for k in ("iid", "result", "sha")} for m in members]
             finished.append(info)
         meta = state.execute("SELECT archived,is_pinned,name,cwd FROM threads WHERE id=?",
                              (thread,)).fetchone()
