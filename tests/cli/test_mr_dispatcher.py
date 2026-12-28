@@ -17,7 +17,14 @@ from ori.mr.dispatcher import author, jobs, plan, queue, report, store, tick
 from ori.mr.review.session import Review
 from ori.project.registry import LocalProject, Registry
 from tests.cli.test_mr_github import MESSAGES
-from tests.cli.test_mr_monitor import FakeGitLab, submit_passes, version
+from tests.cli.test_mr_monitor import (
+    FakeGitLab,
+    note,
+    publish,
+    register_thread,
+    submit_passes,
+    version,
+)
 from tests.fixture_projects import fixture
 
 THREAD = "00000000-0000-0000-0000-000000000001"
@@ -66,8 +73,8 @@ class DispatcherTest(unittest.TestCase):
         with (self.home / thread).open("a") as out:
             print(json.dumps(dict(type="event_msg", payload=payload)), file=out)
 
-    def status(self, *, reviews=False, iid=None):
-        data = inventory.fetch(self.lab, everyone=True)
+    def status(self, *, reviews=False, iid=None, data=None):
+        data = data or inventory.fetch(self.lab, everyone=True)
         with patch.object(inventory, "collect",
                           return_value=[("app", (self.home, self.project, data), None)]):
             result = status.status(SimpleNamespace(project="app", reviews=reviews, iid=iid,
@@ -250,6 +257,59 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(entry["review"], dict(action="full_review", published=0, resolved=0,
                                                reviewed=1, total=1))
         self.assertFalse(entry["released"])
+
+    def test_inventory_older_than_publication_preserves_passes_until_sync(self):
+        ident = self.worker()
+        token = jobs.start(self.db, ident)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            submit_passes(self.review, token)
+        old = inventory.fetch(self.lab, everyone=True)
+        finding = dict(priority="high", attribution="introduced", body="finding")
+        receipt = publish(self.review, token, {"finding": finding})
+        snap = self.review.show(1, token)
+        self.review.complete(1, 20, token, snap["threads_at"])
+        row, = self.status(reviews=True, data=old)
+        agent = row["agent"]
+        self.assertEqual((agent["state"], agent["attempts"]), ("syncing", 1))
+        self.assertTrue(agent["roles"] and all(r["complete"] for r in agent["roles"]))
+        self.assertIsNone(agent["last_error"])
+        reviews, _, _ = plan.candidates("app", self.entry, self.project, old, self.review.state)
+        self.assertFalse(reviews)
+        row, = self.status(reviews=True)
+        self.assertEqual(row["agent"]["state"], "findings")
+        self.lab.items[1]["discussions"].clear()
+        row, = self.status(reviews=True)
+        self.assertEqual(row["agent"]["state"], "retry")
+        self.assertIn(receipt["discussion"], row["agent"]["last_error"])
+
+    def test_missing_thread_retries_in_inventory_until_follow_up_has_work(self):
+        ident = self.worker()
+        token = jobs.start(self.db, ident)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            submit_passes(self.review, token)
+        register_thread(self.review, 1, "gone", 42)
+        snap = self.review.show(1, token)
+        result = self.review.complete(1, 20, token, snap["threads_at"])
+        self.assertEqual(result["status"], "INCOMPLETE")
+        self.assertIsNone(result["completion_note_id"])
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        for _ in range(3):
+            turn = tick.schedule(self.db, self.candidates(), self.codex)
+            self.assertFalse(turn["launch"])
+            pending, = turn["pending"]
+            self.assertIn("gone", pending["reason"])
+            self.assertEqual(pending["number"], 1)
+        row, = self.status(reviews=True, iid=1)
+        self.assertEqual(row["agent"]["state"], "retry")
+        self.assertEqual(row["agent"]["last_error"], pending["reason"])
+        self.assertEqual(row["history"][0]["result"], "interrupted")
+        self.lab.items[1]["discussions"].append(dict(id="gone", status="open", notes=[note(42, 1)]))
+        retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual((retry["task"], retry["number"]), (pending["task"], 2))
+        claim = self.review.start(1)
+        self.assertEqual(claim["action"], "follow_up")
+        self.assertEqual(claim["recheck_threads"], ["gone"])
 
     def test_release_cannot_acknowledge_work(self):
         ident = self.worker()

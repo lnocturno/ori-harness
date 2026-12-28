@@ -219,6 +219,14 @@ class StackTest(unittest.TestCase):
         self.assertTrue(row["needs_rebase"])
         self.assertEqual((row["reason"], row["threads"]), ("changed", []))
 
+    def test_only_visible_findings_are_assigned_when_another_is_missing(self):
+        item = self.add(1, "topic")
+        register_thread(Review(self.lab, self.db, MESSAGES), 1, "gone", 2)
+        stack, = self.discover()["stacks"]
+        self.assertEqual(stack["requests"][0]["threads"], ["one"])
+        item["discussions"].clear()
+        self.assertFalse(self.discover()["stacks"])
+
     def test_mixed_and_unregistered_findings_cannot_trigger_work(self):
         item = self.add(1, "topic")
         item["discussions"][0]["notes"].append(note(2, 2))
