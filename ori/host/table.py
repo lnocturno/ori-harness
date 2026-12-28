@@ -7,7 +7,7 @@ from rich.console import Group
 from rich.live import Live
 
 from ori.ui.console import console, context, text
-from ori.ui.status import outcome
+from ori.ui.status import mark, outcome
 from ori.ui.table import grid
 
 
@@ -67,8 +67,8 @@ def status_frame(frame, width):
     hosts, runs, stages = [], [], []
     for host in frame["hosts"]:
         name = host["name"]
-        if "error" in host:
-            hosts.append((name, text(host["error"], "warning"), "—", "—", "—", "—", "—"))
+        if host["state"] != "ONLINE":
+            hosts.append((name, mark(host["state"], full=True), "—", "—", "—", "—", "—"))
             continue
         work = host["runs"]
         counted = not host["missing"] and all(r["cpus"] is not None for r in work)
@@ -109,6 +109,8 @@ def status_frame(frame, width):
                     "Check/OSA-K"), hosts, right=range(2, 7), width=width)]
     if frame["details"]:
         for host in frame["hosts"]:
+            if "error" in host:
+                blocks.append(text(f"{host['target']} · {host['error']}", "warning"))
             if "disk_error" in host:
                 blocks.append(text(f"/var/tmp · {host['disk_error']}", "warning"))
     if runs:

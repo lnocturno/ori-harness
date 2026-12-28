@@ -64,12 +64,13 @@ class LiveHosts(HostCommands):
 
     def test_one_unreachable_target_does_not_hide_the_other(self):
         async def observe(target, watch, latest):
-            latest[target] = self.sample if target == "user@one" else dict(error="offline")
+            latest[target] = (dict(self.sample, state="ONLINE") if target == "user@one"
+                              else dict(state="OFFLINE", error="Connection refused"))
 
         with patch.object(live, "observe", side_effect=observe):
             frame = self.command("status", code=2)
             self.assertEqual(frame["status"], "INCOMPLETE")
-            self.assertEqual(frame["hosts"][1]["error"], "offline")
+            self.assertEqual(frame["hosts"][1]["state"], "OFFLINE")
             frame = self.command("status", "one")
         self.assertEqual(len(frame["hosts"]), 1)
         self.assertEqual(frame["hosts"][0]["target"], "user@one")
@@ -80,6 +81,7 @@ class LiveHosts(HostCommands):
 
     def test_watch_consumes_two_frames_on_one_connection_and_cleans_up(self):
         process = Mock(returncode=None, wait=AsyncMock())
+        process.stderr.read = AsyncMock(return_value=b"")
         samples = [self.sample, dict(self.sample, runs=[])]
         process.stdout.readline = AsyncMock(side_effect=[
             *(json.dumps(row).encode() for row in samples), asyncio.CancelledError(),
@@ -89,7 +91,7 @@ class LiveHosts(HostCommands):
               self.assertRaises(asyncio.CancelledError)):
             asyncio.run(live.observe("two", True, latest))
         start.assert_awaited_once()
-        self.assertEqual(latest["two"], samples[-1])
+        self.assertEqual(latest["two"], dict(samples[-1], state="ONLINE"))
         process.kill.assert_called_once()
         process.wait.assert_awaited_once()
 
