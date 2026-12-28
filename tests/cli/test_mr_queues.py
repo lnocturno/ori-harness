@@ -316,3 +316,45 @@ review_existing = false
             with self.subTest(args=args):
                 self.cli(*args, status="FAIL")
         self.forge.assert_not_called()
+
+    def test_role_files_and_summary_refresh_are_bound_to_the_claim(self):
+        repo = ("--repository", str(self.app.repo))
+        thread = dict(id="old", status="resolved", notes=[
+            dict(id=1, author=dict(id=2), body="private explanation")
+        ])
+        self.app.items[1]["discussions"] = [thread]
+        token = self.cli("start", "1", *repo)["token"]
+        args = ("--token", token, *repo)
+        paths = ["prod.c", "tests/check.c", "mixed.c"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[(p, p) for p in paths]):
+            preview = self.cli("plan-passes", "1", "kernel", *args)
+        self.assertEqual(preview["assigned_paths"]["tests"], ["tests/check.c"])
+        request = self.cli("tasks", "1", *args)
+        self.assertEqual(request["next_action"], "summarize")
+        info = dict(instructions="Only regressions.", shared=["mixed.c"], summaries={
+            "old": dict(at=request["changed"]["old"]["at"], summary="Deferred wraparound.")
+        })
+        with patch.object(sys, "stdin", io.StringIO(json.dumps(info))):
+            result = self.cli("tasks", "1", "--input-stdin", *args)
+        self.assertEqual(result["assigned_paths"]["kernel"], ["prod.c", "mixed.c"])
+        self.assertEqual(result["assigned_paths"]["tests"], ["tests/check.c", "mixed.c"])
+        self.assertEqual(len(result["tasks"]), 3)
+        for task in result["tasks"]:
+            text = Path(task["prompt"]).read_text()
+            self.assertIn("Deferred wraparound.", text)
+            self.assertIn("Only regressions.", text)
+            self.assertNotIn("private explanation", text)
+            self.assertNotIn(token, text)
+            self.assertEqual("review-core.md" in text, task["role"] == "kernel")
+            self.assertEqual(task["dispatch"]["fork_turns"], "none")
+        invalid = dict(findings=[], coverage=dict(reviewed=["prod.c"]))
+        with patch.object(sys, "stdin", io.StringIO(json.dumps(invalid))):
+            self.cli("record-pass", "1", "code", "a", *args, status="FAIL")
+        self.assertEqual(self.cli("tasks", "1", *args)["next_action"], "dispatch")
+        thread["status"] = "open"
+        updated = self.cli("tasks", "1", *args)
+        self.assertEqual(updated["changed"]["old"]["previous"], "Deferred wraparound.")
+        with patch.object(sys, "stdin", io.StringIO(json.dumps(info))):
+            self.cli("tasks", "1", "--input-stdin", *args, status="FAIL")
+        self.cli("release", "1", token, *repo)
+        self.assertFalse(any(Path(t["prompt"]).exists() for t in result["tasks"]))
