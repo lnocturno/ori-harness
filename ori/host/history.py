@@ -1,25 +1,21 @@
-"""Read completed controller reports only. A workspace or progress file is not a result."""
+"""Discover completed local telemetry for both the monitor and offline statistics."""
 
 import math
 from functools import lru_cache
 
-from ori.check.common import read_object
+from ori.check import telemetry
 from ori.check.history import report_root
-from ori.check.report import SCHEMA
 
 
 def folders():
     for osak in (False, True):
-        # Exclude worker copies of summary.json inside each report.
-        yield from report_root(osak).glob("*/*/????????-??????-*/summary.json")
+        yield from report_root(osak).glob(f"*/*/????????-??????-*/{telemetry.FILENAME}")
 
 
 @lru_cache(maxsize=2048)
 def completed(path, modified_ns):
     """Reuse only compact metadata between frames, invalidated on report changes."""
-    data = read_object(path)
-    if data["schema"] != SCHEMA:
-        return None
+    data = telemetry.read(path)
     row = {k: data[k] for k in ("project", "scope", "snapshot", "target", "state")}
     seconds = float(data["seconds"])
     if not all(isinstance(s, str) for s in row.values()) or not math.isfinite(seconds):

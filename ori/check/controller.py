@@ -18,6 +18,7 @@ from integrations.osa_k import discovery
 from ori.common.ssh import ssh
 from ori.osak import analyzers, inventory
 
+from . import telemetry
 from .bundle import build_runner
 from .common import dump, git, read_object, say
 from .history import verify_collected
@@ -490,6 +491,7 @@ def with_target(args, root, out, host, options, *, project, revision=None, timer
         report["seconds"], stats["phases_seconds"] = timer.finish()
         report["statistics"] = stats
         dump(out / "summary.json", report)
+        telemetry.save(out, report, options.get("kunit"))
         if report["state"] == "PASS":
             repair.pop_all()
         say(f"{overview(out, report)} | {report['seconds']:.1f}s | {out / 'report.txt'}")
