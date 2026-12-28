@@ -19,6 +19,14 @@ up on its own threads. To exercise a rebase, use `rebase-amend` in place of
 `amend`. The two reviewers should use both MR ranges and exclude the independent
 `target-only.txt` change on develop. Keep the scoring notes with the evaluator.
 
+Inspect the assignments in the review chat. Each brief should preserve the
+decision to defer counter wraparound. The first-round reviewers work
+independently. Only `series` gets their candidate index. On the second
+version, `threads` gets the stale-read discussion and its `seen_at` value.
+`delta` gets the known causes and the comparison without the full conversation.
+Check that the MR chat compares both reports with the latest discussions
+before posting.
+
 Version 1 permits stale copies on both local and remote reads. Version 2
 amends that commit to fix local reads, leaves remote reads broken and starts
 counting sectors instead of completed requests. The counter-width discussion
