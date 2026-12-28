@@ -1,0 +1,168 @@
+"""Bind a scheduled author to one immutable stack and its confirmed updates."""
+
+import json
+
+from ori.agents.codex import threads
+from ori.common.git import git, git_predicate
+from ori.common.task_tree import require
+from ori.mr import state
+from ori.mr.forge import bind
+from ori.snapshot.worktree import resolve_commit
+
+from .store import ledger, task
+
+
+def capture(db, ident, job, root, group):
+    """Pin every original range before the first parent can be rewritten."""
+    from ori.mr.fix import Author
+
+    _, api = bind.open_forge(root, "review", expected=job.project)
+    require(api.scope == job.scope, "author project or account changed")
+    for member in group:
+        if not member["review_started"]:
+            continue
+        with state.reader() as source:
+            snapshot = Author(api, source).inspect(member["iid"])
+        require(not snapshot["draft"] and snapshot["version"] == member["version"]
+                and snapshot["target_tip"] == member["target_tip"], "author stack moved")
+        ref = snapshot["prepared_ref"]
+        saved = git(root, "rev-parse", "--verify", "--quiet", ref, check=False)
+        require(saved.returncode in (0, 1), "could not inspect prepared ref")
+        member.update(fix_snapshot=snapshot["fix_snapshot"], prepared_ref=ref,
+                      prepared_sha=saved.stdout.strip())
+    with db:
+        db.executemany("INSERT INTO author_work(job,iid,pin) VALUES (?,?,?)",
+                       [(ident, row["iid"], json.dumps(row)) for row in group])
+
+
+def current(db, scope, iid):
+    row = db.execute("SELECT * FROM jobs WHERE thread=?", (threads.current_thread(),)).fetchone()
+    if not row:
+        return None
+    job = task(row)
+    require(job.kind == "autofix" and job.scope == scope and row["phase"] == "running"
+            and not row["outcome"], "expected this project's active author assignment")
+    work = db.execute("SELECT * FROM author_work WHERE job=? AND iid=?",
+                      (row["id"], iid)).fetchone()
+    require(work and not work["result"], "expected a pending member of the assigned stack")
+    pin = json.loads(work["pin"])
+    require(pin["review_started"], "request is dependency information only")
+    return row["id"], pin
+
+
+def target(db, ident, pin):
+    if pin["parent"] is not None:
+        parent = db.execute("SELECT * FROM author_work WHERE job=? AND iid=?",
+                            (ident, pin["parent"])).fetchone()
+        if parent["result"] == "published":
+            return parent["sha"]
+        require(not json.loads(parent["pin"])["review_started"]
+                or parent["result"] == "no_changes", "parent publication is pending")
+    return pin["target_tip"]
+
+
+def assignment(scope, iid):
+    path = state.state_file().with_name("coordinator.sqlite3")
+    if not threads.current_thread() or not path.exists():
+        return None
+    with ledger() as db:
+        return current(db, scope, iid)
+
+
+def advance(work, scope, snapshot):
+    """Credit only a verified reply against the previously pinned discussions."""
+    ident, pin = work
+    require(snapshot["before_reply"] == pin["fix_snapshot"],
+            "other discussions changed during author reply")
+    with ledger() as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        require(current(db, scope, pin["iid"]) == work, "author assignment changed")
+        db.execute("""UPDATE author_work SET pin=json_set(pin, '$.fix_snapshot', ?)
+                      WHERE job=? AND iid=?""", (snapshot["fix_snapshot"], ident, pin["iid"]))
+
+
+def guard(api, plan, supplied=None):
+    """A missing CLI flag must never downgrade a worker to ordinary publication."""
+    work = assignment(api.scope, plan["existing"])
+    if not work:
+        return None
+    with ledger() as db:
+        ident, pin = work
+        version = pin["version"]
+        require((plan["source"], plan["source_tip"], plan["target"]) ==
+                (version["source_branch"], version["head"], version["target_branch"])
+                and plan["base"] == plan["target_tip"] == target(db, ident, pin),
+                "publication differs from the original author assignment")
+        require(supplied in (None, pin["fix_snapshot"]), "author snapshot changed")
+        return ident, pin
+
+
+def record(db, ident, iid, result, sha=None, reason=None):
+    saved = db.execute("""UPDATE author_work SET result=?, sha=?, reason=?
+                          WHERE job=? AND iid=? AND result IS NULL""",
+                       (result, sha, reason, ident, iid))
+    require(saved.rowcount, "author result already recorded")
+
+
+def published(api, plan, work):
+    ident, pin = work
+    with ledger() as db, db:
+        require(current(db, api.scope, pin["iid"]) == work, "author assignment changed")
+        record(db, ident, pin["iid"], "published", plan["head"])
+    # A concurrent replacement belongs to someone else. Never delete it.
+    if pin["prepared_sha"]:
+        if not git_predicate(api.repo, "merge-base", "--is-ancestor",
+                             pin["prepared_sha"], plan["head"]):
+            return "retained a prepared commit outside the published history"
+        removed = git(api.repo, "update-ref", "--no-deref", "-d", pin["prepared_ref"],
+                      pin["prepared_sha"], check=False)
+        if removed.returncode:
+            return "prepared ref changed or could not be removed"
+
+
+def result(db, args):
+    """Record a local outcome. Only the publisher can mark a member published."""
+    from ori.mr.fix import Author
+
+    project, api = bind.open_forge(args.repository, "review")
+    work = current(db, api.scope, args.iid)
+    if args.result in ("prepared", "no_changes"):
+        with state.reader() as source:
+            snapshot = Author(api, source).inspect(args.iid)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        require(current(db, api.scope, args.iid) == work, "author assignment changed")
+        require(work, "expected a scheduled author")
+        ident, pin = work
+        require(bool(args.head) == (args.result == "prepared"), "only prepared needs --head")
+        require(args.reason.strip(), "explain the member outcome")
+        sha = None
+        if args.result in ("prepared", "no_changes"):
+            expected = (pin["target_tip"] if args.result == "prepared"
+                        else target(db, ident, pin))
+            require(not snapshot["draft"] and snapshot["fix_snapshot"] == pin["fix_snapshot"]
+                    and snapshot["target_tip"] == expected, "author request changed")
+            if args.head:
+                sha = resolve_commit(api.repo, args.head)
+                require(git_predicate(api.repo, "merge-base", "--is-ancestor", expected, sha),
+                        "prepared result does not include its assigned target")
+                git(api.repo, "update-ref", "--no-deref", pin["prepared_ref"],
+                    sha, pin["prepared_sha"])
+        record(db, ident, args.iid, args.result, sha, args.reason)
+    return dict(status="PASS", project=project.name, iid=args.iid, result=args.result, sha=sha)
+
+
+def outcomes(db, ident):
+    return [dict(row) for row in db.execute("""
+        SELECT iid, result, sha, reason FROM author_work WHERE job=?
+        AND json_extract(pin, '$.review_started') ORDER BY rowid
+    """, (ident,))]
+
+
+def outcome(members):
+    results = {m["result"] for m in members}
+    if not results or None in results or "failed" in results:
+        return "failed"
+    if "superseded" in results:
+        return "superseded"
+    return "completed"

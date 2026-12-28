@@ -15,10 +15,12 @@ from ori.mr.forge import bind
 from ori.mr.review.session import Review, StaleReview
 from ori.project import registry
 
-from . import plan
+from . import author, plan
+from .store import ledger as ledger
+from .store import task
 
 LIMITS = {"max_reviews": 10, "max_autofixes": 3, "max_workers": 12}
-OUTCOMES = ("completed", "failed", "blocked", "superseded")
+OUTCOMES = ("failed", "blocked", "superseded")
 START_TIMEOUT = 600
 RETRY_DELAY = 900
 
@@ -33,25 +35,6 @@ def limits():
     values = LIMITS | custom
     return dict(review=values["max_reviews"], autofix=values["max_autofixes"],
                 total=values["max_workers"])
-
-
-@contextmanager
-def ledger():
-    path = journal.state_file().with_name("coordinator.sqlite3")
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path, timeout=15)) as db:
-        db.row_factory = sqlite3.Row
-        db.execute("""CREATE TABLE IF NOT EXISTS jobs (
-            id INTEGER PRIMARY KEY, spec TEXT NOT NULL, fingerprint TEXT NOT NULL,
-            cwd TEXT NOT NULL, created INTEGER NOT NULL, phase TEXT NOT NULL,
-            thread TEXT UNIQUE, outcome TEXT, ended INTEGER, archived INTEGER DEFAULT 0
-        )""")
-        db.execute("CREATE INDEX IF NOT EXISTS history ON jobs(fingerprint)")
-        yield db
-
-
-def task(row):
-    return plan.Task(**json.loads(row["spec"]))
 
 
 def describe(row):
@@ -141,10 +124,8 @@ def owner(db, ident, thread, *, start=False):
 
 def report(db, ident, outcome):
     with db:
-        if outcome == "completed":
-            row = db.execute("SELECT spec FROM jobs WHERE id=?", (ident,)).fetchone()
-            if row and task(row).kind == "review":
-                raise ValueError("only ori mr review complete can finish a review")
+        if outcome not in OUTCOMES:
+            raise ValueError("successful assignments require completion receipts")
         result = db.execute("""UPDATE jobs SET outcome=? WHERE id=? AND thread=?
                                AND phase='running' AND outcome IS NULL""",
                             (outcome, ident, threads.current_thread()))
@@ -196,6 +177,7 @@ def start(db, ident):
                 _, groups, _ = plan.candidates(name, entries[name], project, data, state)
             for candidate, group in groups:
                 if candidate.key == job.key:
+                    author.capture(db, ident, job, root, group)
                     return dict(status="PASS", project=name, repository=str(root),
                                 forge=project.forge, account=data["user_id"], requests=group)
     report(db, ident, "superseded")
@@ -262,12 +244,19 @@ def reconcile(db, state):
                         outcome = "completed"
                     elif outcome == "completed":
                         outcome = "failed"
+                else:
+                    members = author.outcomes(db, row["id"])
+                    if row["outcome"] not in OUTCOMES:
+                        outcome = author.outcome(members)
             except inventory.ERRORS as exc:
                 errors.append(f"{job.title}: {exc}")
                 continue
             if terminal != "idle":
                 outcome = terminal
-            finished.append(dict(finish(db, row, outcome), released=released))
+            info = dict(finish(db, row, outcome), released=released)
+            if job.kind == "autofix":
+                info["members"] = members
+            finished.append(info)
         meta = state.execute("SELECT archived,is_pinned,name,cwd FROM threads WHERE id=?",
                              (thread,)).fetchone()
         if not meta:

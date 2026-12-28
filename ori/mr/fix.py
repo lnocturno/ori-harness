@@ -14,6 +14,7 @@ import ori.mr.threads as mr_threads
 from ori.common.cli import command
 from ori.common.git import CheckError
 from ori.common.task_tree import require
+from ori.coordinator import author
 from ori.journal import store as journal
 from ori.mr.model import LINEAGE, digest
 from ori.mr.review.messages import signed_finding
@@ -82,7 +83,7 @@ class Author:
         self.scope = api.scope
         self.api = api
 
-    def inspect(self, iid):
+    def inspect(self, iid, *, undo=None):
         item = self.api.discussion_snapshot(iid)
         user = self.api.user_id
         require(item["iid"] == iid and item["state"] == "open" and item["version"],
@@ -114,7 +115,19 @@ class Author:
         # A saved local result depends on the direct target as well as the
         # source and conversations. Starting or finishing a review alone is fine.
         key = digest([pin, item["target_tip"]])
-        return dict(iid=iid, web_url=item["web_url"], version=item["version"], draft=item["draft"],
+        prior = {}
+        if undo:
+            thread = next((d for d in item["discussions"] if d["id"] == undo["thread"]), None)
+            require(thread and thread["notes"] and thread["notes"][-1]["id"] == undo["reply"]
+                    and thread["status"] == ("resolved" if undo["resolved"] else "open"),
+                    "could not confirm the author update")
+            thread["notes"].pop()
+            thread["status"] = "open"
+            prior["before_reply"] = fix_snapshot(
+                self.scope, iid, item["version"], owned, item["discussions"]
+            )
+        return dict(**prior, iid=iid, web_url=item["web_url"], version=item["version"],
+                    draft=item["draft"],
                     account=user, target_tip=item["target_tip"], threads=threads, blocked=blocked,
                     fix_snapshot=pin, review_active=self.review_active(iid),
                     prepared_ref=f"refs/ori-harness/autofix/{iid}/{key}")
@@ -163,6 +176,10 @@ class Author:
         # The snapshot and journal evidence must still match the live revision.
         deferral = [self.scope, iid, tid, finding] if finding is not None else None
         item, root, reply = self.checked(iid, tid, expected, body, deferral)
+        work = author.assignment(self.scope, iid)
+        if work:
+            require(item["fix_snapshot"] == work[1]["fix_snapshot"],
+                    "author discussions changed before reply")
         if finding is not None:
             require_deferral(project, item, tid, finding)
         if not reply:
@@ -183,6 +200,10 @@ class Author:
                     and mr_threads.owns({tid: root}, resolved, self.api.user_id),
                     "could not confirm the deferral, inspect the thread")
             result.update(resolved=True, finding=finding)
+        if work:
+            fresh = self.inspect(iid, undo=result)
+            author.advance(work, self.scope, fresh)
+            result["fix_snapshot"] = fresh["fix_snapshot"]
         return result
 
 

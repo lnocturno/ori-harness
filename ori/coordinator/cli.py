@@ -1,11 +1,12 @@
 """One scheduling turn per invocation. Desktop owns chat creation and archival."""
 
 import json
+from pathlib import Path
 
 from ori.agents.codex import state as codex
 from ori.common.cli import command
 
-from . import jobs, plan
+from . import author, jobs, plan
 
 
 def run(args):
@@ -23,6 +24,8 @@ def run(args):
                 return jobs.reconcile(db, state)
         if args.action == "start":
             return jobs.start(db, args.id)
+        if args.action == "result":
+            return author.result(db, args)
         if args.action == "bind":
             jobs.owner(db, args.id, args.thread)
         else:
@@ -43,7 +46,13 @@ def add_commands(group):
     command(actions, "reconcile", "collect terminal workers and return chats to archive", run)
     bind = command(actions, "bind", "associate a dispatched job with a new chat", run)
     start = command(actions, "start", "claim the assignment in this worker chat", run)
-    finish = command(actions, "finish", "report this worker's outcome before stopping", run)
+    result = command(actions, "result", "record one unpublished author outcome", run)
+    result.add_argument("iid", type=int)
+    result.add_argument("result", choices=("no_changes", "prepared", "failed", "superseded"))
+    result.add_argument("--reason", required=True)
+    result.add_argument("--head", help="full commit ID to save under the assigned prepared ref")
+    result.add_argument("--repository", type=Path, default=Path.cwd())
+    finish = command(actions, "finish", "report an interrupted assignment", run)
     for parser in (bind, start, finish):
         parser.add_argument("id", type=int)
     bind.add_argument("thread")
