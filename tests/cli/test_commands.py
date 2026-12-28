@@ -39,10 +39,16 @@ class Commands(unittest.TestCase):
                 with self.subTest(command=command, flag=flag), self.assertRaises(CheckError):
                     parse_args([*command, flag, "lab"])
 
+    def test_only_systemd_limits_are_supported(self):
+        for command in ("check", "osak"):
+            for flag in ("--max-cpus", "--max-memory-gib", "--parallel"):
+                with self.subTest(command=command, flag=flag), self.assertRaises(CheckError):
+                    parse_args([command, flag, "3"])
+
     def test_plan_retains_explicit_run_settings(self):
-        args = parse_args(["check", "--ref", "topic", "--max-cpus", "3", "plan",
+        args = parse_args(["check", "--ref", "topic", "--cpu-quota", "300%", "plan",
                            "--format", "json"])
-        self.assertEqual((args.ref, args.max_cpus, args.format), ("topic", 3, "json"))
+        self.assertEqual((args.ref, args.cpu_quota, args.format), ("topic", "300%", "json"))
 
 
 class TerminalTables(unittest.TestCase):
