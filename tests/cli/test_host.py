@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from ori import cli as ori_cli
-from ori.check.report import SCHEMA
+from ori.check import telemetry
 from ori.host import history, inspection, live, probe, table
 
 
@@ -189,10 +189,10 @@ class ReportStatistics(HostCommands):
             stats.update(cpu_seconds=36, average_cpus=36 / worker["seconds"])
         row = dict(name=stage, state=state,
                    finished_after_seconds=1 if state == "FAIL" else worker["seconds"])
-        report = dict(schema=SCHEMA, project="app", scope=scope, target=target, host="two",
+        report = dict(project="app", scope=scope, target=target, host="two",
                       state=state, started_at_ns=(self.now - ago) * 10**9, snapshot="a" * 40,
                       stages=[row], expected=[stage], seconds=seconds, statistics=stats)
-        (path / "summary.json").write_text(json.dumps(report))
+        telemetry.save(path, report, None)
         return path
 
     def test_only_worker_intervals_overlap_and_failures_do_not_bias_percentiles(self):
@@ -247,11 +247,11 @@ class ReportStatistics(HostCommands):
         self.assertEqual(len(host["groups"]), 2)
         self.assertEqual(len(history.recent({"two"})), 2)
 
-    def test_no_progress_or_unsupported_schema_is_counted_as_a_run(self):
+    def test_progress_and_evidence_alone_are_not_counted_as_runs(self):
         folder = self.report(100)
-        (folder / "summary.json").rename(folder / "progress.json")
+        (folder / "telemetry.json").rename(folder / "progress.json")
         old = self.report(90)
-        (old / "summary.json").write_text(json.dumps({"schema": SCHEMA - 1}))
+        (old / "telemetry.json").rename(old / "summary.json")
         self.assertEqual(self.command("stats")["hosts"], [])
         self.command("stats", "--since", "0d", code=1)
 

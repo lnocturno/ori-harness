@@ -8,8 +8,7 @@ from collections import Counter, defaultdict
 from functools import partial
 from statistics import mean, median
 
-from ori.check.common import read_object
-from ori.check.report import SCHEMA
+from ori.check import telemetry
 from ori.common.git import CheckError
 
 from .history import folders
@@ -36,39 +35,38 @@ def number(value):
     return value
 
 
-def run(report, path):
-    stats = report["statistics"]
-    worker = stats["worker"]
-    phases = stats["phases_seconds"]
-    # started_at_ns is recorded after setup. Locate the SSH worker phase on the
-    # workstation clock, so different host clocks cannot introduce false overlaps.
-    start = number(report["started_at_ns"]) / 1e9
-    start += sum(number(phases.get(k, 0)) for k in ("plan", "host", "pack", "upload", "probe"))
-    length = number(phases.get("worker", 0))
-    labels = [report[k] for k in ("project", "scope")]
-    plan = sorted(report["expected"])
-    if (not all(isinstance(s, str) for s in [*labels, *plan, report["target"]])
-            or report["state"] not in ("PASS", "FAIL", "INCOMPLETE")):
-        raise ValueError("invalid report")
-    limits = worker.get("budget", {})
-    key = (*labels, number(limits.get("cpu_percent", 0)), number(limits.get("memory_bytes", 0)),
-           number(limits.get("cpu_weight", 0)), tuple(plan))
-    finishes = [(number(s["finished_after_seconds"]), s["name"]) for s in report["stages"]
-                if "finished_after_seconds" in s and isinstance(s["name"], str)]
-    failures = [number(s["finished_after_seconds"]) for s in report["stages"]
+def optional(value):
+    return None if value is None else number(value)
+
+
+def run(record, path):
+    start = number(record["worker_started_at"])
+    length = number(record["worker_elapsed_seconds"])
+    labels = [record[k] for k in ("project", "scope")]
+    stages = record["stages"]
+    plan = tuple(sorted(s["name"] for s in stages))
+    if (not all(isinstance(s, str) and s for s in [*labels, *plan, record["target"]])
+            or not plan or len(set(plan)) != len(plan)
+            or record["state"] not in ("PASS", "FAIL", "INCOMPLETE")):
+        raise ValueError("invalid run")
+    limits = tuple(optional(record[k]) or 0
+                   for k in ("cpu_percent", "memory_bytes", "cpu_weight"))
+    guest = record["kunit"]
+    size = (number(guest["cpus"]), number(guest["memory_gib"])) if guest else ()
+    key = (*labels, *limits, size, plan)
+    finishes = [(number(s["finished_after_seconds"]), s["name"]) for s in stages
+                if "finished_after_seconds" in s]
+    failures = [number(s["finished_after_seconds"]) for s in stages
                 if s["state"] == "FAIL" and "finished_after_seconds" in s]
-    tail = None
-    if failures and "seconds" in worker:
-        tail = max(0, number(worker["seconds"]) - min(failures))
-    average = stats.get("average_cpus")
-    peak = worker.get("sampled_peak_memory_bytes")
+    worker = optional(record["worker_seconds"])
+    tail = max(0, worker - min(failures)) if failures and worker is not None else None
+    cpu = optional(record["cpu_seconds"])
+    average = cpu / worker if cpu is not None and worker else None
     return dict(key=key, path=path, start=start, end=start + length,
-                state=report["state"], seconds=number(report["seconds"]),
-                average=number(average) if average is not None else None,
-                peak=number(peak) if peak is not None else None,
-                cpu=number(stats["cpu_seconds"]) if "cpu_seconds" in stats else None,
+                state=record["state"], seconds=number(record["seconds"]),
+                average=average, peak=optional(record["peak_memory_bytes"]), cpu=cpu,
                 last=max(finishes)[1] if finishes else None, tail=tail,
-                osak=report["scope"] != "check", checks=0, scans=0)
+                osak=record["scope"] != "check", checks=0, scans=0)
 
 
 def concurrency(runs):
@@ -99,7 +97,7 @@ def concurrency(runs):
 
 
 def summarize(key, rows):
-    project, scope, cpu_percent, memory_bytes, cpu_weight, stages = key
+    project, scope, cpu_percent, memory_bytes, cpu_weight, guest, stages = key
     passed = [r for r in rows if r["state"] == "PASS"]
     states = Counter(r["state"] for r in rows)
     cpu = [r["cpu"] for r in rows if r["cpu"] is not None]
@@ -126,6 +124,7 @@ def summarize(key, rows):
         loads.append(dict(load=label, count=len(group), ratio=ratio, **times))
     return dict(project=project, scope=scope, cpu_percent=cpu_percent,
                 memory_bytes=memory_bytes, cpu_weight=cpu_weight,
+                kunit=dict(cpus=guest[0], memory_gib=guest[1]) if guest else None,
                 stages=stages, count=len(rows), passed=states["PASS"], failed=states["FAIL"],
                 incomplete=states["INCOMPLETE"], measured=len(cpu),
                 cpu_hours=sum(cpu) / 3600 if cpu else None, last_stages=dict(last.most_common()),
@@ -209,10 +208,8 @@ def stats(args):
     skipped = 0
     for path in folders():
         try:
-            report = read_object(path)
-            if report.get("schema") != SCHEMA or not report["target"]:
-                continue
-            if not since <= number(report["started_at_ns"]) / 1e9 <= now:
+            report = telemetry.read(path)
+            if not since <= number(report["started_at"]) <= now:
                 continue
             row = run(report, path)
             hosts[report["target"]].append(row)
