@@ -446,9 +446,7 @@ class Review:
         if not note_id and not item["outstanding_agent_threads"]:
             note_id = self.publish_completion(item, token, since, passes)
         with self.db:
-            self.db.execute(
-                "DELETE FROM claims WHERE scope=? AND iid=? AND token=?", (self.scope, iid, token)
-            )
+            self.state.finish_claim(iid, token, plan, threads_at)
         return {
             "iid": iid,
             "reviewed": item["version"],
