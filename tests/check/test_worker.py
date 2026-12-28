@@ -47,7 +47,7 @@ class Worker(unittest.TestCase):
 
     def test_guest_needs_a_completed_build_and_tolerates_warnings(self):
         policy = kunit.KUnit(Mock(), Mock(return_value=["make", "kunit-run"]), Mock())
-        cfg = dict(options=dict(memory=4096, guest_cpus=2))
+        cfg = dict(options=dict(kunit=dict(cpus=2, memory_gib=4)))
         for state, rc, launch in (("PASS", 0, True), ("FAIL", 0, True), ("FAIL", 2, False),
                                   ("INCOMPLETE", 0, False), ("ERROR", None, False)):
             with self.subTest(state=state, rc=rc), tempfile.TemporaryDirectory() as tmp:
@@ -69,6 +69,7 @@ class Worker(unittest.TestCase):
                     self.assertEqual(stage.call_args.args[0], "kunit-run")
                     command = stage.call_args.args[2]
                     self.assertIn("virtme-run", command)
+                    self.assertEqual(command[command.index("--memory") + 1], "4096M")
                     self.assertEqual(command[command.index("--kimg") + 1], "/boot/vmlinuz-test")
                     self.assertEqual(command[command.index("--rodir") + 1], str(work))
                     self.assertEqual(stage.call_args.args[3], 2)

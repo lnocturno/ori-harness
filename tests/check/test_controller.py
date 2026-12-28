@@ -12,8 +12,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from ori.check import capabilities, controller, kunit, resources
+from ori.check.hosts import Host, load_config, run_settings
 from ori.check.plan import Coverage, RunPlan
-from ori.check.profile import Host, load_profile
 from ori.check.schedule import run_tasks
 from ori.check.snapshot import Source
 from ori.cli import parse_args
@@ -25,20 +25,23 @@ APP = fixture("app")
 KUNIT = RunPlan(Coverage(("build", "test")), (kunit.JOB,))
 CHECKS = APP.for_osak().checks
 PLAN = CHECKS.plan("app", validation())
+SIZE = dict(cpus=6, memory_gib=4)
 
 
-def choose(nodes, tasks, parallel):
+def admit(candidate, tasks, parallel=2):
     if tasks == ["kunit"]:
-        return controller.choose(APP.checks.plan("app"), nodes, KUNIT, parallel)
-    return controller.choose(PLAN, nodes, PLAN.describe(tasks), parallel)
+        return controller.admit(APP.checks.plan("app"), candidate, KUNIT,
+                                dict(parallel=parallel, kunit=SIZE))
+    return controller.admit(PLAN, candidate, PLAN.describe(tasks), dict(parallel=parallel))
 
 
 def problems(plan, candidate, tasks):
-    return plan.host_issues(candidate.caps, tasks, host=candidate.host)
+    budget = candidate.host.resolve(candidate.caps)
+    return plan.host_issues(candidate.caps, tasks, budget=budget, size=SIZE)
 
 
 def node(name, qemu=True):
-    spec = Host(name, 8, 12, 6, 4096)
+    spec = Host(name, name)
     return controller.Node(
         spec,
         None,
@@ -49,7 +52,7 @@ def node(name, qemu=True):
             private_mounts=True,
             kernel="kernel",
             arch="arch",
-            cpus=8,
+            cpus=8, ram_gib=16,
             guest_missing=[] if qemu else ["virtme-run"],
             workspace_writable=True,
             python_zstd=True,
@@ -77,77 +80,54 @@ def node(name, qemu=True):
     )
 
 
-class Profiles(unittest.TestCase):
-    def test_cli_stays_inside_profile(self):
-        args = argparse.Namespace(
-            config=Path(__file__).resolve().parents[2] / "tools/profiles/config.example.toml",
-            profile=None, osak=False,
-            target=None,
-            jobs=24,
-            parallel=99,
-            guest_cpus=None,
-            memory=None,
-        )
-        name, hosts, width = load_profile(args)
-        self.assertEqual([host.target for host in hosts], ["worker.example.org"])
+class Hosts(unittest.TestCase):
+    def test_default_and_explicit_hosts_share_the_same_guest(self):
+        config = Path(__file__).resolve().parents[2] / "tools/config.example.toml"
+        args = parse_args(["check", "--config", str(config)])
+        primary, options = run_settings(args, APP)
+        self.assertEqual(primary, Host("primary", "worker.example.org"))
         caps = {"cpus": 40, "ram_gib": 250}
-        host = hosts[0].resolve(caps)
-        self.assertEqual(
-            (name, host.cpus, host.ram_gib, host.reserve_gib, width), ("fast", 24, 234, 16, 8)
-        )
-        args.jobs = None
-        _, hosts, _ = load_profile(args)
-        self.assertEqual(hosts[0].resolve(caps).cpus, 40)
-        args.profile = "shared"
-        name, hosts, width = load_profile(args)
-        self.assertEqual([host.target for host in hosts], ["large.example.org"])
-        self.assertEqual((name, hosts[0].cpus, hosts[0].ram_gib, width), ("shared", 16, 16, 4))
-        args.target = ["unlisted"]
-        with self.assertRaisesRegex(ValueError, "outside profile"):
-            load_profile(args)
+        budget = primary.resolve(caps)
+        self.assertEqual((budget.cpus, budget.ram_gib, budget.reserve_gib), (40, 234, 16))
+        args.host = "shared"
+        args.max_cpus = 10
+        args.max_memory_gib = 80
+        shared, limited = run_settings(args, APP)
+        self.assertEqual(shared, Host("shared", "large.example.org", 10, 16))
+        self.assertEqual(limited["kunit"], options["kunit"])
+        self.assertEqual(limited["kunit"], dict(cpus=8, memory_gib=8))
+        args.host = "primary"
+        args.max_memory_gib = 250
+        capped, _ = run_settings(args, APP)
+        self.assertEqual(capped.resolve(caps).ram_gib, 234)
 
-    def test_host_and_route_settings_cannot_request_another_environment(self):
+    def test_both_runners_select_only_configured_names(self):
         example = Path(__file__).parent / "fixtures/vms.toml"
-        with tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp) / "config.toml"
-            for before, after in (
-                ('[hosts.vm_a]', '[hosts.vm_a]\nimage = "other"'),
-                ('host = "vm_a"', 'host = "vm_a", image = "other"'),
-            ):
-                config.write_text(example.read_text().replace(before, after))
-                for command in ("check", "osak"):
-                    args = parse_args([command, "--config", str(config), "--profile", "vms"])
-                    with (self.subTest(command=command, setting=before),
-                          self.assertRaisesRegex(ValueError, "unknown host settings.*image")):
-                        load_profile(args)
+        for command in ("check", "osak"):
+            args = parse_args([command, "--config", str(example), "--host", "vm_b"])
+            host, options = run_settings(args, APP)
+            self.assertEqual(host, Host("vm_b", "check-vm-b", 6, 8))
+            self.assertEqual("kunit" in options, command == "check")
+            args.host = host.target
+            with self.assertRaisesRegex(ValueError, "unknown host"):
+                run_settings(args, APP)
 
-    def test_profile_rejects_unknown_transport(self):
-        example = Path(__file__).parent / "fixtures/vms.toml"
-        with tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp) / "config.toml"
-            config.write_text(example.read_text().replace('"rsync"', '"treesend"'))
-            args = parse_args(["check", "--config", str(config), "--profile", "vms"])
-            with self.assertRaisesRegex(ValueError, "unknown transport 'treesend'"):
-                load_profile(args)
-
-    def test_host_without_guest_limits_can_run_scans_but_not_kunit(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp) / "config.toml"
-            config.write_text(
-                'default="ci"\n[hosts.vm]\nssh="vm"\ncpus=8\nram_gib=10\n'
-                '[profiles.ci]\nparallel=2\nhosts=[{host="vm"}]\n'
-            )
-            args = parse_args(["check", "--config", str(config)])
-            _, (host,), _ = load_profile(args)
-            first, second = node("vm"), node("guest")
-            first.host = host
-            self.assertIs(choose([first, second], ["analyzer-build", "csa"], 2), first)
-            self.assertIs(choose([first, second], ["kunit"], 2), second)
-            with self.assertRaisesRegex(ValueError, "guest_cpus and guest_mib"):
-                controller.prepare(None, host, None, None, KUNIT, "app")
-            args.guest_cpus, args.memory = 2, 1024
-            _, (first.host,), _ = load_profile(args)
-            self.assertIs(choose([first, second], ["kunit"], 2), first)
+    def test_invalid_configuration_stops_before_execution(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "config.toml"
+        sample = 'default_host = "vm"\n[hosts.vm]\nssh = "worker"\n'
+        for data, message in (
+            (sample.replace("default_host", "default"), "unknown settings"),
+            (sample + "[profiles.fast]", "unknown settings"),
+            (sample + "guest_mib = 8192", "unknown settings"),
+            (sample.replace('"vm"', '"none"'), "default_host"),
+            (sample + '[hosts.other]\nssh = "worker"', "duplicate SSH target"),
+            (sample + 'max_cpus = true', "positive integer"),
+            (sample + 'max_memory_gib = 0', "positive integer"),
+            (sample + '[kunit]\nmemory_gib = -1', "positive integer"),
+        ):
+            path.write_text(data)
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, message):
+                load_config(path)
 
     def test_analyzer_probe_does_not_inspect_the_guest_runtime(self):
         with (patch.object(capabilities, "tool_inventory", return_value={}),
@@ -166,19 +146,19 @@ class Profiles(unittest.TestCase):
         run = plan.resolve(None)
         for missing in ("git", "make", "gcc"):
             with self.subTest(missing=missing):
-                first, second = node("first"), node("second")
-                first.caps["tools"][missing] = None
-                self.assertIs(controller.choose(plan, [first, second], run, 1), second)
+                candidate = node("vm")
+                candidate.caps["tools"][missing] = None
+                with self.assertRaisesRegex(RuntimeError, missing):
+                    controller.admit(plan, candidate, run, dict(parallel=1, kunit=SIZE))
 
     def test_lint_tools_participate_in_selection_and_worker_identity(self):
         plan = APP.checks.plan("app")
         run = plan.resolve(None)
-        first, second = node("first"), node("second")
+        first = node("first")
         self.assertIn("uvx", APP.checks.worker_tools)
         del first.caps["tools"]["uvx"]
-        self.assertIs(controller.choose(plan, [first, second], run, 2), second)
         with self.assertRaisesRegex(RuntimeError, "missing tools: uvx"):
-            controller.choose(plan, [first], run, 2)
+            controller.admit(plan, first, run, dict(parallel=2, kunit=SIZE))
 
     def test_fixed_stage_width_cannot_be_silently_truncated(self):
         launch = Mock()
@@ -196,7 +176,7 @@ class Profiles(unittest.TestCase):
             for run, flags in ((KUNIT, ["kunit"]),
                                (PLAN.resolve(["csa"]), ["shared"]),
                                (PLAN.resolve(["smatch"]), [])):
-                controller.prepare(stack, host, None, lambda: "binary", run, "app")
+                controller.prepare(stack, host, None, "binary", run, "app")
                 command.assert_called_with("_probe", "app", *flags)
 
     def test_guest_requires_a_loadable_module_for_the_selected_kernel(self):
@@ -232,25 +212,19 @@ class Profiles(unittest.TestCase):
         self.assertTrue(probe({"/usr/src/kernels/release/.config": "CONFIG_KUNIT_DEBUGFS=y"}))
         for disabled in ("# CONFIG_KUNIT_DEBUGFS is not set", "CONFIG_KUNIT_DEBUGFS=n",
                          "# CONFIG_DEBUG_FS is not set"):
-            first, second = node("first"), node("second")
+            first = node("first")
             first.caps["kunit_debugfs"] = probe({"/boot/config-release": disabled})
             self.assertIs(first.caps["kunit_debugfs"], False)
-            self.assertEqual(choose([first, second], ["kunit"], 1), second)
+            with self.assertRaisesRegex(RuntimeError, "debugfs"):
+                admit(first, ["kunit"])
             self.assertFalse(problems(PLAN, first, ["analyzer-build", "csa"]))
 
     def test_missing_kunit_module_only_excludes_guest_hosts(self):
-        for tasks in (["kunit"],):
-            first, second = node("first"), node("second")
-            first.caps["kunit_module"] = None
-            self.assertEqual(choose([first, second], tasks, 1), second)
-            self.assertFalse(problems(PLAN, first, ["analyzer-build", "csa"]))
-
-    def test_primary_can_shrink_the_build_without_shrinking_the_guest(self):
-        first, second = node("small"), node("large")
-        for candidate, ram in ((first, 6), (second, 9)):
-            candidate.host = Host(candidate.host.target, 16, ram, 16, 2048)
-        self.assertEqual(resources.build_memory_gib(16), 9)
-        self.assertEqual(choose([first, second], ["kunit"], 1), first)
+        candidate = node("vm")
+        candidate.caps["kunit_module"] = None
+        with self.assertRaisesRegex(RuntimeError, "loadable KUnit"):
+            admit(candidate, ["kunit"])
+        self.assertFalse(problems(PLAN, candidate, ["analyzer-build", "csa"]))
 
     def test_compiler_width_fits_ram_even_for_a_serial_run(self):
         calls = []
@@ -258,34 +232,22 @@ class Profiles(unittest.TestCase):
         run_tasks(assignment.tasks, 32, 1, {}, lambda task, jobs: calls.append((task, jobs)),
                   dependencies=assignment.dependencies, ram_gib=8)
         self.assertEqual(calls, [("analyzer-build", 14), ("csa", 14)])
-        tiny, usable = node("tiny"), node("usable")
-        tiny.host = Host("tiny", 8, 1, 4, 1024)
-        tasks = ["smatch", "coccicheck"]
-        self.assertEqual(choose([tiny, usable], tasks, 2), usable)
+        tiny = node("tiny")
+        tiny.host = Host("tiny", "tiny", max_memory_gib=1)
+        with self.assertRaisesRegex(RuntimeError, "insufficient RAM"):
+            admit(tiny, ["smatch", "coccicheck"])
 
-    def test_fixed_ram_budget_is_shared_by_primary_selection_and_worker(self):
-        first, second = node("small"), node("large")
-        for candidate, total in ((first, 10), (second, 16)):
-            candidate.caps["ram_gib"] = total
-            configured = Host(candidate.host.target, 8, 10, 4, 8192)
-            candidate.host = configured.resolve(candidate.caps)
-
-        self.assertEqual((first.host.ram_gib, second.host.ram_gib), (8, 10))
-        chosen = choose([first, second], ["kunit"], 1)
-        self.assertEqual(chosen, second)
-        self.assertEqual(kunit.guest_memory_gib(8192), 9)
-        self.assertEqual(kunit.guest_memory_gib(8193), 10)
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            patch.object(resources, "Path", return_value=Path(tmp)),
-            patch.object(resources, "memory_kib", return_value=12 << 20) as memory,
-        ):
-            stop = threading.Event()
-            with self.assertRaisesRegex(ValueError, "target budget is 8 GiB"):
-                with resources.reserve_memory(9, stop, 1, first.host.ram_gib):
-                    self.fail("over-budget guest was admitted")
-            with resources.reserve_memory(9, stop, 1, second.host.ram_gib):
-                memory.assert_called_once_with("MemAvailable")
+    def test_kunit_must_fit_the_run_including_qemu(self):
+        vm = node("vm")
+        vm.host = Host("vm", "vm", 8, 10)
+        vm.caps["ram_gib"] = 10
+        options = dict(parallel=None, kunit=dict(cpus=4, memory_gib=8))
+        plan = APP.checks.plan("app")
+        with self.assertRaisesRegex(RuntimeError, "needs 9 GiB including QEMU, budget 8 GiB"):
+            controller.admit(plan, vm, KUNIT, options)
+        vm.caps["ram_gib"] = 16
+        actual = controller.admit(plan, vm, KUNIT, options)
+        self.assertEqual((actual["ram_gib"], actual["kunit"]), (10, options["kunit"]))
 
     def test_app_scans_and_checks_have_independent_inventories(self):
         run = PLAN.resolve(None)
@@ -322,30 +284,22 @@ class Profiles(unittest.TestCase):
             self.assertTrue(run.shared)
             self.assertTrue(problems(PLAN, limited, run.tasks))
 
-    def test_single_build_and_database_affinity(self):
-        helper, primary = node("one", False), node("two")
+    def test_entire_plan_uses_one_host_and_the_requested_concurrency(self):
+        candidate = node("vm")
         planner = APP.checks.plan("app")
         run = planner.resolve(None)
-        chosen = controller.choose(planner, [helper, primary], run, 4)
-        self.assertIs(chosen, primary)
-        self.assertIsNone(helper.assignment)
-        self.assertEqual(primary.assignment.tasks, run.tasks)
-        self.assertEqual(primary.width, 4)
-        with self.assertRaisesRegex(RuntimeError, "no host can run"):
-            choose([node("missing", False)], ["kunit"], 2)
+        for limit in (None, 2):
+            settings = controller.admit(planner, candidate, run, dict(parallel=limit, kunit=SIZE))
+            self.assertIs(candidate.assignment, run)
+            self.assertEqual(settings["parallel"], limit or len(run.jobs))
+        with self.assertRaisesRegex(RuntimeError, "virtme-run"):
+            admit(node("missing", False), ["kunit"])
 
     def test_analyzer_build_and_consumers_share_a_host_without_qemu(self):
-        main, helper = node("one", False), node("two", False)
+        candidate = node("one", False)
         tasks = ["analyzer-build", "csa", "clang-tidy", "cppcheck", "sparse", "smatch"]
-        self.assertIs(choose([main, helper], tasks, 2), main)
-        self.assertEqual(main.assignment.tasks, tasks)
-        self.assertIsNone(helper.assignment)
-
-    def test_single_independent_stage_stays_on_the_preferred_host(self):
-        primary, helper = node("preferred"), node("helper")
-        self.assertEqual(choose([primary, helper], ["smatch"], 2), primary)
-        self.assertEqual(primary.assignment.tasks, ["smatch"])
-        self.assertIsNone(helper.assignment)
+        admit(candidate, tasks)
+        self.assertEqual(candidate.assignment.tasks, tasks)
 
     def test_scan_probe_saves_deferred_checks_and_rejects_missing_or_failed_scans(self):
         candidate = node("worker")
@@ -371,14 +325,12 @@ class Profiles(unittest.TestCase):
         for task, tool in (("analyzer-build", "gcc"),
                            ("kunit", "make"), ("kunit", "gcc")):
             with self.subTest(task=task, tool=tool):
-                incomplete, ready = node("one"), node("two")
+                incomplete = node("one")
                 incomplete.caps["tools"][tool] = None
                 tasks = PLAN.resolve(["csa"]).tasks if task == "analyzer-build" else [task]
-                chosen = choose([incomplete, ready], tasks, 2)
-                self.assertEqual(chosen, ready)
-                self.assertEqual(ready.assignment.tasks, tasks)
-                with self.assertRaisesRegex(RuntimeError, "no host can run"):
-                    choose([incomplete], tasks, 2)
+                with self.assertRaisesRegex(RuntimeError, tool):
+                    admit(incomplete, tasks)
+                self.assertIsNone(incomplete.assignment)
 
     def test_runtime_checks_require_binaries_and_permissions(self):
         env = {"PATH": "/bin"}
@@ -399,22 +351,25 @@ class Profiles(unittest.TestCase):
             run.side_effect = subprocess.TimeoutExpired("probe", 10)
             self.assertFalse(capabilities.runtime_ready(env))
 
-    def test_runtime_fallback_selects_one_capable_host(self):
-        unusable, limited, ready = map(node, ("bad", "limited", "ready"))
+    def test_incompatible_runtime_stops_before_assignment(self):
+        unusable, limited = node("bad"), node("limited")
         unusable.caps["stage_runtime"] = False
         limited.caps["private_mounts"] = False
         self.assertTrue(problems(PLAN, unusable, ["kunit"]))
         self.assertFalse(problems(PLAN, limited, ["kunit"]))
         self.assertFalse(problems(PLAN, limited, ["sparse"]))
         tasks = ["analyzer-build", "csa", "smatch"]
-        self.assertEqual(choose([unusable, limited, ready], tasks, 3), ready)
+        for candidate in (unusable, limited):
+            with self.assertRaises(RuntimeError):
+                admit(candidate, tasks)
         self.assertIsNone(limited.assignment)
         self.assertIsNone(unusable.assignment)
 
     def test_primary_without_uv_can_run_kunit_alone(self):
         primary = node("one")
         primary.caps["tools"]["uv"] = None
-        self.assertEqual(choose([primary], ["kunit"], 1), primary)
+        admit(primary, ["kunit"])
+        self.assertIs(primary.assignment, KUNIT)
 
     def test_export_needs_all_declared_packages(self):
         env = {"COCCINELLE_DIR": "/kernel", "PATH": "/bin"}
@@ -435,37 +390,18 @@ class Profiles(unittest.TestCase):
         for tasks in (["kunit"], ["sparse"], ["kunit", "sparse"]):
             self.assertFalse(problems(PLAN, incomplete, tasks))
 
-    def test_guest_overrides_use_only_selected_hosts(self):
+    def test_guest_size_is_never_silently_truncated(self):
         example = Path(__file__).parent / "fixtures/vms.toml"
-        args = parse_args(
-            [
-                "check",
-                "--config",
-                str(example),
-                "--profile",
-                "vms",
-                "--target",
-                "check-vm-a",
-                "--guest-cpus",
-                "8",
-                "--memory",
-                "9216",
-            ]
-        )
-        _, hosts, _ = load_profile(args)
-        self.assertEqual(
-            [(h.target, h.guest_cpus, h.guest_mib) for h in hosts], [("check-vm-a", 8, 9216)]
-        )
-        args.target = None
-        _, hosts, _ = load_profile(args)
-        primary, helper = [node(h.target) for h in hosts]
-        primary.host, helper.host = hosts
-        with self.assertRaisesRegex(RuntimeError, "no host can run"):
-            choose([helper], ["kunit"], 1)
-        selected = choose([helper, primary], ["kunit"], 2)
-        self.assertIs(selected, primary)
-        self.assertIsNone(helper.assignment)
-        self.assertEqual(primary.assignment.tasks, ["kunit"])
+        args = parse_args(["check", "--config", str(example), "--max-cpus", "4"])
+        candidate = node("vm")
+        candidate.host, options = run_settings(args, APP)
+        plan = APP.checks.plan("app")
+        with self.assertRaisesRegex(RuntimeError, "needs 6 vCPUs, budget 4"):
+            controller.admit(plan, candidate, KUNIT, options)
+        args.kunit_cpus, args.kunit_memory_gib = 2, 9
+        candidate.host, options = run_settings(args, APP)
+        actual = controller.admit(plan, candidate, KUNIT, options)
+        self.assertEqual(actual["kunit"], dict(cpus=2, memory_gib=9))
 
     def test_memory_limit_is_shared_and_released_after_a_stage(self):
         stop = threading.Event()
@@ -550,29 +486,30 @@ except BrokenPipeError:
                     self.assertEqual(record.call_args.args[1]["state"], "INCOMPLETE")
                     self.assertEqual(released, [True])
 
-    def test_workspace_timeout_allows_the_next_profile_host(self):
-        report = self.check_fallback_host()
-        self.assertEqual(report["state"], "PASS")
-        self.assertEqual(report["errors"], [])
-
-    def test_failed_probe_cleanup_survives_successful_fallback(self):
-        error = "busy: remote workspace cleanup unconfirmed"
-        report = self.check_fallback_host(RuntimeError(error))
+    def test_workspace_timeout_ends_the_run_on_the_selected_host(self):
+        report = self.check_host(timeout=True)
         self.assertEqual(report["state"], "INCOMPLETE")
-        self.assertEqual(report["errors"], [dict(kind="infrastructure", message=error)])
-        self.assertTrue(all(row["state"] == "PASS" for row in report["stages"]))
+        self.assertEqual(report["target"], "ready")
+        self.assertIn("workspace startup timed out", report["errors"][0]["message"])
+        self.assertTrue(all(row["state"] == "INCOMPLETE" for row in report["stages"]))
+
+    def test_failed_probe_cleanup_preserves_both_errors(self):
+        error = "remote workspace cleanup unconfirmed"
+        report = self.check_host(timeout=True, cleanup_error=RuntimeError(error))
+        self.assertEqual(report["state"], "INCOMPLETE")
+        self.assertEqual(report["errors"][1], dict(kind="infrastructure", message=error))
 
     def test_ctrl_c_requests_collection_and_cannot_record_a_pass(self):
         previous = signal.getsignal(signal.SIGINT)
-        report = self.check_fallback_host(interrupt=True)
+        report = self.check_host(interrupt=True)
         self.assertIs(signal.getsignal(signal.SIGINT), previous)
         self.assertEqual(report["state"], "INCOMPLETE")
         self.assertEqual(report["errors"], [dict(kind="infrastructure", message="interrupted")])
 
-    def check_fallback_host(self, cleanup_error=None, *, interrupt=False):
-        first, ready = node("busy"), node("ready")
-        args = argparse.Namespace(ref=None, only=None, base="base", timeout=60,
-                                  kunit_backend="qemu", keep_logs=False)
+    def check_host(self, *, timeout=False, cleanup_error=None, interrupt=False):
+        ready = node("ready")
+        args = argparse.Namespace(ref=None, only=None, base="base")
+        options = dict(only=None, timeout=60, parallel=1, kunit=SIZE)
 
         def collect(node, meta, options, out, stop, record):
             self.assertEqual(node.host.target, "ready")
@@ -587,8 +524,8 @@ except BrokenPipeError:
             return []
 
         def prepare(candidate, host, *args):
-            self.assertNotEqual(host.target, "spare")
-            if host == first.host:
+            self.assertIs(host, ready.host)
+            if timeout:
                 if cleanup_error:
                     candidate.callback(Mock(side_effect=cleanup_error))
                 raise RuntimeError("workspace startup timed out")
@@ -597,25 +534,24 @@ except BrokenPipeError:
         with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             out = Path(tmp)
             for key, value in dict(
-                load_profile=("vms", [first.host, ready.host, node("spare").host], 1),
                 environment_key="fingerprint", prepare_transfer=Mock(),
                 select_source=Source(out, "head", "head"), git=b"tree",
             ).items():
                 stack.enter_context(patch.object(controller, key, return_value=value))
             verify = stack.enter_context(patch.object(controller, "verify_collected"))
-            stack.enter_context(patch.object(controller, "prepare", side_effect=prepare))
-            stack.enter_context(patch.object(controller, "collect", side_effect=collect))
-            status = controller.with_target(args, out, out, project=APP)
-            self.assertEqual(status, 130 if interrupt else int(cleanup_error is not None))
-            self.assertEqual(verify.call_count, int(not interrupt and cleanup_error is None))
+            probe = stack.enter_context(patch.object(controller, "prepare", side_effect=prepare))
+            worker = stack.enter_context(patch.object(controller, "collect", side_effect=collect))
+            status = controller.with_target(args, out, out, ready.host, options, project=APP)
+            probe.assert_called_once()
+            self.assertEqual(worker.call_count, int(not timeout))
+            self.assertEqual(status, 130 if interrupt else int(timeout))
+            self.assertEqual(verify.call_count, int(not interrupt and not timeout))
             report = json.loads((out / "summary.json").read_bytes())
             self.assertEqual(report["started_at_ns"], json.loads(
                 (out / "input.json").read_bytes())["started_at_ns"])
-            self.assertEqual(report["unavailable"], {"busy": "workspace startup timed out"})
-            self.assertEqual({row["host"] for row in report["stages"]}, {"ready"})
+            self.assertEqual({row["target"] for row in report["stages"]}, {"ready"})
             self.assertIn("lint", report["expected"])
-            self.assertEqual(json.loads((out / "progress.json").read_bytes())["owners"]["lint"],
-                             "ready")
+            self.assertEqual(json.loads((out / "progress.json").read_bytes())["target"], "ready")
             return report
 
     def test_interruption_kills_worker_that_ignores_eof(self):
@@ -728,12 +664,12 @@ for _ in range(60):
                 issues = controller.collect(
                     n,
                     {"snapshot": "head"},
-                    {"timeout": 10, "kunit_backend": "invalid"},
+                    {"timeout": 10, "kunit": {}},
                     out,
                     threading.Event(),
                     lambda _, row: rows.append(row),
                 )
-            reason = "KUnit requires the QEMU backend"
+            reason = "invalid KUnit VM size"
             self.assertEqual(issues, [f"vm: worker failed: {reason} (see host/console.log)"])
             self.assertIn(reason, (n.folder / "console.log").read_text())
             self.assertEqual(
@@ -747,7 +683,7 @@ for _ in range(60):
             n = node("vm")
             args = argparse.Namespace(
                 ref=None, only=None, base="base",
-                timeout=60, kunit_backend="qemu",
+                timeout=60,
             )
 
             def collect(node, meta, options, out, stop, record):
@@ -757,14 +693,15 @@ for _ in range(60):
 
             with contextlib.ExitStack() as mocks:
                 for key, value in dict(
-                    load_profile=("vms", [n.host], 2), prepare_transfer=Mock(),
+                    prepare_transfer=Mock(),
                     select_source=Source(out, "head", "head"),
                     git=b"tree",
                     prepare=n, environment_key='b' * 64,
                 ).items():
                     mocks.enter_context(patch.object(controller, key, return_value=value))
                 mocks.enter_context(patch.object(controller, "collect", side_effect=collect))
-                status = controller.with_target(args, out, out, project=APP)
+                options = dict(only=None, timeout=60, parallel=2, kunit=SIZE)
+                status = controller.with_target(args, out, out, n.host, options, project=APP)
             self.assertNotEqual(status, 0)
             report = json.loads((out / "summary.json").read_bytes())
             self.assertEqual(

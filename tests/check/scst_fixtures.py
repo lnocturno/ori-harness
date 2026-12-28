@@ -117,15 +117,14 @@ class ReportFixture:
         stamp = len(list(self.root.iterdir())) + 1
         folder = self.root / str(stamp)
         folder.mkdir()
-        identity = dict(schema=SCHEMA, project="scst", binding="scst", profile="vm",
+        identity = dict(schema=SCHEMA, project="scst", binding="scst", host="vm",
                         started_at_ns=stamp, target="vm", kernel="release",
                         head=self.head, snapshot=self.head,
                         tree=git(self.repo, "rev-parse", f"{self.head}^{{tree}}").decode().strip())
-        options = dict(only=None, parallel=2, timeout=300)
-        host = dict(target="vm", cpus=4, ram_gib=12, guest_cpus=2, memory=4096)
+        options = dict(only=None, parallel=2, timeout=300, max_cpus=4, max_memory_gib=12)
         manifest = dict(**identity, base=self.base, transport="rsync", options=options,
                         working_changes=[],
-                        configured_hosts=[host], remote=str(folder), environment="b" * 64,
+                        remote=str(folder), environment="b" * 64,
                         execution_sha256=runner_digest(PROJECT))
         planner = CHECKS.plan("scst")
         run = planner.resolve(None)
@@ -133,7 +132,7 @@ class ReportFixture:
         rows = [command_row(folder, n, self.head) for n in run.commands]
         rows.append(self.patch_row(folder, manifest))
         if run.guest:
-            options["kunit_backend"] = "qemu"
+            options["kunit"] = dict(cpus=2, memory_gib=4)
             guest = GuestFixture()
             guest.prepare(folder, manifest)
             guest.receipt(failed=failed == "kunit-run")
@@ -141,7 +140,7 @@ class ReportFixture:
             rows += [guest.built, guest.row]
         rows.append(lint_row(folder, manifest, ["git diff --check", "scs_lint", "source"]))
         for row in rows:
-            row["host"] = manifest["target"]
+            row["target"] = manifest["target"]
         files = ["scst/src/scst_main.c"]
         dump(folder / "lint/result.json", dict(tool="scs_lint", outcome="clean", exit_code=0,
                                                 remaining=0, selected_files=files,

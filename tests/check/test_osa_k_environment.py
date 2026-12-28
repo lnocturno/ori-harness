@@ -15,7 +15,7 @@ from integrations.osa_k import cli, compilation, discovery
 from integrations.osa_k import reports as evidence
 from ori.check import controller, worker
 from ori.check.common import dump, git, oid, read_object
-from ori.check.profile import Host
+from ori.check.hosts import Host
 from ori.check.report import analyzer_details
 from ori.osak import analyzers
 from ori.osak.inventory import inventory as host_inventory
@@ -122,7 +122,7 @@ class Environment(unittest.TestCase):
 
     def test_reuse_needs_matching_observations_before_and_after_export(self):
         project = fixture("osak:app")
-        host = Host("worker", 4, 8, None, None)
+        host = Host("worker", "worker")
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         digest = "a" * 64
         receipt = dict(head="head", snapshot="head", options=dict(only=["cppcheck"], timeout=60),

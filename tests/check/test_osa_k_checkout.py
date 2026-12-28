@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from ori.check import controller
 from ori.check.common import dump
-from ori.check.profile import Host
+from ori.check.hosts import Host
 from ori.osak import analyzers
 from projects import description
 
@@ -25,7 +25,7 @@ class CheckoutTests(unittest.TestCase):
 
     def test_self_test_reuse_requires_the_correct_named_checkout_probe(self):
         project = description("osa-k")
-        host = Host("worker", 4, 8, None, None)
+        host = Host("worker", "worker")
         probes = {"python": {"sha256": {"fixture": "digest"}}}
         receipt = dict(head="head", snapshot="head", options=dict(only=None, timeout=60),
                        checkout_probe=probes)

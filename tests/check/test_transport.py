@@ -16,7 +16,7 @@ from ori.check.bundle import build_runner
 from ori.check.common import git, oid
 from ori.check.controller import Node
 from ori.check.fingerprint import fingerprint
-from ori.check.profile import Host
+from ori.check.hosts import Host
 from ori.check.project import bound_project
 from ori.check.snapshot import select_source, snapshot
 from ori.check.transport import prepare_transfer
@@ -75,7 +75,7 @@ class TransportDeadlines(unittest.TestCase):
                     self.assertNotEqual(selected, fingerprint(extra_env=scope, tree_env=tree))
 
     def test_worker_and_identity_use_the_same_remote_python(self):
-        host = Host("vm", 4, 8, 2, 2048)
+        host = Host("vm", "vm")
         node = Node(host, Path("."), "/work", {})
         checks = fixture("sdk").checks
         self.assertEqual(node.command("_probe", "sdk")[-2:],
@@ -132,7 +132,7 @@ class TransportDeadlines(unittest.TestCase):
             self.assertFalse(Path(actual).exists())
 
     def test_pack_upload_sets_idle_and_overall_deadlines(self):
-        host = Host("vm", 4, 8, 2, 2048)
+        host = Host("vm", "vm")
         node = Node(host, Path("."), "/work", {})
         with patch.object(transport, "run_transfer") as transfer:
             transport.send_packs(Path("packs"), node, threading.Event(), 600)
@@ -209,7 +209,7 @@ class GitDelivery(unittest.TestCase):
         run = self.tmp / name
         run.mkdir()
         build_runner(run / "ori-check", fixture("app"))
-        node = Node(Host("fixture", 4, 8, 2, 2048), run, str(run), {})
+        node = Node(Host("fixture", "fixture"), run, str(run), {})
         try:
             send(node, threading.Event(), 30)
         except Exception:
@@ -306,7 +306,8 @@ class GitDelivery(unittest.TestCase):
         self.assertEqual(revision, (oid(self.root), True))
         args = parse_args(["check", "--repo", str(self.root), "--reuse"])
         project = bound_project(self.root, revision[0])
-        self.assertIsNone(cli.prior_result(args, self.root, self.tmp, revision, project))
+        self.assertIsNone(cli.prior_result(args, self.root, self.tmp, revision, project,
+                                           Host("vm", "vm"), {}))
         selected = select_source(self.root, None, self.tmp / "wip")
         module = selected.repo / "app/lib"
         self.assertEqual(git(module, "show", "HEAD:local.h"), b"new header")
@@ -368,7 +369,7 @@ class GitDelivery(unittest.TestCase):
                 out = self.tmp / f"local-{keep}"
                 folder = out / "host"
                 folder.mkdir(parents=True)
-                node = Node(Host("fixture", 4, 8, 2, 2048), folder, str(remote), {})
+                node = Node(Host("fixture", "fixture"), folder, str(remote), {})
                 node.assignment = app_run([row["name"] for row in rows])
                 meta = dict(snapshot="head", keep_logs=keep)
                 with patch.object(node, "command", return_value=["printf", "%s\\n", lines]):
@@ -426,7 +427,9 @@ class GitDelivery(unittest.TestCase):
         self.assertTrue((dest / "app/lib/extra").is_file())
 
     def test_plan_and_local_reuse_do_not_build_a_worker(self):
-        args = ["--repo", str(self.root), "--base", self.base, "--ref", "HEAD"]
+        config = Path(__file__).parent / "fixtures/vms.toml"
+        args = ["--repo", str(self.root), "--base", self.base, "--ref", "HEAD",
+                "--config", str(config)]
         with (patch.object(controller, "build_runner") as build,
               patch.object(cli, "prior_result", return_value=0)):
             self.assertEqual(cli.local(parse_args(["check", "plan", *args])), 0)
@@ -443,13 +446,11 @@ class GitDelivery(unittest.TestCase):
             self.assertEqual(head, self.base)
             git(repo, "branch", "-f", "topic", "HEAD")
 
-        # Stop at host selection after the controller records the selected tree.
+        args.config = Path(__file__).parent / "fixtures/vms.toml"
         with (patch.object(cli, "lookup", side_effect=miss) as lookup,
-              patch.object(cli, "load_profile", return_value=("fast", [], 1)),
-              patch.object(controller, "load_profile", return_value=("fast", [], 1)),
-              patch.object(controller, "build_runner") as build):
+              patch.object(controller, "prepare", side_effect=RuntimeError("offline")) as probe):
             self.assertEqual(cli.local(args), 1)
-        build.assert_not_called()
+        self.assertEqual(probe.call_args.args[1].target, "check-vm-a")
         lookup.assert_called_once()
         self.assertNotEqual(oid(self.root), self.base)
         manifest = json.loads(next(reports.glob("*/input.json")).read_bytes())
@@ -462,13 +463,15 @@ class GitDelivery(unittest.TestCase):
         (self.root / "untracked").write_text("checked root")
         (self.child / "value").write_text("checked child")
         original = oid(self.root)
-        options = argparse.Namespace(ref=None, only=None, base="base", timeout=60,
-                                     kunit_backend="qemu", keep_logs=False)
+        args = argparse.Namespace(ref=None, only=None, base="base")
+        options = dict(only=None, timeout=60, parallel=None)
         out = self.tmp / "report"
         out.mkdir()
-        with patch.object(controller, "load_profile", return_value=("fast", [], 1)):
+        with patch.object(controller, "prepare", side_effect=RuntimeError("offline")):
             project = bound_project(self.root, self.base)
-            self.assertEqual(controller.with_target(options, self.root, out, project=project), 1)
+            result = controller.with_target(args, self.root, out, Host("vm", "vm"), options,
+                                            project=project)
+            self.assertEqual(result, 1)
         manifest = json.loads((out / "input.json").read_bytes())
         (self.root / "untracked").write_text("new root edits")
         (self.child / "value").write_text("new child edits")
@@ -495,16 +498,15 @@ class GitDelivery(unittest.TestCase):
 
     def test_planning_error_also_keeps_dirty_input(self):
         (self.root / "untracked").write_text("WIP")
-        options = argparse.Namespace(ref=None, only=None, base="base", timeout=60,
-                                     kunit_backend="qemu", keep_logs=False)
+        args = argparse.Namespace(ref=None, only=None, base="base")
+        options = dict(only=None, timeout=60, parallel=None)
         out = self.tmp / "planning-error"
         out.mkdir()
-        with (patch.object(controller, "load_profile", return_value=("fast", [], 1)),
-              patch.object(fixture("app").checks.planner, "resolve",
+        with (patch.object(fixture("app").checks.planner, "resolve",
                            side_effect=ValueError("invalid registry")),
               self.assertRaisesRegex(ValueError, "invalid registry")):
             project = bound_project(self.root, self.base)
-            controller.with_target(options, self.root, out, project=project)
+            controller.with_target(args, self.root, out, Host("vm", "vm"), options, project=project)
         self.assertTrue((out / "repair-packs/manifest.json").is_file())
 
     def test_ref_uses_local_module_storage_from_uninitialized_worktree(self):

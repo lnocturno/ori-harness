@@ -46,7 +46,7 @@ class GuestEvidence(GuestFixture, unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.prepare(root, dict(snapshot=SNAPSHOT, remote=str(root),
                                 started_at_ns=123, kernel="release",
-                                options=dict(guest_cpus=2, memory=4096)))
+                                options=dict(kunit=dict(cpus=2, memory_gib=4))))
 
     def test_build_and_guest_use_separate_budgets_and_the_native_targets(self):
         cmd = self.stage.call_args.args[2]
