@@ -167,7 +167,7 @@ class FixPublicationTest(PublicationFixture):
         tick.schedule(db, ([], [(job, [member])], set(), []), db)
         with db:
             db.execute("UPDATE attempts SET thread=?, started=unixepoch()", (thread,))
-        author.capture(db, 1, job, self.repo, [member])
+        author.capture(db, 1, self.author, [member], {1: self.api.discussion_snapshot(1)})
         return db, member
 
     def test_scheduled_submission_cannot_omit_or_replace_the_guard(self):

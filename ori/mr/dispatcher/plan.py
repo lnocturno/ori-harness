@@ -34,9 +34,9 @@ def candidates(name, entry, project, data, state, *, errors=None):
     """Retain the monitor filters. Author work has a separate project scope."""
     scope = data["scope"]
     prefix = "#" if project.forge == "github" else "!"
-    reviews, fixes, busy = [], [], set()
-    rows = {r["iid"]: r for r in data["requests"]}
-    for iid, row in rows.items():
+    reviews, busy = [], set()
+    for row in data["requests"]:
+        iid = row["iid"]
         if row["draft"] or row.get("error"):
             continue
         assess(state, row, data, review_existing=entry.review_existing,
@@ -61,37 +61,45 @@ def candidates(name, entry, project, data, state, *, errors=None):
                             f"REVIEW {name} {prefix}{iid}", row["web_url"],
                             row["version"]["head"], retry_reason=retry))
 
-    if {"dev", "series", "check", "publish"}.issubset(project.capabilities):
-        # A missing edge makes the entire author graph unsafe to split.
-        # Independently pinned reviews can still proceed.
-        try:
-            groups = list(stacks.assignments(state, data))
-        except inventory.ERRORS as exc:
-            if errors is None:
-                raise
-            errors.append(f"{name} autofix: {exc}")
-            return reviews, fixes, busy
-        for group in groups:
-            if any(r["reason"] == "target_moved" for r in group):
-                continue
-            root = group[0]
-            members = tuple(r["iid"] for r in group)
-            # Ignore reservations and ages when recognizing a completed stack.
-            inputs = []
-            for r in group:
-                item = rows[r["iid"]]
-                threads = sorted((d["id"], d["fingerprint"]) for d in item["discussions"]
-                                 if d["id"] in r["threads"])
-                inputs.append([r["iid"], r["version"]["id"], r["target_tip"],
-                               r["failed_ci"], threads, r["review_started"]])
-            iid = root["iid"]
-            job = Task("autofix", name, scope, iid, members, root["version"]["id"],
-                       digest([scope, inputs]), f"AUTOFIX {name} {prefix}{iid}",
-                       root["web_url"], root["version"]["head"],
-                       tuple((r["iid"], r["version"]["id"], r["version"]["head"], r["parent"])
-                             for r in group if r["review_started"]))
-            fixes.append((job, group))
+    # A missing edge makes the author graph unsafe to split. Independently
+    # pinned reviews can still proceed.
+    try:
+        fixes = list(autofixes(name, project, data, state))
+    except inventory.ERRORS as exc:
+        if errors is None:
+            raise
+        errors.append(f"{name} autofix: {exc}")
+        fixes = []
     return reviews, fixes, busy
+
+
+def autofixes(name, project, data, state):
+    """Use the same stack identity at discovery and at worker start."""
+    if not {"dev", "series", "check", "publish"}.issubset(project.capabilities):
+        return
+    scope = data["scope"]
+    prefix = "#" if project.forge == "github" else "!"
+    rows = {r["iid"]: r for r in data["requests"]}
+    for group in stacks.assignments(state, data):
+        if any(r["reason"] == "target_moved" for r in group):
+            continue
+        root = group[0]
+        members = tuple(r["iid"] for r in group)
+        # Ignore reservations and ages when recognizing a completed stack.
+        inputs = []
+        for r in group:
+            item = rows[r["iid"]]
+            threads = sorted((d["id"], d["fingerprint"]) for d in item["discussions"]
+                             if d["id"] in r["threads"])
+            inputs.append([r["iid"], r["version"]["id"], r["target_tip"],
+                           r["failed_ci"], threads, r["review_started"]])
+        iid = root["iid"]
+        job = Task("autofix", name, scope, iid, members, root["version"]["id"],
+                   digest([scope, inputs]), f"AUTOFIX {name} {prefix}{iid}",
+                   root["web_url"], root["version"]["head"],
+                   tuple((r["iid"], r["version"]["id"], r["version"]["head"], r["parent"])
+                         for r in group if r["review_started"]))
+        yield job, group
 
 
 def observe():

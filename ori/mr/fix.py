@@ -84,7 +84,9 @@ class Author:
         self.api = api
 
     def inspect(self, iid, *, undo=None):
-        item = self.api.discussion_snapshot(iid)
+        return self.inspect_snapshot(iid, self.api.discussion_snapshot(iid), undo=undo)
+
+    def inspect_snapshot(self, iid, item, *, undo=None):
         user = self.api.user_id
         require(item["iid"] == iid and item["state"] == "open" and item["version"],
                 "expected an open request with a current revision")
