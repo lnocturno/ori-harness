@@ -124,9 +124,9 @@ def acquire(db, ident, thread, job):
     return dict(status="PASS", claimed=False, reason=reason)
 
 
-def review_completed(row, job):
+def review_receipt(row, job):
     with journal.reader() as db:
-        return journal.ReviewJournal(db, job.scope).completed(
+        return journal.ReviewJournal(db, job.scope).receipt(
             job.iid, job.version, label(row["id"], row["thread"])
         )
 
@@ -156,10 +156,10 @@ def finish(db, row, turn, terminal):
         reason = terminal
     if row["started"] and job.kind == "review":
         info["released"] = release(row, job)
-        receipt = review_completed(row, job)
+        receipt = review_receipt(row, job)
         if receipt:
             info["review"] = receipt
-            reason = None
+            reason = receipt.get("retry_reason")
         else:
             reason = reason or "missing review receipt"
     elif row["started"]:

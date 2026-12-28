@@ -37,11 +37,10 @@ def classify(item, last, claim, *, review_existing, include_own, user_id, now):
         item.get("changed_agent_threads")
         or item.get("pending_resolutions")
         or item.get("pending_publications")
-        or item.get("newly_missing_agent_threads")
     ):
         reason = "threads_changed"
     elif last["kind"] == "reviewed" and item.get("missing_agent_threads"):
-        reason = "blocked_missing_threads"
+        reason = "missing_threads"
     elif (
         last["kind"] == "reviewed"
         and "discussions" in item
@@ -54,7 +53,7 @@ def classify(item, last, claim, *, review_existing, include_own, user_id, now):
     action = None
     if reason == "unfinished":
         action = plan["action"]
-    elif reason in ("threads_changed", "completion_pending"):
+    elif reason in ("threads_changed", "missing_threads", "completion_pending"):
         action = "follow_up"
     elif reason == "changed" and can_review_incrementally(last, item):
         action = "incremental_review"

@@ -48,6 +48,10 @@ def fingerprint(version, status, notes, outdated):
     ]])
 
 
+def missing_reason(ids):
+    return "Missing review threads: " + ", ".join(ids)
+
+
 def summarize_threads(state, item, user_id):
     iid = item["iid"]
     owned = registered(state.db, state.scope, iid)
@@ -96,21 +100,12 @@ def summarize_threads(state, item, user_id):
                     pending_resolutions.append(key)
     changed = sorted(key for key in threads if threads[key] != previous.get(key))
     outstanding = sorted(key for key, state in threads.items() if state != "resolved")
-    missing = {key for key, state in threads.items() if state == "missing"}
-    reported = {
-        row[0]
-        for row in state.db.execute(
-            "SELECT discussion FROM reported_missing_threads WHERE scope=? AND iid=?",
-            (state.scope, iid),
-        )
-    }
     item.update(
         threads_at=digest(threads),
         changed_agent_threads=changed,
         pending_resolutions=sorted(pending_resolutions),
         outstanding_agent_threads=outstanding,
-        missing_agent_threads=sorted(missing),
-        newly_missing_agent_threads=sorted(missing - reported),
+        missing_agent_threads=sorted(key for key, value in threads.items() if value == "missing"),
         completion_note_id=note_id,
     )
     return threads

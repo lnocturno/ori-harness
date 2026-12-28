@@ -7,6 +7,7 @@ from ori.mr import inventory, stacks
 from ori.mr import state as journal
 from ori.mr.model import digest
 from ori.mr.observations import assess
+from ori.mr.threads import missing_reason
 from ori.project import registry
 
 
@@ -23,6 +24,7 @@ class Task:
     url: str
     head: str
     targets: tuple = ()
+    retry_reason: str | None = None
 
     def identities(self):
         return {(self.scope, iid) for iid in self.members}
@@ -50,10 +52,14 @@ def candidates(name, entry, project, data, state, *, errors=None):
         if row["action"] == "follow_up":
             follow_up = sorted((d["id"], d["fingerprint"]) for d in row["discussions"]
                                if d["agent_created"])
-        key = digest([scope, iid, version, row["action"], follow_up])
+        # A later disappearance can look identical to an earlier, completed follow-up.
+        checkpoint = (row["checkpoint"] or {}).get("reviewed_at")
+        key = digest([scope, iid, version, row["action"], follow_up, checkpoint])
+        retry = (missing_reason(row["missing_agent_threads"])
+                 if row["reason"] == "missing_threads" else None)
         reviews.append(Task("review", name, scope, iid, (iid,), version, key,
                             f"REVIEW {name} {prefix}{iid}", row["web_url"],
-                            row["version"]["head"]))
+                            row["version"]["head"], retry_reason=retry))
 
     if {"dev", "series", "check", "publish"}.issubset(project.capabilities):
         # A missing edge makes the entire author graph unsafe to split.
@@ -66,7 +72,7 @@ def candidates(name, entry, project, data, state, *, errors=None):
             errors.append(f"{name} autofix: {exc}")
             return reviews, fixes, busy
         for group in groups:
-            if any(r["reason"] in ("target_moved", "blocked_missing_threads") for r in group):
+            if any(r["reason"] == "target_moved" for r in group):
                 continue
             root = group[0]
             members = tuple(r["iid"] for r in group)

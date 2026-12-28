@@ -26,14 +26,17 @@ def limits():
 def observe(db, job, turn):
     spec = json.dumps(asdict(job))
     row = db.execute("""
-        INSERT INTO tasks(scope,kind,iid,spec,state,queued) VALUES (?,?,?,?,'PENDING',?)
+        INSERT INTO tasks(scope,kind,iid,spec,state,queued,reason) VALUES (?,?,?,?,'PENDING',?,?)
         ON CONFLICT(scope,kind,iid) DO UPDATE SET
           visible=1, spec=excluded.spec, state='PENDING',
+          reason=coalesce(excluded.reason,reason),
           queued=CASE WHEN state='DONE' THEN excluded.queued ELSE queued END
         WHERE state='PENDING' OR (state='DONE' AND json_extract(spec,'$.key')!=?)
         RETURNING id,queued
-    """, (job.scope, job.kind, job.iid, spec, turn, job.key)).fetchone()
-    if row and row["queued"] <= turn:
+    """, (job.scope, job.kind, job.iid, spec, turn, job.retry_reason, job.key)).fetchone()
+    # Each fresh inventory already retries an unchanged missing discussion.
+    # Reserve a worker only when the monitor has work beyond that read.
+    if row and row["queued"] <= turn and not job.retry_reason:
         return row["id"]
 
 

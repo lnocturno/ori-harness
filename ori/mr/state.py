@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import sqlite3
+import time
 from contextlib import closing, contextmanager
 from functools import wraps
 from pathlib import Path
@@ -60,9 +61,6 @@ def create_tables(db):
         scope TEXT, iid INTEGER, discussion TEXT, fingerprint TEXT, seen_at TEXT,
         verdict TEXT, initial_root INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (scope, iid, discussion)
-    );
-    CREATE TABLE reported_missing_threads (
-        scope TEXT, iid INTEGER, discussion TEXT, PRIMARY KEY (scope, iid, discussion)
     );
     CREATE TABLE claims (
         scope TEXT, iid INTEGER, token TEXT, expires INTEGER, plan TEXT NOT NULL,
@@ -138,6 +136,8 @@ class ReviewJournal:
         if previous and (kind != "reviewed" or older(item, previous)):
             return False
         data = dict(version=item["version"], reviewed_from=reviewed_from, passes=passes)
+        if kind == "reviewed":
+            data["reviewed_at"] = time.time()
         if "order" in item:
             data["order"] = item["order"]
         self.db.execute(
@@ -146,7 +146,7 @@ class ReviewJournal:
         )
         return True
 
-    def completed(self, iid, version, worker):
+    def receipt(self, iid, version, worker):
         if not self.db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_receipts'"
         ).fetchone():
