@@ -50,7 +50,9 @@ def run(report, path):
     if (not all(isinstance(s, str) for s in [*labels, *plan, report["target"]])
             or report["state"] not in ("PASS", "FAIL", "INCOMPLETE")):
         raise ValueError("invalid report")
-    key = (*labels, number(worker.get("jobs", 0)), number(worker.get("parallel", 0)), tuple(plan))
+    limits = worker.get("budget", {})
+    key = (*labels, number(limits.get("cpu_percent", 0)), number(limits.get("memory_bytes", 0)),
+           number(limits.get("cpu_weight", 0)), tuple(plan))
     finishes = [(number(s["finished_after_seconds"]), s["name"]) for s in report["stages"]
                 if "finished_after_seconds" in s and isinstance(s["name"], str)]
     failures = [number(s["finished_after_seconds"]) for s in report["stages"]
@@ -97,7 +99,7 @@ def concurrency(runs):
 
 
 def summarize(key, rows):
-    project, scope, jobs, parallel, stages = key
+    project, scope, cpu_percent, memory_bytes, cpu_weight, stages = key
     passed = [r for r in rows if r["state"] == "PASS"]
     states = Counter(r["state"] for r in rows)
     cpu = [r["cpu"] for r in rows if r["cpu"] is not None]
@@ -122,7 +124,8 @@ def summarize(key, rows):
         times = timing(group)
         ratio = round(times["p50"] / baseline, 2) if baseline else None
         loads.append(dict(load=label, count=len(group), ratio=ratio, **times))
-    return dict(project=project, scope=scope, jobs=jobs, parallel=parallel,
+    return dict(project=project, scope=scope, cpu_percent=cpu_percent,
+                memory_bytes=memory_bytes, cpu_weight=cpu_weight,
                 stages=stages, count=len(rows), passed=states["PASS"], failed=states["FAIL"],
                 incomplete=states["INCOMPLETE"], measured=len(cpu),
                 cpu_hours=sum(cpu) / 3600 if cpu else None, last_stages=dict(last.most_common()),

@@ -58,8 +58,9 @@ def statistics(worker, stages):
         total = sum(measured)
         average = total / worker["seconds"]
         result.update(cpu_seconds=round(total, 3), average_cpus=round(average, 2))
-        if worker.get("jobs"):
-            result["cpu_budget_percent"] = round(100 * average / worker["jobs"], 1)
+        if budget := worker.get("budget"):
+            cpus = budget["cpu_percent"] / 100
+            result["cpu_budget_percent"] = round(100 * average / cpus, 1)
     return result
 
 
@@ -67,14 +68,13 @@ def timeline(row, duration, width=32):
     """Render concurrent stages against a single worker clock."""
     start = row["started_after_seconds"]
     end = start + row["run_seconds"]
-    wait = start - row["memory_wait_seconds"]
-    ready = wait - row["queue_seconds"]
+    ready = start - row["queue_seconds"]
 
     def column(value):
         return min(width, max(0, round(value / duration * width)))
 
     bar = [" "] * width
-    for left, right, mark in ((ready, wait, "."), (wait, start, "~"), (start, end, "#")):
+    for left, right, mark in ((ready, start, "."), (start, end, "#")):
         for i in range(column(left), column(right)):
             bar[i] = mark
     bar[min(column(start), width - 1)] = "#"
@@ -97,7 +97,8 @@ def timing_lines(report):
             details.append(f"worker {worker['seconds']:.1f}s")
         if "cpu_budget_percent" in stats:
             details.append(f"{stats['cpu_seconds']:.1f} CPU-s")
-            details.append(f"mean {stats['average_cpus']:.2f}/{worker['jobs']} CPUs "
+            cpus = worker["budget"]["cpu_percent"] / 100
+            details.append(f"mean {stats['average_cpus']:.2f}/{cpus:g} CPUs "
                            f"({stats['cpu_budget_percent']:.1f}%)")
         else:
             details.append(f"CPU counters {stats['measured_stages']}/{stats['executed_stages']}")
@@ -114,9 +115,9 @@ def timing_lines(report):
     duration = max(worker.get("seconds", 0), 0.001,
                    max(r["started_after_seconds"] + r["run_seconds"] for r in runs))
     yield ""
-    yield "Seconds from worker start. Dep = prerequisite, Queue = scheduler, RAM = memory wait."
-    yield "Timeline: . queued, ~ waiting for RAM, # running. Peak in MiB, Avg in CPUs."
-    yield (f"{'Stage':20}  Start    Dep  Queue    RAM    Run Jobs   CPU-s   Avg   Peak"
+    yield "Seconds from worker start. Dep = prerequisite, Queue = scheduler."
+    yield "Timeline: . queued, # running. Peak in MiB, Avg in CPUs."
+    yield (f"{'Stage':20}  Start    Dep  Queue    Run Jobs   CPU-s   Avg   Peak"
            "  | Worker timeline                |")
     for row in sorted(runs, key=lambda r: r["started_after_seconds"]):
         seconds = row["run_seconds"]
@@ -127,5 +128,5 @@ def timing_lines(report):
         mib = f"{peak / 2**20:.0f}" if peak is not None else "-"
         yield (f"{row['name']:20} {row['started_after_seconds']:6.1f} "
                f"{row['dependency_seconds']:6.1f} {row['queue_seconds']:6.1f} "
-               f"{row['memory_wait_seconds']:6.1f} {seconds:6.1f} {row['jobs']:4} "
+               f"{seconds:6.1f} {row['jobs']:4} "
                f"{measured:>7} {avg:>5} {mib:>6}  |{timeline(row, duration)}|")

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import kunit
 from .fingerprint import managed_bin
-from .resources import SLICE, memory_kib, run_slice, scope_command
+from .resources import SLICE, Budget, memory_kib, run_slice, scope_command
 
 
 def managed_path():
@@ -37,30 +37,45 @@ def tool_inventory(env, kunit_only, packages=None, tools=()):
     return tools
 
 
-def runtime_ready(env, *, mounts=False):
-    """Verify effective cgroup limits or the namespace privileges required by readers."""
-    tools = ("unshare", "mount") if mounts else ("systemd-run", "systemctl", "busctl")
-    if not all(shutil.which(name, path=env["PATH"]) for name in tools):
+def private_mounts(env):
+    if not all(shutil.which(name, path=env["PATH"]) for name in ("unshare", "mount")):
         return False
-
-    def succeeds(command):
-        return sp.run(command, env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL,
-                      stderr=sp.DEVNULL, timeout=10).returncode == 0
-
     try:
-        if mounts:
-            return succeeds(["unshare", "--mount", "--propagation", "private", "true"])
-        name = f"oricheck-probe{os.getpid()}.slice"
-        unit = f"oricheck-probe{os.getpid()}.scope"
-        with run_slice(name, 1):
-            return succeeds([
-                *scope_command(name, 1), "--unit", unit, "sh", "-ec",
-                'read quota period < "$1/cpu.max"; test "$quota" = "$period"; '
-                'read limit < "$1/$2/memory.max"; test "$limit" = 1073741824',
-                "probe", str(SLICE / name), unit,
-            ])
+        return sp.run(["unshare", "--mount", "--propagation", "private", "true"],
+                      env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+                      timeout=10).returncode == 0
     except (OSError, sp.SubprocessError):
         return False
+
+
+def stage_limits(env):
+    """Check enforcement, then read the administrator's slice while it is active."""
+    tools = ("systemd-run", "systemctl", "busctl")
+    if not all(shutil.which(tool, path=env["PATH"]) for tool in tools):
+        return None
+    name = f"oricheck-probe{os.getpid()}.slice"
+    unit = f"oricheck-probe{os.getpid()}.scope"
+    try:
+        with run_slice(name, Budget(50, 2 << 30, 200)):
+            sp.run([
+                *scope_command(name, 1), "--unit", unit, "sh", "-ec",
+                'read quota period < "$1/cpu.max"; test "$((2*quota))" = "$period"; '
+                'test "$(cat "$1/cpu.weight")" = 200; '
+                'test "$(cat "$1/memory.max")" = 2147483648; '
+                'test "$(cat "$1/$2/memory.max")" = 1073741824',
+                "probe", str(SLICE / name), unit,
+            ], env=env, check=True, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+                timeout=10)
+            limits = {}
+            quota, period = (SLICE / "cpu.max").read_text().split()
+            if quota != "max":
+                limits["cpu_percent"] = int(quota) * 100 // int(period)
+            memory = (SLICE / "memory.max").read_text().strip()
+            if memory != "max":
+                limits["memory_bytes"] = int(memory)
+            return limits
+    except (OSError, ValueError, ZeroDivisionError, sp.SubprocessError):
+        return None
 
 
 def python_zstd():
@@ -107,6 +122,7 @@ def capabilities(env, *, kunit_only=False, guest=False, shared=False, packages=N
     headers = Path("/lib/modules") / kernel / "build"
     if not (headers / "Makefile").is_file():
         headers = Path("/usr/src/kernels") / kernel
+    limits = stage_limits(env)
     return dict(
         kernel=kernel,
         workspace_writable=os.access("/var/tmp", os.W_OK | os.X_OK),
@@ -119,6 +135,6 @@ def capabilities(env, *, kunit_only=False, guest=False, shared=False, packages=N
         ram_gib=memory_kib("MemTotal") // 1048576,
         **(kunit.probe(env, kernel) if kunit_only or guest else {}),
         tools=tools,
-        stage_runtime=runtime_ready(env),
-        private_mounts=runtime_ready(env, mounts=True) if shared else None,
+        stage_runtime=limits is not None, slice_limits=limits,
+        private_mounts=private_mounts(env) if shared else None,
     )

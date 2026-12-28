@@ -20,11 +20,13 @@ def display_config(result):
     rows = []
     for host in result["hosts"]:
         style = "ready" if host["name"] == result["default_host"] else "label"
+        limits = host["systemd"]
         rows.append((text(host["name"], style), host["target"],
-                     host["max_cpus"] or "auto", host["max_memory_gib"] or "auto"))
-    headers = ("Host", "SSH target", "Max CPUs", "Max RAM GiB")
-    out.print(grid(headers, rows, right=(2, 3), width=out.width))
-    out.print(text("Per run · auto uses CPU affinity and total RAM minus a reserve", "muted"))
+                     limits.get("CPUQuota", "auto"), limits.get("MemoryMax", "auto"),
+                     limits.get("CPUWeight", 100)))
+    headers = ("Host", "SSH target", "CPUQuota", "MemoryMax", "CPUWeight")
+    out.print(grid(headers, rows, right=(2, 3, 4), width=out.width))
+    out.print(text("Per run · 100% = 1 CPU · CPUWeight sets relative priority", "muted"))
 
 
 def duration(seconds):
@@ -154,14 +156,16 @@ def display_stats(result, hourly):
         if host["damaged_samples"]:
             count = host["damaged_samples"]
             out.print(text(f"Unreadable host samples skipped: {count}", "warning"))
-        keys = ("Project", "Scope", "Jobs", "Parallel")
+        keys = ("Project", "Scope", "CPUs", "Limit GiB", "Weight")
         rows, costs, loads = [], [], []
         for group in host["groups"]:
             states = f"{group['passed']}/{group['failed']}/{group['incomplete']}"
             scope = group["scope"]
             if scope == "selected":
                 scope += "/" + ",".join(group["stages"])
-            label = group["project"], scope, group["jobs"] or "—", group["parallel"] or "—"
+            label = (group["project"], scope,
+                     f"{group['cpu_percent'] / 100:g}" if group["cpu_percent"] else "—",
+                     gib(group["memory_bytes"] or None), group["cpu_weight"] or "—")
             last = ", ".join(f"{k} {v}" for k, v in group["last_stages"].items())
             cost = group["cpu_hours"]
             rows.append((*label, states, *(duration(group[k]) for k in ("p50", "p90", "p95")),
@@ -182,7 +186,7 @@ def display_stats(result, hourly):
         ):
             if data:
                 out.print()
-                out.print(grid((*keys, *headers), data, right=range(2, 9), width=out.width))
+                out.print(grid((*keys, *headers), data, right=range(2, 10), width=out.width))
         if hourly and host["hours"]:
             out.print()
             out.print(text("Host measurements during checks and scans", "heading"))

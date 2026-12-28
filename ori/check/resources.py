@@ -1,12 +1,11 @@
 import contextlib
-import fcntl
 import os
 import re
 import shlex
 import subprocess as sp
 import sys
 import time
-from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 from .common import HERE, dump, read_object
@@ -18,8 +17,20 @@ def memory_kib(field):
     return int(re.search(rf"^{field}:\s+(\d+)", Path("/proc/meminfo").read_text(), re.M)[1])
 
 
-def build_memory_gib(jobs):
-    return 1 + (jobs + 1) // 2
+@dataclass(frozen=True)
+class Budget:
+    """Effective limits for all stages of one run."""
+    cpu_percent: int
+    memory_bytes: int
+    cpu_weight: int = 100
+
+    @property
+    def cpus(self):
+        return self.cpu_percent / 100
+
+    @property
+    def ram_gib(self):
+        return self.memory_bytes / (1 << 30)
 
 
 def slice_name(run):
@@ -33,15 +44,14 @@ def stage_scope(log):
 
 
 @contextlib.contextmanager
-def run_slice(name, cpus, *, memory_gib=None):
-    """Give each run an equal share under contention and a single aggregate ceiling."""
+def run_slice(name, budget):
+    """Apply the run's aggregate limits before starting any stage."""
     # StartTransientUnit sets limits before the first scope starts and leaves
     # no persistent drop-ins for completed runs.
-    properties = ["CPUWeight", "t", "100"]
-    if memory_gib is None or cpus < len(os.sched_getaffinity(0)):
-        properties.extend(["CPUQuotaPerSecUSec", "t", str(cpus * 1_000_000)])
-    if memory_gib is not None:
-        properties.extend(["MemoryMax", "t", str(memory_gib << 30)])
+    properties = ["CPUWeight", "t", str(budget.cpu_weight),
+                  "MemoryMax", "t", str(budget.memory_bytes)]
+    if budget.cpu_percent < len(os.sched_getaffinity(0)) * 100:
+        properties.extend(["CPUQuotaPerSecUSec", "t", str(budget.cpu_percent * 10_000)])
     sp.run([
         "busctl", "--quiet", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
         "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))",
@@ -104,69 +114,6 @@ def stage_usage(log):
         return {key: data[key] for key in ("cpu_seconds", "peak_memory_bytes")
                 if type(data.get(key)) in (int, float) and data[key] >= 0}
     return {}
-
-
-def unspent_kib(locks):
-    """Count active reservations, including slots outside a smaller run's budget."""
-    leased = Counter()
-    for path in locks.glob("gib-*"):
-        with path.open() as stream:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
-                leased[stream.read().strip()] += 1
-    pending = 0
-    for unit, gib in leased.items():
-        # MemAvailable already excludes resident anonymous pages. Reclaimable
-        # file cache cannot be credited against the scope's future demand.
-        used = 0
-        if re.fullmatch(r"oricheck-\w+\.slice/[-\w.]+\.scope", unit):
-            stats = SLICE / unit / "memory.stat"
-            try:
-                fields = dict(line.split() for line in stats.read_text().splitlines())
-                used = int(fields["anon"]) // 1024
-            except (OSError, KeyError, ValueError):
-                pass  # The scope may still be starting or outside this cgroup namespace.
-        pending += max(0, (gib << 20) - used)
-    return pending
-
-
-@contextlib.contextmanager
-def reserve_memory(memory, stop, timeout, memory_limit, reserve_gib=0.5, *, unit=""):
-    """Reserve RAM across concurrent workers before starting a scope."""
-    locks = Path("/run/lock") / f"ori-check-{os.getuid()}"
-    locks.mkdir(mode=0o700, exist_ok=True)
-    if memory > memory_limit:
-        raise ValueError(f"stage requests {memory} GiB, target budget is {memory_limit} GiB")
-    deadline = time.monotonic() + timeout
-    while not stop.is_set():
-        if time.monotonic() >= deadline:
-            raise TimeoutError(f"waited {timeout}s for {memory} GiB")
-        with contextlib.ExitStack() as leases:
-            remaining = memory
-            with (locks / "allocation").open("a") as guard:
-                fcntl.flock(guard, fcntl.LOCK_EX)
-                # Account for pending demand and publish reservations atomically.
-                available = memory_kib("MemAvailable") - unspent_kib(locks)
-                if available >= (memory + reserve_gib) * 1048576:
-                    for i in range(memory_limit):
-                        stream = leases.enter_context((locks / f"gib-{i}").open("a"))
-                        try:
-                            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        except BlockingIOError:
-                            stream.close()
-                            continue
-                        stream.truncate(0)
-                        stream.write(unit)
-                        stream.flush()
-                        remaining -= 1
-                        if not remaining:
-                            break
-            if not remaining:
-                yield
-                return
-        stop.wait(1)
-    raise InterruptedError("run cancelled")
 
 
 def execute(cmd, cwd, env, log, timeout, stop, memory):

@@ -13,5 +13,7 @@ ssh = "worker.example.org"
 # These ceilings apply to each run on this host.
 [hosts.shared]
 ssh = "large.example.org"
-max_cpus = 16
-max_memory_gib = 16
+[hosts.shared.systemd]
+CPUQuota = "1600%"
+MemoryMax = "16G"
+CPUWeight = 100

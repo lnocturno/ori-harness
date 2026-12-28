@@ -90,9 +90,9 @@ def run_options(p):
         "--ref", metavar="REV", help="check this local Git revision, excluding worktree edits"
     )
     p.add_argument("--output", type=Path, help="parent directory for unique local reports")
-    p.add_argument("--max-cpus", type=positive, help="lower the CPU ceiling for this run")
-    p.add_argument("--max-memory-gib", type=positive, help="lower the run RAM ceiling in GiB")
-    p.add_argument("--parallel", type=positive, help="limit simultaneous jobs in the plan")
+    p.add_argument("--cpu-quota", metavar="PERCENT", help="lower CPUQuota, e.g. 800%%")
+    p.add_argument("--memory-max", metavar="SIZE", help="lower MemoryMax, e.g. 16G")
+    p.add_argument("--cpu-weight", type=positive, help="set CPUWeight for this run (1-10000)")
     p.add_argument(
         "--timeout", type=positive, help="wall time per check, in seconds"
     )

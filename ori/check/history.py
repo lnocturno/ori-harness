@@ -13,6 +13,7 @@ from ori.osak import analyzers
 from . import kunit
 from .commands import build_warnings
 from .common import git, read_object
+from .hosts import validate_systemd
 from .plan import Executor
 from .project import assignment_key
 from .report import (
@@ -41,7 +42,7 @@ def same_run_settings(reference, manifest):
     """Match requests even when a newer attempt could not acquire a worker."""
     return (reference["host"] == manifest["host"] and reference["target"] == manifest["target"]
             and all(reference["options"].get(k) == manifest["options"].get(k)
-                    for k in ("timeout", "parallel", "max_cpus", "max_memory_gib", "kunit")))
+                    for k in ("timeout", "systemd", "kunit")))
 
 
 def damaged_report_start(folder, heads, host, required, project):
@@ -88,13 +89,9 @@ def validate_manifest(manifest, project):
         raise ValueError("missing report start time")
     if not isinstance(manifest.get("target"), str) or not manifest["target"].strip():
         raise ValueError("missing SSH target")
-    limits = {"max_cpus", "max_memory_gib", "parallel"}
-    if not limits <= options.keys() or options.keys() - limits - {"timeout", "only", "kunit"}:
+    if options.keys() - {"timeout", "only", "systemd", "kunit"}:
         raise ValueError("invalid run settings")
-    for key in limits:
-        value = options[key]
-        if value is not None and (type(value) is not int or value < 1):
-            raise ValueError(f"invalid check {key}")
+    validate_systemd(options.get("systemd"))
     if type(options.get("timeout")) is not int or options["timeout"] < 1:
         raise ValueError("invalid check timeout")
     only = options["only"]
