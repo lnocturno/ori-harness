@@ -5,19 +5,19 @@ from pathlib import Path
 
 from ori.common.cli import command
 
-from . import author, jobs, plan, tick
+from . import author, jobs, plan, queue, store, tick
 
 
 def run(args):
-    with jobs.ledger() as db:
+    with store.ledger() as db:
         if args.action == "plan":
-            return jobs.schedule(db, plan.observe(), False)
+            return tick.schedule(db, plan.observe())
         if args.action == "status":
-            recent = db.execute("SELECT * FROM jobs WHERE ended IS NOT NULL "
+            recent = db.execute("SELECT * FROM attempts WHERE ended IS NOT NULL "
                                 "ORDER BY ended DESC, id DESC LIMIT 20")
-            return dict(status="PASS", limits=jobs.limits(),
-                        active=[jobs.describe(row) for row in jobs.active(db)],
-                        recent=[jobs.describe(row) for row in recent])
+            return dict(status="PASS", limits=queue.limits(), pending=store.waiting(db),
+                        active=[store.attempt(row) for row in store.active(db)],
+                        recent=[store.attempt(row) for row in recent])
         if args.action == "tick":
             return tick.run(db)
         if args.action == "start":
@@ -27,7 +27,7 @@ def run(args):
         if args.action == "bind":
             jobs.owner(db, args.id, args.thread)
         else:
-            jobs.report(db, args.id, args.outcome)
+            jobs.report(db, args.id, args.reason)
         return dict(status="PASS", id=args.id)
 
 
@@ -45,7 +45,7 @@ def add_commands(group):
     start = command(actions, "start", "claim the assignment in this worker chat", run)
     result = command(actions, "result", "record one unpublished author outcome", run)
     result.add_argument("iid", type=int)
-    result.add_argument("result", choices=("no_changes", "prepared", "failed", "superseded"))
+    result.add_argument("result", choices=("no_changes", "prepared", "interrupted"))
     result.add_argument("--reason", required=True)
     result.add_argument("--head", help="full commit ID to save under the assigned prepared ref")
     result.add_argument("--repository", type=Path, default=Path.cwd())
@@ -53,4 +53,4 @@ def add_commands(group):
     for parser in (bind, start, finish):
         parser.add_argument("id", type=int)
     bind.add_argument("thread")
-    finish.add_argument("outcome", choices=jobs.OUTCOMES)
+    finish.add_argument("--reason", required=True)

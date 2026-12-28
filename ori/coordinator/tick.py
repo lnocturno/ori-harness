@@ -1,25 +1,27 @@
 """One scheduling turn. Desktop alone creates, binds and archives chats."""
 
+import json
 import tomllib
 from pathlib import Path
 
 from ori.agents.codex import state, threads
+from ori.mr import inventory
 from ori.project import registry
 
-from . import jobs, plan
+from . import jobs, plan, queue
 
 COMMON = """Handle only assignment {id}. In the scheduling directory run
-`ori coordinator start {id} --json` once. Stop on error or superseded.
+`ori coordinator start {id} --json` once. Stop on error or claimed=false.
 Work in the returned repository. Keep tokens private. Do not run the scheduler,
 take other work, approve, merge or close requests.
 
 {role}
 
-Successful operations record their own results. Only for an interruption,
-run `ori coordinator finish {id} OUTCOME --json` in the scheduling directory.
-Use superseded for changed inputs, failed for interruptions or blocked for
-a hard stop. Do not retry policy stops. Report requests, revisions, links,
-checks and unfinished work in Russian.
+Successful operations record their own results. If interrupted after a
+successful start, run `ori coordinator finish {id} --reason TEXT --json` in
+the scheduling directory. Give a brief cause without secrets or forge text.
+For a policy denial use cyber_policy. Never retry a denied operation.
+Report requests, revisions, links, checks and unfinished work in Russian.
 
 User instructions for this assignment
 {instructions}"""
@@ -51,6 +53,24 @@ def launch(item, config):
     return dict(prompt=prompt, title=item["title"], thinking="xhigh", target=target)
 
 
+def schedule(db, observed, local=None):
+    """Serialize reconciliation and reservations. Preview rolls back all queue writes."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        turn = db.execute("INSERT INTO rounds DEFAULT VALUES").lastrowid
+        if local is None:
+            result = queue.schedule(db, observed, turn)
+            db.rollback()
+            return dict(result, status="INCOMPLETE" if result["errors"] else "PASS")
+        result = jobs.reconcile(db, local, turn)
+        work = queue.schedule(db, observed, turn)
+        errors = result["errors"] + work["errors"]
+        snapshot = dict(result, **work, round=turn)
+        snapshot.update(errors=errors, status="INCOMPLETE" if errors else "PASS")
+        db.execute("UPDATE rounds SET snapshot=? WHERE id=?", (json.dumps(snapshot), turn))
+        return snapshot
+
+
 def run(db):
     config = settings()
     with state.reader() as local:
@@ -58,14 +78,13 @@ def run(db):
                              (config["scheduler_thread"],)).fetchone()
         if not chat or chat[0] != str(Path.cwd()):
             raise ValueError("expected the scheduler project directory")
-        result = jobs.reconcile(db, local)
-    limits = jobs.limits()
-    capacity = min(limits["total"], limits["review"] + limits["autofix"])
-    active = len(jobs.active(db))
-    if active >= capacity:
-        return dict(result, running=active, limits=limits, launch=[], blocked=[])
-    scheduled = jobs.schedule(db, plan.observe(), True)
-    for item in scheduled["launch"]:
-        item["create_thread"] = launch(item, config)
-    errors = result["errors"] + scheduled["errors"]
-    return {**result, **scheduled, "errors": errors, "status": "INCOMPLETE" if errors else "PASS"}
+        try:
+            observed = plan.observe()
+        except inventory.ERRORS as exc:
+            observed = [], [], set(), [str(exc)]
+        result = schedule(db, observed, local)
+    # Store only the assignment. Never persist permissions in a round report.
+    launchers = [dict(id=item["id"], create_thread=launch(item, config))
+                 for item in result["launch"]]
+    return dict(status=result["status"], round=result["round"], launch=launchers,
+                archive=result["archive"], errors=result["errors"])

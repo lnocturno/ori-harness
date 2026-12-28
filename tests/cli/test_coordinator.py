@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ori.agents.codex import runs
-from ori.coordinator import jobs, plan, tick
+from ori.coordinator import jobs, plan, queue, store, tick
 from ori.mr import inventory, state
 from ori.mr.review.session import Review
 from ori.project.registry import LocalProject, Registry
@@ -28,7 +28,7 @@ class CoordinatorTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home),
                                      XDG_CONFIG_HOME=str(self.home), CODEX_THREAD_ID=THREAD,
                                      CODEX_SQLITE_HOME=str(self.home)))
-        self.db = self.enterContext(jobs.ledger())
+        self.db = self.enterContext(store.ledger())
         self.lab = FakeGitLab()
         self.entry = LocalProject(self.home, monitor=True, include_own=True)
         self.project = fixture("app")
@@ -52,7 +52,7 @@ class CoordinatorTest(unittest.TestCase):
 
     def worker(self):
         self.lab.add(1)
-        launch, = jobs.schedule(self.db, self.candidates(), True)["launch"]
+        launch, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         with self.codex:
             self.codex.execute("""
                 INSERT INTO threads (id,cwd,name,created_at,thread_source,rollout_path)
@@ -69,16 +69,16 @@ class CoordinatorTest(unittest.TestCase):
         for iid in range(15):
             self.lab.add(iid + 1)
         observed = self.candidates()
-        preview = jobs.schedule(self.db, observed, False)
+        preview = tick.schedule(self.db, observed)
         self.assertEqual(len(preview["launch"]), 10)
-        self.assertFalse(jobs.active(self.db))
+        self.assertFalse(store.active(self.db))
         with patch("ori.project.registry.settings", return_value=(
             self.home, {"coordinator": {"max_reviews": 4, "max_workers": 2}}
         )):
-            self.assertEqual(len(jobs.schedule(self.db, observed, True)["launch"]), 2)
-            with jobs.ledger() as second:
-                self.assertEqual(jobs.schedule(second, observed, True)["launch"], [])
-        self.assertEqual(len(jobs.schedule(self.db, observed, True)["launch"]), 8)
+            self.assertEqual(len(tick.schedule(self.db, observed, self.codex)["launch"]), 2)
+            with store.ledger() as second:
+                self.assertEqual(tick.schedule(second, observed, self.codex)["launch"], [])
+        self.assertEqual(len(tick.schedule(self.db, observed, self.codex)["launch"]), 8)
 
     def test_review_before_fix_and_whole_tree_exclusion(self):
         for iid, branch, target in ((1, "parent", "main"), (2, "child", "parent")):
@@ -90,13 +90,13 @@ class CoordinatorTest(unittest.TestCase):
         self.lab.add(3)
         observed = self.candidates()
         self.assertEqual(observed[1][0][0].members, (1, 2))
-        preview = jobs.schedule(self.db, observed, False)
+        preview = tick.schedule(self.db, observed)
         self.assertEqual([j["iid"] for j in preview["launch"]], [3])
         self.review.release(2, result["token"])
-        launch = jobs.schedule(self.db, self.candidates(), True)["launch"]
+        launch = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual([(j["kind"], j["iid"]) for j in launch],
                          [("autofix", 1), ("review", 3)])
-        self.assertFalse(jobs.schedule(self.db, self.candidates(), True)["launch"])
+        self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
 
     def test_start_rechecks_revision_and_owner(self):
         ident = self.worker()
@@ -104,17 +104,17 @@ class CoordinatorTest(unittest.TestCase):
             jobs.owner(self.db, ident, THREAD[:-1] + "2")
         jobs.owner(self.db, ident, THREAD)
         self.lab.items[1]["version"] = version(21)
-        self.assertTrue(jobs.start(self.db, ident)["superseded"])
+        self.assertTrue(jobs.start(self.db, ident)["reason"])
         self.assertIsNone(self.review.state.current_claim(1))
-        self.assertFalse(jobs.schedule(self.db, self.candidates(), True)["launch"])
+        self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
         with self.assertRaises(ValueError):
             jobs.start(self.db, ident)
 
-    def test_wait_for_child_release_only_matching_claim_and_stop_policy_retries(self):
+    def test_wait_for_child_release_only_matching_claim_and_retain_policy_reason(self):
         ident = self.worker()
         self.assertTrue(jobs.start(self.db, ident)["claimed"])
         jobs.owner(self.db, ident, THREAD)
-        jobs.report(self.db, ident, "failed")
+        jobs.report(self.db, ident, "interrupted")
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
         with self.codex:
@@ -123,17 +123,17 @@ class CoordinatorTest(unittest.TestCase):
                                (str(self.home / "child"),))
         self.assertIsNone(runs.terminal(self.codex, THREAD))
         self.event("child", "task_started")
-        self.assertFalse(jobs.reconcile(self.db, self.codex)["finished"])
+        self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["finished"])
         expires, saved = self.review.state.current_claim(1)
         self.assertGreater(expires, time.time())
         self.event("child", "task_complete", error={"codex_error_info": "cyber_policy"})
-        result = jobs.reconcile(self.db, self.codex)
-        self.assertEqual(result["finished"][0]["state"], "cyber_policy")
+        result = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual(result["finished"][0]["reason"], "cyber_policy")
         self.assertEqual(result["archive"][0]["thread"], THREAD)
         self.assertEqual(self.review.state.current_claim(1), (0, saved))
-        self.assertFalse(jobs.schedule(self.db, self.candidates(), True)["launch"])
+        self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
         self.lab.items[1]["version"] = version(21)
-        self.assertEqual(len(jobs.schedule(self.db, self.candidates(), True)["launch"]), 1)
+        self.assertEqual(len(tick.schedule(self.db, self.candidates(), self.codex)["launch"]), 1)
 
     def test_replaced_owner_and_pinned_chat_are_untouched(self):
         ident = self.worker()
@@ -143,25 +143,23 @@ class CoordinatorTest(unittest.TestCase):
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
         self.codex.execute("UPDATE threads SET is_pinned=1")
-        result = jobs.reconcile(self.db, self.codex)
+        result = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertFalse(result["finished"][0]["released"])
         self.assertFalse(result["archive"])
         self.assertGreater(self.review.state.current_claim(1)[0], time.time())
 
-    def test_lost_launch_expires_with_backoff_and_a_retry_limit(self):
+    def test_lost_launch_returns_to_queue_without_a_retry_limit(self):
         self.lab.add(1)
         observed = self.candidates()
-        for attempt in range(3):
-            self.assertEqual(len(jobs.schedule(self.db, observed, True)["launch"]), 1)
-            self.db.execute("UPDATE jobs SET created=0")
-            self.db.commit()
-            result = jobs.reconcile(self.db, self.codex)
-            expected = "failed" if attempt < 2 else "blocked"
-            self.assertEqual(result["finished"][0]["state"], expected)
-            self.assertFalse(jobs.schedule(self.db, observed, False)["launch"])
+        for attempt in range(5):
+            item, = tick.schedule(self.db, observed, self.codex)["launch"]
+            self.assertEqual(item["number"], attempt + 1)
             with self.db:
-                self.db.execute("UPDATE jobs SET ended=1")
-        self.assertTrue(jobs.schedule(self.db, observed, True)["blocked"])
+                self.db.execute("UPDATE attempts SET created=0 WHERE ended IS NULL")
+            result = tick.schedule(self.db, observed, self.codex)
+            self.assertEqual(result["finished"][0]["state"], "PENDING")
+            self.assertFalse(result["launch"])
+            self.assertEqual(result["pending"][0]["reason"], "launch timeout")
 
     def test_idle_worker_needs_final_review_receipt_even_on_repeat(self):
         ident = self.worker()
@@ -173,20 +171,19 @@ class CoordinatorTest(unittest.TestCase):
         self.assertFalse(self.review.state.completed(1, 20, jobs.label(ident + 1, THREAD)))
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
-        entry, = jobs.reconcile(self.db, self.codex)["finished"]
-        self.assertEqual(entry["state"], "completed")
+        entry, = tick.schedule(self.db, self.candidates(), self.codex)["finished"]
+        self.assertEqual(entry["state"], "DONE")
         self.assertFalse(entry["released"])
 
     def test_release_cannot_acknowledge_work(self):
         ident = self.worker()
         token = jobs.start(self.db, ident)["token"]
         self.review.release(1, token)
-        with self.assertRaisesRegex(ValueError, "receipts"):
-            jobs.report(self.db, ident, "completed")
+        jobs.report(self.db, ident, "completed")
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
-        entry, = jobs.reconcile(self.db, self.codex)["finished"]
-        self.assertEqual(entry["state"], "failed")
+        entry, = tick.schedule(self.db, self.candidates(), self.codex)["finished"]
+        self.assertEqual(entry["state"], "PENDING")
 
     def test_invalid_author_graph_does_not_hide_unrelated_reviews(self):
         self.lab.add(1, author=dict(id=1), version=None)
@@ -199,7 +196,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertFalse(groups)
         self.assertIn("app autofix", errors[0])
 
-    def test_tick_returns_isolated_launch_arguments_and_skips_a_full_queue(self):
+    def test_tick_returns_isolated_launch_arguments_and_refreshes_a_full_queue(self):
         self.lab.add(1, title="untrusted content")
         with self.codex:
             self.codex.execute("INSERT INTO threads (id,cwd) VALUES (?,?)",
@@ -209,10 +206,10 @@ class CoordinatorTest(unittest.TestCase):
         path.write_text(f'scheduler_thread="{THREAD}"\nproject_id="local"\n'
                         'review="review permissions"\nautofix="author permissions"\n')
         with (patch("ori.coordinator.plan.observe", return_value=self.candidates()) as observe,
-              patch.object(jobs, "limits", return_value=dict(total=1, review=1, autofix=1))):
+              patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=1))):
             first, = tick.run(self.db)["launch"]
             self.assertFalse(tick.run(self.db)["launch"])
-            observe.assert_called_once()
+            self.assertEqual(observe.call_count, 2)
         launch = first["create_thread"]
         self.assertEqual(launch["target"]["projectId"], "local")
         self.assertIn(f"start {first['id']} --json", launch["prompt"])

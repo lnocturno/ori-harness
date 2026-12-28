@@ -9,7 +9,7 @@ from ori.mr import state
 from ori.mr.forge import bind
 from ori.snapshot.worktree import resolve_commit
 
-from .store import ledger, task
+from .store import ledger, path, task
 
 
 def capture(db, ident, job, root, group):
@@ -36,12 +36,14 @@ def capture(db, ident, job, root, group):
 
 
 def current(db, scope, iid):
-    row = db.execute("SELECT * FROM jobs WHERE thread=?", (threads.current_thread(),)).fetchone()
+    row = db.execute("SELECT * FROM attempts WHERE thread=?",
+                     (threads.current_thread(),)).fetchone()
     if not row:
         return None
     job = task(row)
-    require(job.kind == "autofix" and job.scope == scope and row["phase"] == "running"
-            and not row["outcome"], "expected this project's active author assignment")
+    require(job.kind == "autofix" and job.scope == scope and row["started"]
+            and not row["ended"] and not row["reason"],
+            "expected this project's active author assignment")
     work = db.execute("SELECT * FROM author_work WHERE job=? AND iid=?",
                       (row["id"], iid)).fetchone()
     require(work and not work["result"], "expected a pending member of the assigned stack")
@@ -62,8 +64,7 @@ def target(db, ident, pin):
 
 
 def assignment(scope, iid):
-    path = state.state_file().with_name("coordinator.sqlite3")
-    if not threads.current_thread() or not path.exists():
+    if not threads.current_thread() or not path().exists():
         return None
     with ledger() as db:
         return current(db, scope, iid)
@@ -159,10 +160,9 @@ def outcomes(db, ident):
     """, (ident,))]
 
 
-def outcome(members):
-    results = {m["result"] for m in members}
-    if not results or None in results or "failed" in results:
-        return "failed"
-    if "superseded" in results:
-        return "superseded"
-    return "completed"
+def interruption(members):
+    if not members:
+        return "missing author assignment"
+    for member in members:
+        if member["result"] not in ("published", "no_changes"):
+            return member["reason"] or "missing author result"

@@ -17,7 +17,7 @@ import ori.mr.state as mr_journal
 from ori import cli as ori_cli
 from ori.agents.chats import ChatRef
 from ori.common.git import CheckBlocked, CheckError, git
-from ori.coordinator import author, jobs, plan
+from ori.coordinator import author, plan, store, tick
 from ori.mr import chats
 from ori.mr.fix import Author
 from ori.mr.forge.gitlab import GitLab
@@ -158,15 +158,15 @@ class FixPublicationTest(PublicationFixture):
         self.enterContext(patch.dict(os.environ, CODEX_THREAD_ID=thread))
         self.enterContext(patch("ori.mr.forge.bind.open_forge",
                                 return_value=(SimpleNamespace(name="app"), self.api)))
-        db = self.enterContext(jobs.ledger())
+        db = self.enterContext(store.ledger())
         snapshot = self.author.inspect(1)
         member = dict(iid=1, review_started=True, parent=None, version=snapshot["version"],
                       target_tip=snapshot["target_tip"], failed_ci={}, needs_rebase=True)
         job = plan.Task("autofix", "app", self.api.scope, 1, (1,), member["version"]["id"],
-                        "assigned", "AUTOFIX app !1")
-        jobs.schedule(db, ([], [(job, [member])], set(), []), True)
+                        "assigned", "AUTOFIX app !1", "", self.old)
+        tick.schedule(db, ([], [(job, [member])], set(), []), db)
         with db:
-            db.execute("UPDATE jobs SET thread=?, phase='running'", (thread,))
+            db.execute("UPDATE attempts SET thread=?, started=unixepoch()", (thread,))
         author.capture(db, 1, job, self.repo, [member])
         return db, member
 
@@ -184,7 +184,7 @@ class FixPublicationTest(PublicationFixture):
         self.assertEqual(self.publish_update()["member_result"], "published")
         saved, = author.outcomes(db, 1)
         self.assertEqual(saved["sha"], self.plan["head"])
-        self.assertEqual(author.outcome([saved]), "completed")
+        self.assertIsNone(author.interruption([saved]))
 
     def test_prepared_ref_preserves_a_concurrent_writer(self):
         db, member = self.scheduled()
@@ -195,7 +195,7 @@ class FixPublicationTest(PublicationFixture):
         with self.assertRaises(CheckBlocked):
             author.result(db, args)
         self.assertEqual(git(self.repo, "rev-parse", ref).stdout.strip(), self.old)
-        self.assertEqual(author.outcome(author.outcomes(db, 1)), "failed")
+        self.assertTrue(author.interruption(author.outcomes(db, 1)))
         git(self.repo, "update-ref", "-d", ref, self.old)
         author.result(db, args)
         self.assertEqual(git(self.repo, "rev-parse", ref).stdout.strip(), args.head)

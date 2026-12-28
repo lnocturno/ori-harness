@@ -15,8 +15,9 @@ go directly to [Executor](#executor). The coordinator saved each original
 range, target and eligible member's fix snapshot and prepared ref before
 any updates. Publication records `published` automatically on confirmation.
 For each other eligible member run
-`ori coordinator result IID no_changes|prepared|superseded|failed --reason TEXT`
-in the project. Give a full `--head SHA` only for `prepared`. Report the
+`ori coordinator result IID no_changes|prepared|interrupted --reason TEXT`
+in the project. Use `interrupted` for changed inputs and errors.
+Give a full `--head SHA` only for `prepared`. Report the
 outcome of that stack and stop. No success command is needed.
 
 ## Coordinator
