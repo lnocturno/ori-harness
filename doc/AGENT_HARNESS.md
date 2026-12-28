@@ -45,7 +45,7 @@ installed links change.
 | [osa-k](../projects/osa-k/project.toml) | Standalone [development](../projects/osa-k/dev.md), [self-test checks](../projects/osa-k/checks/__init__.py), [series](../projects/osa-k/series.md), [review](../projects/osa-k/review.md) and [publication](../projects/osa-k/publish.md). |
 | [scst](../projects/scst/project.toml) | [Worker checks](../projects/scst/checks), [lint](../projects/scst/lint), [maintenance skills](../projects/scst/skills) and [acceptance](SCST_ACCEPTANCE.md). |
 | [ori check](../ori/check/cli.py) and [ori osak](../ori/osak/cli.py) | Local entry points for project checks and OSA-K analysis. |
-| [MR coordinator](COORDINATOR.md) | [Job selection](../ori/coordinator/plan.py), [ownership and recovery](../ori/coordinator/jobs.py) and [local turn status](../ori/agents/codex/runs.py). |
+| [MR coordinator](COORDINATOR.md) | [Scheduling turn](../ori/coordinator/tick.py), [job selection](../ori/coordinator/plan.py), [ownership and recovery](../ori/coordinator/jobs.py), [author assignments](../ori/coordinator/author.py) and [local turn status](../ori/agents/codex/runs.py). |
 | [Read-only reviewer](../agents/ori_personal_reviewer.toml) | Evidence for [full](../skills/ori-mr-review/references/full-review.md) and [incremental](../skills/ori-mr-review/references/incremental-review.md) reviews. The coordinator handles [publication](../skills/ori-mr-review/references/publication.md). |
 | [vendor/osa-k](../vendor/osa-k) | Pinned public CLI used by Checkpatch and source scans. See [updating the pin](../CONTRIBUTING.md#update-the-pinned-osa-k). |
 | [vendor/review-prompts](../vendor/review-prompts) | Pinned upstream kernel review material. Its `kernel/review-core.md` points the reviewer to the relevant guides. |
@@ -119,6 +119,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/forge/github.py](../ori/mr/forge/github.py) | Reads PRs, forks, Git refs, checks and patches. Posts individual line or file threads and clean status notes. |
 | [ori/mr/forge/github_threads.py](../ori/mr/forge/github_threads.py) | Joins GraphQL thread state to REST comments and handles authorized replies and resolutions. |
 | [ori/mr/forge/gitlab.py](../ori/mr/forge/gitlab.py) | Resolves the server project from `origin`, reads and writes MRs and discussions via `glab`, pins inline positions and checks the published diff. |
+| [ori/mr/review/tasks.py](../ori/mr/review/tasks.py) | Builds private assignments and indexes discussion summaries for independent reviewers. |
 | [ori/mr/review/passes.py](../ori/mr/review/passes.py) | Selects reviewer assignments, records their results and checks that required passes completed. |
 | [ori/mr/review/candidates.py](../ori/mr/review/candidates.py) | Tracks candidate IDs and validates the coordinator's publication, duplicate, rejection and deferral decisions. |
 | [ori/mr/review/findings.py](../ori/mr/review/findings.py) | Places structured findings and confirms publication receipts, including interrupted writes. |

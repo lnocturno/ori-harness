@@ -19,20 +19,36 @@ max_workers = 12
 
 ## One scheduler turn
 
-1. Run `ori coordinator reconcile --json`. For each entry in `archive`,
-   recheck the exact ID, title, project, pin and terminal state in Desktop.
-   Archive only matching idle workers. Leave uncertain chats alone.
-2. Run `ori coordinator plan --dispatch --json` once. Each item in `launch`
-   reserves one slot. Report partial errors and process valid assignments.
-   With an empty list, create no chats.
-3. For each item create one independent local chat with the exact `title`
-   in the scheduler's working directory. Send the numeric ID, worker
-   instructions below and applicable user permissions. Never pass a
-   review token or remote text through the scheduler. Record the returned
-   thread UUID with `ori coordinator bind ID UUID`. A fast worker can
-   register itself first. Never create a second chat on an uncertain launch.
-4. Check `ori coordinator status --json` and end the turn. Refill free slots
-   on subsequent turns without waiting for the slowest worker.
+Save the Desktop project ID, scheduler thread ID and the user's explicit
+instructions in `$XDG_CONFIG_HOME/ori-harness/coordinator.toml` (default
+`~/.config/ori-harness/coordinator.toml`). Keep these local. For example,
+
+```toml
+scheduler_thread = "<thread UUID>"
+project_id = "<Desktop project ID>"
+review = "Return review drafts only."
+autofix = "Prepare local changes only. Do not publish, reply or resolve."
+```
+
+Use the actual permissions for the workflows enabled on this workstation.
+The scheduler forwards only the matching instruction verbatim. It cannot
+grant authority by registering a repository or selecting a task.
+
+1. Run `ori coordinator tick --json` once from the configured scheduler chat
+   and project directory. It collects terminal workers, skips inventory when
+   full and reserves available slots. Process valid entries even on
+   `INCOMPLETE` and report errors.
+2. For each `archive` entry recheck the ID, title, project, pin and terminal
+   state in Desktop. Archive only matching idle workers.
+3. For each `launch` pass its `create_thread` arguments unchanged to Desktop.
+   Bind the returned UUID with `ori coordinator bind ID UUID`. A fast worker
+   can register itself first. Never duplicate an uncertain launch.
+4. Report this turn's results and errors. Use `ori coordinator status --json`
+   for diagnostics. Refill slots on subsequent turns without waiting.
+
+When updating an existing schedule, let active workers finish under their
+original instructions. Replace the separate reconciliation and dispatch
+commands with `tick` and remove hand-written worker prompts.
 
 ## Worker turn
 
@@ -42,10 +58,17 @@ Stop on `superseded`. For a claimed review use the returned snapshot in
 [Executor](../skills/ori-mr-autofix/SKILL.md#executor) in parent-first order.
 Use the returned repository for all project commands. Take no further jobs.
 
-After completing or releasing the review or finishing the stack, report
-`ori coordinator finish ID completed` from the worker chat. Use `superseded`
-for changed inputs, `failed` for interruptions and `blocked` for a hard stop.
-A worker report alone never frees a slot.
+The final `ori mr review complete` transaction records a receipt for
+the worker and revision. Releasing a claim leaves a review unfinished.
+Scheduled author work pins all original ranges, the target and the
+discussion snapshot before editing. The publisher requires that assignment
+and records each confirmed SHA. For other outcomes use
+[`ori coordinator result`](../skills/ori-mr-autofix/SKILL.md) per eligible
+member. A prepared commit is local. A missing result fails the assignment.
+
+Only use `ori coordinator finish ID OUTCOME` on interruption. Use
+`superseded` for changed inputs, `failed` for transient failures and
+`blocked` for a hard stop. A worker report alone never frees a slot.
 
 ## Recovery
 

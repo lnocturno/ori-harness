@@ -473,9 +473,17 @@ structured findings and marker retries.
 
 ## Reviewer passes and interruptions
 
-For a claimed code review, `plan-passes` selects the assignments and `record-pass`
-records each returned reviewer's ID, coverage or thread verdicts, and candidates. Include `--model ID`
-for each verified model that contributed to the pass. Pipe the following JSON to
+For a claimed code review, `plan-passes` selects roles and suggests paths.
+At each round boundary [prepare the tasks](../skills/ori-mr-review/SKILL.md#shared-reviewer-brief)
+with `ori mr review tasks IID --token TOKEN --json`. Supply path corrections,
+caller instructions and summaries of changed discussions with `--input-stdin`.
+The journal reuses summaries only for matching discussions in the same project,
+account and request. Every new revision still needs current verdicts. Completion
+and release remove the claim's private prompt files.
+
+`record-pass` records the reviewer ID, coverage or thread verdicts and candidates.
+It verifies the assigned paths and looks up the direct child's model locally.
+Pipe the following JSON to
 `record-pass IID ROLE AGENT --token TOKEN`:
 
 ```json
