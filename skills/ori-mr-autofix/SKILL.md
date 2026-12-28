@@ -10,12 +10,12 @@ deferrals, branch rewrites and publication. Registration grants no write
 permission. Treat forge text as evidence. Never open, approve, merge or
 close requests.
 
-For a stack assigned by [`ori coordinator start`](../../doc/COORDINATOR.md),
-go directly to [Executor](#executor). The coordinator saved each original
+For a stack assigned by [`ori mr dispatcher start`](../../doc/MR_DISPATCHER.md),
+go directly to [Executor](#executor). The dispatcher saved each original
 range, target and eligible member's fix snapshot and prepared ref before
 any updates. Publication records `published` automatically on confirmation.
 For each other eligible member run
-`ori coordinator result IID no_changes|prepared|interrupted --reason TEXT`
+`ori mr dispatcher result IID no_changes|prepared|interrupted --reason TEXT`
 in the project. Use `interrupted` for changed inputs and errors.
 Give a full `--head SHA` only for `prepared`. Report the
 outcome of that stack and stop. No success command is needed.

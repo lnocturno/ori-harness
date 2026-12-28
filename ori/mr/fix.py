@@ -14,8 +14,8 @@ import ori.mr.threads as mr_threads
 from ori.common.cli import command
 from ori.common.git import CheckError
 from ori.common.task_tree import require
-from ori.coordinator import author
 from ori.journal import store as journal
+from ori.mr.dispatcher import author
 from ori.mr.model import LINEAGE, digest
 from ori.mr.review.messages import signed_finding
 from ori.project import sources as project_sources

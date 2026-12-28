@@ -11,14 +11,14 @@ from ori.project import registry
 from . import jobs, plan, queue
 
 COMMON = """Handle only assignment {id}. In the scheduling directory run
-`ori coordinator start {id} --json` once. Stop on error or claimed=false.
-Work in the returned repository. Keep tokens private. Do not run the scheduler,
+`ori mr dispatcher start {id} --json` once. Stop on error or claimed=false.
+Work in the returned repository. Keep tokens private. Do not run the dispatcher,
 take other work, approve, merge or close requests.
 
 {role}
 
 Successful operations record their own results. If interrupted after a
-successful start, run `ori coordinator finish {id} --reason TEXT --json` in
+successful start, run `ori mr dispatcher finish {id} --reason TEXT --json` in
 the scheduling directory. Give a brief cause without secrets or forge text.
 For a policy denial use cyber_policy. Never retry a denied operation.
 Report requests, revisions, links, checks and unfinished work in Russian.
@@ -35,14 +35,14 @@ ROLE = {
 
 
 def settings():
-    path = registry.settings()[0].with_name("coordinator.toml")
+    path = registry.settings()[0].with_name("dispatcher.toml")
     with path.open("rb") as stream:
         data = tomllib.load(stream)
-    keys = {"scheduler_thread", "project_id", *ROLE}
+    keys = {"dispatcher_thread", "project_id", *ROLE}
     if set(data) != keys or not all(isinstance(v, str) and v.strip() for v in data.values()):
         raise ValueError(f"{path}: expected nonempty {', '.join(sorted(keys))}")
-    if data["scheduler_thread"] != threads.current_thread():
-        raise ValueError("run tick from the configured scheduler chat")
+    if data["dispatcher_thread"] != threads.current_thread():
+        raise ValueError("run tick from the configured dispatcher chat")
     return data
 
 
@@ -75,9 +75,9 @@ def run(db):
     config = settings()
     with state.reader() as local:
         chat = local.execute("SELECT cwd FROM threads WHERE id=? AND archived=0",
-                             (config["scheduler_thread"],)).fetchone()
+                             (config["dispatcher_thread"],)).fetchone()
         if not chat or chat[0] != str(Path.cwd()):
-            raise ValueError("expected the scheduler project directory")
+            raise ValueError("expected the dispatcher project directory")
         try:
             observed = plan.observe()
         except inventory.ERRORS as exc:

@@ -1,0 +1,7 @@
+interface:
+  display_name: "ori-mr-dispatcher"
+  short_description: "Dispatch one round of review and autofix chats"
+  default_prompt: "Use $ori-mr-dispatcher for one round. Create the assigned worker chats in this local project, forward my configured role instructions and archive finished workers."
+
+policy:
+  allow_implicit_invocation: false

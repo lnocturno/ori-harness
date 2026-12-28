@@ -120,6 +120,7 @@ LINK_CAPABILITIES = {
     "ori-dev": "dev",
     "ori-series": "series",
     "ori-mr-autofix": "publish",
+    "ori-mr-dispatcher": "review",
     "ori-mr-publish": "publish",
     "ori-mr-review": "review",
 }

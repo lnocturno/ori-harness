@@ -6,6 +6,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
+import ori.mr.dispatcher.cli as mr_dispatcher
 import ori.mr.fix as mr_fix
 import ori.mr.publish as mr_publication
 import ori.mr.queues as mr_queues
@@ -35,6 +36,9 @@ def add_commands(group):
         parser = actions.add_parser(name, help=help_text)
         return parser.add_subparsers(dest="command", required=True)
 
+    mr_dispatcher.add_commands(actions.add_parser(
+        "dispatcher", help="schedule and reconcile local review and author chats"
+    ))
     mr_fix.add_commands(subgroup("fix", "address review findings, CI failures and rebases"),
                         print_payload)
     monitor = subgroup("monitor", "inspect and coordinate review queues")

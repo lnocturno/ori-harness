@@ -1,4 +1,4 @@
-"""Exercise scheduler decisions with a private journal and local thread metadata."""
+"""Exercise dispatcher decisions with a private journal and local thread metadata."""
 
 import json
 import os
@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ori.agents.codex import runs
-from ori.coordinator import jobs, plan, queue, report, store, tick
 from ori.mr import inventory, state
+from ori.mr.dispatcher import jobs, plan, queue, report, store, tick
 from ori.mr.review.session import Review
 from ori.project.registry import LocalProject, Registry
 from tests.cli.test_mr_github import MESSAGES
@@ -22,7 +22,7 @@ from tests.fixture_projects import fixture
 THREAD = "00000000-0000-0000-0000-000000000001"
 
 
-class CoordinatorTest(unittest.TestCase):
+class DispatcherTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home),
@@ -73,7 +73,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(len(preview["launch"]), 10)
         self.assertFalse(store.active(self.db))
         with patch("ori.project.registry.settings", return_value=(
-            self.home, {"coordinator": {"max_reviews": 4, "max_workers": 2}}
+            self.home, {"dispatcher": {"max_reviews": 4, "max_workers": 2}}
         )):
             self.assertEqual(len(tick.schedule(self.db, observed, self.codex)["launch"]), 2)
             with store.ledger() as second:
@@ -284,11 +284,11 @@ class CoordinatorTest(unittest.TestCase):
         with self.codex:
             self.codex.execute("INSERT INTO threads (id,cwd) VALUES (?,?)",
                                (THREAD, str(Path.cwd())))
-        path = self.home / "ori-harness/coordinator.toml"
+        path = self.home / "ori-harness/dispatcher.toml"
         path.parent.mkdir(exist_ok=True)
-        path.write_text(f'scheduler_thread="{THREAD}"\nproject_id="local"\n'
+        path.write_text(f'dispatcher_thread="{THREAD}"\nproject_id="local"\n'
                         'review="review permissions"\nautofix="author permissions"\n')
-        with (patch("ori.coordinator.plan.observe", return_value=self.candidates()) as observe,
+        with (patch("ori.mr.dispatcher.plan.observe", return_value=self.candidates()) as observe,
               patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=1))):
             first, = tick.run(self.db)["launch"]
             self.assertFalse(tick.run(self.db)["launch"])
@@ -300,7 +300,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertNotIn("author permissions", launch["prompt"])
         self.assertNotIn("untrusted content", json.dumps(launch))
         with patch.dict(os.environ, CODEX_THREAD_ID=THREAD[:-1] + "2"):
-            with self.assertRaisesRegex(ValueError, "scheduler chat"):
+            with self.assertRaisesRegex(ValueError, "dispatcher chat"):
                 tick.run(self.db)
 
     def test_model_requires_a_contributing_turn_and_a_direct_child(self):

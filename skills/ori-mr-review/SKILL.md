@@ -29,7 +29,7 @@ code and available evidence cannot settle a question, report it as unverified.
 ## Pin the requested revision
 
 Use the matching bound clone for the entire review. For a `next --all` or
-`ori coordinator start` claim,
+`ori mr dispatcher start` claim,
 run Git, `ori mr review` and `ori mr monitor` in the returned `repository`. From another
 directory, pass `--repository PATH` after the monitor action. Identify the
 request by project and number (IID). For GitHub accept a GitHub PR URL, `#N`
@@ -37,7 +37,7 @@ or number. Verify the destination matches `github_repository` and pass only its
 decimal PR number to the CLI. Keep the claim token private to this coordinator.
 
 - For work acquired by this chat with `ori mr monitor next` or
-  `ori coordinator start`, use the returned
+  `ori mr dispatcher start`, use the returned
   snapshot, token and assignment directly. Never call `start` again. On
   `claimed=false` end the poll without dispatching.
 - For drafts-only, historical or explicit repeat requests use
@@ -142,7 +142,7 @@ Stop outstanding reviewers and run `ori mr monitor release IID TOKEN`.
 Report the revision, reason, saved results and remaining work, including any
 failure to save or release. Leave uncertain writes for reconciliation.
 
-For a [coordinator job](../../doc/COORDINATOR.md), report the outcome and stop.
+For a [dispatcher job](../../doc/MR_DISPATCHER.md), report the outcome and stop.
 For a `next` assignment, [continue the poll](../../doc/MR_MONITOR.md#scheduled-monitoring-chat)
 even when a command for this request failed. Skip this MR for the rest of the poll.
 For a manual latest-version request superseded by a push or retarget, claim

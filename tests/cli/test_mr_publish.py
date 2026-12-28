@@ -17,8 +17,8 @@ import ori.mr.state as mr_journal
 from ori import cli as ori_cli
 from ori.agents.chats import ChatRef
 from ori.common.git import CheckBlocked, CheckError, git
-from ori.coordinator import author, plan, store, tick
 from ori.mr import chats
+from ori.mr.dispatcher import author, plan, store, tick
 from ori.mr.fix import Author
 from ori.mr.forge.gitlab import GitLab
 from ori.mr.publish import prepare, publish, verify, verify_commit_gitlinks
