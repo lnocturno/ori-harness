@@ -351,8 +351,9 @@ push a checked fix or rebase during review if the pinned source, target
 and registered discussions still match. The [old review](MR_MONITOR.md)
 can no longer write against the new head. Its owner retains the claim
 until release or expiry. Replies and deferrals still wait for release.
-`waiting` lists stacks with missing registered discussions or moving targets.
-A failed refresh,
+`waiting` lists stacks with moving targets. A missing discussion is excluded
+from the assigned IDs. Other verified threads, rebases and CI fixes remain
+eligible. A failed refresh,
 unknown revision, ambiguous source or cycle excludes the affected project
 and returns `INCOMPLETE` with errors and the other projects' assignments.
 
