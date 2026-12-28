@@ -141,6 +141,10 @@ def owner(db, ident, thread, *, start=False):
 
 def report(db, ident, outcome):
     with db:
+        if outcome == "completed":
+            row = db.execute("SELECT spec FROM jobs WHERE id=?", (ident,)).fetchone()
+            if row and task(row).kind == "review":
+                raise ValueError("only ori mr review complete can finish a review")
         result = db.execute("""UPDATE jobs SET outcome=? WHERE id=? AND thread=?
                                AND phase='running' AND outcome IS NULL""",
                             (outcome, ident, threads.current_thread()))
@@ -198,6 +202,13 @@ def start(db, ident):
     return dict(status="PASS", superseded=True)
 
 
+def review_completed(row, job):
+    with journal.reader() as db:
+        return journal.ReviewJournal(db, job.scope).completed(
+            job.iid, job.version, label(row["id"], row["thread"])
+        )
+
+
 def release(row, job):
     """Only take the original token into the normal per-request release operation."""
     with journal.reader() as db:
@@ -243,15 +254,19 @@ def reconcile(db, state):
                 continue
             job = task(row)
             try:
-                released = job.kind == "review" and release(row, job)
+                outcome = row["outcome"] or "failed"
+                released = False
+                if job.kind == "review":
+                    released = release(row, job)
+                    if not released and review_completed(row, job):
+                        outcome = "completed"
+                    elif outcome == "completed":
+                        outcome = "failed"
             except inventory.ERRORS as exc:
                 errors.append(f"{job.title}: {exc}")
                 continue
-            outcome = row["outcome"] or "failed"
             if terminal != "idle":
                 outcome = terminal
-            elif released and outcome == "completed":
-                outcome = "failed"
             finished.append(dict(finish(db, row, outcome), released=released))
         meta = state.execute("SELECT archived,is_pinned,name,cwd FROM threads WHERE id=?",
                              (thread,)).fetchone()
