@@ -116,7 +116,7 @@ class Monitor:
         def candidate(item):
             if item.get("error") or not item.get("version"):
                 return True
-            assess(self.state, item, self.api.user_id, review_existing=review_existing,
+            assess(self.state, item, data, review_existing=review_existing,
                    include_own=include_own)
             return item["review_needed"]
 

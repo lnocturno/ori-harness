@@ -76,7 +76,7 @@ def assignments(state, data):
             raise ValueError(f"{item['reference']} {reason}")
         if version["source_repository"] != version["target_repository"]:
             continue
-        assess(state, item, user, review_existing=False)
+        assess(state, item, data, review_existing=False)
         threads = [d["id"] for d in item["discussions"]
                    if d["agent_created"] and d["status"] == "open" and not d["mixed"]]
         # A previous review or one already under way is enough to start work.

@@ -88,7 +88,7 @@ class PersonalStatusTest(unittest.TestCase):
 
     def summary(self):
         return mr_status.summarize(self.monitor.state, compact(self.item),
-                                   self.entry, self.api.user_id, "!1", True)
+                                   self.entry, dict(user_id=self.api.user_id), "!1", True)
 
     def test_only_a_visible_completion_for_the_current_revision_passes(self):
         self.assertEqual(self.summary()["agent"]["state"], "pending")
@@ -130,7 +130,7 @@ class PersonalStatusTest(unittest.TestCase):
     def test_changes_to_registered_discussions_need_follow_up(self):
         self.complete()
         self.db.execute("INSERT INTO agent_threads VALUES (?, 1, '5', 5)", (self.api.scope,))
-        self.assertEqual(self.summary()["agent"]["state"], "blocked")
+        self.assertEqual(self.summary()["agent"]["state"], "retry")
         discussion = thread(5, 1, "Edited root")
         self.item["discussions"].append(discussion)
         seen = self.monitor.observe(self.item)
@@ -384,9 +384,10 @@ class PersonalStatusTest(unittest.TestCase):
 
     def test_missing_approval_does_not_hide_thread_counts(self):
         with patch.object(self.api, "approved", side_effect=ValueError("not available")):
-            item, = fetch(self.api, everyone=True)["requests"]
-        row = mr_status.summarize(self.monitor.state, item, self.entry,
-                                  self.api.user_id, "!1", item["approved"])
+            data = fetch(self.api, everyone=True)
+        item, = data["requests"]
+        row = mr_status.summarize(self.monitor.state, item, self.entry, data,
+                                  "!1", item["approved"])
         self.assertIn("approvals", item["warning"])
         self.assertIsNone(row["human"]["approved"])
         self.assertEqual(row["agent"]["open"], 0)
@@ -443,16 +444,16 @@ class StatusOrderTest(unittest.TestCase):
     def group(self, name, *rows):
         return dict(name=name, errors=[], merge_requests=list(rows))
 
-    def test_every_review_counts_once_including_blocked_and_unavailable(self):
+    def test_every_review_counts_once_including_syncing_and_unavailable(self):
         states = ["starting", "delta", "reviewing", "reviewing", "reconcile"]
-        states += ["retry"] * 4 + ["passed"] * 2 + ["findings"] * 5 + ["blocked"]
+        states += ["retry"] * 4 + ["passed"] * 2 + ["findings"] * 5 + ["syncing"]
         group = self.group("app", *(self.row(i, s) for i, s in enumerate(states)))
         self.assertEqual(mr_table.review_counts([group]),
-                         "Running 5 · Retry 4 · Reviewed 7 · Blocked 1 · Total 17")
-        states = ["pending", "recheck", "disabled", "sync_pending", "unknown"]
+                         "Running 5 · Retry 4 · Syncing 1 · Reviewed 7 · Total 17")
+        states = ["pending", "recheck", "disabled", "unknown"]
         group = self.group("lib", *(self.row(i, s) for i, s in enumerate(states)))
         self.assertEqual(mr_table.review_counts([group]),
-                         "Pending 2 · Disabled 1 · Sync pending 1 · Unknown 1 · Total 5")
+                         "Pending 2 · Disabled 1 · Unknown 1 · Total 4")
         self.assertEqual(mr_table.review_counts([]), "Total 0")
 
     def test_request_age_is_independent_of_phase_and_claim_times(self):

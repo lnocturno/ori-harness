@@ -39,7 +39,7 @@ def candidates(name, entry, project, data, state, *, errors=None):
     for iid, row in rows.items():
         if row["draft"] or row.get("error"):
             continue
-        assess(state, row, data["user_id"], review_existing=entry.review_existing,
+        assess(state, row, data, review_existing=entry.review_existing,
                include_own=entry.include_own)
         if row["claim_expires_at"]:
             busy.add((scope, iid))
