@@ -11,12 +11,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ori.agents.codex import runs
-from ori.coordinator import jobs, plan
+from ori.coordinator import jobs, plan, tick
 from ori.mr import inventory, state
 from ori.mr.review.session import Review
 from ori.project.registry import LocalProject, Registry
 from tests.cli.test_mr_github import MESSAGES
-from tests.cli.test_mr_monitor import FakeGitLab, version
+from tests.cli.test_mr_monitor import FakeGitLab, submit_passes, version
 from tests.fixture_projects import fixture
 
 THREAD = "00000000-0000-0000-0000-000000000001"
@@ -162,3 +162,81 @@ class CoordinatorTest(unittest.TestCase):
             with self.db:
                 self.db.execute("UPDATE jobs SET ended=1")
         self.assertTrue(jobs.schedule(self.db, observed, True)["blocked"])
+
+    def test_idle_worker_needs_final_review_receipt_even_on_repeat(self):
+        ident = self.worker()
+        token = jobs.start(self.db, ident)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            submit_passes(self.review, token)
+        snapshot = self.review.show(1, token)
+        self.review.complete(1, snapshot["version"]["id"], token, snapshot["threads_at"])
+        self.assertFalse(self.review.state.completed(1, 20, jobs.label(ident + 1, THREAD)))
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        entry, = jobs.reconcile(self.db, self.codex)["finished"]
+        self.assertEqual(entry["state"], "completed")
+        self.assertFalse(entry["released"])
+
+    def test_release_cannot_acknowledge_work(self):
+        ident = self.worker()
+        token = jobs.start(self.db, ident)["token"]
+        self.review.release(1, token)
+        with self.assertRaisesRegex(ValueError, "receipts"):
+            jobs.report(self.db, ident, "completed")
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        entry, = jobs.reconcile(self.db, self.codex)["finished"]
+        self.assertEqual(entry["state"], "failed")
+
+    def test_invalid_author_graph_does_not_hide_unrelated_reviews(self):
+        self.lab.add(1, author=dict(id=1), version=None)
+        self.lab.add(2)
+        data = inventory.fetch(self.lab, everyone=True)
+        errors = []
+        reviews, groups, _ = plan.candidates("app", self.entry, self.project, data,
+                                             self.review.state, errors=errors)
+        self.assertEqual([r.iid for r in reviews], [2])
+        self.assertFalse(groups)
+        self.assertIn("app autofix", errors[0])
+
+    def test_tick_returns_isolated_launch_arguments_and_skips_a_full_queue(self):
+        self.lab.add(1, title="untrusted content")
+        with self.codex:
+            self.codex.execute("INSERT INTO threads (id,cwd) VALUES (?,?)",
+                               (THREAD, str(Path.cwd())))
+        path = self.home / "ori-harness/coordinator.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f'scheduler_thread="{THREAD}"\nproject_id="local"\n'
+                        'review="review permissions"\nautofix="author permissions"\n')
+        with (patch("ori.coordinator.plan.observe", return_value=self.candidates()) as observe,
+              patch.object(jobs, "limits", return_value=dict(total=1, review=1, autofix=1))):
+            first, = tick.run(self.db)["launch"]
+            self.assertFalse(tick.run(self.db)["launch"])
+            observe.assert_called_once()
+        launch = first["create_thread"]
+        self.assertEqual(launch["target"]["projectId"], "local")
+        self.assertIn(f"start {first['id']} --json", launch["prompt"])
+        self.assertIn("review permissions", launch["prompt"])
+        self.assertNotIn("author permissions", launch["prompt"])
+        self.assertNotIn("untrusted content", json.dumps(launch))
+        with patch.dict(os.environ, CODEX_THREAD_ID=THREAD[:-1] + "2"):
+            with self.assertRaisesRegex(ValueError, "scheduler chat"):
+                tick.run(self.db)
+
+    def test_model_requires_a_contributing_turn_and_a_direct_child(self):
+        child = THREAD[:-1] + "2"
+        with self.codex:
+            self.codex.execute("INSERT INTO threads (id,rollout_path) VALUES (?,?)",
+                               (child, str(self.home / child)))
+        self.event(child, "task_started")
+        with (self.home / child).open("a") as out:
+            print(json.dumps(dict(type="turn_context", payload=dict(turn_id=child, model="a"))),
+                  file=out)
+        self.event(child, "model_reroute", to_model="b")
+        self.event(child, "task_complete")
+        self.assertIsNone(runs.reviewer_model(child))
+        with self.codex:
+            self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?,?)", (THREAD, child))
+        self.assertEqual(runs.reviewer_model(child), "b")
+        self.event(child, "task_started")
+        self.assertIsNone(runs.reviewer_model(child))
