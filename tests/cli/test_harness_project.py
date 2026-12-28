@@ -289,16 +289,88 @@ class Example(unittest.TestCase):
         self.assertEqual(Path.cwd(), Path({str(self.root)!r}))
 """)
 
-    def execute(self):
+    def execute(self, jobs=2):
         return subprocess.run([sys.executable, "-B", self.script], cwd=self.root,
+                              env=dict(os.environ, BUILD_JOBS=str(jobs)),
                               text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               timeout=15)
 
-    def test_one_summary_includes_both_suites(self):
-        run = self.execute()
+    def test_one_process_includes_both_suites(self):
+        run = self.execute(jobs=1)
+        self.assertIn("Test processes: 1", run.stdout)
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertEqual(run.stdout.count("Ran "), 1)
         self.assertIn("Ran 2 tests", run.stdout)
+
+    def test_cases_in_one_class_can_overlap(self):
+        self.cli.write_text("""import os
+import time
+import unittest
+from pathlib import Path
+
+class Example(unittest.TestCase):
+    def test_first(self):
+        deadline = time.monotonic() + 5
+        while not Path("second").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertNotEqual(int(Path("second").read_text()), os.getpid())
+
+    def test_second(self):
+        Path("pid").write_text(str(os.getpid()))
+        Path("pid").rename("second")
+""")
+        run = self.execute()
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn("Ran 3 tests", run.stdout)
+        self.assertLess(run.stdout.index("test_first"), run.stdout.index("test_second"))
+
+    def test_shared_fixtures_run_once(self):
+        self.cli.write_text("""import unittest
+from pathlib import Path
+
+class Example(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Path("setup").touch(exist_ok=False)
+
+    def test_first(self):
+        self.assertTrue(Path("setup").exists())
+
+    def test_second(self):
+        self.assertTrue(Path("setup").exists())
+""")
+        run = self.execute()
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn("Ran 3 tests", run.stdout)
+
+    def test_lost_worker_cannot_report_success(self):
+        self.check.write_text("""import os
+import unittest
+
+class Example(unittest.TestCase):
+    def test_exit(self):
+        os._exit(0)
+""")
+        run = self.execute()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertNotIn("Ran ", run.stdout)
+
+    def test_missing_result_cannot_shrink_the_discovered_total(self):
+        with self.check.open("a") as stream:
+            stream.write("""
+    def run(self, result):
+        pass
+""")
+        run = self.execute()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("Incomplete run: 1 of 2 tests", run.stdout)
+
+    def test_invalid_budget_rejected(self):
+        for jobs in (0, -1, "invalid"):
+            with self.subTest(jobs=jobs):
+                run = self.execute(jobs=jobs)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("BUILD_JOBS", run.stdout)
 
     def test_neither_suite_can_be_empty(self):
         for path in (self.cli, self.check):
@@ -322,3 +394,6 @@ class Example(unittest.TestCase):
                 run = self.execute()
                 self.assertNotEqual(run.returncode, 0)
                 self.assertIn("Ran 2 tests", run.stdout)
+                self.assertIn("test_incomplete", run.stdout)
+                self.assertIn("fixture", run.stdout)
+                self.assertIn("FAILED (", run.stdout)
