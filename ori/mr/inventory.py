@@ -35,6 +35,8 @@ def fetch(api: InventoryForge, *, everyone, previous=None):
     with ThreadPoolExecutor(max_workers=10) as pool:
         # Only the inventory may consult previous results. Never seed the
         # review client's live merge-base cache from the disposable store.
+        # A review may finish while another request in this batch is still loading.
+        observed_at = time.time()
         jobs = list(api.batch(requests, pool.submit, bases))
         for listed, pin, notes in jobs:
             record = {k: listed[k] for k in ("iid", "author", "draft", "title", "web_url")}
@@ -56,7 +58,7 @@ def fetch(api: InventoryForge, *, everyone, previous=None):
                 record["error"] = str(error)
             records.append(record)
     return dict(project=api.project, scope=api.scope, user_id=api.user_id, requests=records,
-                everyone=everyone, updated_at=time.time())
+                everyone=everyone, observed_at=observed_at, updated_at=time.time())
 
 
 class Inventory:

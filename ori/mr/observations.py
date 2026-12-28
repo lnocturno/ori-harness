@@ -46,15 +46,21 @@ def compact(item):
     return row
 
 
-def assess(state, item, user_id, *, review_existing, include_own=True):
+def assess(state, item, data, *, review_existing, include_own=True):
     """Combine the last remote observation with current local ownership and progress."""
+    user_id = data["user_id"]
     if item["version"]:
         summarize_threads(state, item, user_id)
         item["pending_publications"] = bool(state.db.execute(
             "SELECT 1 FROM finding_publications WHERE scope=? AND iid=? "
             "AND discussion IS NULL AND discarded=0", (state.scope, item["iid"]),
         ).fetchone())
+    now = time.time()
     item.update(classify(
         item, state.checkpoint(item["iid"]), state.current_claim(item["iid"]),
-        review_existing=review_existing, include_own=include_own, user_id=user_id, now=time.time(),
+        review_existing=review_existing, include_own=include_own, user_id=user_id, now=now,
     ))
+    if (item["reason"] in ("threads_changed", "completion_pending")
+            and data.get("observed_at", now) < item["checkpoint"].get("reviewed_at", 0)):
+        # An older list cannot confirm that a newly published thread or note is missing.
+        item.update(reason="syncing", action=None, review_needed=False)

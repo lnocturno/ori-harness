@@ -13,6 +13,7 @@ from ori.common.output import print_result
 from ori.mr import activity, chats, stacks
 from ori.mr.dispatcher import queue
 from ori.mr.observations import assess, needs_rebase
+from ori.mr.threads import missing_reason
 
 
 def open_threads(item, user_id):
@@ -39,8 +40,8 @@ def agent_state(item, count, enabled):
         return "unknown", None
     if reason == "in_progress":
         return ("reviewing" if assignment["current"] else "releasing"), assignment["started_at"]
-    if item.get("missing_agent_threads"):
-        return "blocked", None
+    if reason == "syncing":
+        return "syncing", int(item["checkpoint"]["reviewed_at"])
     if reason in ("reviewed", "completion_pending") and count:
         return "findings", None
     if reason == "reviewed" and item["completion_note_id"]:
@@ -49,6 +50,8 @@ def agent_state(item, count, enabled):
         return "passed", timestamp(note.get("created_at"))
     if not enabled or (reason == "baseline" and not item["review_needed"]):
         return "disabled", None
+    if item.get("missing_agent_threads") and item["action"] == "follow_up":
+        return "retry", None
     if reason in ("threads_changed", "completion_pending", "unfinished"):
         return "recheck", None
     last = item["checkpoint"]
@@ -60,9 +63,10 @@ def timestamp(date):
     return int(datetime.fromisoformat(date).timestamp()) if date else None
 
 
-def summarize(state, item, entry, user_id, reference, approved):
+def summarize(state, item, entry, data, reference, approved):
+    user_id = data["user_id"]
     mine = item["author"]["id"] == user_id
-    assess(state, item, user_id, review_existing=entry.review_existing)
+    assess(state, item, data, review_existing=entry.review_existing)
     agent, human = open_threads(item, user_id)
     enabled = entry.monitor and (entry.include_own or not mine)
     phase, since = agent_state(item, agent, enabled)
@@ -90,7 +94,7 @@ def progress(item, state, agent, attempts, waiting):
         agent.update(action=assignment["action"], started_at=assignment["started_at"],
                      current=assignment["current"], version=assignment["version"],
                      next_action=assignment["next_action"], expires_at=item["claim_expires_at"])
-    elif agent["state"] in ("passed", "findings"):
+    elif agent["state"] in ("passed", "findings", "syncing", "retry"):
         passes = item["checkpoint"].get("passes") or {}
     else:
         passes = {}
@@ -110,14 +114,13 @@ def progress(item, state, agent, attempts, waiting):
             agent.update(state=phase, since=max(start, event) if event else None)
         elif assignment["action"] == "incremental_review":
             agent["state"] = "delta"
-    elif agent["state"] in ("pending", "recheck"):
+    elif agent["state"] in ("pending", "recheck", "retry"):
+        if agent["state"] == "retry" and not agent["last_error"]:
+            agent["last_error"] = missing_reason(item["missing_agent_threads"])
         if last.get("result") in ("starting", "running"):
             agent.update(state="starting", since=last["created"])
         elif last.get("result") == "interrupted":
             agent.update(state="retry", since=last["ended"])
-        elif (last.get("result") == "completed" and item["reason"] == "completion_pending"
-              and not waiting):
-            agent.update(state="sync_pending", since=last["ended"])
         elif waiting:
             agent["since"] = waiting["since"]
     elif agent["state"] == "findings" and last.get("result") == "completed":
@@ -131,7 +134,7 @@ def decision(row):
     if row["human"]["open"]:
         return "feedback"
     if (fix["state"] in ("prepared", "retry", "interrupted")
-            or agent["state"] in ("unknown", "blocked")
+            or agent["state"] == "unknown"
             or agent["state"] == "retry" and agent["attempts"] > 1):
         return "inspect"
     if fix["state"] in ("running", "starting", "wait_parent"):
@@ -188,7 +191,7 @@ def fill(group, state, data, entry, args, links, ledger=None):
                        agent=dict(state="unknown", open=None, since=None, reason="error"),
                        human=dict(approved=None, open=None))
         else:
-            row = summarize(state, item, entry, user, ref, item["approved"])
+            row = summarize(state, item, entry, data, ref, item["approved"])
         row["created_at"] = timestamp(item.get("created_at"))
         iid, version = row["iid"], row["version"]
         attempts = activity.current(history[iid], version)

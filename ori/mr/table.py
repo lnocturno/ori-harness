@@ -38,7 +38,7 @@ def labels(row, now):
         label, color = "↻ " + title(state), "running"
     elif state == "retry":
         label, color = "↻ Retry", "blocked"
-    elif state in ("disabled", "draft", "sync_pending"):
+    elif state in ("disabled", "draft", "syncing"):
         label, color = title(state), "muted"
     else:
         key = {"recheck": "PENDING", "reviewing": "RUNNING"}.get(state, state.upper())
@@ -275,7 +275,7 @@ def review_counts(groups):
             elif state in ("passed", "findings"):
                 state = "reviewed"
             counts[state] += 1
-    order = ("running", "pending", "retry", "reviewed", "blocked")
+    order = ("running", "pending", "retry", "syncing", "reviewed")
     categories = [*order, *sorted(counts.keys() - set(order))]
     labels = [f"{title(key)} {counts[key]}" for key in categories if counts[key]]
     return " · ".join([*labels, f"Total {counts.total()}"])
@@ -351,6 +351,8 @@ def details(out, result):
             agent = row["agent"]
             out.print(text(f"Review  {labels(row, now)[0]} · {agent['reason']} · "
                            f"{row['rounds']} reviewed revisions"))
+            if agent["last_error"]:
+                out.print(text("Last error  " + agent["last_error"], "warning"))
             if result["reviews"]:
                 if agent["action"]:
                     step = agent.get("next_action", "queued")
