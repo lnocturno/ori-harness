@@ -68,6 +68,7 @@ class Line(NamedTuple):
     project: str
     row: dict
     prefix: str
+    age: str
     fix: str
     agent: str
     style: str
@@ -83,7 +84,8 @@ def request_lines(groups, now):
         rows = group["merge_requests"]
         project = group["name"]
         for row, prefix in zip(rows, prefixes(rows)):
-            yield Line(project, row, prefix, fix_label(row["autofix"], now), *labels(row, now))
+            yield Line(project, row, prefix, age(row.get("created_at"), now),
+                       fix_label(row["autofix"], now), *labels(row, now))
             project = ""
 
 
@@ -108,10 +110,11 @@ def requests(out, data):
     # Reserve all status columns before sharing the remaining width with chat.
     fix = max(7, *(len(line.fix) for line in data))
     action = max(6, *(len(line.row["action"]) for line in data))
-    fixed = project + number + agent + human + ci + len("Rebase") + fix + action
+    age_width = max(3, *(len(line.age) for line in data))
+    fixed = project + number + age_width + agent + human + ci + len("Rebase") + fix + action
     wide = out.is_terminal and out.width >= 120
-    compact = out.width - fixed < 27 + (48 if wide else 20)
-    room = out.width - fixed - (9 if compact else 27)
+    compact = out.width - fixed < 30 + (48 if wide else 20)
+    room = out.width - fixed - (10 if compact else 30)
     names = {}
     chat_width = 4
     if wide and room >= 42:
@@ -121,11 +124,16 @@ def requests(out, data):
             longest = max(text(name).cell_len for name in names.values())
             chat_width = min(34, 12 + (room - 42) // 2, max(4, 2 + longest))
     title_limit = room - chat_width
-    view = table("Project", "MR", "Chat", compact=compact)
     fix_header = "Autofix"
     if title_limit < 8 and fix == 7 and all(len(line.fix) <= 3 for line in data):
         fix_header = "Fix"
         title_limit += 4
+    if 5 <= title_limit < 8:
+        chat_width = 1
+        title_limit += 3
+    view = table("Project", "MR", compact=compact)
+    view.add_column("Age", justify="right")
+    view.add_column("↗" if chat_width == 1 else "Chat")
     stacked = title_limit < 8
     if stacked:
         view.add_column("Title / review")
@@ -168,16 +176,17 @@ def requests(out, data):
         values = (checks, rebase, text(line.agent, line.style), text(line.human, feedback),
                   link(text(line.fix, "link" if fix["chat_url"] else ""), fix["chat_url"]),
                   text(action.upper() if action == "ci" else action.title(), color))
+        lead = text(line.project, "label"), ref, text(line.age), cell
         if stacked:
             fields = ("CI", "Rebase", "Agent", "Human", "Autofix", "Action")
             for i, (name, value) in enumerate(zip(fields, values)):
                 title.append("\n" if i in (0, 2, 3, 4, 5) else "   ")
                 title.append(text(name + " ", "muted"))
                 title.append(value)
-            view.add_row(text(line.project, "label"), ref, cell, title)
+            view.add_row(*lead, title)
         else:
             title.truncate(title_limit, overflow="ellipsis")
-            view.add_row(text(line.project, "label"), ref, cell, title, *values)
+            view.add_row(*lead, title, *values)
     out.print(view)
     out.print()
 
@@ -314,6 +323,8 @@ def details(out, result):
             ref = f"{group['name']} {row['reference']} · {author(row)} · {row['title']}"
             out.print(web_link(text(ref, "heading"), row["web_url"]))
             out.print(text(row["web_url"], "muted"))
+            created = row["created_at"]
+            out.print(text(f"Created  {timestamp(created)} · Age {age(created, now)}"))
             if version := row["version"]:
                 out.print(text(f"{version['source_branch']} → {version['target_branch']}"))
                 out.print(text(f"HEAD  {version['head']}"))

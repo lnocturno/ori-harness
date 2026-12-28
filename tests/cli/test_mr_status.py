@@ -605,8 +605,8 @@ class StatusOrderTest(unittest.TestCase):
         header, gap, app, child, second_gap, other, _, total, empty = plain.splitlines()
         self.assertEqual(set(gap), {"─"})
         self.assertFalse(second_gap.strip())
-        self.assertEqual(header.split(), ["Project", "MR", "Chat", "Title", "CI", "Rebase",
-                                          "Agent", "Human", "Autofix", "Action"])
+        self.assertEqual(header.split(), ["Project", "MR", "Age", "Chat", "Title", "CI",
+                                          "Rebase", "Agent", "Human", "Autofix", "Action"])
         self.assertTrue(app.startswith("app "))
         self.assertTrue(child.startswith(" "))
         self.assertTrue(other.startswith("long-name "))

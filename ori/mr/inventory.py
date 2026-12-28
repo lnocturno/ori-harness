@@ -38,7 +38,8 @@ def fetch(api: InventoryForge, *, everyone, previous=None):
         jobs = list(api.batch(requests, pool.submit, bases))
         for listed, pin, notes in jobs:
             record = {k: listed[k] for k in ("iid", "author", "draft", "title", "web_url")}
-            record.update(reference=api.reference(listed["iid"]), approved=None)
+            record.update(reference=api.reference(listed["iid"]), approved=None,
+                          created_at=listed.get("created_at"))
             try:
                 item = pin.result()
                 if item["state"] != "open":
