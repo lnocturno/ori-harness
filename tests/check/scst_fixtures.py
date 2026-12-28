@@ -121,7 +121,7 @@ class ReportFixture:
                         started_at_ns=stamp, target="vm", kernel="release",
                         head=self.head, snapshot=self.head,
                         tree=git(self.repo, "rev-parse", f"{self.head}^{{tree}}").decode().strip())
-        options = dict(only=None, parallel=2, timeout=300, max_cpus=4, max_memory_gib=12)
+        options = dict(only=None, timeout=300, systemd=dict(CPUQuota="400%", MemoryMax="12G"))
         manifest = dict(**identity, base=self.base, transport="rsync", options=options,
                         working_changes=[],
                         remote=str(folder), environment="b" * 64,

@@ -48,7 +48,7 @@ class DriverReports:
         self.config = root / "config.toml"
         self.config.write_text(
             'default_host="lab"\n[kunit]\ncpus=2\nmemory_gib=1\n'
-            '[hosts.lab]\nssh="vm"\nmax_cpus=8\nmax_memory_gib=12\n'
+            '[hosts.lab]\nssh="vm"\n[hosts.lab.systemd]\nCPUQuota="800%"\nMemoryMax="12G"\n'
         )
         self.sequence = 0
 

@@ -28,11 +28,11 @@ PLAN = CHECKS.plan("app", validation())
 SIZE = dict(cpus=6, memory_gib=4)
 
 
-def admit(candidate, tasks, parallel=2):
+def admit(candidate, tasks):
     if tasks == ["kunit"]:
         return controller.admit(APP.checks.plan("app"), candidate, KUNIT,
-                                dict(parallel=parallel, kunit=SIZE))
-    return controller.admit(PLAN, candidate, PLAN.describe(tasks), dict(parallel=parallel))
+                                dict(kunit=SIZE))
+    return controller.admit(PLAN, candidate, PLAN.describe(tasks), {})
 
 
 def problems(plan, candidate, tasks):
@@ -88,16 +88,18 @@ class Hosts(unittest.TestCase):
         self.assertEqual(primary, Host("primary", "worker.example.org"))
         caps = {"cpus": 40, "ram_gib": 250}
         budget = primary.resolve(caps)
-        self.assertEqual((budget.cpus, budget.ram_gib, budget.reserve_gib), (40, 234, 16))
+        self.assertEqual(budget, resources.Budget(4000, 234 << 30))
         args.host = "shared"
-        args.max_cpus = 10
-        args.max_memory_gib = 80
+        args.cpu_quota = "1050%"
+        args.memory_max = "80G"
+        args.cpu_weight = 50
         shared, limited = run_settings(args, APP)
-        self.assertEqual(shared, Host("shared", "large.example.org", 10, 16))
+        self.assertEqual(shared.resolve(caps), resources.Budget(1050, 16 << 30, 50))
+        self.assertEqual(limited["systemd"], shared.systemd)
         self.assertEqual(limited["kunit"], options["kunit"])
         self.assertEqual(limited["kunit"], dict(cpus=8, memory_gib=8))
         args.host = "primary"
-        args.max_memory_gib = 250
+        args.memory_max = "250G"
         capped, _ = run_settings(args, APP)
         self.assertEqual(capped.resolve(caps).ram_gib, 234)
 
@@ -106,7 +108,10 @@ class Hosts(unittest.TestCase):
         for command in ("check", "osak"):
             args = parse_args([command, "--config", str(example), "--host", "vm_b"])
             host, options = run_settings(args, APP)
-            self.assertEqual(host, Host("vm_b", "check-vm-b", 6, 8))
+            self.assertEqual(host.systemd, dict(CPUQuota="600%", MemoryMax="8G"))
+            args.cpu_quota, args.memory_max = "1200%", "5120M"
+            limited, _ = run_settings(args, APP)
+            self.assertEqual(limited.resolve(node("vm").caps), resources.Budget(600, 5 << 30))
             self.assertEqual("kunit" in options, command == "check")
             args.host = host.target
             with self.assertRaisesRegex(ValueError, "unknown host"):
@@ -121,8 +126,16 @@ class Hosts(unittest.TestCase):
             (sample + "guest_mib = 8192", "unknown settings"),
             (sample.replace('"vm"', '"none"'), "default_host"),
             (sample + '[hosts.other]\nssh = "worker"', "duplicate SSH target"),
-            (sample + 'max_cpus = true', "positive integer"),
-            (sample + 'max_memory_gib = 0', "positive integer"),
+            (sample + 'max_cpus = 8', "unknown settings"),
+            (sample + 'max_memory_gib = 8', "unknown settings"),
+            (sample + 'systemd = "CPUQuota"', "expected a table"),
+            (sample + 'systemd.Slice = "other"', "unknown settings"),
+            (sample + 'systemd.CPUQuota = 100', "CPUQuota"),
+            (sample + 'systemd.CPUQuota = "0%"', "CPUQuota"),
+            (sample + 'systemd.MemoryMax = "8GB"', "MemoryMax"),
+            (sample + 'systemd.MemoryMax = "0G"', "MemoryMax"),
+            (sample + 'systemd.CPUWeight = true', "CPUWeight"),
+            (sample + 'systemd.CPUWeight = 10001', "CPUWeight"),
             (sample + '[kunit]\nmemory_gib = -1', "positive integer"),
         ):
             path.write_text(data)
@@ -131,7 +144,8 @@ class Hosts(unittest.TestCase):
 
     def test_analyzer_probe_does_not_inspect_the_guest_runtime(self):
         with (patch.object(capabilities, "tool_inventory", return_value={}),
-              patch.object(capabilities, "runtime_ready", return_value=True),
+              patch.object(capabilities, "stage_limits", return_value={}),
+              patch.object(capabilities, "private_mounts", return_value=True),
               patch.object(capabilities, "memory_kib", return_value=8 << 20),
               patch.object(capabilities.sp, "run", return_value=Mock(returncode=1)),
               patch.object(kunit, "probe", return_value={"guest_missing": []}) as probe):
@@ -149,7 +163,7 @@ class Hosts(unittest.TestCase):
                 candidate = node("vm")
                 candidate.caps["tools"][missing] = None
                 with self.assertRaisesRegex(RuntimeError, missing):
-                    controller.admit(plan, candidate, run, dict(parallel=1, kunit=SIZE))
+                    controller.admit(plan, candidate, run, dict(kunit=SIZE))
 
     def test_lint_tools_participate_in_selection_and_worker_identity(self):
         plan = APP.checks.plan("app")
@@ -158,12 +172,12 @@ class Hosts(unittest.TestCase):
         self.assertIn("uvx", APP.checks.worker_tools)
         del first.caps["tools"]["uvx"]
         with self.assertRaisesRegex(RuntimeError, "missing tools: uvx"):
-            controller.admit(plan, first, run, dict(parallel=2, kunit=SIZE))
+            controller.admit(plan, first, run, dict(kunit=SIZE))
 
     def test_fixed_stage_width_cannot_be_silently_truncated(self):
         launch = Mock()
         with self.assertRaisesRegex(ValueError, "budget of 4"):
-            run_tasks(["vm"], 4, 1, {"vm": 6}, launch, dependencies={}, ram_gib=12)
+            run_tasks(["vm"], 4, {"vm": 6}, launch, dependencies={})
         launch.assert_not_called()
 
     def test_only_guest_plans_probe_the_kunit_module(self):
@@ -226,28 +240,24 @@ class Hosts(unittest.TestCase):
             admit(candidate, ["kunit"])
         self.assertFalse(problems(PLAN, candidate, ["analyzer-build", "csa"]))
 
-    def test_compiler_width_fits_ram_even_for_a_serial_run(self):
-        calls = []
-        assignment = PLAN.describe(["analyzer-build", "csa"])
-        run_tasks(assignment.tasks, 32, 1, {}, lambda task, jobs: calls.append((task, jobs)),
-                  dependencies=assignment.dependencies, ram_gib=8)
-        self.assertEqual(calls, [("analyzer-build", 14), ("csa", 14)])
+    def test_undersized_memory_limit_blocks_the_run(self):
         tiny = node("tiny")
-        tiny.host = Host("tiny", "tiny", max_memory_gib=1)
+        tiny.host = Host("tiny", "tiny", dict(MemoryMax="1G"))
         with self.assertRaisesRegex(RuntimeError, "insufficient RAM"):
             admit(tiny, ["smatch", "coccicheck"])
 
     def test_kunit_must_fit_the_run_including_qemu(self):
         vm = node("vm")
-        vm.host = Host("vm", "vm", 8, 10)
+        vm.host = Host("vm", "vm", dict(MemoryMax="10G"))
         vm.caps["ram_gib"] = 10
-        options = dict(parallel=None, kunit=dict(cpus=4, memory_gib=8))
+        options = dict(kunit=dict(cpus=4, memory_gib=8))
         plan = APP.checks.plan("app")
         with self.assertRaisesRegex(RuntimeError, "needs 9 GiB including QEMU, budget 8 GiB"):
             controller.admit(plan, vm, KUNIT, options)
         vm.caps["ram_gib"] = 16
         actual = controller.admit(plan, vm, KUNIT, options)
-        self.assertEqual((actual["ram_gib"], actual["kunit"]), (10, options["kunit"]))
+        self.assertEqual(actual["budget"]["memory_bytes"], 10 << 30)
+        self.assertEqual(actual["kunit"], options["kunit"])
 
     def test_app_scans_and_checks_have_independent_inventories(self):
         run = PLAN.resolve(None)
@@ -284,14 +294,18 @@ class Hosts(unittest.TestCase):
             self.assertTrue(run.shared)
             self.assertTrue(problems(PLAN, limited, run.tasks))
 
-    def test_entire_plan_uses_one_host_and_the_requested_concurrency(self):
+    def test_parent_slice_constrains_the_entire_plan_without_resizing_the_guest(self):
         candidate = node("vm")
         planner = APP.checks.plan("app")
         run = planner.resolve(None)
-        for limit in (None, 2):
-            settings = controller.admit(planner, candidate, run, dict(parallel=limit, kunit=SIZE))
-            self.assertIs(candidate.assignment, run)
-            self.assertEqual(settings["parallel"], limit or len(run.jobs))
+        candidate.caps["slice_limits"] = dict(cpu_percent=650, memory_bytes=7 << 30)
+        options = controller.admit(planner, candidate, run, dict(kunit=SIZE))
+        self.assertIs(candidate.assignment, run)
+        self.assertEqual(options["budget"], dict(cpu_percent=650, memory_bytes=7 << 30,
+                                                 cpu_weight=100))
+        candidate.caps["slice_limits"]["cpu_percent"] = 599
+        with self.assertRaisesRegex(RuntimeError, "needs 6 vCPUs, budget 5.99"):
+            controller.admit(planner, candidate, run, dict(kunit=SIZE))
         with self.assertRaisesRegex(RuntimeError, "virtme-run"):
             admit(node("missing", False), ["kunit"])
 
@@ -339,17 +353,19 @@ class Hosts(unittest.TestCase):
             for mounts, missing in ((False, "busctl"), (False, "systemctl"),
                                     (False, "systemd-run"), (True, "mount"), (True, "unshare")):
                 which.side_effect = lambda name, path: name != missing
-                self.assertFalse(capabilities.runtime_ready(env, mounts=mounts))
+                probe = capabilities.private_mounts if mounts else capabilities.stage_limits
+                self.assertFalse(probe(env))
             run.assert_not_called()
             which.side_effect = None
-            run.return_value.returncode = 1
-            self.assertFalse(capabilities.runtime_ready(env))
+            run.side_effect = subprocess.CalledProcessError(1, ["busctl"])
+            self.assertIsNone(capabilities.stage_limits(env))
             self.assertIn("StartTransientUnit", run.call_args_list[0].args[0])
+            run.side_effect = None
             run.return_value.returncode = 0
-            self.assertTrue(capabilities.runtime_ready(env, mounts=True))
+            self.assertTrue(capabilities.private_mounts(env))
             self.assertIn("unshare", run.call_args.args[0])
             run.side_effect = subprocess.TimeoutExpired("probe", 10)
-            self.assertFalse(capabilities.runtime_ready(env))
+            self.assertIsNone(capabilities.stage_limits(env))
 
     def test_incompatible_runtime_stops_before_assignment(self):
         unusable, limited = node("bad"), node("limited")
@@ -392,7 +408,7 @@ class Hosts(unittest.TestCase):
 
     def test_guest_size_is_never_silently_truncated(self):
         example = Path(__file__).parent / "fixtures/vms.toml"
-        args = parse_args(["check", "--config", str(example), "--max-cpus", "4"])
+        args = parse_args(["check", "--config", str(example), "--cpu-quota", "400%"])
         candidate = node("vm")
         candidate.host, options = run_settings(args, APP)
         plan = APP.checks.plan("app")
@@ -402,57 +418,6 @@ class Hosts(unittest.TestCase):
         candidate.host, options = run_settings(args, APP)
         actual = controller.admit(plan, candidate, KUNIT, options)
         self.assertEqual(actual["kunit"], dict(cpus=2, memory_gib=9))
-
-    def test_memory_limit_is_shared_and_released_after_a_stage(self):
-        stop = threading.Event()
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            patch.object(resources, "Path", return_value=Path(tmp)),
-            patch.object(resources, "memory_kib", return_value=64 << 20),
-        ):
-            with resources.reserve_memory(2, stop, 3, 2):
-                with self.assertRaises(TimeoutError), resources.reserve_memory(1, stop, 1, 2):
-                    self.fail("reserved the same RAM twice")
-            with resources.reserve_memory(2, stop, 3, 2):
-                pass
-
-    def test_pending_memory_counts_across_runs_until_consumed_or_released(self):
-        stop = threading.Event()
-        with tempfile.TemporaryDirectory() as tmp:
-            locks = Path(tmp)
-            unit = "oricheck-one.slice/ori-check-first.scope"
-            with (
-                patch.object(resources, "Path", return_value=locks),
-                patch.object(resources, "SLICE", locks),
-                patch.object(resources, "memory_kib", return_value=16 << 20),
-                patch.object(stop, "wait", side_effect=lambda _: stop.set()),
-            ):
-                with resources.reserve_memory(9, stop, 1, 60, 4, unit=unit):
-                    with self.assertRaises(InterruptedError), resources.reserve_memory(
-                        9, stop, 1, 60, 4
-                    ):
-                        self.fail("two starting jobs spent the same MemAvailable")
-                    stop.clear()
-                    (locks / unit).mkdir(parents=True)
-                    stats = locks / unit / "memory.stat"
-                    stats.write_text(f"anon {6 << 30}\nfile {3 << 30}\n")
-                    with resources.reserve_memory(9, stop, 1, 60, 4):
-                        pass  # Only 3 GiB remain unspent in the first scope.
-                with resources.reserve_memory(12, stop, 1, 60, 4):
-                    pass  # Released slots have no effect even if their metadata remains.
-
-    def test_auto_memory_reserve_waits_under_pressure(self):
-        stop = threading.Event()
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            patch.object(resources, "Path", return_value=Path(tmp)),
-            patch.object(resources, "memory_kib", return_value=17 << 20),
-            patch.object(stop, "wait", side_effect=lambda _: stop.set()),
-        ):
-            with self.assertRaises(InterruptedError), resources.reserve_memory(
-                2, stop, 1, 234, reserve_gib=16
-            ):
-                self.fail("stage used the host's RAM reserve")
 
 
 class Loss(unittest.TestCase):
@@ -509,7 +474,7 @@ except BrokenPipeError:
     def check_host(self, *, timeout=False, cleanup_error=None, interrupt=False):
         ready = node("ready")
         args = argparse.Namespace(ref=None, only=None, base="base")
-        options = dict(only=None, timeout=60, parallel=1, kunit=SIZE)
+        options = dict(only=None, timeout=60, systemd={}, kunit=SIZE)
 
         def collect(node, meta, options, out, stop, record):
             self.assertEqual(node.host.target, "ready")
@@ -700,7 +665,7 @@ for _ in range(60):
                 ).items():
                     mocks.enter_context(patch.object(controller, key, return_value=value))
                 mocks.enter_context(patch.object(controller, "collect", side_effect=collect))
-                options = dict(only=None, timeout=60, parallel=2, kunit=SIZE)
+                options = dict(only=None, timeout=60, systemd={}, kunit=SIZE)
                 status = controller.with_target(args, out, out, n.host, options, project=APP)
             self.assertNotEqual(status, 0)
             report = json.loads((out / "summary.json").read_bytes())

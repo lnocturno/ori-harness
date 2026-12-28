@@ -36,49 +36,40 @@ class StageScheduling(unittest.TestCase):
 
         # The guest can have as many vCPUs as the entire run. Readers must
         # still start without waiting for the guest to return its budget.
-        run_tasks(plan.stages, 8, 4, {kunit.RUN: 8}, launch,
-                  dependencies=plan.dependencies, ram_gib=32)
+        run_tasks(plan.stages, 8, {kunit.RUN: 8}, launch,
+                  dependencies=plan.dependencies)
         self.assertEqual(calls[0], kunit.BUILD)
         self.assertCountEqual(calls, plan.stages)
 
-    def test_serial_and_parallel_limits_do_not_resize_the_guest(self):
-        for width, ram, build in ((1, 200, 40), (2, 6, 10)):
-            with self.subTest(width=width):
-                calls = []
-                run_tasks([kunit.RUN, kunit.BUILD], 40, width, {kunit.RUN: 8},
-                          lambda *args: calls.append(args), dependencies={kunit.RUN: kunit.BUILD},
-                          ram_gib=ram)
-                self.assertEqual(calls, [(kunit.BUILD, build), (kunit.RUN, 8)])
+    def test_fractional_budget_rounds_up_the_pool_but_preserves_the_guest(self):
+        calls = []
+        run_tasks([kunit.RUN, kunit.BUILD], 8.5, {kunit.RUN: 8},
+                  lambda *args: calls.append(args), dependencies={kunit.RUN: kunit.BUILD})
+        self.assertEqual(calls, [(kunit.BUILD, 9), (kunit.RUN, 8)])
 
     def test_a_single_reader_and_serial_tests_leave_the_build_pool_intact(self):
         calls = {}
-        run_tasks(["build", "reader", "tests"], 24, 3, {"tests": 1}, calls.__setitem__,
-                  dependencies={"reader": "build"}, ram_gib=24)
+        run_tasks(["build", "reader", "tests"], 24, {"tests": 1}, calls.__setitem__,
+                  dependencies={"reader": "build"})
         self.assertEqual(calls, dict(build=24, reader=24, tests=1))
 
     def test_limits_cap_analyzer_pools_without_reserving_slots(self):
         calls = {}
-        run_tasks(["serial", "small", "large"], 12, 3, {}, calls.__setitem__,
+        run_tasks(["serial", "small", "large"], 12, {}, calls.__setitem__,
                   max_jobs={"serial": 1, "small": 2, "large": 128},
-                  dependencies={}, ram_gib=24)
-        self.assertEqual(calls, dict(serial=1, small=2, large=10))
+                  dependencies={})
+        self.assertEqual(calls, dict(serial=1, small=2, large=6))
 
-    def test_width_one_keeps_ready_work_serial_in_priority_order(self):
-        calls = []
-        run_tasks(["scan", "build", "tests"], 16, 1, {"tests": 1},
-                  lambda *args: calls.append(args), dependencies={"scan": "build"}, ram_gib=16)
-        self.assertEqual(calls, [("build", 16), ("scan", 16), ("tests", 1)])
-
-    def test_producer_precedes_independent_leaf_and_can_use_the_whole_host(self):
-        calls = []
-        run_tasks(["leaf", "producer", "reader"], 16, 1, {},
-                  lambda *args: calls.append(args), dependencies={"reader": "producer"}, ram_gib=16)
-        self.assertEqual(calls, [("producer", 16), ("leaf", 16), ("reader", 16)])
+    def test_independent_pools_share_cpus_until_the_export_finishes(self):
+        calls = {}
+        run_tasks(["leaf", "producer", "reader"], 16, {}, calls.__setitem__,
+                  dependencies={"reader": "producer"})
+        self.assertEqual(calls, dict(leaf=8, producer=8, reader=16))
 
     def test_bad_dependencies_fail_without_spinning(self):
         for deps in ({"a": "missing"}, {"a": "b", "b": "a"}):
             with self.assertRaisesRegex(ValueError, "unresolvable"):
-                run_tasks(["a", "b"], 4, 2, {}, Mock(), dependencies=deps, ram_gib=16)
+                run_tasks(["a", "b"], 4, {}, Mock(), dependencies=deps)
 
 
 class RunSlices(unittest.TestCase):
@@ -93,20 +84,25 @@ class RunSlices(unittest.TestCase):
         self.assertNotEqual(parent, scope("ori-check.c_d", "build")[0])
         self.assertRegex(parent, r"^oricheck-[a-z0-9]+\.slice$")
 
-    def test_equal_weight_independent_of_quota_and_cleanup_on_exception(self):
-        for jobs in (2, 40):
-            with self.subTest(jobs=jobs), patch.object(resources.sp, "run") as run:
-                with self.assertRaises(InterruptedError), resources.run_slice("test.slice", jobs):
+    def test_run_limits_and_cleanup_on_exception(self):
+        for percent in (250, 4000):
+            budget = resources.Budget(percent, 12 << 30, 275)
+            with (self.subTest(percent=percent), patch.object(resources.sp, "run") as run,
+                  patch.object(os, "sched_getaffinity", return_value=range(40))):
+                with self.assertRaises(InterruptedError), resources.run_slice("test.slice", budget):
                     raise InterruptedError()
                 start, stop = (c.args[0] for c in run.call_args_list)
-                self.assertEqual(start[start.index("CPUWeight") + 2], "100")
-                self.assertEqual(start[start.index("CPUQuotaPerSecUSec") + 2],
-                                 str(jobs * 1_000_000))
+                self.assertEqual(start[start.index("CPUWeight") + 2], "275")
+                self.assertEqual(start[start.index("MemoryMax") + 2], str(12 << 30))
+                if percent == 4000:
+                    self.assertNotIn("CPUQuotaPerSecUSec", start)
+                else:
+                    self.assertEqual(start[start.index("CPUQuotaPerSecUSec") + 2], "2500000")
                 self.assertEqual(stop, ["systemctl", "stop", "test.slice"])
-                command = resources.scope_command("test.slice", 9)
-                self.assertIn("--slice=test.slice", command)
-                self.assertIn("CPUWeight=100", command)
-                self.assertIn("MemoryMax=9G", command)
+        command = resources.scope_command("test.slice", 9)
+        self.assertIn("--slice=test.slice", command)
+        self.assertIn("CPUWeight=100", command)
+        self.assertIn("MemoryMax=9G", command)
 
     def test_probe_rejects_missing_or_ineffective_controllers(self):
         with (tempfile.TemporaryDirectory() as tmp,
@@ -120,19 +116,31 @@ class RunSlices(unittest.TestCase):
             parent = Path(tmp, prefix + ".slice")
             scope = parent / (prefix + ".scope")
             scope.mkdir(parents=True)
-            self.assertFalse(capabilities.runtime_ready(os.environ))
+            self.assertIsNone(capabilities.stage_limits(os.environ))
             (scope / "memory.max").write_text("1073741824\n")
             (parent / "cpu.max").write_text("max 100000\n")
-            self.assertFalse(capabilities.runtime_ready(os.environ))
-            (parent / "cpu.max").write_text("100000 100000\n")
-            self.assertTrue(capabilities.runtime_ready(os.environ))
-            (scope / "memory.max").write_text("max\n")
-            self.assertFalse(capabilities.runtime_ready(os.environ))
+            (parent / "memory.max").write_text("2147483648\n")
+            (parent / "cpu.weight").write_text("200\n")
+            (Path(tmp) / "cpu.max").write_text("max 100000\n")
+            (Path(tmp) / "memory.max").write_text("max\n")
+            self.assertIsNone(capabilities.stage_limits(os.environ))
+            (parent / "cpu.max").write_text("50000 100000\n")
+            self.assertEqual(capabilities.stage_limits(os.environ), {})
+            (Path(tmp) / "cpu.max").write_text("175000 50000\n")
+            (Path(tmp) / "memory.max").write_text(str(8 << 30))
+            self.assertEqual(capabilities.stage_limits(os.environ),
+                             dict(cpu_percent=350, memory_bytes=8 << 30))
+            for file in ("memory.max", "cpu.weight", scope / "memory.max"):
+                path = parent / file
+                data = path.read_text()
+                path.write_text("max\n")
+                self.assertIsNone(capabilities.stage_limits(os.environ))
+                path.write_text(data)
 
     def test_failed_slice_creation_does_not_stop_an_existing_run(self):
         error = subprocess.CalledProcessError(1, ["busctl"])
         with patch.object(resources.sp, "run", side_effect=error) as run:
             with (self.assertRaises(subprocess.CalledProcessError),
-                  resources.run_slice("x.slice", 4)):
+                  resources.run_slice("x.slice", resources.Budget(400, 8 << 30))):
                 self.fail("admitted a worker without its own slice")
             run.assert_called_once()
