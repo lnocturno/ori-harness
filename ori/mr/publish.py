@@ -10,9 +10,9 @@ from contextlib import closing
 from pathlib import Path
 
 from ori.common.git import CheckBlocked, CheckError, git, git_predicate
-from ori.coordinator import author
 from ori.mr import chats
 from ori.mr import state as mr_journal
+from ori.mr.dispatcher import author
 from ori.mr.fix import Author
 from ori.mr.forge.bind import open_forge
 from ori.mr.forge.origin import publication_origin

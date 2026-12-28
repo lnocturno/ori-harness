@@ -13,11 +13,11 @@ LIMITS = {"max_reviews": 10, "max_autofixes": 3, "max_workers": 12}
 
 def limits():
     path, config = registry.settings()
-    custom = config.get("coordinator", {})
+    custom = config.get("dispatcher", {})
     if not isinstance(custom, dict) or custom.keys() - LIMITS.keys() or any(
         type(n) is not int or n < 1 for n in custom.values()
     ):
-        raise ValueError(f"{path}: expected positive [coordinator] limits: {', '.join(LIMITS)}")
+        raise ValueError(f"{path}: expected positive [dispatcher] limits: {', '.join(LIMITS)}")
     values = LIMITS | custom
     return dict(review=values["max_reviews"], autofix=values["max_autofixes"],
                 total=values["max_workers"])

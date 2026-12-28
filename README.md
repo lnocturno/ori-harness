@@ -84,6 +84,7 @@ start audits from any registered project.
 | [`$ori-mr-publish`](doc/AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request) | A pushed branch and a new or existing MR or PR |
 | [`$ori-mr-review`](doc/AGENT_WORKFLOW.md#review-a-change) | Static review with findings and follow-up across revisions |
 | [`$ori-mr-fix`](doc/AGENT_WORKFLOW.md#respond-to-an-agent-finding) | A plan for agent findings on your request, then approved local fixes or replies |
+| [`$ori-mr-dispatcher`](doc/MR_DISPATCHER.md) | One scheduled round of review and autofix chats in Codex Desktop |
 | [`$ori-mr-autofix`](doc/AGENT_WORKFLOW.md#fix-stacks-autonomously) | Prepare fixes and rebases during review and publish authorized updates from parent to child |
 | [`$ori-delegate`](doc/AGENT_WORKFLOW.md#delegate-a-task) | An answer or patch from a separate agent or CLI |
 | [`$ori-audit`, `$ori-audit-triage`, `$ori-audit-fix`](doc/AUDIT.md) | Recorded findings, independent decisions and optional local fixes |
@@ -133,7 +134,7 @@ projects whose adapters support it.
 | Work on a branch, merge it or publish it | [Agent workflows](doc/AGENT_WORKFLOW.md) |
 | Provision a host or read a failed report | [Remote checks and analysis](doc/ORI_CHECK.md) |
 | Inspect host routes, access, load and run times | [Host monitoring](doc/ORI_CHECK.md#monitor-hosts) |
-| Schedule independent review and author chats | [MR coordinator](doc/COORDINATOR.md) |
+| Schedule independent review and author chats | [MR dispatcher](doc/MR_DISPATCHER.md) |
 | Inspect the review queue and claims | [Review monitor](doc/MR_MONITOR.md) |
 | Track project issues and deferred review findings | [Project journal](doc/JOURNAL.md) |
 | Investigate, prioritize and repair findings | [Audit](doc/AUDIT.md) |

@@ -12,7 +12,7 @@ from questions that require hardware, session traffic or a live stack.
 For the `kernel` pass, check ownership on error and teardown paths, lock
 context, command completion and supported kernel APIs where applicable.
 
-## MR coordinator
+## Review coordinator
 
 Use the shared `$ori-mr-review` assignments and journal. The review target is
 `SCST-project/scst` on GitHub even if the checkout's origin is a personal fork.

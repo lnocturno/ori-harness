@@ -1,4 +1,4 @@
-"""Transactional dispatch, worker ownership and recovery across scheduler turns."""
+"""Transactional dispatch, worker ownership and recovery across dispatcher turns."""
 
 import sqlite3
 import subprocess
@@ -20,7 +20,7 @@ START_TIMEOUT = 600
 
 
 def owner(db, ident, thread, *, start=False):
-    """The worker may register before Desktop returns its ID to the scheduler."""
+    """The worker may register before Desktop returns its ID to the dispatcher."""
     if not threads.url(thread):
         raise ValueError("expected a local Codex thread")
     with db:
@@ -72,7 +72,7 @@ def reviewer(job):
 
 
 def label(ident, thread):
-    return f"coordinator-{ident}@{thread}"
+    return f"dispatcher-{ident}@{thread}"
 
 
 def start(db, ident):

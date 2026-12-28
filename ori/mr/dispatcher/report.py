@@ -32,7 +32,7 @@ def render(data, ru):
     unbound = len(data["active"]) + len(data["launch"]) - len(active)
     released = sum(bool(item.get("released")) for item in data["finished"])
     lines = [
-        f"**ORI COORDINATOR · {tr('round', 'раунд')} {data['round']}**",
+        f"**ORI MR DISPATCHER · {tr('round', 'раунд')} {data['round']}**",
         f"{tr('Running', 'В работе')} {counts(active)}",
         f"{tr('Completed this round', 'Завершено за раунд')} {counts(done)}",
         f"{tr('Pending', 'В очереди')} {counts(pending)} · "
