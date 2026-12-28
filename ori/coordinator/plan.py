@@ -25,7 +25,7 @@ class Task:
         return {(self.scope, iid) for iid in self.members}
 
 
-def candidates(name, entry, project, data, state):
+def candidates(name, entry, project, data, state, *, errors=None):
     """Retain the monitor filters. Author work has a separate project scope."""
     scope = data["scope"]
     prefix = "#" if project.forge == "github" else "!"
@@ -52,7 +52,16 @@ def candidates(name, entry, project, data, state):
                             f"REVIEW {name} {prefix}{iid}"))
 
     if {"dev", "series", "check", "publish"}.issubset(project.capabilities):
-        for group in stacks.assignments(state, data):
+        # A missing edge makes the entire author graph unsafe to split.
+        # Independently pinned reviews can still proceed.
+        try:
+            groups = list(stacks.assignments(state, data))
+        except inventory.ERRORS as exc:
+            if errors is None:
+                raise
+            errors.append(f"{name} autofix: {exc}")
+            return reviews, fixes, busy
+        for group in groups:
             if any(r["reason"] in ("target_moved", "blocked_missing_threads") for r in group):
                 continue
             root = group[0]
@@ -88,7 +97,9 @@ def observe():
                     "SELECT 1 FROM initialized WHERE scope=?", (data["scope"],)
                 ).fetchone():
                     raise ValueError("establish the review baseline with ori mr monitor scan")
-                jobs, groups, claims = candidates(name, entries[name], project, data, state)
+                jobs, groups, claims = candidates(
+                    name, entries[name], project, data, state, errors=errors
+                )
             reviews.extend(jobs)
             fixes.extend(groups)
             busy.update(claims)
