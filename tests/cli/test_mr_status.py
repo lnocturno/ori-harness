@@ -444,6 +444,22 @@ class StatusOrderTest(unittest.TestCase):
     def group(self, name, *rows):
         return dict(name=name, errors=[], merge_requests=list(rows))
 
+    def test_only_automatic_forge_timeout_retries_need_no_inspection(self):
+        row = dict(self.row(1, "retry"), ci=None, synthetic_ci=None, needs_rebase=False)
+        row["agent"].update(attempts=3, last_error="GitHub start timeout")
+        self.assertEqual(mr_status.decision(row), "wait")
+        row["agent"]["last_error"] = "launch timeout"
+        self.assertEqual(mr_status.decision(row), "inspect")
+        row["agent"]["state"] = "findings"
+        row["autofix"].update(state="retry", last_error="GitHub start timeout")
+        self.assertEqual(mr_status.decision(row), "wait")
+        row["autofix"]["last_error"] = "missing author result"
+        self.assertEqual(mr_status.decision(row), "inspect")
+        row["autofix"].update(state="interrupted", last_error="GitHub start timeout")
+        self.assertEqual(mr_status.decision(row), "inspect")
+        row["human"]["open"] = 1
+        self.assertEqual(mr_status.decision(row), "feedback")
+
     def test_every_review_counts_once_including_syncing_and_unavailable(self):
         states = ["starting", "delta", "reviewing", "reviewing", "reconcile"]
         states += ["retry"] * 4 + ["passed"] * 2 + ["findings"] * 5 + ["syncing"]
