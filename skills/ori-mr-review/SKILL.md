@@ -120,8 +120,8 @@ For each candidate save one line each for `location` (path and
 symbol or line), `cause`, `trigger` and `effect`. In `evidence` list the pinned
 base/head code references and the facts they establish, including any contract
 the finding depends on. Keep open questions distinct from defect candidates.
-Include `--model ID` for each [verified reviewer model](references/publication.md#reviewer-models)
-on that pass, including passes with zero findings. An interruption leaves the pass
+The CLI records [verified reviewer models](references/publication.md#reviewer-models)
+even on passes with zero findings. An interruption leaves the pass
 pending. On resumption read the findings and evidence from
 `review_plan.passes.results`. Recheck `passes.carried_candidates` from
 superseded assignments against the current base, head and discussions.

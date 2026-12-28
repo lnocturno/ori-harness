@@ -1,7 +1,10 @@
 """Read terminal events for a known local Codex thread and its reviewers."""
 
 import json
+import sqlite3
 from pathlib import Path
+
+from . import state, threads
 
 
 def last_turn(path):
@@ -46,3 +49,56 @@ def terminal(db, thread):
     if not all(results.values()):
         return None
     return "cyber_policy" if "cyber_policy" in results.values() else results[thread]
+
+
+def turn_model(path, *, completed):
+    """Use only the last turn. A runtime reroute supersedes its requested model."""
+    turn = model = routed = None
+    finished = False
+    with Path(path).open("rb") as stream:
+        for line in stream:
+            if not line.endswith(b"\n"):
+                return None
+            if b'"turn_context"' not in line and b'"event_msg"' not in line:
+                continue
+            entry = json.loads(line)
+            msg = entry["payload"]
+            if entry["type"] == "turn_context":
+                if turn and msg.get("turn_id") == turn:
+                    model = msg.get("model")
+                continue
+            if entry["type"] != "event_msg":
+                continue
+            event = msg["type"]
+            if event == "task_started":
+                turn, model, routed, finished = msg["turn_id"], None, None, False
+            elif turn and msg.get("turn_id", turn) == turn:
+                if event == "model_reroute":
+                    routed = msg["to_model"]
+                elif event == "task_complete" and not msg.get("error"):
+                    finished = True
+                elif event in ("task_complete", "turn_aborted"):
+                    turn = model = routed = None
+    if turn and finished == completed:
+        return routed or model
+    return None
+
+
+def reviewer_model(agent=None):
+    """Only inspect the current chat or a direct child in its local thread tree."""
+    owner = threads.current_thread()
+    if not owner or (agent is not None and not threads.url(agent)):
+        return None
+    try:
+        with state.reader() as db:
+            if agent is not None and not db.execute(
+                "SELECT 1 FROM thread_spawn_edges WHERE parent_thread_id=? AND child_thread_id=?",
+                (owner, agent),
+            ).fetchone():
+                return None
+            row = db.execute("SELECT rollout_path FROM threads WHERE id=?",
+                             (agent or owner,)).fetchone()
+        if row:
+            return turn_model(row[0], completed=agent is not None)
+    except (OSError, sqlite3.Error, KeyError, TypeError, ValueError, AttributeError):
+        return None
