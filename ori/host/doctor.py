@@ -102,6 +102,7 @@ def assess_host(row, host, plans, errors, request, args, size):
         resolved = None
         common = [readiness.Finding("runtime", "limits", str(exc))]
     else:
+        result["budget"] = asdict(resolved)
         common = list(readiness.runtime(caps, resolved))
     result["runtime"] = verdict(common)
     record(common)

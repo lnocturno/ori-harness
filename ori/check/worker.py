@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import nullcontext, suppress
+from contextlib import suppress
 from pathlib import Path
 
 from integrations.osa_k import cli, compilation, discovery
@@ -28,15 +28,7 @@ from .common import HERE, dump, git, oid, read_object, say
 from .plan import Executor
 from .project import assigned_project
 from .report import stage_passed, successful_execution
-from .resources import (
-    build_memory_gib,
-    execute,
-    reserve_memory,
-    run_slice,
-    slice_name,
-    stage_scope,
-    stage_usage,
-)
+from .resources import Budget, execute, run_slice, slice_name, stage_usage
 from .schedule import run_tasks
 
 DIAG = re.compile(
@@ -109,7 +101,7 @@ def worker(run):
         or git(src, "rev-parse", "HEAD^{tree}").decode().strip() != cfg["tree"]
     ):
         raise RuntimeError("transferred snapshot mismatch")
-    cpus = min(a.jobs, len(os.sched_getaffinity(0)))
+    budget = Budget(**a.budget)
     plan = checks.plan(project.name, cfg.get("osa_k_project"))
     assignment = plan.resolve(a.only)
     if tasks != assignment.tasks or cfg["plan"] != assignment.describe():
@@ -120,7 +112,6 @@ def worker(run):
     owners = {stage: job for job in tasks for stage in outputs[job]}
     stages = list(owners)
     dependencies = assignment.dependencies
-    width = plan.width(tasks, a.parallel, cpus)
     kernel = platform.release()
     guest = kunit.Guest(checks, cfg, kernel, reports) if assignment.guest else None
     fixed_jobs = {kunit.RUN: guest.cpus} if guest else {}
@@ -156,7 +147,8 @@ def worker(run):
             say("@ori-check " + json.dumps(row))
             dump(reports / "progress.json", {"stages": list(results.values())})
 
-    say(f"{platform.node()} | {kernel} | {len(stages)} stages | {width} concurrent / {cpus} CPUs"
+    say(f"{platform.node()} | {kernel} | {len(stages)} stages"
+        f" | {budget.cpus:g} CPUs / {budget.ram_gib:g} GiB | CPUWeight={budget.cpu_weight}"
         f"{' | KUnit qemu' if guest else ''}")
 
     def stage(name, work, cmd, jobs, *, build=False, native=False, verify=None, artifacts=(),
@@ -165,17 +157,13 @@ def worker(run):
         location.mkdir(exist_ok=True)
         log = location / "console.log"
         log.touch()
-        started = time.monotonic()
         rc = None
         reason = ""
         examples = []
         warnings = 0
-        wait_seconds = None
         ready = scheduled
         if name in dependencies:
             ready = worker_start + results[dependencies[name]]["finished_after_seconds"]
-        fields = dict(dependency_seconds=round(ready - scheduled, 3),
-                      queue_seconds=round(max(0, started - ready), 3))
         project_cmd = checks.commands.get(name)
         env = environment
         if project_cmd:
@@ -185,42 +173,28 @@ def worker(run):
         elif name in assignment.scans or (shared and name == shared.stage):
             env = scan_env
         invalid_receipt = False
+        started = time.monotonic()
+        fields = dict(dependency_seconds=round(ready - scheduled, 3),
+                      queue_seconds=round(max(0, started - ready), 3),
+                      jobs=jobs, started_after_seconds=round(started - worker_start, 3))
         try:
-            reservation = nullcontext()
-            if not plan.shared_budget:
-                if memory is None:
-                    memory = build_memory_gib(jobs)
-                reservation = reserve_memory(memory, stop, a.timeout, a.ram_gib, a.reserve_gib,
-                                             unit=stage_scope(log))
-            with reservation:
-                run_start = time.monotonic()
-                wait_seconds = round(run_start - started, 3)
-                fields["jobs"] = jobs
-                fields["started_after_seconds"] = round(run_start - worker_start, 3)
-                activity.begin(name, jobs, run_start)
-                say(f"RUN   {name}  jobs={jobs}")
-                try:
-                    command = cmd
-                    if checkout:
-                        work.mkdir()
-                        command = [sys.executable, str(HERE), "_stage_checkout", str(src), *cmd]
-                    rc = execute(
-                        command,
-                        work,
-                        job_environment(env, jobs),
-                        log,
-                        a.timeout,
-                        stop,
-                        memory,
-                    )
-                finally:
-                    fields["run_seconds"] = round(time.monotonic() - run_start, 3)
-                    fields.update(stage_usage(log))
-                    # The native collector redirects compiler diagnostics to its own log.
-                    raw = location / "build.log"
-                    if build and raw.is_file():
-                        with raw.open("rb") as source, log.open("ab") as target:
-                            shutil.copyfileobj(source, target)
+            activity.begin(name, jobs, started)
+            say(f"RUN   {name}  jobs={jobs}")
+            try:
+                command = cmd
+                if checkout:
+                    work.mkdir()
+                    command = [sys.executable, str(HERE), "_stage_checkout", str(src), *cmd]
+                rc = execute(command, work, job_environment(env, jobs), log,
+                             a.timeout, stop, memory)
+            finally:
+                fields["run_seconds"] = round(time.monotonic() - started, 3)
+                fields.update(stage_usage(log))
+                # The native collector redirects compiler diagnostics to its own log.
+                raw = location / "build.log"
+                if build and raw.is_file():
+                    with raw.open("rb") as source, log.open("ab") as target:
+                        shutil.copyfileobj(source, target)
             if build:
                 warnings = build_warnings(log)
             if type(rc) is not int or rc != 0:
@@ -232,8 +206,6 @@ def worker(run):
                 reason = verify(location, fields, examples, rc) or reason
                 invalid_receipt = False
         except Exception as err:
-            if wait_seconds is None:
-                wait_seconds = round(time.monotonic() - started, 3)
             reason = "; ".join(filter(None, (reason, str(err) or type(err).__name__)))
         # _account encodes a signal as 128 + signum. A missing verdict
         # must not become a reusable failure for any executor.
@@ -302,7 +274,6 @@ def worker(run):
             reason=reason,
             seconds=round(time.monotonic() - started, 1),
             warnings=warnings,
-            memory_wait_seconds=wait_seconds,
             examples=examples,
             command=list(map(str, cmd)),
             log=f"{name}/console.log",
@@ -409,10 +380,9 @@ def worker(run):
 
     scheduled = time.monotonic()
     try:
-        budget = a.ram_gib if plan.shared_budget else None
-        with run_slice(slice_name(run), cpus, memory_gib=budget):
-            run_tasks(stages, cpus, width, fixed_jobs, task, dependencies=dependencies,
-                      max_jobs=limits, ram_gib=a.ram_gib, shared_budget=plan.shared_budget)
+        with run_slice(slice_name(run), budget):
+            run_tasks(stages, budget.cpus, fixed_jobs, task, dependencies=dependencies,
+                      max_jobs=limits)
         rows = list(results.values())
         state = (
             "PASS"
@@ -431,8 +401,6 @@ def worker(run):
                 snapshot=cfg["snapshot"],
                 tree=cfg["tree"],
                 kernel=kernel,
-                jobs=cpus,
-                parallel=width,
                 setup_seconds=round(scheduled - worker_start, 3),
                 seconds=round(time.monotonic() - worker_start, 3),
                 sampled_peak_memory_bytes=activity.peak or None,

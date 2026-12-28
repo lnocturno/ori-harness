@@ -8,7 +8,6 @@ from .plan import Coverage, Executor, Job, RunPlan, Stage
 
 class CheckPlanner(readiness.Admission):
     host_tools = ()
-    shared_budget = True
     build_job = None
 
     @classmethod
@@ -46,9 +45,6 @@ class CheckPlanner(readiness.Admission):
             step = Stage(name, Executor.COMMAND, cmd.max_jobs)
             jobs.append(Job(name, cmd.component, (step,)))
         return RunPlan(self.coverage, tuple(jobs))
-
-    def width(self, jobs, parallel, cpus):
-        return min(len(jobs), parallel)
 
     def requirements(self, caps, tasks):
         packages = set(self.checks.packages)

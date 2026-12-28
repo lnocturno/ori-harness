@@ -25,15 +25,11 @@ class OsaKPlan(readiness.Admission):
     """Resolve enabled native scans and one optional compiler database."""
 
     host_tools = ("make", "gcc")
-    shared_budget = True
     coverage = Coverage(("analyzers",), full_scope="osak")
 
     @classmethod
     def coverage_for(cls, policy, commands):
         return cls.coverage
-
-    def width(self, jobs, parallel, cpus):
-        return min(len(jobs), parallel)
 
     def needs_scans(self, selected):
         return True

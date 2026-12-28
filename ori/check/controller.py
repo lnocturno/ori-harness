@@ -11,7 +11,7 @@ import subprocess as sp
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from integrations.osa_k import discovery
@@ -81,9 +81,8 @@ def admit(plan, node, run, options):
         detail = "; ".join(f"{stage}: {', '.join(items)}" for stage, items in issues.items())
         raise RuntimeError(f"{node.host.target} cannot run the plan ({detail})")
     node.assignment = run
-    width = plan.width(run.jobs, options["parallel"] or len(run.jobs), budget.cpus)
-    return dict(options, jobs=budget.cpus, ram_gib=budget.ram_gib,
-                reserve_gib=budget.reserve_gib, parallel=width)
+    node.runtime["budget"] = asdict(budget)
+    return dict(options, budget=node.runtime["budget"])
 
 
 def probe_checkout(node, binding, names):
@@ -194,10 +193,9 @@ def collect(node, meta, options, out, stop, record):
             errors="replace",
             start_new_session=True,
         ) as proc:
-            # Each stage can wait once for admission, then run for one timeout.
             # Only a new completion earns another budget. The scheduler prints
             # heartbeats even when every pending job is stuck.
-            idle_limit = 2 * options["timeout"] + SETUP_TIMEOUT
+            idle_limit = options["timeout"] + SETUP_TIMEOUT
             last_progress = time.monotonic()
             finished = threading.Event()
 
@@ -259,9 +257,9 @@ def collect(node, meta, options, out, stop, record):
         sync("-az", "--",
              f"{target}:{node.remote}/reports/", str(node.folder) + "/")
         final = json.loads((node.folder / "summary.json").read_bytes())
-        node.runtime = {key: final[key] for key in (
-            "seconds", "setup_seconds", "jobs", "parallel", "sampled_peak_memory_bytes"
-        ) if key in final}
+        node.runtime.update({key: final[key] for key in (
+            "seconds", "setup_seconds", "sampled_peak_memory_bytes"
+        ) if key in final})
         if final["state"] == "ERROR":
             console = (node.folder / "console.log").relative_to(out)
             raise RuntimeError(f"worker failed: {final['reason']} (see {console})")

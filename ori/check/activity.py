@@ -18,7 +18,7 @@ class Activity:
         self.identity = dict(
             id=run.name, project=cfg["project"], snapshot=cfg["snapshot"], ref=cfg.get("ref"),
             kind="osak" if cfg["binding"].startswith("osak:") else "check",
-            jobs=cfg["options"]["jobs"], total=len(cfg["plan"]),
+            budget=cfg["options"]["budget"], total=len(cfg["plan"]),
         )
         self.lock = threading.Lock()
         self.running = {}

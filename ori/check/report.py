@@ -25,7 +25,7 @@ def stage_passed(row):
             and not row.get("evidence_lost") and not row.get("missing_artifacts"))
 
 
-SCHEMA = 15
+SCHEMA = 16
 
 
 @cache
@@ -140,8 +140,6 @@ def overview(out, report):
             lines.append(f"\n{last.upper()}  {report.get('components', {}).get(last, '')}")
         duration = f"{row['seconds']:.1f}s" if "seconds" in row else "-"
         detail = []
-        if (wait := row.get("memory_wait_seconds")) is not None and wait >= 1:
-            detail.append(f"{wait:.1f}s waiting for RAM")
         if row.get("warnings") or (name in {kunit.BUILD, "analyzer-build"} and "warnings" in row):
             detail.append(f"{row['warnings']} build warnings")
         if isinstance(row.get("result"), dict) and row["result"].get("tests"):

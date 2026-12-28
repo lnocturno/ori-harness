@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 
 from . import kunit
-from .resources import build_memory_gib
 
 
 @dataclass(frozen=True)
@@ -39,7 +38,9 @@ def runtime(caps, budget):
         yield Finding("runtime", "systemd", "systemd cannot enforce CPU and memory limits")
     if not caps["workspace_writable"]:
         yield Finding("runtime", "/var/tmp", "/var/tmp is not writable")
-    if budget and budget.ram_gib < build_memory_gib(1):
+    if budget and budget.cpu_percent < 1:
+        yield Finding("runtime", "cpus", "CPU budget below 1%")
+    if budget and budget.ram_gib < 2:
         yield Finding("runtime", "ram_gib", "insufficient RAM budget for one job")
 
 
@@ -50,11 +51,11 @@ def guest(caps, budget, size):
         yield Finding("kunit", "debugfs", "KUnit debugfs disabled")
     cpus = size["cpus"]
     if budget.cpus < cpus:
-        yield Finding("kunit", "cpus", f"needs {cpus} vCPUs, budget {budget.cpus}")
+        yield Finding("kunit", "cpus", f"needs {cpus} vCPUs, budget {budget.cpus:g}")
     minimum = kunit.guest_memory_gib(size)
     if budget.ram_gib < minimum:
         yield Finding("kunit", "ram_gib",
-                      f"needs {minimum} GiB including QEMU, budget {budget.ram_gib} GiB")
+                      f"needs {minimum} GiB including QEMU, budget {budget.ram_gib:g} GiB")
 
 
 class Admission:
