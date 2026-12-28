@@ -150,11 +150,12 @@ def watch():
 def display_stats(result, hourly):
     since = time.strftime("%Y-%m-%d %H:%M", time.localtime(result["since"]))
     out = console()
-    context(out, ("Local reports since", since), ("Times", "mm:ss"), ("Percentiles", "PASS only"))
+    context(out, ("Since", since), ("Project", result["project"]), ("Runs", str(result["count"])),
+            ("Run times", "mm:ss"), ("Percentiles", "PASS only"))
     if result["skipped"]:
-        out.print(text(f"Unreadable reports skipped: {result['skipped']}", "warning"))
+        out.print(text(f"Invalid or unsupported telemetry skipped: {result['skipped']}", "warning"))
     if not result["hosts"]:
-        out.print(text("No matching reports.", "muted"))
+        out.print(text("No matching telemetry. A fresh check or scan records new runs.", "muted"))
     for host in result["hosts"]:
         out.print(text(host["target"], "heading"),
                   text("· available RAM and free disk in GiB", "muted"))
