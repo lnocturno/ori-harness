@@ -270,20 +270,31 @@ service or probe run.
 two seconds and retries disconnected targets. In a terminal Rich Live updates
 the current table in place. Pipes receive successive plain snapshots.
 Ctrl+C closes the monitor.
-Use `--json` for a single snapshot. An unavailable target or missing live
-snapshot gives `INCOMPLETE` and exit code 2 while preserving available rows.
+Use `--json` for a single snapshot. An unavailable target, missing live
+snapshot or failed disk measurement gives `INCOMPLETE` and exit code 2.
+Other hosts and available measurements stay visible.
+
+The Busy CPU cell shows `Connecting` until the first reading. `Timeout` means
+SSH timed out or the reader produced no snapshot for ten seconds. SSH has
+a two-second connection timeout. `Offline` indicates a network or name
+resolution failure. `Error` covers authentication, SSH configuration and
+reader failures. Run `ori host status NAME` for the diagnostic below the
+table. JSON includes each host's `state` and the diagnostic in `error` on failure.
 
 | Field | How to read it |
 | --- | --- |
 | Busy CPU | Logical CPUs busy across the whole machine, divided by the online CPU count. Excludes idle, I/O wait and steal time. |
 | ORI CPU | Sum of current CPU use by visible runs under the SSH account. Host and run sample intervals can differ. |
-| Avail/total GiB | Linux MemAvailable and MemTotal. Run and stage GiB show cgroup memory including file cache. |
+| RAM GiB | Available / total memory from Linux MemAvailable and MemTotal. Run and stage GiB show cgroup memory including file cache. |
+| Disk GiB | Free / total space on the filesystem containing `/var/tmp`, where checks and scans create their workspaces. |
 | PSI % CPU/Mem/IO | Linux pressure stall information, the ten-second `some` average for each resource. Higher values mean more time with at least one task waiting. |
 | Check/OSA-K | Number of active project checks and separate OSA-K scans, including named selections. |
 | Done | Completed stages out of the expected total. Early failures remain visible while other stages run. |
 | Jobs, CPU now, Avg | Requested stage parallelism, CPU use over the last interval and average occupied CPUs since the stage started. |
 
-A dash means no measurement. Elapsed time is in minutes and seconds.
+A dash means no measurement. In JSON, `disk_free_bytes` and `disk_total_bytes`
+are null if the filesystem query failed. See `disk_error` for the reason.
+Elapsed time is in minutes and seconds.
 The live table covers the worker process, from startup through execution.
 The worker updates a snapshot in its temporary workspace under `/var/tmp`
 about once a second. The reader requires
