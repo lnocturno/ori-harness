@@ -376,6 +376,7 @@ class PersonalStatusTest(unittest.TestCase):
             self.assertIn("HTTP 503", project["errors"][0])
             self.assertIn("discussions", project["errors"][0])
             self.assertEqual(project["merge_requests"][0]["agent"]["state"], "unknown")
+            self.assertEqual(project["merge_requests"][0]["created_at"], 1767225600)
             current = self.review("--refresh")
             self.assertEqual(current["status"], "PASS")
             self.assertFalse(current["projects"][0]["errors"])
@@ -441,6 +442,36 @@ class StatusOrderTest(unittest.TestCase):
 
     def group(self, name, *rows):
         return dict(name=name, errors=[], merge_requests=list(rows))
+
+    def test_every_review_counts_once_including_blocked_and_unavailable(self):
+        states = ["starting", "delta", "reviewing", "reviewing", "reconcile"]
+        states += ["retry"] * 4 + ["passed"] * 2 + ["findings"] * 5 + ["blocked"]
+        group = self.group("app", *(self.row(i, s) for i, s in enumerate(states)))
+        self.assertEqual(mr_table.review_counts([group]),
+                         "Running 5 · Retry 4 · Reviewed 7 · Blocked 1 · Total 17")
+        states = ["pending", "recheck", "disabled", "sync_pending", "unknown"]
+        group = self.group("lib", *(self.row(i, s) for i, s in enumerate(states)))
+        self.assertEqual(mr_table.review_counts([group]),
+                         "Pending 2 · Disabled 1 · Sync pending 1 · Unknown 1 · Total 5")
+        self.assertEqual(mr_table.review_counts([]), "Total 0")
+
+    def test_request_age_is_independent_of_phase_and_claim_times(self):
+        now = 2000000
+        row = dict(self.row(1, "series", since=now - 180), created_at=now - 12 * 86400,
+                   author=dict(id=1, username="alice"))
+        reason = "The independent reviewer could not return a result"
+        row["agent"].update(started_at=now - 1200, roles=[], attempts=2, last_error=reason)
+        groups = [self.group("app", row)]
+        personal = render(groups, width=120, now=now, color=False, links=False)
+        self.assertRegex(personal, r"app\s+1\s+12d\s+—")
+        out = console()
+        out.width = 200
+        with out.capture() as result:
+            mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
+        output = result.get()
+        self.assertRegex(output, r"!1\s+12d\s+Series\s+—\s+2\s+3m\s+20m")
+        self.assertIn(reason[:29] + "…", output)
+        self.assertEqual(row["agent"]["last_error"], reason)
 
     def test_ci_links_and_rebase_labels_keep_unknown_and_absent_results_distinct(self):
         url = "https://example.org/pipeline"
