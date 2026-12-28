@@ -106,7 +106,7 @@ class StackTest(unittest.TestCase):
         self.assertEqual(stack["requests"][0]["target_tip"], "new-main")
         self.assertFalse(any(r["threads"] for r in stack["requests"]))
 
-    def test_only_child_behind_keeps_its_parent_and_waits_for_current_review(self):
+    def test_only_child_behind_keeps_its_parent_across_revisions(self):
         self.add(1, "parent", clean=True)
         child = self.add(2, "child", "parent", clean=True, base="old-parent")
         stack, = self.discover()["stacks"]
@@ -114,9 +114,11 @@ class StackTest(unittest.TestCase):
                          [(1, False), (2, True)])
 
         child["version"]["head"] = "new-child"
-        result = self.discover()
-        self.assertFalse(result["stacks"])
-        self.assertEqual(result["waiting"][0]["pending"], {"2": "changed"})
+        stack, = self.discover()["stacks"]
+        row = stack["requests"][1]
+        self.assertEqual(row["reason"], "changed")
+        self.assertTrue(row["needs_rebase"])
+        self.assertEqual(row["version"]["head"], "new-child")
 
     def test_failed_ci_alone_selects_the_whole_stack_on_every_pass(self):
         self.add(1, "parent", clean=True)
@@ -157,15 +159,16 @@ class StackTest(unittest.TestCase):
         expected["head"] = {"commit": "topic", "url": "head-checks"}
         self.assertEqual(stack["requests"][0]["failed_ci"], expected)
 
-    def test_ci_failure_cannot_bypass_review(self):
+    def test_ci_failure_can_start_work_before_re_review(self):
         item = self.add(1, "topic", clean=True)
         item["version"]["head"] = "new"
         item["ci"] = dict(commit="new", current=True, state="failed", url=None)
-        result = self.discover()
-        self.assertFalse(result["stacks"])
-        self.assertEqual(result["waiting"][0]["pending"], {"1": "changed"})
+        stack, = self.discover()["stacks"]
+        row, = stack["requests"]
+        self.assertEqual(row["failed_ci"]["head"]["commit"], "new")
+        self.assertTrue(row["review_started"])
 
-    def test_active_changed_or_unreviewed_members_hold_only_their_stack(self):
+    def test_busy_child_does_not_hide_work_but_moved_target_still_blocks(self):
         self.add(1, "parent")
         child = self.add(2, "child", "parent")
         self.add(3, "other")
@@ -175,15 +178,18 @@ class StackTest(unittest.TestCase):
                             (self.lab.scope, json.dumps(plan)))
         result = self.discover()
         self.assertNotIn("private", json.dumps(result))
-        self.assertEqual(result["waiting"][0]["pending"], {"2": "in_progress"})
-        self.assertEqual([s["requests"][0]["iid"] for s in result["stacks"]], [3])
+        self.assertEqual(result["waiting"], [])
+        stack, other = result["stacks"]
+        self.assertEqual([r["review_active"] for r in stack["requests"]], [False, True])
+        self.assertEqual(other["requests"][0]["iid"], 3)
         with self.db:
             self.db.execute("DELETE FROM claims")
         child["target_tip"] = "moved"
         self.assertEqual(self.discover()["waiting"][0]["pending"], {"2": "target_moved"})
         child["target_tip"] = "parent"
         child["version"]["head"] = "changed"
-        self.assertEqual(self.discover()["waiting"][0]["pending"], {"2": "changed"})
+        row = self.discover()["stacks"][0]["requests"][1]
+        self.assertEqual((row["reason"], row["threads"]), ("changed", ["one"]))
 
     def test_mixed_and_unregistered_findings_cannot_trigger_work(self):
         item = self.add(1, "topic")

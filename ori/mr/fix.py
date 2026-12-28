@@ -21,7 +21,7 @@ from ori.project import sources as project_sources
 
 
 def add_commands(actions, print_payload):
-    stacks = command(actions, "stacks", "Find reviewed stacks with findings, failed CI or rebases",
+    stacks = command(actions, "stacks", "Find author work during or after review",
                      mr_stacks.discover)
     stacks.add_argument("--project", help="only this registered project")
     stacks.set_defaults(display=print_payload)
@@ -111,9 +111,13 @@ class Author:
         for tid in missing:
             blocked[tid] = "missing or changed root"
         pin = fix_snapshot(self.scope, iid, item["version"], owned, item["discussions"])
+        # A saved local result depends on the direct target as well as the
+        # source and conversations. Starting or finishing a review alone is fine.
+        key = digest([pin, item["target_tip"]])
         return dict(iid=iid, web_url=item["web_url"], version=item["version"], draft=item["draft"],
                     account=user, target_tip=item["target_tip"], threads=threads, blocked=blocked,
-                    fix_snapshot=pin, review_active=self.review_active(iid))
+                    fix_snapshot=pin, review_active=self.review_active(iid),
+                    prepared_ref=f"refs/ori-harness/autofix/{iid}/{key}")
 
     def review_active(self, iid):
         claim = self.state.current_claim(iid)

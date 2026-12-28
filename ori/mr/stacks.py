@@ -19,7 +19,7 @@ def failed_ci(item):
 
 
 def assignments(state, data):
-    """Keep the author's ready tree together for a single pass."""
+    """Keep related requests together even when only some can publish."""
     user = data["user_id"]
     rows = []
     for item in data["requests"]:
@@ -37,9 +37,15 @@ def assignments(state, data):
         assess(state, item, user, review_existing=False)
         threads = [d["id"] for d in item["discussions"]
                    if d["agent_created"] and d["status"] == "open" and not d["mixed"]]
+        # A previous review or one already under way is enough to start work.
+        # Keep untouched branches in the tree for dependency information only.
+        reviewed = (item["checkpoint"] or {}).get("kind") == "reviewed"
+        started = reviewed or bool(item["assignment"] or threads)
+        reason = "blocked_missing_threads" if item["missing_agent_threads"] else item["reason"]
         rows.append(dict(iid=item["iid"], web_url=item["web_url"], version=version,
                          target_tip=target, needs_rebase=rebase, failed_ci=failed_ci(item),
-                         threads=threads, reason=item["reason"]))
+                         threads=threads, reason=reason, review_started=started,
+                         review_active=item["claim_expires_at"] is not None))
 
     groups = []
     heads = {}
@@ -52,7 +58,8 @@ def assignments(state, data):
         heads[row["iid"]] = row["version"]["head"]
         groups[-1].append(row)
     for group in groups:
-        if any(row["threads"] or row["needs_rebase"] or row["failed_ci"] for row in group):
+        if any(row["review_started"] and (row["threads"] or row["needs_rebase"] or row["failed_ci"])
+               for row in group):
             yield group
 
 
@@ -73,7 +80,8 @@ def discover(args):
             for group in groups:
                 if not {"dev", "series", "check", "publish"}.issubset(project.capabilities):
                     raise ValueError("author work requires dev, series, check and publish")
-                pending = {str(r["iid"]): r["reason"] for r in group if r["reason"] != "reviewed"}
+                pending = {str(r["iid"]): r["reason"] for r in group
+                           if r["reason"] in ("target_moved", "blocked_missing_threads")}
                 if pending:
                     waiting.append(dict(project=name, root=group[0]["iid"], pending=pending))
                 else:
