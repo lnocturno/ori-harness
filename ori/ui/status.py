@@ -5,6 +5,9 @@ from .console import text
 STATES = {
     "ONLINE": ("●", "ready"),
     "OFFLINE": ("●", "blocked"),
+    "CONNECTING": ("◷", "muted"),
+    "TIMEOUT": ("◷", "warning"),
+    "ERROR": ("✗", "blocked"),
     "FAILED": ("✗", "blocked"),
     "PASSED": ("✓", "ready"),
     "SKIPPED": ("⊘", "muted"),
