@@ -125,8 +125,10 @@ class Author:
 
     @mr_journal.mr_write
     def push(self, iid, expected, plan, send):
-        """Keep new reviewer claims out between the live author check and Git push."""
-        require(not self.review_active(iid), "reviewer is active, retry after release")
+        """Serialize the live checks and push with reviewer writes.
+
+        A new head invalidates the old review. Its owner still releases the claim.
+        """
         # A forge may still advertise the old child diff after a parent push.
         # Check live branch metadata independently of the review diff.
         owned = mr_threads.registered(self.db, self.scope, iid)
