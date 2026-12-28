@@ -264,6 +264,7 @@ class HarnessProject(unittest.TestCase):
         runner = build_runner(self.home / "worker", project)
         dest = self.home / "lint"
         dest.mkdir()
+        self.env["BUILD_JOBS"] = "2"
         self.command(sys.executable, "-I", runner, "_lint", project.name, self.base, head, dest)
         checks = verified_checks(dest, 0, dict(base=self.base, snapshot=head), project)
         self.assertEqual({row["name"] for row in checks}, {"git diff --check", "harness_lint"})

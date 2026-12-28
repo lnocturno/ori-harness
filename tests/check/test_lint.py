@@ -75,7 +75,8 @@ two = "second"
         directory.mkdir()
         result = subprocess.run(
             [sys.executable, "-I", self.runner, "_lint", "sample", self.base, self.head, directory],
-            cwd=tree, env=dict(os.environ, EXAMPLE_SKIP="skip", EXAMPLE_KEEP="keep"),
+            cwd=tree,
+            env=dict(os.environ, BUILD_JOBS="2", EXAMPLE_SKIP="skip", EXAMPLE_KEEP="keep"),
             capture_output=True, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -100,7 +101,7 @@ two = "second"
         (tree / "first").unlink()
         result = subprocess.run(
             [sys.executable, "-I", self.runner, "_lint", "sample", self.base, self.head, directory],
-            cwd=tree, capture_output=True, timeout=10,
+            cwd=tree, env=dict(os.environ, BUILD_JOBS="2"), capture_output=True, timeout=10,
         )
         self.assertEqual(result.returncode, 1)
         with self.assertRaisesRegex(ValueError, "invalid lint result"):

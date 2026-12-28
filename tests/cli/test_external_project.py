@@ -272,6 +272,7 @@ include = ["tools/cli-*"]
         runner = build_runner(self.home / "worker", project)
         dest = self.home / "lint"
         dest.mkdir()
+        self.env["BUILD_JOBS"] = "2"
         self.command(sys.executable, "-I", runner, "_lint", "sample",
                      self.base, head, dest, status=1)
         checks = verified_checks(dest, 1, dict(base=self.base, snapshot=head), project)

@@ -57,7 +57,8 @@ def execute(tree, project, base, head, dest):
         return dict(name=name, exit_code=code, seconds=round(time.monotonic() - begin, 3),
                     log=log.name, sha256=sha(log))
 
-    with concurrent.futures.ThreadPoolExecutor(len(commands)) as pool:
+    workers = min(len(commands), int(os.environ["BUILD_JOBS"]))
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
         checks = list(pool.map(run, enumerate(commands)))
     for check in checks:
         print(f"\n[{check['name']}]", flush=True)
@@ -102,5 +103,9 @@ def stage(launch, work, project, manifest, jobs, dest):
 
     command = [sys.executable, str(HERE), "_lint", project.name, manifest["base"],
                manifest["snapshot"], str(dest)]
-    launch("lint", work, command, jobs, checkout=True, verify=results,
+    # Git always runs. Ruff may have no matching paths in this particular diff.
+    limit = 1 + bool(project.lint_adapter)
+    if plan := project.lint:
+        limit += len(plan.scripts) + len(plan.diff_scripts) + bool(plan.ruff)
+    launch("lint", work, command, min(jobs, limit), checkout=True, verify=results,
            artifacts=("checks.json", "[0-9]*.log"))
