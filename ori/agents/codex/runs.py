@@ -30,7 +30,10 @@ def last_turn(path):
                     if msg["completed_at"] < start["started_at"]:
                         return None
                     blocked |= (msg.get("error") or {}).get("codex_error_info") == "cyber_policy"
-                    end = "failed" if msg.get("error") or msg["type"] == "turn_aborted" else "idle"
+                    if msg.get("error"):
+                        end = "systemError"
+                    else:
+                        end = "turn_aborted" if msg["type"] == "turn_aborted" else "idle"
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         return None
     return "cyber_policy" if blocked and end else end
@@ -48,7 +51,9 @@ def terminal(db, thread):
     results = {tid: last_turn(path) for tid, path in rows}
     if not all(results.values()):
         return None
-    return "cyber_policy" if "cyber_policy" in results.values() else results[thread]
+    if "cyber_policy" in results.values():
+        return "cyber_policy"
+    return next((value for value in results.values() if value != "idle"), "idle")
 
 
 def turn_model(path, *, completed):

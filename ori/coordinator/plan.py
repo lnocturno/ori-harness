@@ -20,6 +20,8 @@ class Task:
     version: str
     key: str
     title: str
+    url: str
+    head: str
 
     def identities(self):
         return {(self.scope, iid) for iid in self.members}
@@ -49,7 +51,8 @@ def candidates(name, entry, project, data, state, *, errors=None):
                                if d["agent_created"])
         key = digest([scope, iid, version, row["action"], follow_up])
         reviews.append(Task("review", name, scope, iid, (iid,), version, key,
-                            f"REVIEW {name} {prefix}{iid}"))
+                            f"REVIEW {name} {prefix}{iid}", row["web_url"],
+                            row["version"]["head"]))
 
     if {"dev", "series", "check", "publish"}.issubset(project.capabilities):
         # A missing edge makes the entire author graph unsafe to split.
@@ -66,8 +69,7 @@ def candidates(name, entry, project, data, state, *, errors=None):
                 continue
             root = group[0]
             members = tuple(r["iid"] for r in group)
-            # Do not keep resending an unchanged stack after a no-op, declined
-            # finding or infrastructure failure. Ignore reservations and ages.
+            # Ignore reservations and ages when recognizing a completed stack.
             inputs = []
             for r in group:
                 item = rows[r["iid"]]
@@ -77,7 +79,8 @@ def candidates(name, entry, project, data, state, *, errors=None):
                                r["failed_ci"], threads, r["review_started"]])
             iid = root["iid"]
             job = Task("autofix", name, scope, iid, members, root["version"]["id"],
-                       digest([scope, inputs]), f"AUTOFIX {name} {prefix}{iid}")
+                       digest([scope, inputs]), f"AUTOFIX {name} {prefix}{iid}",
+                       root["web_url"], root["version"]["head"])
             fixes.append((job, group))
     return reviews, fixes, busy
 
@@ -110,14 +113,14 @@ def observe():
     return reviews, fixes, busy, errors
 
 
-def select(reviews, fixes, busy, active, limits):
+def select(ordered, busy, active, limits):
     """Reserve a whole tree for one author. Let already running reviews drain."""
     counts = Counter(j.kind for j in active)
     occupied = set(busy)
     for task in active:
         occupied.update(task.identities())
     selected = []
-    for task in [*fixes, *reviews]:
+    for ident, task in ordered:
         members = task.identities()
         conflict = not members.isdisjoint(occupied)
         if task.kind == "autofix":
@@ -126,7 +129,7 @@ def select(reviews, fixes, busy, active, limits):
             continue
         if len(active) + len(selected) >= limits["total"]:
             break
-        selected.append(task)
+        selected.append(ident)
         occupied.update(members)
         counts[task.kind] += 1
     return selected

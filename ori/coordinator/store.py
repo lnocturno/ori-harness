@@ -1,4 +1,4 @@
-"""Shared worker assignments and author receipts."""
+"""One task per request and role, one pinned assignment per attempt."""
 
 import json
 import sqlite3
@@ -9,24 +9,65 @@ from ori.mr import state as journal
 from . import plan
 
 
+def path():
+    return journal.state_file().with_name("queue.sqlite3")
+
+
 @contextmanager
 def ledger():
-    path = journal.state_file().with_name("coordinator.sqlite3")
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path, timeout=15)) as db:
+    path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path(), timeout=15)) as db:
         db.row_factory = sqlite3.Row
-        db.execute("""CREATE TABLE IF NOT EXISTS jobs (
-            id INTEGER PRIMARY KEY, spec TEXT NOT NULL, fingerprint TEXT NOT NULL,
-            cwd TEXT NOT NULL, created INTEGER NOT NULL, phase TEXT NOT NULL,
-            thread TEXT UNIQUE, outcome TEXT, ended INTEGER, archived INTEGER DEFAULT 0
-        )""")
-        db.execute("CREATE INDEX IF NOT EXISTS history ON jobs(fingerprint)")
-        db.execute("""CREATE TABLE IF NOT EXISTS author_work (
-            job INTEGER, iid INTEGER, pin TEXT NOT NULL, result TEXT, sha TEXT, reason TEXT,
-            PRIMARY KEY(job, iid)
-        )""")
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS rounds (
+                id INTEGER PRIMARY KEY, created INTEGER DEFAULT (unixepoch()), snapshot TEXT,
+                report TEXT
+            );
+            CREATE TABLE IF NOT EXISTS tasks (
+                id INTEGER PRIMARY KEY, scope TEXT, kind TEXT, iid INTEGER, spec TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('PENDING','RUNNING','DONE')),
+                queued INTEGER NOT NULL, visible INTEGER DEFAULT 1, tries INTEGER DEFAULT 0,
+                reason TEXT, UNIQUE(scope,kind,iid)
+            );
+            CREATE TABLE IF NOT EXISTS attempts (
+                id INTEGER PRIMARY KEY, task INTEGER NOT NULL, round INTEGER NOT NULL,
+                number INTEGER NOT NULL, spec TEXT NOT NULL, cwd TEXT NOT NULL,
+                created INTEGER DEFAULT (unixepoch()), thread TEXT UNIQUE, started INTEGER,
+                ended INTEGER, reason TEXT, archived INTEGER DEFAULT 0, UNIQUE(task,number)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS running ON attempts(task) WHERE ended IS NULL;
+            CREATE INDEX IF NOT EXISTS cleanup ON attempts(archived,id);
+            CREATE TABLE IF NOT EXISTS author_work (
+                job INTEGER, iid INTEGER, pin TEXT NOT NULL, result TEXT, sha TEXT, reason TEXT,
+                PRIMARY KEY(job, iid)
+            );
+        """)
         yield db
 
 
 def task(row):
     return plan.Task(**json.loads(row["spec"]))
+
+
+def active(db):
+    return db.execute("SELECT * FROM attempts WHERE ended IS NULL ORDER BY id").fetchall()
+
+
+def pending(db):
+    return db.execute("""SELECT * FROM tasks WHERE state='PENDING' AND visible
+                         ORDER BY queued,id""").fetchall()
+
+
+def describe(job):
+    return dict(title=job.title, kind=job.kind, project=job.project, iid=job.iid,
+                url=job.url, head=job.head)
+
+
+def attempt(row):
+    return dict(describe(task(row)), id=row["id"], task=row["task"], number=row["number"],
+                thread=row["thread"], reason=row["reason"])
+
+
+def waiting(db):
+    return [dict(describe(task(row)), task=row["id"], number=row["tries"], reason=row["reason"])
+            for row in pending(db)]
