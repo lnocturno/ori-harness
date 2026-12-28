@@ -191,6 +191,32 @@ class StackTest(unittest.TestCase):
         row = self.discover()["stacks"][0]["requests"][1]
         self.assertEqual((row["reason"], row["threads"]), ("changed", ["one"]))
 
+    def test_first_review_opens_preparation_and_release_keeps_it_available(self):
+        item = self.add(1, "topic", clean=True, base="old-main")
+        with self.db:
+            self.db.execute("DELETE FROM checkpoints")
+            self.db.execute("DELETE FROM followups")
+        self.assertFalse(self.discover()["stacks"])
+        plan = dict(worker="review", version=item["version"], action="full_review", started_at=1)
+        with self.db:
+            self.db.execute("INSERT INTO claims VALUES (?, 1, 'private', 9999999999, ?)",
+                            (self.lab.scope, json.dumps(plan)))
+        for active, reason in ((True, "in_progress"), (False, "unfinished")):
+            stack, = self.discover()["stacks"]
+            row, = stack["requests"]
+            self.assertTrue(row["review_started"])
+            self.assertEqual((row["review_active"], row["reason"]), (active, reason))
+            if active:
+                Review(self.lab, self.db, MESSAGES).release(1, "private")
+
+    def test_missing_registered_discussion_still_blocks_a_changed_request(self):
+        item = self.add(1, "topic", base="old-main")
+        item["version"]["head"] = "new"
+        item["discussions"].clear()
+        result = self.discover()
+        self.assertFalse(result["stacks"])
+        self.assertEqual(result["waiting"][0]["pending"], {"1": "blocked_missing_threads"})
+
     def test_mixed_and_unregistered_findings_cannot_trigger_work(self):
         item = self.add(1, "topic")
         item["discussions"][0]["notes"].append(note(2, 2))

@@ -162,6 +162,32 @@ class FixPublicationTest(PublicationFixture):
             self.submit()
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
 
+    def test_saved_fix_survives_review_release_but_not_changed_inputs(self):
+        self.prepare_fix()
+        with self.db:
+            self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, '{}')",
+                            (self.api.scope,))
+        item = self.author.inspect(1)
+        self.assertTrue(item["review_active"])
+        ref = item["prepared_ref"]
+        git(self.repo, "update-ref", ref, self.plan["head"], "")
+        with self.assertRaisesRegex(CheckError, "reviewer is active"):
+            self.submit()
+        with self.db:
+            self.db.execute("UPDATE claims SET token=NULL, expires=0")
+        current = self.author.inspect(1)
+        self.assertFalse(current["review_active"])
+        self.assertEqual(git(self.repo, "rev-parse", current["prepared_ref"]).stdout.strip(),
+                         self.plan["head"])
+        with (patch.object(self.api, "branch_tip", return_value="new-target"),
+              patch.object(self.api, "merge_base", return_value=self.plan["base"])):
+            self.assertNotEqual(self.author.inspect(1)["prepared_ref"], ref)
+        self.notes.append(dict(id=12, author=dict(id=1), body="More evidence"))
+        self.assertNotEqual(self.author.inspect(1)["prepared_ref"], ref)
+        with self.assertRaisesRegex(CheckError, "discussions changed"):
+            self.submit()
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+
     def test_autofix_cannot_replace_the_request_text(self):
         self.prepare_fix()
         with self.assertRaisesRegex(CheckError, "text changes"):
