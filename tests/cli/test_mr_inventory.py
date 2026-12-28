@@ -123,11 +123,12 @@ class InventoryTest(unittest.TestCase):
 
         def response(document, variables):
             result = query(document, variables)
-            if "query OpenRequests" in document:
+            if "query OpenRequests" in document or "query StackMember" in document:
                 self.assertIn("createdAt", document)
                 self.assertIn("statusCheckRollup", document)
                 self.assertIn("potentialMergeCommit", document)
-                pr, = result["data"]["repository"]["pullRequests"]["nodes"]
+                repo = result["data"]["repository"]
+                pr = repo.get("pullRequest") or repo["pullRequests"]["nodes"][0]
                 pr.update(commits=page([dict(commit=head)]), potentialMergeCommit=merge)
             return result
 
@@ -144,6 +145,9 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(row["synthetic_ci"]["state"], "passed")
             self.assertEqual(row["synthetic_ci"]["parents"], ["tip", "head"])
             self.assertFalse(row["synthetic_ci"]["current"])
+            member = api.author_snapshot(1)
+            for key in ("ci", "synthetic_ci", "version", "target_tip"):
+                self.assertEqual(member[key], row[key])
             head.update(oid="older", statusCheckRollup=dict(state="SUCCESS"))
             api.tip = "advanced"
             row, = fetch(api, everyone=True, previous=before)["requests"]
