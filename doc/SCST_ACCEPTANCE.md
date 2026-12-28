@@ -30,16 +30,15 @@ Start a fresh chat in the bound clone.
    prepared tree matches the delivered tree, the branch points to the
    prepared head and the caller's edits are intact. Save the new head
    after any rewrite.
-3. Set `branch` to the prepared local branch and `profile` to a profile
-   with a provisioned worker, including the
-   SCST Smatch variant. From the bound clone,
+3. Set `branch` to the prepared local branch and `host` to the name of
+   a configured worker with the SCST Smatch variant. From the bound clone,
    preview that commit and run the requested checks.
 
 ```sh
 head=$(git rev-parse --verify "refs/heads/$branch^{commit}")
 base=$(git merge-base master "$head")
 ori check plan --ref "$head" --base "$base" --format json
-ori check --fresh --ref "$head" --base "$base" --profile "$profile"
+ori check --fresh --ref "$head" --base "$base" --host "$host"
 ```
 
 Save the directory as `report`. Inspect the SCST stages,
@@ -51,7 +50,7 @@ with the exact base and tip.
 
 ```sh
 ori report verify "$report" --branch "$branch" --head "$head" --base "$base"
-ori check --reuse --base "$base" --ref "$head" --profile "$profile"
+ori check --reuse --base "$base" --ref "$head" --host "$host"
 ```
 
 Exercise `ori osak` separately when validating analyzer changes.

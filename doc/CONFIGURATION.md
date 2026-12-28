@@ -218,21 +218,16 @@ links, audit runs and review history in place.
 
 ## Hosts
 
-All projects on a workstation share `ori-check/config.toml`. Keep SSH
-destinations, host limits and guest sizes here. Use
-[the host guide](ORI_CHECK.md#install-on-the-workstation) to provision
-a machine and edit the [example](../tools/profiles/config.example.toml).
+All projects on a workstation share `ori-check/config.toml`. Define a
+`default_host`, one `[hosts.NAME]` table per SSH destination and an optional
+`[kunit]` table for the common VM size. See the [example](../tools/config.example.toml)
+and [host guide](ORI_CHECK.md#choose-a-host) for per-run limits.
+Use `--config FILE` for a different file or `--host NAME` to run a check
+or scan on another configured host.
 
-| Selection | Example | Meaning |
-| --- | --- | --- |
-| File | `--config /path/to/config.toml` | Use this file for one runner invocation. |
-| Profile | `--profile shared` | Select a list of eligible hosts instead of the file's `default`. |
-| Destination | `--target large.example.org` | Restrict that profile to an exact `ssh` value. Repeat to allow several. |
-
-`ori project doctor` reads the default file and profile for projects
-with `check`. It cannot confirm SSH access, host capacity or installed
-tools on the host. Use [`ori host config`](ORI_CHECK.md#check-profile-limits-and-access)
-to inspect all routes and limits offline. Run `ori host doctor` to check
-project readiness over SSH. Use `--profile NAME` for the configured limits
-and `--osak` for installed analyzer versions. A [local plan](ORI_CHECK.md#run-your-first-check) shows the
-jobs before you select a host.
+`ori project doctor` validates the local file for projects with `check`.
+Use [`ori host config`](ORI_CHECK.md#inspect-the-host-configuration)
+to inspect it offline. Run `ori host doctor` to check project requirements
+over SSH and `ori host doctor --osak` for installed analyzer versions.
+A [local plan](ORI_CHECK.md#run-your-first-check) shows the jobs before you
+select a host.
