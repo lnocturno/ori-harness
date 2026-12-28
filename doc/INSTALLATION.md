@@ -261,8 +261,15 @@ Use [`ori mr monitor`](MR_MONITOR.md) for queue operations and
 `ori mr review` for individual reviews, including `record-pass`. Update scripts
 that respond to findings to use `ori mr fix`. Setup installs `$ori-mr-autofix`
 alongside the interactive `$ori-mr-fix`. Use `ori mr publish submit` to
-publish a checked plan. Keep the review journal in place. Scheduled chats
-can follow the [polling guide](MR_MONITOR.md#scheduled-monitoring-chat).
+publish a checked plan. Keep the review journal in place.
+
+For scheduled review and autofix chats, configure the
+[MR dispatcher](MR_DISPATCHER.md#desktop-setup) and invoke
+`$ori-mr-dispatcher` in the recurring prompt. Preserve the queue, project ID
+and worker permissions. Use `ori mr dispatcher status --json` to check the
+queue before resuming the schedule. A review-only chat can follow the
+[polling guide](MR_MONITOR.md#scheduled-monitoring-chat).
+
 Repeat project-specific setup for changed project skill links. Open a new
 chat to load the updated instructions. Commands and symlinked skills use
 the files in the installed checkout. [Updating the kit pin](../CONTRIBUTING.md#update-the-pinned-osa-k)
