@@ -178,21 +178,22 @@ class ReportStatistics(HostCommands):
         super().setUp()
         self.now = int(time.time())
 
-    def report(self, ago, *, scope="check", seconds=20, target="two", state="PASS", stage="run"):
+    def report(self, ago, *, scope="check", seconds=20, target="two", state="PASS", stage="run",
+               project="app", guest=None, **counters):
         name = "ori-check" if scope == "check" else "ori-osak"
-        path = self.home / name / "app" / ("a" * 40) / f"20261225-120000-{ago}-{target}"
+        path = self.home / name / project / ("a" * 40) / f"20261225-120000-{ago}-{target}"
         path.mkdir(parents=True)
         worker = dict(budget=dict(cpu_percent=800, cpu_weight=200, memory_bytes=12 << 30),
                       seconds=seconds - 10, sampled_peak_memory_bytes=4096)
         stats = dict(worker=worker, phases_seconds=dict(setup=3, plan=7, worker=seconds - 10))
         if state != "INCOMPLETE":
             stats.update(cpu_seconds=36, average_cpus=36 / worker["seconds"])
-        row = dict(name=stage, state=state,
+        row = dict(name=stage, state=state, **counters,
                    finished_after_seconds=1 if state == "FAIL" else worker["seconds"])
-        report = dict(project="app", scope=scope, target=target, host="two",
+        report = dict(project=project, scope=scope, target=target, host="two",
                       state=state, started_at_ns=(self.now - ago) * 10**9, snapshot="a" * 40,
                       stages=[row], expected=[stage], seconds=seconds, statistics=stats)
-        telemetry.save(path, report, None)
+        telemetry.save(path, report, guest)
         return path
 
     def test_only_worker_intervals_overlap_and_failures_do_not_bias_percentiles(self):
@@ -246,6 +247,73 @@ class ReportStatistics(HostCommands):
         self.assertEqual(host["hours"][0]["saturated_samples"], 1)
         self.assertEqual(len(host["groups"]), 2)
         self.assertEqual(len(history.recent({"two"})), 2)
+
+    def test_filter_keeps_contention_across_projects_and_window_boundaries(self):
+        self.report(40)
+        self.report(70, seconds=70, project="other", scope="osak")
+        self.report(25, target="elsewhere", project="other")
+        data = self.command("stats", "--project", "app", "--since", "1m")
+        self.assertEqual(data["count"], 1)
+        host, = data["hosts"]
+        self.assertEqual(host["active_seconds"], 10)
+        self.assertEqual(host["concurrent_seconds"], 10)
+        self.assertEqual(host["peak_runs"], 2)
+        group, = host["groups"]
+        self.assertEqual(group["by_load"][0]["load"], "+1 osak")
+        self.assertIsNone(group["by_load"][0]["ratio"])
+        self.assertEqual(self.command("stats", "--project", "absent")["hosts"], [])
+
+    def test_stage_costs_separate_vm_sizes_and_jobs_and_preserve_missing_counters(self):
+        vm = dict(cpus=8, memory_gib=4)
+        self.report(200, guest=vm, jobs=4, run_seconds=4, cpu_seconds=10,
+                    queue_seconds=0.005, dependency_seconds=2, peak_memory_bytes=3 << 30)
+        self.report(160, guest=vm, jobs=4, run_seconds=2, queue_seconds=0.003)
+        self.report(140, guest=vm, jobs=2, run_seconds=0, cpu_seconds=0)
+        self.report(120, guest=vm, jobs=4, state="FAIL", run_seconds=9, peak_memory_bytes=9 << 30)
+        self.report(100, guest=dict(vm, cpus=16), jobs=4, run_seconds=6)
+        host, = self.command("stats", "--project", "app")["hosts"]
+        small, large = host["groups"]
+        self.assertEqual(large["kunit"]["cpus"], 16)
+        main, short = small["stages"]
+        self.assertEqual((main["name"], main["count"], main["jobs"]), ("run", 2, 4))
+        self.assertEqual((main["p50"], main["p95"]), (3, 4))
+        self.assertEqual(main["median_average_cpus"], 2.5)
+        self.assertEqual(main["median_queue_seconds"], 0.004)
+        self.assertEqual(main["median_dependency_seconds"], 2)
+        self.assertEqual(main["peak_memory_bytes"], 3 << 30)
+        self.assertEqual((main["cpu_samples"], main["memory_samples"]), (1, 1))
+        self.assertEqual(short["jobs"], 2)
+        self.assertIsNone(short["median_average_cpus"])
+        with redirect_stdout(io.StringIO()) as out:
+            code = ori_cli.main(["host", "stats", "--project", "app", "--stages"])
+        self.assertEqual(code, 0)
+        for label in ("8 vCPUs", "16 vCPUs", "P95 s", "Queue ms", "Avg CPU", "2.50", "Peak GiB"):
+            self.assertIn(label, out.getvalue())
+
+    def test_disk_minima_include_zero_and_overlapping_samples_once(self):
+        for ago, free in ((100, 8), (101, 0)):
+            folder = self.report(ago) / "_worker"
+            folder.mkdir()
+            rows = [dict(at=self.now - 90, host=dict(cpus=4, busy_cpus=1, pressure={},
+                                                    disk_free_bytes=free << 30)),
+                    dict(at=self.now - 89, host=dict(cpus=4, busy_cpus=2, pressure={},
+                                                    disk_free_bytes=None))]
+            (folder / "usage.jsonl").write_text("\n".join(map(json.dumps, rows)))
+        host, = self.command("stats", "--hourly")["hosts"]
+        self.assertEqual((host["samples"], host["disk_samples"]), (2, 1))
+        self.assertEqual(host["minimum_disk_free_bytes"], 0)
+        self.assertEqual(host["hours"][0]["minimum_disk_free_bytes"], 0)
+
+    def test_evidence_schema_is_irrelevant_and_damaged_telemetry_is_counted(self):
+        folder = self.report(100, scope="osak", stage="csa", jobs=2, run_seconds=7)
+        (folder / "summary.json").write_text('{"schema":999}')
+        self.assertEqual(history.recent({"two"}, limit=1)[0]["scope"], "osak")
+        (self.report(90) / "telemetry.json").write_text('{"version":999}')
+        self.report(80, jobs=2, run_seconds=-1)
+        data = self.command("stats", code=2)
+        self.assertEqual((data["count"], data["skipped"]), (1, 2))
+        group, = data["hosts"][0]["groups"]
+        self.assertEqual(group["stages"][0]["name"], "csa")
 
     def test_progress_and_evidence_alone_are_not_counted_as_runs(self):
         folder = self.report(100)
