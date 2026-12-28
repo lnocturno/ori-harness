@@ -13,6 +13,7 @@ import ori.mr.review.passes as mr_passes
 import ori.mr.review.tasks as mr_tasks
 import ori.mr.state as mr_journal
 import ori.mr.status as mr_status
+from ori.agents.codex.runs import reviewer_model
 from ori.common.cli import command
 from ori.common.git import CheckBlocked, CheckError
 from ori.mr.forge.bind import checkout_root, open_forge, projects, review_messages
@@ -279,13 +280,14 @@ def review_action(review, project, args):
         return mr_tasks.prepare(review, args.iid, args.token, project, options)
     if args.command == "record-pass":
         report = mr_passes.report_fields(json.load(sys.stdin))
+        model = reviewer_model(args.agent)
         return review.review_passes(
             args.iid,
             args.token,
             role=args.role,
             agent=args.agent,
             issued=True,
-            models=args.model,
+            models=[model] if model else args.model,
             **report,
         )
     if args.command == "decide":
@@ -303,7 +305,7 @@ def review_action(review, project, args):
     if args.command == "reply":
         return review.update_thread(
             args.iid, args.token, args.discussion, sys.stdin.read(),
-            model=args.model, seen_at=args.seen_at,
+            model=reviewer_model() or args.model, seen_at=args.seen_at,
         )
     if args.command == "thread-verdict":
         return review.update_thread(args.iid, args.token, args.discussion,

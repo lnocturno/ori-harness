@@ -61,12 +61,10 @@ passes. Return the formatted Markdown and any resolved position.
 
 ## Reviewer models
 
-Record the model IDs for each pass using the turns that produced it. For
-local Codex turns, look up `turn_context.payload.model` in the author's
-session log. Use the child session ID for a reviewer and the coordinator's
-own session ID for a reply it wrote. Prefer an explicit runtime reroute
-for that turn. Supply only verified IDs. The monitor lists each model once
-in the signature.
+The CLI reads the completed turn of the direct reviewer child or the
+current chat's active turn for a reply. A runtime reroute takes precedence.
+If local evidence is unavailable, supply `--model ID` only with independent
+verification. Omit unknown models. Do not search session logs manually.
 
 ## Reconcile a cause with the discussion history
 
@@ -170,10 +168,8 @@ release the claim and report what evidence is missing.
 
 For an authorized reply, pipe unsigned Markdown to
 `ori mr review reply IID THREAD --token TOKEN --seen-at SEEN_AT [--model ID]`.
-Use the [model verification procedure](#reviewer-models) for the turn that
-wrote this reply. Pass its ID with `--model`. If the ID is unknown, omit
-the option. The monitor always signs the reply and never inherits the
-original reviewers' models.
+[Model attribution](#reviewer-models) is automatic. The monitor always signs the reply
+and never inherits the original reviewers' models.
 
 For an authorized resolution, run `ori mr review resolve IID THREAD --token TOKEN`.
 Resolution requires a current `fixed` or `withdrawn` verdict. For an author
