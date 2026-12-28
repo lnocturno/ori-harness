@@ -60,6 +60,13 @@ Only requests by the authenticated author appear, including drafts.
 The footer counts open requests, drafts and successful agent reviews,
 then lists projects with no matching requests. Failed queries appear separately.
 
+In both status views, Age measures time since GitLab or GitHub created
+the request, including time as a draft. It shows whole days after the
+first 24 hours and shorter units before then. Pushes and review attempts
+leave the creation time unchanged. JSON exposes it as `created_at` in
+Unix seconds. A dash means the timestamp is unavailable. Use `--refresh`
+to fetch a new observation after upgrading.
+
 Click the request number to open GitHub or GitLab. Click a CI symbol to
 open the corresponding checks or pipeline. When the Chat column
 shows `↗`, click anywhere in that cell to open the development chat.
@@ -219,10 +226,16 @@ ori mr review status --project sample 123
 ori mr review status --project library --refresh --json
 ```
 
-Running reviews appear first, then retries, pending work and completed
-or excluded requests. The last dispatch timestamp and result describe the
-whole round. The counts describe the selected rows. A failed inventory
-appears separately from a worker interruption.
+Projects appear in registry order. Within each project the table groups
+requests by author, alphabetically ignoring case. Each author's oldest
+requests appear first, with request number breaking ties. Requests without
+a known creation time follow that author's dated requests. JSON uses
+the same order. Status transitions leave rows in place during `--watch`.
+
+The last dispatch timestamp and result describe the whole round. The
+summary counts each visible request once, including blocked requests,
+and omits empty categories. Inventory errors appear separately from
+worker interruptions.
 
 - **Status** distinguishes startup, full review, incremental work (Delta),
   Series, Reconcile and Follow up. Releasing means another revision still
@@ -231,9 +244,12 @@ appears separately from a worker interruption.
 - **Passes** counts recorded results against required roles. **Try** counts
   dispatcher attempts for the observed revision, including start failures.
   Manual claims can have progress with no dispatcher attempt.
-- **Age** measures the current phase and **Run** the current live claim.
-  A dash means no known timestamp or no active claim. **Last error** keeps
-  the interruption visible during the next attempt on the same revision.
+- **Age** measures time since request creation, **State** measures time
+  in the current phase and **Run** measures the current live claim.
+  A dash means no known timestamp or no active claim.
+- **Last error** keeps the interruption visible during the next attempt
+  on the same revision. The preview uses up to 30 terminal cells. Request
+  details and JSON preserve the full recorded reason.
 - Supply a project and positive request number for role handoff and
   recording times, plus dispatch history across revisions. Role elapsed
   time runs from assignment issue to result recording. An attempt runs
