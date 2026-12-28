@@ -21,8 +21,8 @@ def window(value):
     return int(match[1]) * {"m": 60, "h": 3600, "d": 86400}[match[2]]
 
 
-def timing(rows):
-    values = sorted(r["seconds"] for r in rows)
+def timing(rows, key="seconds"):
+    values = sorted(r[key] for r in rows)
     if not values:
         return dict(p50=None, p90=None, p95=None)
     return dict(p50=median(values), p90=values[math.ceil(0.90 * len(values)) - 1],
@@ -54,6 +54,14 @@ def run(record, path):
     guest = record["kunit"]
     size = (number(guest["cpus"]), number(guest["memory_gib"])) if guest else ()
     key = (*labels, *limits, size, plan)
+    for stage in stages:
+        if "run_seconds" in stage:
+            number(stage["run_seconds"])
+            if type(stage["jobs"]) is not int or stage["jobs"] < 1:
+                raise ValueError("invalid jobs")
+            for field in ("queue_seconds", "dependency_seconds", "cpu_seconds",
+                          "peak_memory_bytes"):
+                optional(stage.get(field))
     finishes = [(number(s["finished_after_seconds"]), s["name"]) for s in stages
                 if "finished_after_seconds" in s]
     failures = [number(s["finished_after_seconds"]) for s in stages
@@ -62,7 +70,7 @@ def run(record, path):
     tail = max(0, worker - min(failures)) if failures and worker is not None else None
     cpu = optional(record["cpu_seconds"])
     average = cpu / worker if cpu is not None and worker else None
-    return dict(key=key, path=path, start=start, end=start + length,
+    return dict(key=key, path=path, start=start, end=start + length, stages=stages,
                 state=record["state"], seconds=number(record["seconds"]),
                 average=average, peak=optional(record["peak_memory_bytes"]), cpu=cpu,
                 last=max(finishes)[1] if finishes else None, tail=tail,
@@ -97,8 +105,32 @@ def concurrency(runs):
                 peak_runs=peak)
 
 
+def stage_stats(passed):
+    """Compare equal pool sizes. Never treat missing counters as zero usage."""
+    groups = defaultdict(list)
+    for row in passed:
+        for stage in row["stages"]:
+            if "run_seconds" in stage:
+                groups[stage["name"], stage["jobs"]].append(stage)
+    results = []
+    for (name, jobs), stages in sorted(groups.items()):
+        cpus = [s["cpu_seconds"] / s["run_seconds"] for s in stages
+                if s.get("cpu_seconds") is not None and s["run_seconds"]]
+        peaks = [s["peak_memory_bytes"] for s in stages if s.get("peak_memory_bytes") is not None]
+        queue = [s["queue_seconds"] for s in stages if s.get("queue_seconds") is not None]
+        deps = [s["dependency_seconds"] for s in stages if s.get("dependency_seconds") is not None]
+        results.append(dict(
+            name=name, jobs=jobs, count=len(stages), **timing(stages, "run_seconds"),
+            median_queue_seconds=median(queue) if queue else None,
+            median_dependency_seconds=median(deps) if deps else None,
+            median_average_cpus=median(cpus) if cpus else None, cpu_samples=len(cpus),
+            peak_memory_bytes=max(peaks, default=None), memory_samples=len(peaks),
+        ))
+    return sorted(results, key=lambda s: -s["p50"])
+
+
 def summarize(key, rows):
-    project, scope, cpu_percent, memory_bytes, cpu_weight, guest, stages = key
+    project, scope, cpu_percent, memory_bytes, cpu_weight, guest, plan = key
     passed = [r for r in rows if r["state"] == "PASS"]
     states = Counter(r["state"] for r in rows)
     cpu = [r["cpu"] for r in rows if r["cpu"] is not None]
@@ -126,7 +158,8 @@ def summarize(key, rows):
     return dict(project=project, scope=scope, cpu_percent=cpu_percent,
                 memory_bytes=memory_bytes, cpu_weight=cpu_weight,
                 kunit=dict(cpus=guest[0], memory_gib=guest[1]) if guest else None,
-                stages=stages, count=len(rows), passed=states["PASS"], failed=states["FAIL"],
+                plan=plan, stages=stage_stats(passed),
+                count=len(rows), passed=states["PASS"], failed=states["FAIL"],
                 incomplete=states["INCOMPLETE"], measured=len(cpu),
                 cpu_hours=sum(cpu) / 3600 if cpu else None, last_stages=dict(last.most_common()),
                 median_average_cpus=median(averages) if averages else None, peak_memory_bytes=peak,
@@ -208,7 +241,7 @@ def host_stats(target, rows):
 
 def stats(args):
     if not args.json:
-        args.display = partial(args.display, hourly=args.hourly)
+        args.display = partial(args.display, hourly=args.hourly, stages=args.stages)
     now = time.time()
     since = now - window(args.since)
     hosts = defaultdict(list)

@@ -34,4 +34,5 @@ def add_commands(group):
     report.set_defaults(view="ori.host.table.display_stats")
     report.add_argument("--since", default="7d", help="time window, e.g. 30m, 24h, 7d (default)")
     report.add_argument("--project", help="show one project, retaining other runs as load")
+    report.add_argument("--stages", action="store_true", help="compare stage times and resources")
     report.add_argument("--hourly", action="store_true", help="show host samples by hour")
