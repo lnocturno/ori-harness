@@ -95,8 +95,15 @@ initialize its [pinned submodules](#work-in-isolation).
 Lint checks instructions, tracked Markdown file paths and Python code.
 Stage new files before linting so Git lists them. Verify heading links
 and external destinations separately. The [test entry point](run_tests.py)
-runs the workflow and runner suites and rejects skipped tests. The suites
-use [fixture projects](tests/fixtures). They require no private adapter
+runs both suites in one process pool. `ori check` sets `BUILD_JOBS` for the
+Python stage. Standalone `make test` defaults to the CPUs available to
+Python. Use `BUILD_JOBS=1 make test` to reproduce a failure serially.
+
+Test cases can run concurrently, even within a class. Isolate temporary
+files and repositories per test. Modules with shared class or module
+fixtures run as a unit. The runner prints logs in discovery order and
+rejects skipped or missing tests. Both suites use
+[fixture projects](tests/fixtures) and require no private adapter
 repository or configured checking host.
 
 For changes to prompts or publication, use the
