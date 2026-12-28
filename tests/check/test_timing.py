@@ -46,8 +46,8 @@ class ScopeUsage(unittest.TestCase):
             (scope / "memory.current").write_text(str(current))
             (scope / "memory.peak").write_text("900")
         run = self.log.parents[2]
-        cfg = dict(project="app", binding="app", snapshot="a" * 40, options=dict(jobs=2),
-                   plan=[{}, {}])
+        cfg = dict(project="app", binding="app", snapshot="a" * 40,
+                   options=dict(budget=dict(cpu_percent=200)), plan=[{}, {}])
         activity = Activity(run, cfg, 0)
         self.enterContext(patch.object(activity.host, "sample", return_value={"busy_cpus": None}))
         activity.begin("scan", 2, 0)
@@ -61,8 +61,8 @@ class ScopeUsage(unittest.TestCase):
     def test_live_cpu_deltas_and_optional_history_are_separate_from_results(self):
         run = self.log.parents[2]
         (run / "reports").mkdir()
-        cfg = dict(project="app", binding="osak:app", snapshot="a" * 40, options=dict(jobs=8),
-                   plan=[{}], ref="topic")
+        cfg = dict(project="app", binding="osak:app", snapshot="a" * 40,
+                   options=dict(budget=dict(cpu_percent=800)), plan=[{}], ref="topic")
         activity = Activity(run, cfg, 10)
         activity.begin("scan", 4, 10)
         self.enterContext(patch.object(activity.host, "sample", return_value={"busy_cpus": 3}))
@@ -118,19 +118,19 @@ class Timings(unittest.TestCase):
         self.assertEqual(phases, dict(setup=1, host=4, probe=2, worker=8, collect=5, verify=2))
 
     def test_parallel_cpu_cost_uses_wall_time_and_does_not_count_blocked_jobs(self):
-        worker = dict(jobs=4, seconds=10, setup_seconds=1)
+        worker = dict(budget=dict(cpu_percent=400), seconds=10, setup_seconds=1)
         stages = [
             dict(name="later", started_after_seconds=6, run_seconds=4, cpu_seconds=8,
-                 jobs=2, dependency_seconds=2, queue_seconds=2, memory_wait_seconds=1),
+                 jobs=2, dependency_seconds=2, queue_seconds=2),
             dict(name="earlier", started_after_seconds=1, run_seconds=9, cpu_seconds=12,
-                 jobs=2, dependency_seconds=0, queue_seconds=0, memory_wait_seconds=0),
+                 jobs=2, dependency_seconds=0, queue_seconds=0),
             dict(name="skipped", state="BLOCKED"),
         ]
         stats = timing.statistics(worker, stages)
         self.assertEqual(stats["cpu_seconds"], 20)
         self.assertEqual(stats["average_cpus"], 2)
         self.assertEqual(stats["cpu_budget_percent"], 50)
-        self.assertEqual(timing.timeline(stages[0], 10, width=10), "   ..~####")
+        self.assertEqual(timing.timeline(stages[0], 10, width=10), "    ..####")
         tiny = dict(stages[0], started_after_seconds=9.9, run_seconds=0.01)
         self.assertTrue(timing.timeline(tiny, 10, width=10).endswith("#"))
         stats["phases_seconds"] = dict(worker=10, verify=1)
@@ -139,6 +139,8 @@ class Timings(unittest.TestCase):
         self.assertLess(text.index("earlier"), text.index("later"))
         self.assertNotIn("skipped", text)
         self.assertIn("2.00/4 CPUs", text)
+        worker["budget"]["cpu_percent"] = 250
+        self.assertEqual(timing.statistics(worker, stages)["cpu_budget_percent"], 80)
         del stages[1]["cpu_seconds"]
         self.assertNotIn("average_cpus", timing.statistics(worker, stages))
         self.assertEqual(list(timing.timing_lines({})), [])

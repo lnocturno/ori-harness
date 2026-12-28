@@ -42,7 +42,6 @@ class CheckPlanTest(unittest.TestCase):
                 self.assertEqual(run.guest, bool(products))
                 self.assertEqual(run.dependencies, {"kunit-run": "kunit-build"} if products else {})
                 self.assertEqual(plan.coverage.scope(None), "check")
-                self.assertEqual(plan.width(run.jobs, 20, 40), len(run.jobs))
                 for only in (["lint"], ["test"], ["analyzers"], ["kunit"]):
                     with self.assertRaises(ValueError):
                         plan.resolve(only)

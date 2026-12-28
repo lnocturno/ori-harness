@@ -142,15 +142,15 @@ class CheckHistory(unittest.TestCase):
         config = self.reports.config
         config.write_text(config.read_text() + '[hosts.other]\nssh="other"\n')
         self.saved(0, report, "--host", "lab")
-        for args in (("--host", "other"), ("--max-cpus", "4"), ("--max-memory-gib", "6"),
-                     ("--kunit-cpus", "4"), ("--kunit-memory-gib", "2"), ("--parallel", "1")):
+        for args in (("--host", "other"), ("--cpu-quota", "400%"), ("--memory-max", "6G"),
+                     ("--kunit-cpus", "4"), ("--kunit-memory-gib", "2"), ("--cpu-weight", "25")):
             with self.subTest(args=args):
                 self.fresh("--reuse", *args)
         config.write_text(config.read_text().replace('ssh="vm"', 'ssh="new"'))
         self.fresh("--reuse")
         manifest = read_object(report / "input.json")
-        manifest["options"]["max_cpus"] = True
-        with self.assertRaisesRegex(ValueError, "invalid check max_cpus"):
+        manifest["options"]["systemd"]["CPUQuota"] = True
+        with self.assertRaisesRegex(ValueError, "CPUQuota"):
             validate_manifest(manifest, self.project)
 
     def test_other_schema_cannot_supersede_a_current_result(self):

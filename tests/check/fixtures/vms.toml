@@ -6,10 +6,12 @@ memory_gib = 4
 
 [hosts.vm_a]
 ssh = "check-vm-a"
-max_cpus = 8
-max_memory_gib = 12
+[hosts.vm_a.systemd]
+CPUQuota = "800%"
+MemoryMax = "12G"
 
 [hosts.vm_b]
 ssh = "check-vm-b"
-max_cpus = 6
-max_memory_gib = 8
+[hosts.vm_b.systemd]
+CPUQuota = "600%"
+MemoryMax = "8G"

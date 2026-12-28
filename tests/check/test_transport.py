@@ -464,7 +464,7 @@ class GitDelivery(unittest.TestCase):
         (self.child / "value").write_text("checked child")
         original = oid(self.root)
         args = argparse.Namespace(ref=None, only=None, base="base")
-        options = dict(only=None, timeout=60, parallel=None)
+        options = dict(only=None, timeout=60, systemd={})
         out = self.tmp / "report"
         out.mkdir()
         with patch.object(controller, "prepare", side_effect=RuntimeError("offline")):
@@ -499,7 +499,7 @@ class GitDelivery(unittest.TestCase):
     def test_planning_error_also_keeps_dirty_input(self):
         (self.root / "untracked").write_text("WIP")
         args = argparse.Namespace(ref=None, only=None, base="base")
-        options = dict(only=None, timeout=60, parallel=None)
+        options = dict(only=None, timeout=60, systemd={})
         out = self.tmp / "planning-error"
         out.mkdir()
         with (patch.object(fixture("app").checks.planner, "resolve",

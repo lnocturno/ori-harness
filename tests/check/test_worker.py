@@ -93,7 +93,8 @@ class Worker(unittest.TestCase):
         data = validation()
         plan = fixture("osak:app").checks.plan("app", data).resolve(only)
         binary = Path(__file__)
-        options = dict(only=only, jobs=2, parallel=2, ram_gib=4, reserve_gib=0.5, timeout=60)
+        options = dict(only=only, timeout=60,
+                       budget=dict(cpu_percent=200, memory_bytes=4 << 30))
         dump(root / "input.json", dict(
             options=options, project="app", binding="osak:app",
             harness_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
@@ -140,7 +141,6 @@ class Worker(unittest.TestCase):
                 run_slice=Mock(return_value=nullcontext()),
             ).items():
                 stack.enter_context(patch.object(worker, name, value))
-            stack.enter_context(patch.object(os, "sched_getaffinity", return_value={0, 1}))
             stack.enter_context(patch.object(os, "umask"))
             validate = stack.enter_context(patch.object(
                 worker.discovery, "validate", return_value=data))
@@ -180,8 +180,7 @@ class Worker(unittest.TestCase):
             self.assertGreaterEqual(stage["run_seconds"], 0)
             self.assertAlmostEqual(
                 stage["started_after_seconds"], summary["setup_seconds"]
-                + stage["dependency_seconds"] + stage["queue_seconds"]
-                + stage["memory_wait_seconds"], delta=0.003,
+                + stage["dependency_seconds"] + stage["queue_seconds"], delta=0.003,
             )
             if name in {"csa", "clang-tidy", "cppcheck"}:
                 self.assertAlmostEqual(stage["dependency_seconds"] + summary["setup_seconds"],

@@ -213,7 +213,7 @@ else:
                               after=None, database=None)],
                    assigned=[tool], osa_k_project=inventory,
                    osa_k_config="policies",
-                   options=dict(jobs=8, ram_gib=12, reserve_gib=0, parallel=1,
+                   options=dict(budget=dict(cpu_percent=800, memory_bytes=12 << 30),
                                 timeout=30, only=None))
         (tmp / "input.json").write_text(json.dumps(cfg))
         result = osa_k_result(tool, cfg, cwd=str(tmp / f"work-{tool}"))
@@ -289,7 +289,7 @@ argv = ["true"]
                    harness_sha256=hashlib.sha256(runner.read_bytes()).hexdigest(),
                    base=base, plan=plan.describe(), assigned=plan.tasks, osa_k=oid(KIT),
                    checkout_probe=observations,
-                   options=dict(jobs=4, ram_gib=12, reserve_gib=0, parallel=4,
+                   options=dict(budget=dict(cpu_percent=400, memory_bytes=12 << 30),
                                 timeout=30, only=None))
         (root / "input.json").write_text(json.dumps(cfg))
         summary = self.run_worker(root, runner, failed=True)
@@ -340,7 +340,7 @@ argv = [{json.dumps(sys.executable)}, "suite.py"]
                            tree=git(src, "rev-parse", "HEAD^{tree}").decode().strip(),
                            harness_sha256=hashlib.sha256(runner.read_bytes()).hexdigest(),
                            base=oid(src), plan=plan.describe(), assigned=plan.tasks,
-                           options=dict(jobs=1, ram_gib=12, reserve_gib=0, parallel=1,
+                           options=dict(budget=dict(cpu_percent=100, memory_bytes=12 << 30),
                                         timeout=30, only=None))
                 (root / "input.json").write_text(json.dumps(cfg))
                 summary = self.run_worker(root, runner, failed=bool(status))
@@ -353,7 +353,7 @@ argv = [{json.dumps(sys.executable)}, "suite.py"]
                 self.assertIn("run_seconds", lint)
 
     def run_worker(self, tmp, runner, *, failed):
-        # Keep the controller pipe open and replace only the host's systemd and memory admission.
+        # Keep the controller pipe open and replace only the host's systemd runtime.
         script = """
 import contextlib, subprocess, sys
 sys.path.insert(0, sys.argv.pop(1))
@@ -364,8 +364,7 @@ def execute(cmd, work, env, log, timeout, stop, memory):
         return subprocess.run(cmd, cwd=work, env=env, timeout=timeout,
                               stdout=stream, stderr=subprocess.STDOUT).returncode
 worker.execute = execute
-worker.os.sched_getaffinity = lambda pid: set(range(8))
-worker.run_slice = worker.reserve_memory = lambda *a, **kw: contextlib.nullcontext()
+worker.run_slice = lambda *a, **kw: contextlib.nullcontext()
 worker_main()
 """
         env = {k: v for k, v in os.environ.items() if k not in ("KUNIT_TEST", "KERNEL_BUILD")}
