@@ -133,7 +133,8 @@ projects whose adapters support it.
 | Work on a branch, merge it or publish it | [Agent workflows](doc/AGENT_WORKFLOW.md) |
 | Provision a host or read a failed report | [Remote checks and analysis](doc/ORI_CHECK.md) |
 | Inspect host routes, access, load and run times | [Host monitoring](doc/ORI_CHECK.md#monitor-hosts) |
-| Run a recurring review queue | [Review monitor](doc/MR_MONITOR.md) |
+| Schedule independent review and author chats | [MR coordinator](doc/COORDINATOR.md) |
+| Inspect the review queue and claims | [Review monitor](doc/MR_MONITOR.md) |
 | Track project issues and deferred review findings | [Project journal](doc/JOURNAL.md) |
 | Investigate, prioritize and repair findings | [Audit](doc/AUDIT.md) |
 | Change the harness | [Contributing](CONTRIBUTING.md) · [Repository map](doc/AGENT_HARNESS.md) · [Design principles](doc/HARNESS.md) |
