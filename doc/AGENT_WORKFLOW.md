@@ -346,9 +346,11 @@ a `url` when available. The `head` entry covers the current source tip.
 The `merge` entry covers a test merge verified against that head and target.
 An empty map means neither has a confirmed failure.
 
-`review_active` describes a reservation at discovery time. A busy request
-can be fixed, rebased and checked locally. Replies, deferrals and pushes
-require a fresh check for an active reviewer on that specific request.
+`review_active` describes a reservation at discovery time. Autofix can
+push a checked fix or rebase during review if the pinned source, target
+and registered discussions still match. The [old review](MR_MONITOR.md)
+can no longer write against the new head. Its owner retains the claim
+until release or expiry. Replies and deferrals still wait for release.
 `waiting` lists stacks with missing registered discussions or moving targets.
 A failed refresh,
 unknown revision, ambiguous source or cycle excludes the affected project
@@ -385,7 +387,7 @@ and registered conversations. The publication plan must have the expected
 target tip as its merge base. Individual replies still use the per-thread
 `snapshot`.
 
-If publication has to wait, the executor keeps its local commit at the
+If a parent update is still local, the executor keeps the child's commit at the
 `prepared_ref` returned by `ori mr fix threads`. The ref depends on the
 account, request, source head, registered discussions and direct target tip.
 The next pass checks the work against fresh evidence before using it.
