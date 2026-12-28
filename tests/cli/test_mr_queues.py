@@ -168,8 +168,10 @@ review_existing = false
             plan = self.cli("plan-passes", "1", "standard", "--token", token, *repo)
         self.assertEqual(plan["required"], ["code", "tests", "series"])
         self.assertEqual(plan["ready_roles"], ["code", "tests"])
-        report = json.dumps(dict(findings=[], coverage=dict(reviewed=["driver.py"])))
+        self.cli("tasks", "1", "--token", token, *repo)
         for role in ("code", "tests"):
+            paths = plan["assigned_paths"][role]
+            report = json.dumps(dict(findings=[], coverage=dict(reviewed=paths)))
             with patch.object(sys, "stdin", io.StringIO(report)):
                 result = self.cli("record-pass", "1", role, role, "--token", token, *repo)
         self.assertEqual(result["ready_roles"], ["series"])
@@ -233,6 +235,7 @@ review_existing = false
         token = first["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("app.c", "app.c")]):
             self.cli("plan-passes", "1", "standard", "--token", token, *repo)
+        self.cli("tasks", "1", "--token", token, *repo)
         # A failed report leaves its role pending. A sibling can still finish.
         with patch.object(sys, "stdin", io.StringIO('{"findings":[]}')):
             self.cli("record-pass", "1", "tests", "tester", "--token", token, *repo, status="FAIL")

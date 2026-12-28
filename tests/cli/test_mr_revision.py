@@ -152,6 +152,14 @@ class TwoVersionReview(unittest.TestCase):
                 self.assertEqual(plan["paths"], ["replica.c"])
                 step = plan
                 for role in plan["required"]:
+                    if step["ready_roles"]:
+                        tasks = monitor("tasks", "1", "--token", token)
+                        if changed := tasks.get("changed"):
+                            summaries = {tid: dict(at=d["at"], summary="stale replica reads")
+                                         for tid, d in changed.items()}
+                            tasks = monitor("tasks", "1", "--token", token, "--input-stdin",
+                                            payload=dict(summaries=summaries))
+                        self.assertEqual(tasks["next_action"], "dispatch")
                     if role == "series":
                         self.assertEqual(step["series_brief"],
                                          {"candidates": []})
@@ -168,8 +176,10 @@ class TwoVersionReview(unittest.TestCase):
                             "status": "partial", "evidence": "replica.c checks local lag",
                             "remaining": "remote reads still accept stale copies",
                         }}
+                    elif role == "code":
+                        report["coverage"] = dict(reviewed=[], skipped={"replica.c": "not read"})
                     else:
-                        paths = ["replica.c"] if role in {"series", "delta"} else []
+                        paths = plan["assigned_paths"][role]
                         report["coverage"] = {"reviewed": paths}
                     step = monitor(
                         "record-pass", "1", role, role,
@@ -266,7 +276,7 @@ class TwoVersionReview(unittest.TestCase):
             self.assertEqual(snap["outstanding_agent_threads"], [stale])
             planned = monitor("plan-passes", "1", "standard", "--token", token)
             self.assertEqual(planned["thread_ids"], [stale])
-            self.assertEqual(planned["carried_paths"], {"replica.c": None})
+            self.assertEqual(planned["carried_paths"], {"replica.c": "not read"})
             reply = "Local reads are fixed. Remote reads still accept a stale copy."
             at = next(d["seen_at"] for d in snap["discussions"] if d["id"] == stale)
             command = ("reply", "1", stale, "--token", token, "--seen-at", at,

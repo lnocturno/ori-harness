@@ -10,6 +10,7 @@ import ori.mr.fix as mr_fix
 import ori.mr.publish as mr_publication
 import ori.mr.queues as mr_queues
 import ori.mr.review.passes as mr_passes
+import ori.mr.review.tasks as mr_tasks
 import ori.mr.state as mr_journal
 import ori.mr.status as mr_status
 from ori.common.cli import command
@@ -131,6 +132,10 @@ def review_commands(monitor, review):
     promote = add("promote-full", "expand an incremental review to the full MR")
     promote.add_argument("iid", type=int)
     promote.add_argument("--token", required=True)
+    tasks = add("tasks", "prepare private assignments for the ready reviewer round")
+    tasks.add_argument("iid", type=int)
+    tasks.add_argument("--token", required=True)
+    tasks.add_argument("--input-stdin", action="store_true", help="read task inputs as JSON")
     for name in ("plan-passes", "record-pass"):
         passes = add(name, "record reviewer assignments or a returned result")
         passes.add_argument("iid", type=int)
@@ -269,6 +274,9 @@ def review_action(review, project, args):
         return review.promote_full(args.iid, args.token)
     if args.command == "plan-passes":
         return review.review_passes(args.iid, args.token, scope=args.scope)
+    if args.command == "tasks":
+        options = json.load(sys.stdin) if args.input_stdin else {}
+        return mr_tasks.prepare(review, args.iid, args.token, project, options)
     if args.command == "record-pass":
         report = mr_passes.report_fields(json.load(sys.stdin))
         return review.review_passes(
@@ -276,6 +284,7 @@ def review_action(review, project, args):
             args.token,
             role=args.role,
             agent=args.agent,
+            issued=True,
             models=args.model,
             **report,
         )

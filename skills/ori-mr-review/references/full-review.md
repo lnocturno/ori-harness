@@ -4,7 +4,8 @@ Use the pinned version's merge base and head for every assignment. An empty
 diff needs no code passes. For drafts only, return the result for that range.
 For a claimed review, proceed to existing threads and completion.
 
-Use the changed paths from `plan-passes`. For drafts, get the same inventory
+Use the changed paths from `plan-passes`. The tasks command prepares claimed briefs for both rounds.
+For drafts, get the same inventory
 from `ori mr review file-coverage BASE HEAD`. Give each reviewer the paths
 in its scope and ask it to return the paths it actually examined. A report
 looks like `{"reviewed":["src/example.c"],"skipped":{"doc/example.md":"reason"}}`.
@@ -40,7 +41,7 @@ to the caller even if an upstream guide requests a file or submission.
 
 ## Second round
 
-Refresh discussions and give a fresh `series` reviewer the updated brief,
+Run `tasks` again for a fresh `series` reviewer. Its brief includes
 the [candidate index](#prepare-the-candidate-index) and the gaps and reasons
 from `first_round_coverage.unreviewed` and `first_round_covered_skips`.
 Ask it to review the entire pinned diff independently, including tests,
@@ -58,8 +59,7 @@ A missing required result leaves the review pending.
 
 ### Prepare the candidate index
 
-Use `series_brief` returned with `ready_roles: ["series"]` from the last
-`record-pass` or the refreshed claimed snapshot. For drafts, run the
+Claimed tasks include the index automatically. For drafts, run the
 `ori mr review series-brief` offline command with `{"required":["code","tests","series"],"results":{...}}`,
 including `kernel` when assigned. For a Markdown-only plan, `required` is
 `["tests","series"]`. Put each first-round report under its role.
