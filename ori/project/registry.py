@@ -148,7 +148,7 @@ def configuration():
             raise ValueError(f"{path}: expected [{section}] with {', '.join(sorted(keys))}")
         return value
 
-    table(data, "config", {"projects", "monitor", "report_language"})
+    table(data, "config", {"projects", "monitor", "report_language", "coordinator"})
     options = table(data.get("monitor", {}), "monitor", {"include_own", "review_existing"})
     if not all(isinstance(value, bool) for value in options.values()):
         raise ValueError(f"{path}: monitor options must be booleans")
