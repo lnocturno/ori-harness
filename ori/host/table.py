@@ -1,6 +1,7 @@
 """Host views for one-shot output and live updates."""
 
 import time
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 
 from rich.console import Group
@@ -147,7 +148,66 @@ def watch():
         yield lambda frame: live.update(status_frame(frame, out.width), refresh=True)
 
 
-def display_stats(result, hourly):
+def display_stages(out, project, scope, stages):
+    out.print(text(f"{project} · {scope} · stages in successful runs", "heading"))
+    if not stages:
+        out.print(text("No stage timings available.", "muted"))
+        return
+    rows = []
+    partial = False
+    for stage in stages:
+        queue = stage["median_queue_seconds"]
+        cpu = stage["median_average_cpus"]
+        peak = stage["peak_memory_bytes"]
+        partial |= min(stage["cpu_samples"], stage["memory_samples"]) < stage["count"]
+        rows.append((stage["name"], stage["jobs"], stage["count"],
+                     number(stage["p50"]), number(stage["p95"]),
+                     number(queue * 1000 if queue is not None else None),
+                     f"{cpu:.2f}" if cpu is not None else "—",
+                     f"{peak / 2**30:.2f}" if peak is not None else "—"))
+    headers = ("Stage", "Jobs", "Runs", "P50 s", "P95 s", "Queue ms", "Avg CPU", "Peak GiB")
+    out.print(grid(headers, rows, right=range(1, 8), width=out.width))
+    if partial:
+        out.print(text("Partial CPU or memory counters. See --json for sample counts.", "warning"))
+
+
+def display_groups(out, groups, stages):
+    plans = Counter((g["project"], g["scope"]) for g in groups)
+    rows, costs, loads, details = [], [], [], []
+    for group in groups:
+        project, scope = group["project"], group["scope"]
+        if scope == "selected" or plans[project, scope] > 1:
+            scope += "/" + ",".join(group["plan"])
+        states = f"{group['passed']}/{group['failed']}/{group['incomplete']}"
+        last = ", ".join(f"{k} {v}" for k, v in group["last_stages"].items())
+        cost = group["cpu_hours"]
+        rows.append((project, scope, states, *(duration(group[k]) for k in ("p50", "p90", "p95")),
+                     duration(group["after_failure_seconds"])))
+        costs.append((project, scope, number(group["median_average_cpus"]),
+                      gib(group["peak_memory_bytes"]), f"{cost:.2f}" if cost is not None else "—",
+                      f"{group['measured']}/{group['count']}", last or "—"))
+        if any(row["load"] != "alone" for row in group["by_load"]):
+            for row in group["by_load"]:
+                ratio = f"{row['ratio']:.2f}x" if row["ratio"] is not None else "—"
+                loads.append((project, scope, row["load"], row["count"], duration(row["p50"]),
+                              duration(row["p90"]), ratio))
+        if stages:
+            details.append((project, scope, group["stages"]))
+    for headers, data in (
+        (("Pass/fail/inc", "P50", "P90", "P95", "After fail"), rows),
+        (("Avg CPU", "Peak GiB", "CPU-h", "Covered", "Last (PASS)"), costs),
+        (("Other runs", "Pass", "P50", "P90", "Vs alone"), loads),
+    ):
+        if data:
+            fields = ("Project", "Scope", *headers)
+            out.print(grid(fields, data, right=range(2, len(fields)), width=out.width))
+            out.print()
+    for project, scope, steps in details:
+        display_stages(out, project, scope, steps)
+        out.print()
+
+
+def display_stats(result, hourly, stages):
     since = time.strftime("%Y-%m-%d %H:%M", time.localtime(result["since"]))
     out = console()
     context(out, ("Since", since), ("Project", result["project"]), ("Runs", str(result["count"])),
@@ -173,39 +233,18 @@ def display_stats(result, hourly):
         if host["damaged_samples"]:
             count = host["damaged_samples"]
             out.print(text(f"Unreadable host samples skipped: {count}", "warning"))
-        keys = ("Project", "Scope", "CPUs", "Limit GiB", "Weight")
-        rows, costs, loads = [], [], []
+        budgets = defaultdict(list)
         for group in host["groups"]:
-            states = f"{group['passed']}/{group['failed']}/{group['incomplete']}"
-            scope = group["scope"]
-            if scope == "selected":
-                scope += "/" + ",".join(group["stages"])
-            label = (group["project"], scope,
-                     f"{group['cpu_percent'] / 100:g}" if group["cpu_percent"] else "—",
-                     gib(group["memory_bytes"] or None), group["cpu_weight"] or "—")
-            last = ", ".join(f"{k} {v}" for k, v in group["last_stages"].items())
-            cost = group["cpu_hours"]
-            rows.append((*label, states, *(duration(group[k]) for k in ("p50", "p90", "p95")),
-                         duration(group["after_failure_seconds"])))
-            costs.append((*label, number(group["median_average_cpus"]),
-                          gib(group["peak_memory_bytes"]),
-                          f"{cost:.2f}" if cost is not None else "—",
-                          f"{group['measured']}/{group['count']}", last or "—"))
-            if any(row["load"] != "alone" for row in group["by_load"]):
-                for row in group["by_load"]:
-                    ratio = f"{row['ratio']:.2f}x" if row["ratio"] is not None else "-"
-                    loads.append((*label, row["load"], row["count"], duration(row["p50"]),
-                                  duration(row["p90"]), ratio))
-        for headers, data in (
-            (("Pass/fail/inc", "P50", "P90", "P95", "After fail"), rows),
-            (("CPU", "Max GiB", "CPU-h", "Covered", "Last (PASS)"), costs),
-            (("Other runs", "Pass", "P50", "P90", "Vs alone"), loads),
-        ):
-            if data:
-                out.print()
-                out.print(grid((*keys, *headers), data, right=range(2, 10), width=out.width))
-        if hourly and host["hours"]:
+            guest = group["kunit"]
+            vm = f"{guest['cpus']} vCPUs · {guest['memory_gib']} GiB" if guest else ""
+            key = group["cpu_percent"], group["memory_bytes"], group["cpu_weight"], vm
+            budgets[key].append(group)
+        for (cpu, memory, weight, vm), groups in budgets.items():
             out.print()
+            budget = f"{cpu / 100:g} CPUs · {gib(memory)} GiB · weight {weight}" if cpu else "—"
+            context(out, ("Run budget", budget), ("KUnit VM", vm))
+            display_groups(out, groups, stages)
+        if hourly and host["hours"]:
             out.print(text("Host measurements during checks and scans", "heading"))
             headers = ("Hour", "Samples", "Busy %", "≥90%", "Min RAM", "Min disk",
                        "PSI % CPU/Mem/IO")
