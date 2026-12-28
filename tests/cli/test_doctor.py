@@ -5,7 +5,7 @@ import json
 import os
 import subprocess
 import sys
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 from unittest.mock import Mock, patch
 
 from ori.common.git import CheckBlocked
@@ -64,7 +64,11 @@ MemoryMax = "4G"
 
     def test_matrix_hides_job_details_until_focused(self):
         self.info["guest_missing"] = ["virtme-run"]
-        with patch.dict(sys.modules, {"ori.host.diagnostics": None, "rich": None}):
+        # Leave project extensions loaded during the command in sys.modules.
+        with ExitStack() as stack:
+            for name in ("ori.host.diagnostics", "rich"):
+                stack.callback(sys.modules.__setitem__, name, sys.modules[name])
+                sys.modules[name] = None
             result = self.command("doctor", code=1)
         host = result["hosts"][0]
         self.assertNotIn("machine", host)
