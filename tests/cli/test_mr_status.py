@@ -464,6 +464,15 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual(labels(rich, url), ["✓", "?"])
         self.assertEqual(labels(rich, url + "/merge"), ["M✗"])
 
+    def test_development_and_autofix_links_are_independent(self):
+        chat_provider(self)
+        chat = ChatRef("example", "development")
+        fix = dict(idle(), state="running", chat_url="codex://threads/worker", since=10)
+        row = dict(self.row(1, "passed"), chat=chat, autofix=fix)
+        term = render([self.group("app", row)], width=110, now=190, color=True, links=True)
+        self.assertEqual(labels(term, chat.url), [" ↗  "])
+        self.assertEqual(labels(term, fix["chat_url"]), ["↗ Running 3m"])
+
     def test_chat_cells_align_across_personal_stacks(self):
         chat_provider(self)
         chat = ChatRef("example", "development")

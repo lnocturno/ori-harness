@@ -8,11 +8,12 @@ import time
 import unittest
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ori.agents.codex import runs
-from ori.mr import inventory, state
-from ori.mr.dispatcher import jobs, plan, queue, report, store, tick
+from ori.mr import inventory, state, status
+from ori.mr.dispatcher import author, jobs, plan, queue, report, store, tick
 from ori.mr.review.session import Review
 from ori.project.registry import LocalProject, Registry
 from tests.cli.test_mr_github import MESSAGES
@@ -64,6 +65,75 @@ class DispatcherTest(unittest.TestCase):
         payload = dict(type=event, turn_id=thread, started_at=1, completed_at=2, **info)
         with (self.home / thread).open("a") as out:
             print(json.dumps(dict(type="event_msg", payload=payload)), file=out)
+
+    def status(self, *, reviews=False, iid=None):
+        data = inventory.fetch(self.lab, everyone=True)
+        with patch.object(inventory, "collect",
+                          return_value=[("app", (self.home, self.project, data), None)]):
+            result = status.status(SimpleNamespace(project="app", reviews=reviews, iid=iid,
+                                                   refresh=False, watch=False, json=True))
+        self.assertEqual(result["status"], "PASS", result)
+        return result["projects"][0]["merge_requests"]
+
+    def test_review_status_keeps_failures_with_their_revision_and_hides_chats(self):
+        ident = self.worker()
+        jobs.owner(self.db, ident, THREAD)
+        with self.db:
+            jobs.finish(self.db, store.active(self.db)[0], 1, "cyber_policy")
+        before = store.path().read_bytes()
+        row, = self.status(reviews=True, iid=1)
+        self.assertEqual(store.path().read_bytes(), before)
+        self.assertNotIn(THREAD, json.dumps(row))
+        self.assertNotIn("chat", json.dumps(row))
+        self.assertEqual(row["agent"]["state"], "retry")
+        self.assertEqual(row["agent"]["since"], row["history"][0]["ended"])
+        with self.db:
+            queue.reserve(self.db, store.pending(self.db)[0]["id"], 2)
+        row, = self.status(reviews=True)
+        self.assertEqual(row["agent"]["state"], "starting")
+        self.assertEqual(row["agent"]["attempts"], 2)
+        self.assertEqual(row["agent"]["last_error"], "cyber_policy")
+        self.lab.items[1]["version"] = version(21, head="next")
+        row, = self.status(reviews=True, iid=1)
+        self.assertEqual(row["agent"]["attempts"], 0)
+        self.assertIsNone(row["agent"]["last_error"])
+        self.assertEqual(len(row["history"]), 2)
+
+    def test_personal_status_tracks_published_parent_and_waiting_child_separately(self):
+        self.entry = LocalProject(self.home)
+        parent = self.lab.add(1, author=dict(id=1), target_tip="new")
+        child = self.lab.add(2, author=dict(id=1), target_tip="b",
+                             version=dict(version(21, base="b", head="c", target="topic"),
+                                          source_branch="leaf"))
+        for item in (parent, child):
+            self.review.state.save(item, "reviewed")
+        self.journal.commit()
+        observed = self.candidates()
+        entry, = tick.schedule(self.db, observed, self.codex)["launch"]
+        group = observed[1][0][1]
+        with self.db:
+            self.db.execute("UPDATE attempts SET thread=?, started=unixepoch()", (THREAD,))
+            self.db.executemany("INSERT INTO author_work(job,iid,pin) VALUES (?,?,?)",
+                                [(entry["id"], r["iid"], json.dumps(r)) for r in group])
+        root, leaf = self.status()
+        self.assertEqual(root["autofix"]["state"], "running")
+        self.assertEqual(leaf["autofix"]["state"], "wait_parent")
+        self.assertEqual(leaf["autofix"]["parent"], 1)
+        with self.db:
+            author.record(self.db, entry["id"], 1, "published", "updated")
+        parent["version"] = version(22, head="updated")
+        root, leaf = self.status()
+        self.assertEqual(root["autofix"]["state"], "published")
+        self.assertEqual(root["autofix"]["chat_url"], f"codex://threads/{THREAD}")
+        self.assertIsNone(root["chat_url"])
+        self.assertEqual(leaf["autofix"]["state"], "running")
+        with self.db:
+            author.record(self.db, entry["id"], 2, "prepared", "local", "needs approval")
+        detail, = self.status(iid=2)
+        self.assertEqual(detail["parent"], 1)
+        self.assertEqual(detail["action"], "inspect")
+        self.assertEqual(detail["history"][0]["sha"], "local")
+        self.assertEqual(detail["history"][0]["reason"], "needs approval")
 
     def test_preview_caps_and_duplicate_polls(self):
         for iid in range(15):

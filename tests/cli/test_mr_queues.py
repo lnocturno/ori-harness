@@ -91,6 +91,17 @@ repository = "/missing"
         self.assertEqual(table.count("!1"), 2)
         self.assertFalse(self.db.exists())
 
+    def test_watch_never_polls_the_forge_after_initial_refresh(self):
+        with patch("ori.mr.status.time.sleep", side_effect=[None, KeyboardInterrupt]):
+            with patch.object(sys, "stdout", io.StringIO()) as out:
+                code = ori_cli.main(["mr", "review", "status", "--json", "--watch", "--refresh"])
+        self.assertEqual(code, 0)
+        first, second = map(json.loads, out.getvalue().splitlines())
+        self.assertEqual(first["status"], "PASS")
+        self.assertEqual(second["status"], "PASS")
+        self.assertEqual(self.forge.call_count, 2)
+        self.assertFalse(self.db.exists())
+
     def test_mixed_queue_honors_driver_opt_in_and_project_policy(self):
         repo = self.home / "fork"
         git(self.home, "init", "-q", str(repo))
