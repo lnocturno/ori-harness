@@ -148,16 +148,17 @@ class ReviewJournal:
 
     def completed(self, iid, version, worker):
         if not self.db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_completions'"
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_receipts'"
         ).fetchone():
             return False
-        return bool(self.db.execute(
-            """SELECT 1 FROM review_completions
+        row = self.db.execute(
+            """SELECT summary FROM review_receipts
                WHERE scope=? AND iid=? AND version=? AND worker=?""",
             (self.scope, iid, version, worker),
-        ).fetchone())
+        ).fetchone()
+        return json.loads(row[0]) if row else None
 
-    def finish_claim(self, iid, token, plan, threads_at):
+    def finish_claim(self, iid, token, plan, threads_at, summary):
         # The completion note, when required, has already been confirmed. Commit
         # the worker receipt and removal of this exact claim together.
         deleted = self.db.execute(
@@ -166,14 +167,14 @@ class ReviewJournal:
         if not deleted.rowcount:
             raise ValueError("review claim changed during completion")
         if plan.get("worker"):
-            self.db.execute("""CREATE TABLE IF NOT EXISTS review_completions (
-                scope TEXT, iid INTEGER, worker TEXT, version TEXT, action TEXT, threads_at TEXT,
+            self.db.execute("""CREATE TABLE IF NOT EXISTS review_receipts (
+                scope TEXT, iid INTEGER, worker TEXT, version TEXT, summary TEXT, threads_at TEXT,
                 PRIMARY KEY (scope, iid, worker, version)
             )""")
             self.db.execute(
-                "INSERT OR REPLACE INTO review_completions VALUES (?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO review_receipts VALUES (?,?,?,?,?,?)",
                 (self.scope, iid, plan["worker"], plan["version"]["id"],
-                 plan["action"], threads_at),
+                 json.dumps(summary), threads_at),
             )
 
     def save_plan(self, iid, token, plan):
