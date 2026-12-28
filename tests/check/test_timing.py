@@ -62,7 +62,7 @@ class ScopeUsage(unittest.TestCase):
         run = self.log.parents[2]
         (run / "reports").mkdir()
         cfg = dict(project="app", binding="osak:app", snapshot="a" * 40, options=dict(jobs=8),
-                   plan=[{}], profile="fast", ref="topic")
+                   plan=[{}], ref="topic")
         activity = Activity(run, cfg, 10)
         activity.begin("scan", 4, 10)
         self.enterContext(patch.object(activity.host, "sample", return_value={"busy_cpus": 3}))

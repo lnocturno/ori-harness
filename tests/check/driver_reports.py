@@ -2,8 +2,8 @@
 
 from ori.check.common import dump, git, oid
 from ori.check.history import verify_collected
+from ori.check.hosts import run_settings
 from ori.check.lint import sha
-from ori.check.profile import host_settings, load_profile
 from ori.check.project import assignment_key
 from ori.check.report import SCHEMA, input_id, outcome, runner_digest
 from ori.cli import parse_args
@@ -47,8 +47,8 @@ class DriverReports:
         self.base = git(repo, "rev-parse", "HEAD^").decode().strip()
         self.config = root / "config.toml"
         self.config.write_text(
-            'default="fast"\n[hosts.vm]\nssh="vm"\ncpus=8\nram_gib=12\n'
-            'guest_cpus=2\nguest_mib=1024\n[profiles.fast]\nparallel=2\nhosts=[{host="vm"}]\n'
+            'default_host="lab"\n[kunit]\ncpus=2\nmemory_gib=1\n'
+            '[hosts.lab]\nssh="vm"\nmax_cpus=8\nmax_memory_gib=12\n'
         )
         self.sequence = 0
 
@@ -59,29 +59,29 @@ class DriverReports:
         project = fixture("osak:driver" if drivers else "driver")
         args = parse_args(["osak" if project.osak_only else "check",
                            "--config", str(self.config)])
-        profile, hosts, parallel = load_profile(args)
+        args.only = only
+        host, options = run_settings(args, project)
         checks = project.checks
         data = validation(project.name) if drivers else None
         run = checks.plan(project.name, data).resolve(only)
         scope = run.coverage.scope(only)
         identity = dict(schema=SCHEMA, project=project.name, binding=assignment_key(project),
-                        profile=profile, started_at_ns=1_000_000 + self.sequence, target="vm",
+                        host=host.name, started_at_ns=1_000_000 + self.sequence,
+                        target=host.target,
                         head=self.head, snapshot=self.head,
                         tree=git(self.repo, "rev-parse", f"{self.head}^{{tree}}").decode().strip())
-        options = dict(only=only, timeout=args.timeout, parallel=parallel)
         manifest = dict(**identity, transport="rsync", plan=run.describe(), options=options,
-                        configured_hosts=host_settings(hosts), working_changes=[],
+                        working_changes=[],
                         execution_sha256=runner_digest(project), environment="b" * 64)
         if drivers:
             write_scans(folder, manifest, run.stages, drivers.commit, failed={failed})
         else:
             manifest["base"] = self.base
-            options["kunit_backend"] = "qemu"
         dump(folder / "input.json", manifest)
         rows = []
         for name in run.stages:
             code = int(name == failed)
-            row = dict(name=name, host="vm", state="FAIL" if code else "PASS",
+            row = dict(name=name, target="vm", state="FAIL" if code else "PASS",
                        exit_code=code, warnings=0)
             stage = folder / name
             if name in run.scans:

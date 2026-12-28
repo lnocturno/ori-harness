@@ -117,7 +117,7 @@ class CheckHistory(unittest.TestCase):
         dump(path, manifest)
         summary = path.with_name("summary.json")
         data = json.loads(summary.read_bytes())
-        dump(summary, {**data, "input_sha256": input_id(manifest), "profile": manifest["profile"]})
+        dump(summary, {**data, "input_sha256": input_id(manifest), "host": manifest["host"]})
 
     def test_unversioned_pair_cannot_block_a_current_pass(self):
         old = self.save()
@@ -137,12 +137,20 @@ class CheckHistory(unittest.TestCase):
         dump(path, manifest)
         self.fresh("--reuse")
 
-    def test_receipt_host_identity_contains_only_the_target_and_limits(self):
-        manifest = read_object(self.save() / "input.json")
-        host, = manifest["configured_hosts"]
-        self.assertEqual(set(host), {"target", "cpus", "ram_gib", "guest_cpus", "memory"})
-        host["image"] = None
-        with self.assertRaisesRegex(ValueError, "invalid configured host"):
+    def test_reuse_matches_only_the_selected_host_limits_and_guest(self):
+        report = self.save()
+        config = self.reports.config
+        config.write_text(config.read_text() + '[hosts.other]\nssh="other"\n')
+        self.saved(0, report, "--host", "lab")
+        for args in (("--host", "other"), ("--max-cpus", "4"), ("--max-memory-gib", "6"),
+                     ("--kunit-cpus", "4"), ("--kunit-memory-gib", "2"), ("--parallel", "1")):
+            with self.subTest(args=args):
+                self.fresh("--reuse", *args)
+        config.write_text(config.read_text().replace('ssh="vm"', 'ssh="new"'))
+        self.fresh("--reuse")
+        manifest = read_object(report / "input.json")
+        manifest["options"]["max_cpus"] = True
+        with self.assertRaisesRegex(ValueError, "invalid check max_cpus"):
             validate_manifest(manifest, self.project)
 
     def test_other_schema_cannot_supersede_a_current_result(self):
@@ -224,13 +232,13 @@ class CheckHistory(unittest.TestCase):
         ktap.unlink()
         self.fresh("--reuse")
 
-    def test_base_head_and_profile_are_part_of_the_receipt(self):
+    def test_base_head_and_host_are_part_of_the_receipt(self):
         full = self.save()
         self.saved(0, full)
         self.fresh("--reuse", "--base", self.head)
         self.fresh("--fresh")
         self.assertIsNone(lookup(self.repo, self.root, self.head, "check",
-                                 project=self.project, profile="other"))
+                                 project=self.project, host="other"))
         settings = json.loads((full / "input.json").read_bytes())
         self.update_settings(full / "input.json", dict(settings, tree="e" * 40))
         self.fresh("--reuse")
@@ -406,7 +414,7 @@ class CheckHistory(unittest.TestCase):
         folder = self.reports.save()
         summary = read_object(folder / "summary.json")
         lint = next(row for row in summary["stages"] if row["name"] == "lint")
-        lint["host"] = "local"
+        lint["target"] = "local"
         dump(folder / "summary.json", summary)
         with self.assertRaisesRegex(ValueError, "stage host"):
             self.lookup()

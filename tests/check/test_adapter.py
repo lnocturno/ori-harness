@@ -34,7 +34,7 @@ class AdapterSnapshot(unittest.TestCase):
             self.assertEqual(local, [])
             self.assertFalse(any(name.startswith("ori/") and name.endswith("/cli.py")
                                  for name in members))
-            for module in ("controller", "history", "profile", "transport"):
+            for module in ("controller", "history", "hosts", "transport"):
                 self.assertNotIn(f"ori/check/{module}.py", members)
 
     def load(self):

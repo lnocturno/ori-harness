@@ -239,7 +239,7 @@ else:
         elif status:
             self.assertEqual(row["state"], "INCOMPLETE")
             self.assertIn(f"{tool}/invocation/partial.stderr", row["reports"])
-        self.assertIsNone(summary["guest_cpus"])
+        self.assertNotIn("kunit", summary["options"])
 
     def test_worker_checks_each_policy_on_the_same_diff(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
