@@ -5,6 +5,7 @@ import fcntl
 import io
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -47,6 +48,33 @@ class LiveHosts(HostCommands):
                            disk_free_bytes=7 << 30, disk_total_bytes=20 << 30,
                            pressure={"cpu": 10}, runs=[self.run], missing=0)
 
+    def render(self, frame, width=110):
+        with redirect_stdout(io.StringIO()) as output:
+            out = table.console()
+            out.width = width
+            out.print(table.status_frame(frame, width))
+        return output.getvalue()
+
+    def test_workspace_space_is_sampled_on_each_frame_and_can_be_unavailable(self):
+        host = Mock()
+        host.sample.return_value = dict(cpus=8, busy_cpus=4, pressure={}, memory_bytes=4 << 30,
+                                        available_bytes=2 << 30)
+        with (patch.object(probe, "active_runs", return_value=([], 0)),
+              patch.object(probe.shutil, "disk_usage", side_effect=[
+                  Mock(free=0, total=20 << 30), OSError("no disk counters"),
+              ]) as usage):
+            sample = probe.snapshot(host)
+            usage.assert_called_once_with(Path("/var/tmp"))
+            self.assertEqual((sample["disk_free_bytes"], sample["disk_total_bytes"]),
+                             (0, 20 << 30))
+            partial = probe.snapshot(host)
+        self.assertIsNone(partial["disk_free_bytes"])
+        frame = live.frame({"two": "two"}, {"two": dict(partial, state="ONLINE")}, True)
+        self.assertEqual(frame["status"], "INCOMPLETE")
+        output = self.render(frame)
+        self.assertIn("2.0/4.0", output)
+        self.assertIn("/var/tmp · no disk counters", output)
+
     def test_only_a_locked_fresh_snapshot_is_live(self):
         folder = self.home / self.run["id"]
         folder.mkdir(mode=0o700)
@@ -71,29 +99,69 @@ class LiveHosts(HostCommands):
             frame = self.command("status", code=2)
             self.assertEqual(frame["status"], "INCOMPLETE")
             self.assertEqual(frame["hosts"][1]["state"], "OFFLINE")
+            output = self.render(frame, width=80)
+            self.assertIn("Offline", output)
+            self.assertNotIn("Connection refused", output)
+            self.assertRegex(output, r"RAM GiB +Disk GiB")
+            self.assertRegex(output, r"2\.0/4\.0 +7\.0/20\.0")
             frame = self.command("status", "one")
         self.assertEqual(len(frame["hosts"]), 1)
         self.assertEqual(frame["hosts"][0]["target"], "user@one")
-        with redirect_stdout(io.StringIO()) as out:
-            table.display_status(frame)
+        output = self.render(frame)
         for label in ("Hosts", "topic", "FAIL lint", "build", "CPU now", "2.5", "10.0/-/-"):
-            self.assertIn(label, out.getvalue())
+            self.assertIn(label, output)
 
-    def test_watch_consumes_two_frames_on_one_connection_and_cleans_up(self):
-        process = Mock(returncode=None, wait=AsyncMock())
-        process.stderr.read = AsyncMock(return_value=b"")
+    def test_ssh_failure_retains_the_last_diagnostic_without_blocking_stdout(self):
+        self.assertIn("-oConnectTimeout=2", live.reader_command("two", False))
+        reason = "ssh: connect to host two port 22: Connection timed out"
+        script = ("import sys; sys.stderr.write('x' * 3000000 + '\\n'); "
+                  f"print({reason!r}, file=sys.stderr); sys.exit(255)")
+        with patch.object(live, "reader_command", return_value=[sys.executable, "-c", script]):
+            frame = self.command("status", "two", code=2)
+        host, = frame["hosts"]
+        self.assertEqual((host["state"], host["error"]), ("TIMEOUT", reason))
+        output = self.render(frame)
+        self.assertIn("Timeout", output)
+        self.assertIn(reason, output)
+
+    def test_only_connection_failures_are_offline(self):
+        for code, reason, state in (
+            (255, "No route to host", "OFFLINE"),
+            (255, "Connection refused", "OFFLINE"),
+            (255, "Permission denied (publickey).", "ERROR"),
+            (255, "Host key verification failed.", "ERROR"),
+            (127, "python3: command not found", "ERROR"),
+            (1, "TimeoutError: operation timed out", "ERROR"),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(live.reader_failure(code, reason), dict(state=state, error=reason))
+
+    def test_watch_reconnects_after_timeout_and_streams_until_cancelled(self):
+        silent = Mock(returncode=None, wait=AsyncMock())
+        silent.stdout.readline = AsyncMock(side_effect=TimeoutError)
+        silent.stderr.read = AsyncMock(return_value=b"")
+        healthy = Mock(returncode=None, wait=AsyncMock())
         samples = [self.sample, dict(self.sample, runs=[])]
-        process.stdout.readline = AsyncMock(side_effect=[
+        healthy.stdout.readline = AsyncMock(side_effect=[
             *(json.dumps(row).encode() for row in samples), asyncio.CancelledError(),
         ])
+        healthy.stderr.read = AsyncMock(return_value=b"")
         latest = {}
-        with (patch.object(asyncio, "create_subprocess_exec", return_value=process) as start,
+        self.assertIn("Connecting", self.render(live.frame({"two": "two"}, latest, True)))
+
+        async def retry(delay):
+            self.assertEqual(latest["two"]["state"], "TIMEOUT")
+            silent.kill.assert_called_once()
+
+        connections = [silent, healthy]
+        with (patch.object(asyncio, "create_subprocess_exec", side_effect=connections) as start,
+              patch.object(asyncio, "sleep", side_effect=retry),
               self.assertRaises(asyncio.CancelledError)):
             asyncio.run(live.observe("two", True, latest))
-        start.assert_awaited_once()
+        self.assertEqual(start.await_count, 2)
         self.assertEqual(latest["two"], dict(samples[-1], state="ONLINE"))
-        process.kill.assert_called_once()
-        process.wait.assert_awaited_once()
+        healthy.kill.assert_called_once()
+        healthy.wait.assert_awaited_once()
 
     def test_unknown_hosts_and_incompatible_options_stop_before_ssh(self):
         with patch.object(live, "observe") as observe:
