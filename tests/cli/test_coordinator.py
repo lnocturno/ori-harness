@@ -1,0 +1,164 @@
+"""Exercise scheduler decisions with a private journal and local thread metadata."""
+
+import json
+import os
+import sqlite3
+import tempfile
+import time
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from ori.agents.codex import runs
+from ori.coordinator import jobs, plan
+from ori.mr import inventory, state
+from ori.mr.review.session import Review
+from ori.project.registry import LocalProject, Registry
+from tests.cli.test_mr_github import MESSAGES
+from tests.cli.test_mr_monitor import FakeGitLab, version
+from tests.fixture_projects import fixture
+
+THREAD = "00000000-0000-0000-0000-000000000001"
+
+
+class CoordinatorTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home),
+                                     XDG_CONFIG_HOME=str(self.home), CODEX_THREAD_ID=THREAD,
+                                     CODEX_SQLITE_HOME=str(self.home)))
+        self.db = self.enterContext(jobs.ledger())
+        self.lab = FakeGitLab()
+        self.entry = LocalProject(self.home, monitor=True, include_own=True)
+        self.project = fixture("app")
+        self.enterContext(patch("ori.project.registry.load",
+                                return_value=Registry({"app": self.entry})))
+        self.enterContext(patch.object(LocalProject, "checkout", return_value=self.home))
+        self.enterContext(patch("ori.mr.forge.bind.open_forge",
+                                return_value=(self.project, self.lab)))
+        self.journal = self.enterContext(closing(sqlite3.connect(state.state_file())))
+        self.review = Review(self.lab, self.journal, MESSAGES)
+        self.codex = self.enterContext(closing(sqlite3.connect(self.home / "state_1.sqlite")))
+        self.codex.executescript("""
+            CREATE TABLE threads (id, cwd, name, created_at, thread_source, agent_role,
+                                  archived DEFAULT 0, is_pinned DEFAULT 0, rollout_path);
+            CREATE TABLE thread_spawn_edges (parent_thread_id, child_thread_id);
+        """)
+
+    def candidates(self):
+        data = inventory.fetch(self.lab, everyone=True)
+        return (*plan.candidates("app", self.entry, self.project, data, self.review.state), [])
+
+    def worker(self):
+        self.lab.add(1)
+        launch, = jobs.schedule(self.db, self.candidates(), True)["launch"]
+        with self.codex:
+            self.codex.execute("""
+                INSERT INTO threads (id,cwd,name,created_at,thread_source,rollout_path)
+                VALUES (?,?,?,unixepoch(),'agent_created_thread',?)
+            """, (THREAD, str(Path.cwd()), launch["title"], str(self.home / THREAD)))
+        return launch["id"]
+
+    def event(self, thread, event, **info):
+        payload = dict(type=event, turn_id=thread, started_at=1, completed_at=2, **info)
+        with (self.home / thread).open("a") as out:
+            print(json.dumps(dict(type="event_msg", payload=payload)), file=out)
+
+    def test_preview_caps_and_duplicate_polls(self):
+        for iid in range(15):
+            self.lab.add(iid + 1)
+        observed = self.candidates()
+        preview = jobs.schedule(self.db, observed, False)
+        self.assertEqual(len(preview["launch"]), 10)
+        self.assertFalse(jobs.active(self.db))
+        with patch("ori.project.registry.settings", return_value=(
+            self.home, {"coordinator": {"max_reviews": 4, "max_workers": 2}}
+        )):
+            self.assertEqual(len(jobs.schedule(self.db, observed, True)["launch"]), 2)
+            with jobs.ledger() as second:
+                self.assertEqual(jobs.schedule(second, observed, True)["launch"], [])
+        self.assertEqual(len(jobs.schedule(self.db, observed, True)["launch"]), 8)
+
+    def test_review_before_fix_and_whole_tree_exclusion(self):
+        for iid, branch, target in ((1, "parent", "main"), (2, "child", "parent")):
+            pin = version(iid, base="old", head=branch, target=target)
+            pin["source_branch"] = branch
+            self.lab.add(iid, version=pin, target_tip=target, author={"id": 1})
+        self.assertEqual(self.candidates()[1], [])
+        result = self.review.start(2)
+        self.lab.add(3)
+        observed = self.candidates()
+        self.assertEqual(observed[1][0][0].members, (1, 2))
+        preview = jobs.schedule(self.db, observed, False)
+        self.assertEqual([j["iid"] for j in preview["launch"]], [3])
+        self.review.release(2, result["token"])
+        launch = jobs.schedule(self.db, self.candidates(), True)["launch"]
+        self.assertEqual([(j["kind"], j["iid"]) for j in launch],
+                         [("autofix", 1), ("review", 3)])
+        self.assertFalse(jobs.schedule(self.db, self.candidates(), True)["launch"])
+
+    def test_start_rechecks_revision_and_owner(self):
+        ident = self.worker()
+        with self.assertRaises(ValueError):
+            jobs.owner(self.db, ident, THREAD[:-1] + "2")
+        jobs.owner(self.db, ident, THREAD)
+        self.lab.items[1]["version"] = version(21)
+        self.assertTrue(jobs.start(self.db, ident)["superseded"])
+        self.assertIsNone(self.review.state.current_claim(1))
+        self.assertFalse(jobs.schedule(self.db, self.candidates(), True)["launch"])
+        with self.assertRaises(ValueError):
+            jobs.start(self.db, ident)
+
+    def test_wait_for_child_release_only_matching_claim_and_stop_policy_retries(self):
+        ident = self.worker()
+        self.assertTrue(jobs.start(self.db, ident)["claimed"])
+        jobs.owner(self.db, ident, THREAD)
+        jobs.report(self.db, ident, "failed")
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        with self.codex:
+            self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?, 'child')", (THREAD,))
+            self.codex.execute("INSERT INTO threads (id,rollout_path) VALUES ('child', ?)",
+                               (str(self.home / "child"),))
+        self.assertIsNone(runs.terminal(self.codex, THREAD))
+        self.event("child", "task_started")
+        self.assertFalse(jobs.reconcile(self.db, self.codex)["finished"])
+        expires, saved = self.review.state.current_claim(1)
+        self.assertGreater(expires, time.time())
+        self.event("child", "task_complete", error={"codex_error_info": "cyber_policy"})
+        result = jobs.reconcile(self.db, self.codex)
+        self.assertEqual(result["finished"][0]["state"], "cyber_policy")
+        self.assertEqual(result["archive"][0]["thread"], THREAD)
+        self.assertEqual(self.review.state.current_claim(1), (0, saved))
+        self.assertFalse(jobs.schedule(self.db, self.candidates(), True)["launch"])
+        self.lab.items[1]["version"] = version(21)
+        self.assertEqual(len(jobs.schedule(self.db, self.candidates(), True)["launch"]), 1)
+
+    def test_replaced_owner_and_pinned_chat_are_untouched(self):
+        ident = self.worker()
+        result = jobs.start(self.db, ident)
+        self.review.release(1, result["token"])
+        self.assertTrue(self.review.start(1, worker="manual")["claimed"])
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        self.codex.execute("UPDATE threads SET is_pinned=1")
+        result = jobs.reconcile(self.db, self.codex)
+        self.assertFalse(result["finished"][0]["released"])
+        self.assertFalse(result["archive"])
+        self.assertGreater(self.review.state.current_claim(1)[0], time.time())
+
+    def test_lost_launch_expires_with_backoff_and_a_retry_limit(self):
+        self.lab.add(1)
+        observed = self.candidates()
+        for attempt in range(3):
+            self.assertEqual(len(jobs.schedule(self.db, observed, True)["launch"]), 1)
+            self.db.execute("UPDATE jobs SET created=0")
+            self.db.commit()
+            result = jobs.reconcile(self.db, self.codex)
+            expected = "failed" if attempt < 2 else "blocked"
+            self.assertEqual(result["finished"][0]["state"], expected)
+            self.assertFalse(jobs.schedule(self.db, observed, False)["launch"])
+            with self.db:
+                self.db.execute("UPDATE jobs SET ended=1")
+        self.assertTrue(jobs.schedule(self.db, observed, True)["blocked"])
