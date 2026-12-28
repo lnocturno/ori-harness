@@ -43,7 +43,7 @@ skill by itself grants no permission to push or post comments.
   For shell use, configure Kimi for each role you need.
 - **MR and PR review** uses the Codex [read-only reviewer role](../agents/ori_personal_reviewer.toml).
   The monitor signs findings, replies and completion notes with `— LLM Codex`.
-- **[Autonomous author fixes](AGENT_WORKFLOW.md#fix-reviewed-stacks-autonomously)**
+- **[Autonomous author fixes](AGENT_WORKFLOW.md#fix-stacks-autonomously)**
   require a client that can start a fresh executor per stack without the
   coordinator's chat history.
 

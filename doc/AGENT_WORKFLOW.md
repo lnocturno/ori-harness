@@ -16,7 +16,7 @@ picker in the desktop app or the equivalent invocation in
 | A title and description, or a published request | [Open a merge request or pull request](#open-a-merge-request-or-pull-request) |
 | Draft feedback or published findings | [Review a change](#review-a-change) |
 | Local fixes or replies to agent findings | [Respond to an agent finding](#respond-to-an-agent-finding) |
-| Checked updates across your reviewed branches | [Fix reviewed stacks autonomously](#fix-reviewed-stacks-autonomously) |
+| Checked updates during or after review | [Fix stacks autonomously](#fix-stacks-autonomously) |
 | An overview of your open MRs and PRs | [View personal status](MR_MONITOR.md#view-personal-status) |
 | A single answer or an unapplied patch | [Delegate a task](#delegate-a-task) |
 | A persistent set of findings and decisions | [Audit, assess and repair](AUDIT.md) |
@@ -311,7 +311,7 @@ inspect the thread and retry with the original inputs only if still valid.
 Before relying on a completion note compare its target branch, base and
 head with the current request. Inspect new and reopened threads too.
 
-### Fix reviewed stacks autonomously
+### Fix stacks autonomously
 
 Run [ori-mr-autofix](../skills/ori-mr-autofix/SKILL.md) in one separate
 author chat for the projects you authorize. It can start
@@ -333,8 +333,10 @@ rebase when its merge base differs from its direct target tip, even if
 it merges cleanly.
 
 The assignment includes all your open, non-draft requests in that tree in
-the bound repository. Every member must have finished review at its current
-revision. Drafts, forks and other authors' branches are outside the assignment.
+the bound repository. Work can start once a review has begun, including on
+an earlier revision. A registered open agent finding also qualifies. Requests
+with `review_started=false` provide dependency information only. Drafts, forks
+and other authors' branches are outside the assignment.
 The author scope is independent of maintainer visibility and review scheduling.
 
 Each entry in `stacks` includes the bound checkout, account and parent-first
@@ -344,16 +346,20 @@ a `url` when available. The `head` entry covers the current source tip.
 The `merge` entry covers a test merge verified against that head and target.
 An empty map means neither has a confirmed failure.
 
-`waiting` explains pending reviews or moving targets. A failed refresh,
+`review_active` describes a reservation at discovery time. A busy request
+can be fixed, rebased and checked locally. Replies, deferrals and pushes
+require a fresh check for an active reviewer on that specific request.
+`waiting` lists stacks with missing registered discussions or moving targets.
+A failed refresh,
 unknown revision, ambiguous source or cycle excludes the affected project
 and returns `INCOMPLETE` with errors and the other projects' assignments.
 
-For one pass or an hourly timer, use this prompt if you want to authorize
+For one pass or a recurring timer, use this prompt if you want to authorize
 the complete workflow. Replace “all registered projects” with specific names
 to narrow the scope.
 
 ```text
-Run one $ori-mr-autofix pass on my reviewed requests in all registered
+Run one $ori-mr-autofix pass during or after review in all registered
 projects. Decide and apply fixes, objections and deferrals, including journal
 entries, replies and deferral resolutions. Fix all project CI failures.
 Rebase outdated branches, resolve conflicts and publish checked updates through
@@ -363,7 +369,7 @@ their pinned leases. Report here.
 
 One executor owns the whole stack. It [handles findings](../skills/ori-mr-fix/SKILL.md#investigate)
 in the earliest request that owns the cause and resolves rebase conflicts
-autonomously. It checks and publishes each changed parent first. Each child
+autonomously. It publishes each changed parent first. Each eligible child
 then rebases onto its direct parent's confirmed SHA, even if it started
 up to date and had no findings. Independent stacks can run in parallel.
 
@@ -378,6 +384,13 @@ The `--fix-snapshot` argument to `ori mr publish submit` uses the request-level
 and registered conversations. The publication plan must have the expected
 target tip as its merge base. Individual replies still use the per-thread
 `snapshot`.
+
+If publication has to wait, the executor keeps its local commit at the
+`prepared_ref` returned by `ori mr fix threads`. The ref depends on the
+account, request, source head, registered discussions and direct target tip.
+The next pass checks the work against fresh evidence before using it.
+An unpublished parent update delays dependent pushes. Independent siblings
+can proceed.
 
 Publication is per branch. If a later update fails, inspect the reported
 published tips and remaining local work before resuming. Keep the
