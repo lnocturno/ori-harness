@@ -6,13 +6,12 @@ import re
 import shutil
 import subprocess
 import sys
-import time
-from http.client import responses
 from urllib.parse import quote, urlencode, urlsplit
 
 from ori.common.git import CheckError
 from ori.mr.forge.origin import project_from_origin
 from ori.mr.forge.pages import requests
+from ori.mr.forge.reads import run_read
 from ori.mr.model import CheckResult, DiffRefs, Discussion, Finding, Note, Patch
 from ori.mr.review.anchors import locate
 from ori.mr.snapshot import ReviewSnapshots, attach_ci, describe_request
@@ -35,34 +34,6 @@ query Inventory($path: ID!, $after: String) {
   }
 }
 """
-
-
-def read_failure(error):
-    """Return a cacheable reason and whether a second read could help."""
-    if isinstance(error, subprocess.TimeoutExpired):
-        return f"timed out after {error.timeout}s", True
-
-    # glab can echo arbitrary response text, URLs and credentials. Only keep
-    # the HTTP status or a known transport error, never a partial page.
-    message = " ".join((error.stderr or b"").decode(errors="replace").split())
-    statuses = re.findall(r"\bHTTP ([45][0-9]{2})\b", message)
-    if statuses:
-        code = int(statuses[-1])
-        return f"HTTP {code} {responses.get(code, '')}".rstrip(), code in {
-            408, 429, 500, 502, 503, 504,
-        }
-    for reason in ("connection reset by peer", "connection refused", "unexpected EOF",
-                   "TLS handshake timeout", "i/o timeout", "context deadline exceeded",
-                   "connection timed out", "temporary failure in name resolution"):
-        if reason in message:
-            return reason, True
-    if re.search(r"\bEOF\.?$", message):
-        return "unexpected EOF", True
-    for reason in ("no such host", "certificate signed by unknown authority",
-                   "certificate has expired", "failed to read configuration"):
-        if reason in message:
-            return reason, False
-    return f"exit status {error.returncode}", False
 
 
 def numeric_id(node, kind):
@@ -146,21 +117,8 @@ class GitLab(ReviewSnapshots):
             command.append(endpoint)
             payload = b""
 
-        for attempt in (1, 2):
-            try:
-                output = subprocess.check_output(
-                    command, cwd=self.repo, env=self.environment(), input=payload,
-                    stderr=subprocess.PIPE, timeout=120 if paginate else 30,
-                )
-                break
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-                reason, transient = read_failure(error)
-                if not transient or attempt == 2:
-                    path = endpoint.partition("?")[0]
-                    suffix = " after two attempts" if attempt == 2 else ""
-                    raise subprocess.SubprocessError(f"glab {path}{suffix}: {reason}") from None
-                time.sleep(1)
-
+        output = run_read(command, endpoint, cwd=self.repo, env=self.environment(),
+                          payload=payload, timeout=120 if paginate else 30)
         if paginate:
             return [json.loads(line) for line in output.splitlines()]
         return json.loads(output)

@@ -256,7 +256,7 @@ class InventoryTest(unittest.TestCase):
             api = client(self.home, fixture("app"), inventory=True)
         page = GitLabFixture().read_api("graphql")
         timeout = subprocess.TimeoutExpired("glab", 30)
-        with (patch("ori.mr.forge.gitlab.time.sleep") as delay,
+        with (patch("ori.mr.forge.reads.time.sleep") as delay,
               patch("ori.mr.forge.gitlab.subprocess.check_output",
                     side_effect=[timeout, json.dumps(page).encode()]) as cli):
             row, = api.list_open()

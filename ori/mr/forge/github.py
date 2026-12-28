@@ -8,6 +8,7 @@ from ori.common.git import CheckError
 from ori.mr.forge.github_threads import GitHubThreads, author
 from ori.mr.forge.origin import github_project
 from ori.mr.forge.pages import requests
+from ori.mr.forge.reads import run_read
 from ori.mr.model import CheckResult, Patch
 from ori.mr.review.anchors import locate
 from ori.mr.snapshot import ReviewSnapshots, attach_ci, describe_request
@@ -157,9 +158,15 @@ class GitHub(ReviewSnapshots):
             command.extend(["--paginate", "--slurp"])
         if payload is not None:
             command.extend(["--method", method, "--input", "-"])
+        body = json.dumps(payload) if payload is not None else ""
+        # GraphQL sends both queries and mutations over POST. Only replay
+        # explicit query documents emitted by the adapter.
+        if payload is None or (path == "graphql" and method == "POST"
+                               and payload["query"].lstrip().startswith(("query ", "query("))):
+            output = run_read(command, path, cwd=self.repo, payload=body.encode(), timeout=120)
+            return json.loads(output)
         result = subprocess.run(
-            command, cwd=self.repo, capture_output=True, text=True, timeout=120,
-            input=json.dumps(payload) if payload is not None else "",
+            command, cwd=self.repo, capture_output=True, text=True, timeout=120, input=body,
         )
         if result.returncode:
             raise ValueError(result.stderr.strip() or f"GitHub request failed for {path}")

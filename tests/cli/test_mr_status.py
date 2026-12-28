@@ -363,7 +363,7 @@ class PersonalStatusTest(unittest.TestCase):
               patch("ori.mr.forge.bind.projects.select", return_value=fixture("app")),
               patch("ori.mr.forge.bind.GitLab", return_value=self.api),
               patch.object(self.api, "discussions", live.discussions),
-              patch("ori.mr.forge.gitlab.time.sleep") as delay,
+              patch("ori.mr.forge.reads.time.sleep") as delay,
               patch("ori.mr.forge.gitlab.subprocess.check_output",
                     side_effect=[failed, failed, b""]) as cli):
             result = self.review("--refresh", code=2)

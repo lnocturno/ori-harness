@@ -2640,7 +2640,7 @@ class GitLabTest(unittest.TestCase):
             failed = subprocess.CalledProcessError(
                 1, ["glab"], output=b'{"id":"partial"}\n', stderr=cause,
             )
-            with (self.subTest(cause=cause), patch("ori.mr.forge.gitlab.time.sleep") as delay,
+            with (self.subTest(cause=cause), patch("ori.mr.forge.reads.time.sleep") as delay,
                   patch("ori.mr.forge.gitlab.subprocess.check_output",
                         side_effect=[failed, b'{"id":"complete"}\n']) as cli):
                 rows = api.get("/mrs/1/discussions", paginate=True)
@@ -2659,7 +2659,7 @@ class GitLabTest(unittest.TestCase):
             (b"private", "exit status 1"),
         ):
             failed = subprocess.CalledProcessError(1, ["glab"], stderr=cause)
-            with (self.subTest(cause=cause), patch("ori.mr.forge.gitlab.time.sleep") as delay,
+            with (self.subTest(cause=cause), patch("ori.mr.forge.reads.time.sleep") as delay,
                   patch("ori.mr.forge.gitlab.subprocess.check_output", side_effect=failed) as cli):
                 with self.assertRaises(subprocess.SubprocessError) as error:
                     api.get("/mrs", source_branch="private")
