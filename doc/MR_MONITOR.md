@@ -117,7 +117,7 @@ and native forge references.
   Counts in parentheses include still-open threads from prior revisions.
   `Passed` requires a completed review of the current revision, its visible
   completion note and no outstanding agent findings or follow-up. A missing
-  tracked thread blocks that result. `Disabled` means scheduling excludes
+  tracked thread stays unverified. `Disabled` means scheduling excludes
   this request. A manual review can still supply a result.
 - **Human** shows approval and the open human thread count independently.
   An open discussion counts once by its root. Only a root from your
@@ -233,14 +233,15 @@ a known creation time follow that author's dated requests. JSON uses
 the same order. Status transitions leave rows in place during `--watch`.
 
 The last dispatch timestamp and result describe the whole round. The
-summary counts each visible request once, including blocked requests,
-and omits empty categories. Inventory errors appear separately from
+summary counts each visible request once and omits empty categories.
+Inventory errors appear separately from
 worker interruptions.
 
 - **Status** distinguishes startup, full review, incremental work (Delta),
   Series, Reconcile and Follow up. Releasing means another revision still
-  holds the claim. Sync pending means a completion receipt exists while the
-  last observation still lacks the completion note.
+  holds the claim. Syncing means the local review is newer than the
+  conflicting discussion or completion note snapshot. The next sync
+  checks the result. Retry shows an interruption or a missing discussion.
 - **Passes** counts recorded results against required roles. **Try** counts
   dispatcher attempts for the observed revision, including start failures.
   Manual claims can have progress with no dispatcher attempt.
@@ -380,11 +381,11 @@ is preparing a diff, `diff_pending` preserves previous
 thread observations and verdicts. The next consistent snapshot picks up
 replies and other changes made during that interval.
 
-If the forge omits a registered thread, report the IDs in
-`complete.newly_missing_agent_threads`. Later polls show
-`reason: blocked_missing_threads` with `missing_agent_threads` until the
-inventory changes. A different thread or a new push can still schedule work.
-The same absence is reported once, across revisions.
+If the forge omits a registered thread, `complete` returns `INCOMPLETE`
+with `missing_agent_threads` and releases the claim. It saves the code
+passes and leaves the finding outstanding. Each dispatcher round retries
+the discussion read. A returning thread triggers follow-up on the same
+revision. A new push still schedules review of the new revision.
 
 ## Claim and resume a review
 
@@ -672,7 +673,7 @@ before switching the installed version.
    Repeat from step 2.
 
 Use `ori mr review status` for progress. Report the project, IID, SHA, discussion
-links, newly missing thread IDs and errors. Include each assignment left
+links, missing thread IDs and errors. Include each assignment left
 unfinished during this poll and its blocker. A final `no_work` only means
 there are no more assignments on this walk. Stay quiet when the entire
 poll had no work and no errors.

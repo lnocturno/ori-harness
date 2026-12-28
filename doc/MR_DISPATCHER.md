@@ -75,7 +75,7 @@ A task belongs to one account, repository, role and request or stack root.
 - `RUNNING` reserves one attempt and its exact inputs. The dispatcher waits
   for terminal events from the worker and all descendants before releasing
   a matching claim. Unbound launches expire after ten minutes.
-- `DONE` requires receipts. New work reopens the task. Previous attempts
+- `DONE` requires successful receipts. New work reopens the task. Previous attempts
   retain their revision, number, thread, timestamps and interruption reason.
 
 Unfinished tasks return to the tail for the next regular round, even if the
@@ -83,6 +83,11 @@ revision is unchanged. The interruption reason does not affect scheduling.
 There is no failure threshold or separate retry timer. Recheck the live
 revision before starting. Archive confirmation is independent of task
 completion. Missing acknowledgements appear in the report.
+
+If a review records missing discussions, keep the task pending with
+their IDs. The regular inventory refresh retries the read without a
+worker while only those discussions are missing. A change to a tracked
+thread or a new revision can launch work immediately.
 
 Review selection respects monitor filters. Author work follows the
 [stack rules](AGENT_WORKFLOW.md#fix-stacks-autonomously). Reserve the whole
