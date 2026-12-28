@@ -11,47 +11,20 @@ from ori.ui.status import outcome
 from ori.ui.table import grid
 
 
-def limits(row):
-    if not row:
-        return "—"
-    return f"{row['cpus'] or 'auto'}/{row['ram_gib'] or 'auto'}"
-
-
-def guest(row):
-    return f"{row['guest_cpus'] or '-'}/{row['guest_mib'] or '-'}"
-
-
 def display_config(result):
     out = console()
-    context(out, ("Config", result["config"]), ("Default", result["default"] or "—"))
-    out.print(text("Limits and budgets in CPUs/GiB    Guest in vCPUs/MiB", "muted"))
-    live = result["source"] == "live"
-    headers = ("Host", "SSH target", "Limit", "Guest", "Live" if live else "Last seen",
-               "Kernel" if live else "Report time")
+    size = result["kunit"]
+    context(out, ("Config", result["config"]))
+    context(out, ("Default host", result["default_host"]),
+            ("KUnit VM", f"{size['cpus']} vCPUs · {size['memory_gib']} GiB"))
     rows = []
     for host in result["hosts"]:
-        facts = result["capacity"].get(host["target"])
-        detail = "—"
-        if facts:
-            detail = facts["kernel"] if live else time.strftime(
-                "%Y-%m-%d %H:%M", time.localtime(facts["at"]))
-        rows.append((host["name"], host["target"], limits(host), guest(host), limits(facts),
-                     detail))
-    out.print(grid(headers, rows, width=out.width))
-    out.print()
-    out.print(text("Routes in selection order   * default", "heading"))
-    headers = ("Profile", "Parallel", "#", "Host", "SSH target", "Limit", "Guest",
-               "Live budget" if live else "Est. budget")
-    rows = []
-    for profile in result["profiles"]:
-        default = profile["name"] == result["default"]
-        label = text(("* " if default else "  ") + profile["name"], "ready" if default else "label")
-        for index, row in enumerate(profile["hosts"], 1):
-            rows.append((label, profile["parallel"], index, row["name"], row["target"],
-                         limits(row), guest(row), limits(row.get("budget"))))
-    out.print(grid(headers, rows, right=(1, 2), width=out.width))
-    for issue in result["issues"]:
-        out.print(text(issue, "warning"))
+        style = "ready" if host["name"] == result["default_host"] else "label"
+        rows.append((text(host["name"], style), host["target"],
+                     host["max_cpus"] or "auto", host["max_memory_gib"] or "auto"))
+    headers = ("Host", "SSH target", "Max CPUs", "Max RAM GiB")
+    out.print(grid(headers, rows, right=(2, 3), width=out.width))
+    out.print(text("Per run · auto uses CPU affinity and total RAM minus a reserve", "muted"))
 
 
 def duration(seconds):
@@ -181,15 +154,14 @@ def display_stats(result, hourly):
         if host["damaged_samples"]:
             count = host["damaged_samples"]
             out.print(text(f"Unreadable host samples skipped: {count}", "warning"))
-        keys = ("Project", "Scope", "Profile", "Jobs/par")
+        keys = ("Project", "Scope", "Jobs", "Parallel")
         rows, costs, loads = [], [], []
         for group in host["groups"]:
             states = f"{group['passed']}/{group['failed']}/{group['incomplete']}"
             scope = group["scope"]
             if scope == "selected":
                 scope += "/" + ",".join(group["stages"])
-            limits = f"{group['jobs']}/{group['parallel']}" if group["jobs"] else "-"
-            label = group["project"], scope, group["profile"], limits
+            label = group["project"], scope, group["jobs"] or "—", group["parallel"] or "—"
             last = ", ".join(f"{k} {v}" for k, v in group["last_stages"].items())
             cost = group["cpu_hours"]
             rows.append((*label, states, *(duration(group[k]) for k in ("p50", "p90", "p95")),
@@ -210,7 +182,7 @@ def display_stats(result, hourly):
         ):
             if data:
                 out.print()
-                out.print(grid((*keys, *headers), data, right=range(4, 9), width=out.width))
+                out.print(grid((*keys, *headers), data, right=range(2, 9), width=out.width))
         if hourly and host["hours"]:
             out.print()
             out.print(text("Host measurements during checks and scans", "heading"))

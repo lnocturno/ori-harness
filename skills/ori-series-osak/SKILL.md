@@ -9,8 +9,8 @@ For a committed series, pin the local branch, input SHA and supplied
 series base or unique merge base with the target branch. Stop on an
 ambiguous range or unexpected branch movement.
 
-Run `ori osak --reuse` in the bound worktree. Keep the requested profile
-and targets. Use `--ref SHA` for a pinned commit, tag or branch. Omit it
+Run `ori osak --reuse` in the bound worktree. Keep the requested host
+and resource limits. Use `--ref SHA` for a pinned commit, tag or branch. Omit it
 to include local changes. Use `ori osak plan` for a preview.
 
 The default covers every enabled analyzer. For a narrower request, pass
@@ -36,7 +36,7 @@ without edits, commits or series preparation.
    checks or narrow coverage.
 3. Append focused local commits without reorganizing history. After fixes
    or exceptions, run `ori osak --fresh --ref SHA` on the new tip with the
-   same selection, profile and targets. Repeat until PASS with zero active
+   same selection, host and resource limits. Repeat until PASS with zero active
    findings. Treat INCOMPLETE as unverified. If blocked, keep the work and
    explain the cause and remaining findings.
 
@@ -49,7 +49,7 @@ directory, scope `osak` and any `--only` selection. Follow the local
 A history rewrite alone needs no new scan. For a standalone snapshot or
 an input with no topic commits, report the analysis without rewriting it.
 
-Return the base, checked and final SHAs, selection, profile, verdict,
+Return the base, checked and final SHAs, selection, host, verdict,
 report path and final active count. Count findings fixed and newly ignored
 separately and explain each new exception. Distinguish reuse from fresh
 runs and include elapsed time and the longest stage for a fresh run.

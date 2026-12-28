@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .common import command_errors, dump, git, read_object, say
 from .history import lookup, report_directory, same_run_settings
-from .profile import config_path, host_settings, load_profile
+from .hosts import config_path, run_settings
 from .project import bound_project
 from .snapshot import input_revision, reject_private_inputs, select_source, series_base
 from .timing import Timeline
@@ -29,12 +29,8 @@ def add_commands(group):
 
 def check_options(p):
     p.add_argument("--base", help="committed series base for lint and Checkpatch")
-    p.add_argument(
-        "--guest-cpus",
-        type=positive,
-        help="QEMU vCPUs, independent of host compilation jobs (default: profile setting)",
-    )
-    p.add_argument("--memory", type=positive, help="guest RAM in MiB within the host budget")
+    p.add_argument("--kunit-cpus", type=positive, help="vCPUs for the KUnit VM")
+    p.add_argument("--kunit-memory-gib", type=positive, help="RAM for the KUnit VM in GiB")
 
 
 def run_commands(group, *, osak, options):
@@ -84,9 +80,8 @@ def run_options(p):
         action="store_false",
         help="run again even if a matching report exists (default)",
     )
-    p.add_argument("--profile", help="profile name in the user configuration")
+    p.add_argument("--host", metavar="NAME", help="configured host (default: default_host)")
     p.add_argument("--config", type=Path)
-    p.add_argument("--target", action="append", help="select an allowed SSH target (repeatable)")
     p.add_argument(
         "--repo", type=Path,
         help="worktree of a clone bound by ori project bind (default: current directory)",
@@ -95,32 +90,29 @@ def run_options(p):
         "--ref", metavar="REV", help="check this local Git revision, excluding worktree edits"
     )
     p.add_argument("--output", type=Path, help="parent directory for unique local reports")
-    p.add_argument("--jobs", "-j", type=positive, help="reduce the per-host profile CPU budget")
-    p.add_argument(
-        "--parallel", type=positive, help="reduce the profile limit on simultaneous checks"
-    )
+    p.add_argument("--max-cpus", type=positive, help="lower the CPU ceiling for this run")
+    p.add_argument("--max-memory-gib", type=positive, help="lower the run RAM ceiling in GiB")
+    p.add_argument("--parallel", type=positive, help="limit simultaneous jobs in the plan")
     p.add_argument(
         "--timeout", type=positive, help="wall time per check, in seconds"
     )
 
 
-def prior_result(args, root, parent, revision, project):
+def prior_result(args, root, parent, revision, project, host, options):
     from .controller import confirm_environment
 
     scope = project.checks.coverage.full_scope
     head, dirty = revision
     if dirty:
         return None
-    profile, hosts, parallel = load_profile(args)
-    request = dict(profile=profile, transport="rsync", configured_hosts=host_settings(hosts),
-                   options=dict(timeout=args.timeout, parallel=parallel))
+    request = dict(host=host.name, target=host.target, options=options)
 
     def compatible(folder, manifest):
         return same_run_settings(request, manifest) and manifest.get("base") == args.base
 
     try:
         result = lookup(
-            root, parent, head, scope, project=project, profile=profile,
+            root, parent, head, scope, project=project, host=host.name,
             compatible=compatible, additional_parent=report_directory(project, head),
             base=args.base, only=args.only,
         )
@@ -129,9 +121,8 @@ def prior_result(args, root, parent, revision, project):
                 say("Previous check was incomplete, starting a fresh run")
                 return None
             receipt = read_object(Path(result["report"]) / "input.json")
-            host = next((h for h in hosts if h.target == receipt.get("target")), None)
             expected = receipt.get("environment")
-            if not host or environment_key(host, project.checks) != expected:
+            if environment_key(host, project.checks) != expected:
                 say("Worker environment changed, starting a fresh run")
                 return None
             confirm_environment(root, Path(result["report"]), receipt, project, host, scope)
@@ -189,8 +180,9 @@ def local(args):
     parent = (args.output or report_directory(project, revision[0])).expanduser().resolve()
     if parent.is_relative_to(root):
         raise ValueError("report directory must be outside the tree being checked")
+    host, options = run_settings(args, project)
     if args.reuse:
-        saved = prior_result(args, root, parent, revision, project)
+        saved = prior_result(args, root, parent, revision, project, host, options)
         if saved is not None:
             say(f"Reused report in {timer.finish()[0]:.2f}s")
             return saved
@@ -198,7 +190,8 @@ def local(args):
     out = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=parent))
     say(f"Local reports: {out}")
     try:
-        return with_target(args, root, out, project=project, revision=revision, timer=timer)
+        return with_target(args, root, out, host, options, project=project,
+                           revision=revision, timer=timer)
     except (OSError, ValueError, RuntimeError, sp.CalledProcessError) as err:
         failure = dict(state="ERROR", reason=str(err), directory=str(out))
         dump(out / "harness-error.json", failure)

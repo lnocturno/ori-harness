@@ -16,9 +16,7 @@ def check_report(
     head: str,
     branch: str | None,
     required: str = "check",
-    profile: str | None = None,
-    targets: list[str] | None = None,
-    *, for_publication: bool = False, base: str | None = None, only=None,
+    *, host: str | None = None, for_publication: bool = False, base: str | None = None, only=None,
 ) -> dict:
     head = resolve_commit(repository, head)
     if (
@@ -28,12 +26,9 @@ def check_report(
     ):
         raise CheckError("local branch moved from the expected checked commit")
     project = projects.select(repository, capability="check", revision=head)
-    requested_hosts = set(targets or ())
 
     def matches(_, manifest):
-        return ((not requested_hosts or
-                 {h["target"] for h in manifest["configured_hosts"]} == requested_hosts)
-                and (required == "osak" or base is None or manifest.get("base") == base))
+        return required == "osak" or base is None or manifest.get("base") == base
 
     try:
         if required == "osak":
@@ -42,7 +37,7 @@ def check_report(
             project = project.for_osak()
         elif only:
             raise CheckError("--only requires --require osak")
-        filters = dict(project=project, profile=profile, base=base, only=only, compatible=matches)
+        filters = dict(project=project, host=host, base=base, only=only, compatible=matches)
         history = report_directory(project, head)
         if for_publication and (folder is None or not base):
             raise CheckError("publication requires an ori check report and series base")
@@ -50,10 +45,8 @@ def check_report(
             pinned = read_object(folder / "input.json")
             if required == "check" and base and pinned.get("base") != base:
                 raise CheckError("checked series base differs from publication base")
-            host_filter = filters["compatible"]
             filters["compatible"] = lambda path, manifest: (
-                (not host_filter or host_filter(path, manifest))
-                and same_run_settings(pinned, manifest)
+                matches(path, manifest) and same_run_settings(pinned, manifest)
             )
             result = lookup(repository, history, head, required, additional_parent=folder.parent,
                             **filters)

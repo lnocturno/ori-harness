@@ -196,7 +196,7 @@ def display(result):
     hosts = result["hosts"]
     one = len(hosts) == 1
     individual = one and not result["project"] and not result["osak"]
-    fields = [("Profile", result["profile"]), ("Project", result["project"])]
+    fields = [("Project", result["project"])]
     if one:
         host = hosts[0]
         access = {"online": "ONLINE", "unknown": "UNKNOWN"}.get(host["access"], "OFFLINE")

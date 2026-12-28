@@ -25,7 +25,7 @@ def stage_passed(row):
             and not row.get("evidence_lost") and not row.get("missing_artifacts"))
 
 
-SCHEMA = 14
+SCHEMA = 15
 
 
 @cache
@@ -129,9 +129,6 @@ def overview(out, report):
         f"Snapshot {manifest['snapshot']}   elapsed {report.get('seconds', 'unknown')}s",
         "",
     ]
-    lines.extend(
-        f"Unavailable {host}: {reason}" for host, reason in report.get("unavailable", {}).items()
-    )
     lines.extend(result_issues(report))
     parts = {step["name"]: step["component"] for step in manifest.get("plan", [])}
     last = None
@@ -149,8 +146,6 @@ def overview(out, report):
             detail.append(f"{row['warnings']} build warnings")
         if isinstance(row.get("result"), dict) and row["result"].get("tests"):
             detail.append(f"{row['result']['tests']} tests")
-        if row.get("host"):
-            detail.append(row["host"])
         if row.get("reason"):
             detail.append(row["reason"])
         if row.get("missing_artifacts"):

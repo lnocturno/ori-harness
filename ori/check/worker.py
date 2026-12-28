@@ -76,7 +76,7 @@ def worker(run):
     worker_start = time.monotonic()
     a = argparse.Namespace(**cfg["options"])
     tasks = cfg["assigned"]
-    kunit.validate_backend(tasks, cfg["options"])
+    kunit.validate_size(tasks, cfg["options"])
     if hashlib.sha256(HERE.read_bytes()).hexdigest() != cfg["harness_sha256"]:
         raise RuntimeError("transferred harness mismatch")
     binding = cfg["binding"]
@@ -434,7 +434,6 @@ def worker(run):
                 jobs=cpus,
                 parallel=width,
                 setup_seconds=round(scheduled - worker_start, 3),
-                guest_cpus=guest.cpus if guest else None,
                 seconds=round(time.monotonic() - worker_start, 3),
                 sampled_peak_memory_bytes=activity.peak or None,
             ),

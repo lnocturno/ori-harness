@@ -45,7 +45,7 @@ def run(report, path):
     start = number(report["started_at_ns"]) / 1e9
     start += sum(number(phases.get(k, 0)) for k in ("plan", "host", "pack", "upload", "probe"))
     length = number(phases.get("worker", 0))
-    labels = [report[k] for k in ("project", "scope", "profile")]
+    labels = [report[k] for k in ("project", "scope")]
     plan = sorted(report["expected"])
     if (not all(isinstance(s, str) for s in [*labels, *plan, report["target"]])
             or report["state"] not in ("PASS", "FAIL", "INCOMPLETE")):
@@ -97,7 +97,7 @@ def concurrency(runs):
 
 
 def summarize(key, rows):
-    project, scope, profile, jobs, parallel, stages = key
+    project, scope, jobs, parallel, stages = key
     passed = [r for r in rows if r["state"] == "PASS"]
     states = Counter(r["state"] for r in rows)
     cpu = [r["cpu"] for r in rows if r["cpu"] is not None]
@@ -122,7 +122,7 @@ def summarize(key, rows):
         times = timing(group)
         ratio = round(times["p50"] / baseline, 2) if baseline else None
         loads.append(dict(load=label, count=len(group), ratio=ratio, **times))
-    return dict(project=project, scope=scope, profile=profile, jobs=jobs, parallel=parallel,
+    return dict(project=project, scope=scope, jobs=jobs, parallel=parallel,
                 stages=stages, count=len(rows), passed=states["PASS"], failed=states["FAIL"],
                 incomplete=states["INCOMPLETE"], measured=len(cpu),
                 cpu_hours=sum(cpu) / 3600 if cpu else None, last_stages=dict(last.most_common()),
@@ -151,19 +151,21 @@ def read_samples(rows):
     samples = {}
     damaged = 0
     for row in rows:
-        for path in row["path"].parent.glob("hosts/*/usage.jsonl"):
-            try:
-                with path.open("rb") as stream:
-                    for line in stream:
-                        try:
-                            stamp, sample = host_sample(line)
-                        except (AttributeError, ArithmeticError, KeyError, OSError,
-                                TypeError, ValueError):
-                            damaged += 1
-                            continue
-                        samples.setdefault(stamp, sample)
-            except OSError:
-                damaged += 1
+        path = row["path"].parent / "_worker/usage.jsonl"
+        try:
+            with path.open("rb") as stream:
+                for line in stream:
+                    try:
+                        stamp, sample = host_sample(line)
+                    except (AttributeError, ArithmeticError, KeyError, OSError,
+                            TypeError, ValueError):
+                        damaged += 1
+                        continue
+                    samples.setdefault(stamp, sample)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            damaged += 1
     return samples, damaged
 
 

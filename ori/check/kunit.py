@@ -18,14 +18,20 @@ JOB = Job("kunit", "test", (Stage(BUILD, Executor.MODULE, phase="build"),
                             Stage(RUN, Executor.GUEST)))
 
 
-def validate_backend(tasks, options):
-    if JOB.name in tasks and options.get("kunit_backend") != "qemu":
-        raise ValueError("KUnit requires the QEMU backend")
+def validate_size(tasks, options):
+    if JOB.name not in tasks:
+        if "kunit" in options:
+            raise ValueError("unexpected KUnit VM settings")
+        return
+    size = options.get("kunit")
+    if (not isinstance(size, dict) or size.keys() != {"cpus", "memory_gib"}
+            or any(type(n) is not int or n < 1 for n in size.values())):
+        raise ValueError("invalid KUnit VM size")
 
 
-def guest_memory_gib(guest_mib):
-    """Reserve whole GiB for guest RAM plus one GiB for QEMU."""
-    return (guest_mib + 1023) // 1024 + 1
+def guest_memory_gib(size):
+    """Allow one GiB for QEMU in addition to guest RAM."""
+    return size["memory_gib"] + 1
 
 
 def debugfs(kernel):
@@ -76,7 +82,7 @@ def probe(env, kernel):
     )
 
 
-def guest_command(work, dest, args, kernel, options, boot_args=()):
+def guest_command(work, dest, args, kernel, size, boot_args=()):
     command = f"cd {shlex.quote(str(work))} && exec {shlex.join(args)}"
     # QEMU reopens stdout and stderr for several serial ports. A pipe prevents
     # those opens from truncating the log and preserves the runner exit status.
@@ -85,8 +91,8 @@ def guest_command(work, dest, args, kernel, options, boot_args=()):
         "virtme-run",
         "--kimg", f"/boot/vmlinuz-{kernel}",
         "--mods", "auto",
-        "--memory", f"{options['memory']}M",
-        "--cpus", str(options["guest_cpus"]),
+        "--memory", f"{size['memory_gib'] * 1024}M",
+        "--cpus", str(size["cpus"]),
         "--rodir", str(work),
         "--rwdir", str(dest),
         "--show-boot-console",
@@ -126,7 +132,7 @@ class Guest:
 
     @property
     def cpus(self):
-        return self.cfg["options"]["guest_cpus"]
+        return self.cfg["options"]["kunit"]["cpus"]
 
     def build(self, stage, work, shared_build, jobs):
         """Build once on the host, independently of the QEMU topology."""
@@ -140,7 +146,7 @@ class Guest:
 
     def run(self, stage, record, work, built):
         policy = self.checks.kunit
-        options = self.cfg["options"]
+        size = self.cfg["options"]["kunit"]
         # Warnings fail the verdict without preventing the guest from running.
         if built["exit_code"] != 0 or built["state"] not in ("PASS", "FAIL"):
             record(dict(name=RUN, state="BLOCKED", reason="incomplete KUnit build",
@@ -153,7 +159,7 @@ class Guest:
         dest = self.reports / RUN
         dest.mkdir()
         args = policy.command(dest)
-        command = guest_command(work, dest, args, self.kernel, options, policy.boot_args)
-        stage(RUN, work, command, self.cpus, memory=guest_memory_gib(options["memory"]),
+        command = guest_command(work, dest, args, self.kernel, size, policy.boot_args)
+        stage(RUN, work, command, self.cpus, memory=guest_memory_gib(size),
               verify=check_guest,
               artifacts=("*/result.json", "*/ktap/*.ktap", *policy.guest_artifacts))
