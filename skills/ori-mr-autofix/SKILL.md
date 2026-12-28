@@ -1,9 +1,9 @@
 ---
 name: ori-mr-autofix
-description: Maintain reviewed GitLab MR or GitHub PR stacks in one autonomous pass. Fix CI failures, address review findings and rebase outdated branches.
+description: Maintain GitLab MR or GitHub PR stacks during or after review. Fix CI failures, address review findings and rebase outdated branches.
 ---
 
-# Maintain reviewed stacks
+# Maintain stacks during and after review
 
 Work within the caller's authorized projects and actions, including replies,
 deferrals, branch rewrites and publication. Registration grants no write
@@ -31,10 +31,17 @@ Own only the assigned stack in its `repository`. Follow its project guides
 and AGENTS.md. Make technical decisions yourself without further delegation
 or plan approval.
 
-Use the [ori-mr-fix](../ori-mr-fix/SKILL.md#investigate) stages for review
-findings. Inspect every member, even with no threads. Verify the assignment
-against the live requests and record each branch's original head, target
-and own commits before any parent moves.
+Verify the assignment against live requests. Record each branch's original
+head, target and own commits before any parent moves. Keep members with
+`review_started=false` as dependency information only.
+
+Use the [ori-mr-fix](../ori-mr-fix/SKILL.md#investigate) investigation for
+each eligible member, even during review. Save the original `fix_snapshot`.
+Check old findings against the assigned head and skip fixes already present.
+Look up `prepared_ref` from `ori mr fix threads` with `git rev-parse --verify`.
+If present, inspect its changes against the assigned series and reuse only
+work still justified by current findings, CI and target. Never publish a
+saved commit solely because the ref exists.
 
 For each `failed_ci` revision, investigate every job still failing on its
 latest attempt. Use the logs to trace each cause. Fix all project failures
@@ -43,14 +50,15 @@ evidence proves an external infrastructure failure. Never journal those
 failures or retry jobs.
 
 Resolve DISCUSS items yourself. Apply one plan across the stack, fixing
-each cause once in the earliest owning request. Use [ori-dev](../ori-dev/SKILL.md)
-on its source branch at the assigned head. Keep replies and deferrals in
-the original discussion. Repeat an objection only with new evidence.
+each cause once in the earliest eligible owning request. Use
+[ori-dev](../ori-dev/SKILL.md) on an isolated local topic from the assigned
+head. Keep the original source branch free until publication.
 
-Before publishing, refresh the stack's thread inventories together. Account
-for your own confirmed replies and resolutions and retain each `fix_snapshot`
-for the cascade. An active reviewer or unexpected movement invalidates the
-affected assignment. Preserve unrelated work and never replace a rejected pin.
+Before any reply or deferral, refresh the thread and apply the corresponding
+[author action](../ori-mr-fix/SKILL.md#apply) only when `review_active=false`
+and the evidence still matches. Repeat an objection only with new evidence.
+Account for your own confirmed writes in the saved snapshots. Preserve work
+on unexpected movement and never replace a rejected pin.
 
 ### Update parents before children
 
@@ -68,14 +76,27 @@ in the range comparison, including changes already present upstream.
 Rebase in a detached worktree from the assigned head plus any local fixes.
 If the target already contains the entire change, report it and skip the
 empty update. Verify the clean result against the new target with
-`ori snapshot verify --require-no-untracked`. Update only a free local branch
-still at the assigned head or the tip you prepared from it. Create a missing
-branch from the assigned head.
+`ori snapshot verify --require-no-untracked`.
 
-For each changed branch, use [ori-mr-publish](../ori-mr-publish/SKILL.md)
+Refresh `ori mr fix threads` for this member. Require the original request,
+source head, expected target tip and saved `fix_snapshot`. If a reviewer is
+active, or a required parent update is still local, keep the result local.
+Use the assigned target for provisional work until the parent is published.
+Save the candidate with `git update-ref PREPARED_REF SHA OLD`, using the
+returned `prepared_ref` and the previously inspected SHA (empty for creation).
+Run `ori check --reuse --base TARGET_SHA --ref SHA` and report the ref,
+commit and check result. Leave publication to a later pass. Continue with
+independent siblings. Never wait for or release a review claim.
+
+For a free request, update only a free local source branch still at the
+assigned head or the verified tip you prepared from it. Create a missing
+branch from the assigned head. Use [ori-mr-publish](../ori-mr-publish/SKILL.md)
 once with the existing request, original remote head, expected target and
 saved `fix_snapshot`. Confirm publication before proceeding to children.
-Reconcile uncertain writes against the live request. If publication fails,
+After confirmation, remove only the consumed ref with
+`git update-ref -d PREPARED_REF OLD`. If a reviewer acquired the request
+during publication, keep the checked tip as above. Never retry without the
+guard. Reconcile uncertain writes against the live request. If publication fails,
 preserve the work and report completed and remaining requests, revisions,
 checks and report paths. Independent stacks can continue. Leave re-review
 to the monitor and fresh CI results to the next pass.
