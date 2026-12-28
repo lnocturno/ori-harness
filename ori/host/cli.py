@@ -30,7 +30,8 @@ def add_commands(group):
     status.add_argument("--watch", action="store_true", help="refresh every two seconds")
     status.set_defaults(view="ori.host.table.display_status")
 
-    report = command(actions, "stats", "Summarize local check and scan reports", stats.stats)
+    report = command(actions, "stats", "Summarize recorded check and scan telemetry", stats.stats)
     report.set_defaults(view="ori.host.table.display_stats")
     report.add_argument("--since", default="7d", help="time window, e.g. 30m, 24h, 7d (default)")
+    report.add_argument("--project", help="show one project, retaining other runs as load")
     report.add_argument("--hourly", action="store_true", help="show host samples by hour")

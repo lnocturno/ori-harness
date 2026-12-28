@@ -77,7 +77,8 @@ def concurrency(runs):
     active = {}
     busy = overlap = previous = peak = 0
     for now, delta, i in sorted(events):
-        if active and now > previous:
+        # Other projects affect contention but never extend the selected activity.
+        if now > previous and any(r["selected"] for r in active.values()):
             busy += now - previous
             peak = max(peak, len(active))
             if len(active) > 1:
@@ -192,6 +193,7 @@ def load(samples):
 
 def host_stats(target, rows):
     intervals = concurrency(rows)
+    rows = [r for r in rows if r["selected"]]
     groups = defaultdict(list)
     for row in rows:
         groups[row["key"]].append(row)
@@ -210,17 +212,26 @@ def stats(args):
     now = time.time()
     since = now - window(args.since)
     hosts = defaultdict(list)
-    skipped = 0
+    selected = set()
+    count = skipped = 0
     for path in folders():
         try:
-            report = telemetry.read(path)
-            if not since <= number(report["started_at"]) <= now:
+            record = telemetry.read(path)
+            started = number(record["started_at"])
+            if started > now:
                 continue
-            row = run(report, path)
-            hosts[report["target"]].append(row)
+            if started < since and started + number(record["seconds"]) <= since:
+                continue
+            row = run(record, path)
+            target = record["target"]
+            row["selected"] = started >= since and args.project in (None, record["project"])
+            if row["selected"]:
+                selected.add(target)
+                count += 1
+            hosts[target].append(row)
         except (AttributeError, KeyError, TypeError, ValueError, ArithmeticError, OSError):
             skipped += 1
-    results = [host_stats(k, v) for k, v in sorted(hosts.items())]
+    results = [host_stats(k, hosts[k]) for k in sorted(selected)]
     incomplete = skipped or any(r["damaged_samples"] for r in results)
     return dict(status="INCOMPLETE" if incomplete else "PASS", since=since, until=now,
-                skipped=skipped, hosts=results)
+                project=args.project, count=count, skipped=skipped, hosts=results)
