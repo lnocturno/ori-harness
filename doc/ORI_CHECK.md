@@ -125,23 +125,40 @@ project and submodule clones. A transfer failure is recorded for that host.
 
 ### CPU and memory sharing
 
-By default each run can use all CPUs in its affinity mask. The runner
-reserves one sixteenth of physical RAM for the host, rounded up to whole
-GiB with a minimum of 2 GiB. The rest is the run's memory budget.
-These calculations use capacity, independent of current load.
+Each `ori check` or `ori osak` run gets its own transient slice under
+`oricheck.slice`. Each stage runs in a scope inside that slice. By default
+the run can use all CPUs in its affinity mask. Its memory limit is physical
+RAM in whole GiB minus one sixteenth rounded up, with at least 2 GiB left
+for the host. This calculation uses capacity, independent of current load.
 
-Use optional positive integers `max_cpus` and `max_memory_gib` in a host
-table to lower the ceilings for each run. Omit either value for automatic
-sizing. The flags `--max-cpus` and `--max-memory-gib` can lower them further.
-For example, `ori check --host shared --max-cpus 12 --max-memory-gib 12`
-allows up to 12 logical CPUs and 12 GiB. A smaller host budget still wins.
+Use the optional `[hosts.NAME.systemd]` table to control runs on a shared host.
 
-Each worker creates a transient slice under `oricheck.slice`. Concurrent runs
-share CPU time with equal weight. The worker applies `MemoryMax` to the entire
-run and a CPU quota when the run uses fewer CPUs than the affinity mask allows.
-Each run has its own ceilings. Concurrent runs can consume more in aggregate.
-Smaller pools receive more relative CPU weight under contention. Use
-`--parallel N` to limit how many jobs from the plan can run concurrently.
+```toml
+[hosts.shared.systemd]
+CPUQuota = "800%"
+MemoryMax = "16G"
+CPUWeight = 100
+```
+
+| Property | Meaning | Override for one run |
+| --- | --- | --- |
+| `CPUQuota` | Total CPU time. Use a positive whole percentage. `100%` is one CPU, `250%` is 2.5 CPUs. | `--cpu-quota 250%` |
+| `MemoryMax` | Hard memory limit across all stages. Use a positive integer followed by `M`, `G` or `T` for binary units. | `--memory-max 12G` |
+| `CPUWeight` | Relative share among competing runs, from 1 to 10000. The default is 100. | `--cpu-weight 50` |
+
+Command-line limits can only lower the host settings. The command-line
+weight replaces the configured weight. Smaller stage pools receive more
+relative weight within a run. The scheduler sizes pools in whole jobs,
+rounding up while systemd enforces the CPU time limit. There is no child
+CPU quota when the full affinity mask fits.
+
+An administrator can limit all concurrent runs together on `oricheck.slice`.
+The harness reads the parent CPU quota and memory limit during the probe
+and uses the tighter limits for both `ori host doctor` and job admission.
+The parent stays under administrator control. Per-run ceilings alone cannot
+guarantee free memory when multiple runs overlap. The effective budget is
+recorded in `statistics.worker.budget` in the summary, in CPU percent, bytes
+and relative weight.
 
 The optional `[kunit]` table sets `cpus` and `memory_gib` for one VM across
 all hosts. Both default to 8. Override the size for one check with
@@ -186,9 +203,10 @@ ori host stats --since 24h --hourly
 
 `ori host config` reads only the local TOML file. It shows the default
 host, the shared KUnit VM size and one row per host. **Host** names the
-entry for `--host`. **SSH target** is its connection destination. **Max CPUs**
-and **Max RAM GiB** are [per-run ceilings](#cpu-and-memory-sharing).
-An omitted ceiling appears as `auto` in the table and `null` in JSON.
+entry for `--host`. **SSH target** is its connection destination. The
+[systemd properties](#cpu-and-memory-sharing) apply to one run. An omitted
+ceiling appears as `auto` and the default CPU weight is 100. JSON shows
+only explicitly configured properties in each host's `systemd` table.
 
 ### Compare readiness
 
@@ -292,8 +310,8 @@ and runs from other workstations are outside this history.
   mean pressure readings. `--hourly` breaks them down by local hour.
   The worker records samples in `_worker/usage.jsonl` during execution only.
   Intervals without measurements provide no evidence about idle capacity.
-- Duration and resource tables group runs by project, scope, CPU budget, stage concurrency
-  limit and stage inventory. **P50/P90/P95** describe successful end-to-end
+- Duration and resource tables group runs by project, scope, effective CPU and
+  memory limits, weight and stage inventory. **P50/P90/P95** describe successful end-to-end
   durations. **CPU** is the median of those runs' average CPU counts.
   **LAST** counts which stages finished last on successful runs.
 - **MAX GiB** is the largest sampled run peak. **CPU-h** sums measured
@@ -334,8 +352,7 @@ enabled by the selected snapshot. The adapter sets `check.config_dir`
 when its policy lives outside `scripts/analyzers`. This plan excludes
 project tests, guests and lint. Scans may still cover test sources.
 
-Pass comma-separated analyzer names together. With enough parallel slots
-the export, Checkpatch, Coccicheck, Sparse and Smatch start independently.
+Pass comma-separated analyzer names together. The export, Checkpatch, Coccicheck, Sparse and Smatch start independently.
 Only CSA, clang-tidy and Cppcheck wait for `analyzer-build`. They share
 one read-only `compile_commands.json` and its manifest. A selection with
 no database consumers skips the export. Check `plan` for the actual
@@ -413,9 +430,8 @@ temporary workspaces. If the connection drops, a process on the host handles cle
 Host probes, workspace startup and cleanup each have a 90-second deadline.
 Each auxiliary rsync transfer can take up to 15 minutes. Rsync also stops
 after 90 seconds without I/O. Source transfer
-uses the run's `--timeout`. The worker watchdog allows two such intervals
-plus 90 seconds for RAM admission and execution. Only a
-new stage completion resets this deadline. Periodic scheduler messages do
+uses the run's `--timeout`. The worker watchdog allows one such interval
+plus 90 seconds. Only a new stage completion resets this deadline. Periodic scheduler messages do
 not extend it. On timeout the controller closes the channel and allows
 90 seconds to exit.
 
@@ -440,9 +456,8 @@ The timeline uses the worker clock. Read a row from left to right.
 | --- | --- |
 | Start | Start of execution relative to worker startup. |
 | Dep | Time until the prerequisite stage finished. Shared readers wait for the build only. |
-| Queue | Time after becoming eligible until requesting host resources, shown as `.`. |
-| RAM | Time waiting for memory admission, shown as `~`. |
-| Run | Command wall time including checkout and scope handling, shown as `#`. The stage result above also includes RAM admission and result checks. |
+| Queue | Time between becoming eligible and starting execution, shown as `.`. |
+| Run | Command wall time including checkout and scope handling, shown as `#`. The stage result above also includes result checks. |
 | Jobs, CPU-s, Avg | Requested parallel jobs or guest vCPUs, measured CPU seconds for the entire scope and CPU seconds per second of execution. |
 | Peak | Peak cgroup memory in MiB, including file cache. |
 
@@ -578,8 +593,9 @@ ssh -o BatchMode=yes worker.example.org 'command -v git make rsync python3 syste
 
 This checks command discovery. The runner probes the actual runtime.
 All hosts need cgroup v2 with CPU and memory control, `busctl`, `systemd-run`
-and `systemctl`. The host probe verifies a one-CPU quota on a temporary slice and
-a 1 GiB memory limit on a scope inside it.
+and `systemctl`. The host probe verifies a 50% CPU quota, weight of 200 and
+a 2 GiB memory limit on a temporary slice, plus a 1 GiB memory limit on a
+scope inside it.
 
 For ori-harness, install the [test prerequisites](../CONTRIBUTING.md#check-a-change).
 Both harness submodule revisions must be available on the workstation.
