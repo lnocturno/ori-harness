@@ -40,11 +40,30 @@ def summarize_checkpoint(item):
             receipt.pop(key, None)
 
 
-class Review:
-    def __init__(self, api: ReviewForge, db, messages: ReviewMessages, *, kernel_review=True):
-        self.state = ReviewJournal(db, api.scope)
+class Claims:
+    """Release a local reservation even when the forge is unavailable."""
+
+    def __init__(self, db, scope):
+        self.state = ReviewJournal(db, scope)
         self.db = db
-        self.scope = api.scope
+        self.scope = scope
+
+    @mr_write
+    def release(self, iid, token):
+        """Relinquish ownership but leave the plan and all saved results for the next claim."""
+        with self.db:
+            result = self.db.execute(
+                "UPDATE claims SET token=NULL, expires=0 WHERE scope=? AND iid=? AND token=?",
+                (self.scope, iid, token),
+            )
+        if result.rowcount:
+            tasks.cleanup(self, iid, token)
+        return {"released": bool(result.rowcount)}
+
+
+class Review(Claims):
+    def __init__(self, api: ReviewForge, db, messages: ReviewMessages, *, kernel_review=True):
+        super().__init__(db, api.scope)
         self.kernel_review = kernel_review
         self.api = api
         self.messages = messages
@@ -73,18 +92,6 @@ class Review:
         if item["version"] is not None and "discussions" in item:
             with self.db:
                 return self.threads.thread_status(item)
-
-    @mr_write
-    def release(self, iid, token):
-        """Relinquish ownership but leave the plan and all saved results for the next claim."""
-        with self.db:
-            result = self.db.execute(
-                "UPDATE claims SET token=NULL, expires=0 WHERE scope=? AND iid=? AND token=?",
-                (self.scope, iid, token),
-            )
-        if result.rowcount:
-            tasks.cleanup(self, iid, token)
-        return {"released": bool(result.rowcount)}
 
     def require_ready(self, item, version_id):
         if (
@@ -455,7 +462,15 @@ class Review:
         with self.db:
             if plan["action"] != "follow_up":
                 tasks.remember_publications(self, item, passes)
-            self.state.finish_claim(iid, token, plan, threads_at)
+            own = plan.get("passes")
+            files = mr_passes.coverage_for(own)
+            published = {d["discussion"] for d in (own or {}).get("decisions", {}).values()
+                         if d["status"] == "published"}
+            summary = dict(action=plan["action"], published=len(published),
+                           resolved=len(set(plan.get("resolved", []))))
+            if files:
+                summary.update(reviewed=files["reviewed"], total=files["total"])
+            self.state.finish_claim(iid, token, plan, threads_at, summary)
         tasks.cleanup(self, iid, token)
         return {
             "iid": iid,
@@ -561,10 +576,15 @@ class Review:
     def update_thread(self, iid, token, discussion_id, body=None, *, model=None, verdict=None,
                       seen_at=None):
         item = self.api.discussion_snapshot(iid)
-        self.observe_claimed_threads(item, token)
+        plan, _ = self.observe_claimed_threads(item, token)
         if body is not None:
             body = self.messages.format_reply(body, model=model)
-        return self.threads.update(item, discussion_id, body, verdict, seen_at)
+        result = self.threads.update(item, discussion_id, body, verdict, seen_at)
+        if "resolved" in result:
+            with self.db:
+                plan.setdefault("resolved", []).append(discussion_id)
+                self.state.save_plan(iid, token, plan)
+        return result
 
     @mr_write
     def discard_publication(self, iid, token, marker):
