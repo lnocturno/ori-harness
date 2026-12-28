@@ -24,7 +24,9 @@ class HostCommands(unittest.TestCase):
                                      XDG_CONFIG_HOME=str(self.home)))
         self.config = self.home / "ori-check/config.toml"
         self.config.parent.mkdir()
-        self.config.write_text('[hosts.one]\nssh = "user@one"\n[hosts.two]\nssh = "two"\n')
+        self.config.write_text(
+            'default_host="one"\n[hosts.one]\nssh = "user@one"\n[hosts.two]\nssh = "two"\n'
+        )
 
     def command(self, *args, code=0):
         with redirect_stdout(io.StringIO()) as out:
@@ -115,7 +117,7 @@ class ReportStatistics(HostCommands):
             stats.update(cpu_seconds=36, average_cpus=36 / worker["seconds"])
         row = dict(name=stage, state=state,
                    finished_after_seconds=1 if state == "FAIL" else worker["seconds"])
-        report = dict(schema=SCHEMA, project="app", scope=scope, target=target, profile="fast",
+        report = dict(schema=SCHEMA, project="app", scope=scope, target=target, host="two",
                       state=state, started_at_ns=(self.now - ago) * 10**9, snapshot="a" * 40,
                       stages=[row], expected=[stage], seconds=seconds, statistics=stats)
         (path / "summary.json").write_text(json.dumps(report))
@@ -157,7 +159,7 @@ class ReportStatistics(HostCommands):
 
     def test_duplicate_host_samples_partial_rows_and_distinct_scan_plans(self):
         for ago, name in [(100, "csa"), (101, "smatch")]:
-            folder = self.report(ago, scope="selected", stage=name) / "hosts/0"
+            folder = self.report(ago, scope="selected", stage=name) / "_worker"
             folder.mkdir(parents=True)
             (folder / "summary.json").write_text("{}")
             sample = dict(at=self.now - 95, host=dict(cpus=8, busy_cpus=7.5, pressure={"io": 1}))
@@ -179,74 +181,39 @@ class ReportStatistics(HostCommands):
         self.command("stats", "--since", "0d", code=1)
 
 class HostInventory(HostCommands):
-    def setUp(self):
-        super().setUp()
-        self.config.write_text("""
-default = "pair"
-[hosts.one]
-ssh = "user@one"
-cpus = "auto"
-ram_gib = "auto"
-guest_cpus = 8
-guest_mib = 8192
-[hosts.two]
-ssh = "two"
-cpus = 32
-ram_gib = 48
-[profiles.pair]
-parallel = 8
-hosts = [{host = "two"}, {host = "one"}]
-[profiles.shared]
-parallel = 2
-hosts = [{host = "one", cpus = 4, ram_gib = 6, guest_mib = 4096}]
-""")
-
-    def test_local_routes_show_order_overrides_and_last_observation(self):
-        folder = self.home / "ori-check/app/ref/20261225-120000-id"
-        folder.mkdir(parents=True)
-        report = dict(schema=SCHEMA, target="user@one", started_at_ns=1000000000)
-        observed = {"user@one": dict(cpus=12, ram_gib=64)}
-        (folder / "summary.json").write_text(json.dumps(report))
-        (folder / "hosts.json").write_text(json.dumps(dict(available=observed)))
-        with patch.object(inspection, "inspect_hosts") as inspect:
+    def test_config_uses_one_offline_table_and_one_shared_guest_size(self):
+        with self.config.open("a") as out:
+            out.write("max_cpus = 32\nmax_memory_gib = 48\n")
+        with (patch.object(inspection, "inspect_hosts") as inspect,
+              patch.object(history, "folders") as reports):
             result = self.command("config")
-            self.command("config", "--profile", "unknown", "--extended", code=1)
         inspect.assert_not_called()
-        self.assertEqual(result["source"], "reports")
-        self.assertEqual(result["default"], "pair")
-        pair, shared = result["profiles"]
-        two, one = pair["hosts"]
-        self.assertNotIn("budget", two)
-        self.assertIsNone(one["cpus"])
-        self.assertEqual(one["budget"], dict(cpus=12, ram_gib=60))
-        self.assertEqual(shared["parallel"], 2)
-        route, = shared["hosts"]
-        self.assertEqual(route["budget"], dict(cpus=4, ram_gib=6))
-        self.assertEqual((route["guest_cpus"], route["guest_mib"]), (4, 4096))
+        reports.assert_not_called()
+        self.assertEqual(result["default_host"], "one")
+        self.assertEqual(result["kunit"], dict(cpus=8, memory_gib=8))
+        self.assertEqual(result["hosts"], [
+            dict(name="one", target="user@one", max_cpus=None, max_memory_gib=None),
+            dict(name="two", target="two", max_cpus=32, max_memory_gib=48),
+        ])
         with redirect_stdout(io.StringIO()) as out:
             table.display_config(result)
-        for label in ("* pair", "Last seen", "auto/auto", "4/4096", "12/60"):
-            self.assertIn(label, out.getvalue())
+        output = out.getvalue()
+        self.assertEqual(output.count("user@one"), 1)
+        for label in ("Default host", "KUnit VM", "8 vCPUs", "8 GiB", "Max RAM GiB", "auto"):
+            self.assertIn(label, output)
 
-    def test_extended_routes_probe_only_selected_hosts_and_bound_limits(self):
-        machine = dict(cpus=2, ram_gib=7, kernel="demo")
-        with patch.object(inspection, "inspect_host", return_value=dict(machine=machine)) as probe:
-            result = self.command("config", "--profile", "shared", "--extended")
-            probe.assert_called_once_with("user@one")
-            probe.return_value = dict(error="offline")
-            partial = self.command("config", "--extended", code=2)
-        self.assertEqual(result["source"], "live")
-        self.assertEqual(len(result["hosts"]), 1)
-        profile, = result["profiles"]
-        self.assertEqual(profile["hosts"][0]["budget"], dict(cpus=2, ram_gib=5))
-        self.assertEqual(len(partial["issues"]), 2)
-        self.assertEqual(len(partial["profiles"]), 2)
+    def test_host_commands_reject_unconfigured_destinations_and_route_options(self):
+        with patch.object(inspection, "inspect_hosts") as inspect:
+            for args in (("config", "--extended"), ("config", "--profile", "fast"),
+                         ("doctor", "--profile", "fast"), ("doctor", "user@one")):
+                self.command(*args, code=1)
+            inspect.assert_not_called()
 
     def test_invalid_host_settings_stop_before_contacting_the_machine(self):
         text = self.config.read_text()
         self.config.write_text(text.replace("[hosts.one]", '[hosts.one]\nimage = "other"'))
         with patch.object(inspection, "inspect_hosts") as inspect:
-            for args in (("config", "--extended"), ("doctor",)):
+            for args in (("config",), ("doctor",), ("status",)):
                 response = self.command(*args, code=2)
                 self.assertIn("image", response["errors"][0])
             inspect.assert_not_called()
@@ -259,7 +226,7 @@ hosts = [{host = "one", cpus = 4, ram_gib = 6, guest_mib = 4096}]
             host, = self.command("doctor", "one", "--osak", code=2)["hosts"]
             self.assertEqual(host["access"], "failed")
             run.return_value = Mock(returncode=127, stderr=b"missing Python")
-            host, = self.command("doctor", "user@one", "--osak", code=2)["hosts"]
+            host, = self.command("doctor", "one", "--osak", code=2)["hosts"]
             self.assertEqual(host["access"], "online")
             run.return_value = Mock(returncode=0, stdout='{"tools": {}}')
             response = self.command("doctor", "--osak", code=2)

@@ -32,9 +32,17 @@ class Commands(unittest.TestCase):
                 with self.assertRaises(CheckError):
                     parse_args(["osak", *mode, "--base", "main"])
 
+    def test_remote_execution_accepts_only_the_named_host_interface(self):
+        for command in (["check"], ["osak"], ["report", "verify", "--head", "abc"]):
+            self.assertEqual(parse_args([*command, "--host", "lab"]).host, "lab")
+            for flag in ("--profile", "--target"):
+                with self.subTest(command=command, flag=flag), self.assertRaises(CheckError):
+                    parse_args([*command, flag, "lab"])
+
     def test_plan_retains_explicit_run_settings(self):
-        args = parse_args(["check", "--ref", "topic", "--jobs", "3", "plan", "--format", "json"])
-        self.assertEqual((args.ref, args.jobs, args.format), ("topic", 3, "json"))
+        args = parse_args(["check", "--ref", "topic", "--max-cpus", "3", "plan",
+                           "--format", "json"])
+        self.assertEqual((args.ref, args.max_cpus, args.format), ("topic", 3, "json"))
 
 
 class TerminalTables(unittest.TestCase):

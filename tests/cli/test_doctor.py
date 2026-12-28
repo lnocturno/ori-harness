@@ -19,19 +19,15 @@ class Doctor(HostCommands):
     def setUp(self):
         super().setUp()
         self.config.write_text("""
+default_host = "one"
+[kunit]
+cpus = 4
+memory_gib = 4
 [hosts.one]
 ssh = "user@one"
-cpus = 8
-ram_gib = 12
-guest_cpus = 4
-guest_mib = 4096
 [hosts.other]
-ssh = "user@one"
-cpus = 2
-ram_gib = 2
-[profiles.small]
-parallel = 1
-hosts = [{ host = "one", ram_gib = 4 }]
+ssh = "user@other"
+max_memory_gib = 4
 """)
         self.registry = self.enterContext(patch.object(doctor.registry, "load")).return_value
         self.registry.projects = {"app": Mock()}
@@ -53,12 +49,12 @@ hosts = [{ host = "one", ram_gib = 4 }]
             diagnostics.display(result)
         return output.getvalue()
 
-    def test_one_observation_distinct_routes_and_unavailable_checkout(self):
+    def test_one_probe_per_host_and_unavailable_checkout(self):
         broken = Mock()
         broken.checkout.side_effect = CheckBlocked("missing checkout")
         self.registry.projects["lost"] = broken
         result = self.command("doctor", code=2)
-        self.assertEqual(self.probe.call_count, 1)
+        self.assertEqual(self.probe.call_count, 2)
         first, second = result["hosts"]
         self.assertEqual(first["projects"], {"app": "READY", "lost": "UNKNOWN"})
         self.assertEqual(second["projects"]["app"], "BLOCKED")
@@ -107,7 +103,7 @@ hosts = [{ host = "one", ram_gib = 4 }]
         self.assertRegex(output, r"kvm\s+✗\s+✗")
         self.assertRegex(output, r"qemu\s+✗\s+✗")
         self.assertIn("Other problems", output)
-        self.assertRegex(output, r"other\s+kunit\s+KUnit requires guest_cpus and guest_mib\s+"
+        self.assertRegex(output, r"other\s+kunit\s+needs 5 GiB including QEMU, budget 4 GiB\s+"
                          r"app, beta")
         self.assertEqual(output.count("missing loadable KUnit module or tools"), 2)
         self.assertNotRegex(output, r"module or tools\s+app, beta")
@@ -138,8 +134,8 @@ hosts = [{ host = "one", ram_gib = 4 }]
         self.assertEqual(output.count("/var/tmp"), 1)
         self.assertIn("7/7 !", output)
 
-    def test_project_uses_profile_memory_without_scanning(self):
-        result = self.command("doctor", "--profile", "small", "--project", "app",
+    def test_project_uses_shared_guest_and_individual_ram_ceiling_without_scanning(self):
+        result = self.command("doctor", "other", "--project", "app",
                               "--extended", code=1)
         self.assertFalse(self.probe.call_args.args[1]["scans"])
         host, = result["hosts"]
