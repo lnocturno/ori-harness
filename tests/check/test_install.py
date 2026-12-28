@@ -359,7 +359,7 @@ import contextlib, subprocess, sys
 sys.path.insert(0, sys.argv.pop(1))
 from ori.check import worker
 from ori.check.main import worker_main
-def execute(cmd, work, env, log, timeout, stop, memory):
+def execute(cmd, work, env, log, timeout, stop, memory, weight):
     with log.open("w") as stream:
         return subprocess.run(cmd, cwd=work, env=env, timeout=timeout,
                               stdout=stream, stderr=subprocess.STDOUT).returncode

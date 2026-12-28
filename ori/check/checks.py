@@ -1,9 +1,31 @@
 """One mandatory worker assignment per project."""
 
+import math
+
 from ori.osak.inventory import CHECKPATCH_RUNTIME
 
 from . import kunit, readiness
 from .plan import Coverage, Executor, Job, RunPlan, Stage
+from .resources import StagePool
+
+
+def check_pools(run, cpus, cores, guest_cpus):
+    """Short-lived siblings must not shrink a build for its entire lifetime."""
+    width = min(cores, math.ceil(cpus))
+    pools = {}
+    for name, step in run.steps.items():
+        if step.executor == Executor.GUEST:
+            if type(guest_cpus) is not int or not 1 <= guest_cpus <= cpus:
+                raise ValueError(
+                    f"{name} requested {guest_cpus} CPUs with a run budget of {cpus:g}"
+                )
+            pools[name] = StagePool(guest_cpus, 100)
+        elif step.executor == Executor.CHECKPATCH:
+            pools[name] = StagePool(1, 10000)
+        else:
+            # Keep the CPU share independent of the number of compiler processes.
+            pools[name] = StagePool(min(width, step.max_jobs or width), 1000)
+    return pools
 
 
 class CheckPlanner(readiness.Admission):

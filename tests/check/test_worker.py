@@ -106,7 +106,7 @@ class Worker(unittest.TestCase):
         ))
         calls = []
 
-        def execute(cmd, work, env, log, timeout, stop, memory):
+        def execute(cmd, work, env, log, timeout, stop, memory, weight):
             if "_stage_checkout" in cmd:
                 self.assertEqual(env["BUILD_JOBS"], env["PYTHON_CPU_COUNT"])
                 self.assertIsNone(memory)

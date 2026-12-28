@@ -10,8 +10,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from ori.check import capabilities, kunit, resources
-from ori.check.plan import Coverage, Job, RunPlan, SharedBuild
+from ori.check.checks import check_pools
+from ori.check.plan import Coverage, Executor, Job, RunPlan, SharedBuild, Stage
 from ori.check.schedule import run_tasks
+from ori.osak.plan import scan_pools
 
 
 class StageScheduling(unittest.TestCase):
@@ -24,52 +26,49 @@ class StageScheduling(unittest.TestCase):
         concurrent = threading.Barrier(4, timeout=5)
         calls = []
 
-        def launch(name, jobs):
+        def launch(name):
             calls.append(name)
             if name == kunit.BUILD:
                 ready.set()
                 return
             self.assertTrue(ready.is_set())
-            if name == kunit.RUN:
-                self.assertEqual(jobs, 8)
             concurrent.wait()
 
-        # The guest can have as many vCPUs as the entire run. Readers must
-        # still start without waiting for the guest to return its budget.
-        run_tasks(plan.stages, 8, {kunit.RUN: 8}, launch,
-                  dependencies=plan.dependencies)
+        run_tasks(plan.stages, launch, dependencies=plan.dependencies)
         self.assertEqual(calls[0], kunit.BUILD)
         self.assertCountEqual(calls, plan.stages)
-
-    def test_fractional_budget_rounds_up_the_pool_but_preserves_the_guest(self):
-        calls = []
-        run_tasks([kunit.RUN, kunit.BUILD], 8.5, {kunit.RUN: 8},
-                  lambda *args: calls.append(args), dependencies={kunit.RUN: kunit.BUILD})
-        self.assertEqual(calls, [(kunit.BUILD, 9), (kunit.RUN, 8)])
-
-    def test_a_single_reader_and_serial_tests_leave_the_build_pool_intact(self):
-        calls = {}
-        run_tasks(["build", "reader", "tests"], 24, {"tests": 1}, calls.__setitem__,
-                  dependencies={"reader": "build"})
-        self.assertEqual(calls, dict(build=24, reader=24, tests=1))
-
-    def test_limits_cap_analyzer_pools_without_reserving_slots(self):
-        calls = {}
-        run_tasks(["serial", "small", "large"], 12, {}, calls.__setitem__,
-                  max_jobs={"serial": 1, "small": 2, "large": 128},
-                  dependencies={})
-        self.assertEqual(calls, dict(serial=1, small=2, large=6))
-
-    def test_independent_pools_share_cpus_until_the_export_finishes(self):
-        calls = {}
-        run_tasks(["leaf", "producer", "reader"], 16, {}, calls.__setitem__,
-                  dependencies={"reader": "producer"})
-        self.assertEqual(calls, dict(leaf=8, producer=8, reader=16))
 
     def test_bad_dependencies_fail_without_spinning(self):
         for deps in ({"a": "missing"}, {"a": "b", "b": "a"}):
             with self.assertRaisesRegex(ValueError, "unresolvable"):
-                run_tasks(["a", "b"], 4, {}, Mock(), dependencies=deps)
+                run_tasks(["a", "b"], Mock(), dependencies=deps)
+
+
+class StagePools(unittest.TestCase):
+    def test_fractional_budget_rounds_up_the_pool_but_preserves_the_guest(self):
+        plan = RunPlan(Coverage(("build", "test")), (kunit.JOB,))
+        pools = check_pools(plan, cpus=8.5, cores=12, guest_cpus=8)
+        self.assertEqual(pools[kunit.BUILD].jobs, 9)
+        self.assertEqual(pools[kunit.RUN].jobs, 8)
+
+    def test_limits_cap_analyzer_pools_without_reserving_slots(self):
+        jobs = tuple(Job(n, "analyzers", (Stage(n, max_jobs=limit),))
+                     for n, limit in (("serial", 1), ("small", 2), ("large", 128)))
+        plan = RunPlan(Coverage(("analyzers",)), jobs)
+        pools = scan_pools(plan, cpus=12)
+        self.assertEqual({n: p.jobs for n, p in pools.items()}, dict(serial=1, small=2, large=6))
+
+    def test_parallel_scans_share_cpus_until_the_export_finishes(self):
+        export = Job("build", "analyzers", (Stage("build", Executor.EXPORT),))
+        reader = Job("reader", "analyzers")
+        for others, width in (((), 16), ((Job("leaf", "analyzers"),), 8)):
+            plan = RunPlan(Coverage(("analyzers",)), (export, reader, *others),
+                           SharedBuild("build", "build", frozenset({"reader"})))
+            pools = scan_pools(plan, cpus=16)
+            self.assertEqual(pools["reader"].jobs, 16)
+            self.assertEqual(pools["build"].jobs, width)
+            for job in others:
+                self.assertEqual(pools[job.name].jobs, width)
 
 
 class RunSlices(unittest.TestCase):
