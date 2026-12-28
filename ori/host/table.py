@@ -48,11 +48,13 @@ def pressure(values):
     return "/".join(number(values.get(key)) for key in ("cpu", "memory", "io"))
 
 
-def cpu_meter(host):
+def cpu_meter(host, width):
     total = host["cpus"]
     busy = host["busy_cpus"]
     if busy is None:
         return f"-/{total}"
+    if width < 92:
+        return f"{busy:.1f}/{total}"
     filled = round(10 * busy / total)
     meter = text("█" * filled, "running")
     meter.append(text("░" * (10 - filled), "muted"))
@@ -66,7 +68,7 @@ def status_frame(frame, width):
     for host in frame["hosts"]:
         name = host["name"]
         if "error" in host:
-            hosts.append((name, text(host["error"], "warning"), "—", "—", "—", "—"))
+            hosts.append((name, text(host["error"], "warning"), "—", "—", "—", "—", "—"))
             continue
         work = host["runs"]
         counted = not host["missing"] and all(r["cpus"] is not None for r in work)
@@ -76,7 +78,10 @@ def status_frame(frame, width):
         if host["missing"]:
             counts += f" + {host['missing']} unknown"
         ram = f"{gib(host['available_bytes'])}/{gib(host['memory_bytes'])}"
-        hosts.append((name, cpu_meter(host), number(ori), ram, pressure(host["pressure"]), counts))
+        disk = "—" if "disk_error" in host else (
+            f"{gib(host['disk_free_bytes'])}/{gib(host['disk_total_bytes'])}")
+        hosts.append((name, cpu_meter(host, width), number(ori), ram, disk,
+                      pressure(host["pressure"]), counts))
         for run in sorted(work, key=lambda r: -r["seconds"]):
             finished = run["finished"]
             detail = frame["details"]
@@ -100,8 +105,12 @@ def status_frame(frame, width):
                                    number(stage["average_cpus"]), gib(stage["memory_bytes"]),
                                    duration(stage["seconds"])))
     blocks = [text(f"Hosts   {stamp}", "heading"),
-              grid(("Host", "Busy CPU", "ORI CPU", "Avail/total GiB", "PSI % CPU/Mem/IO",
-                    "Check/OSA-K"), hosts, right=(2, 3, 4, 5), width=width)]
+              grid(("Host", "Busy CPU", "ORI CPU", "RAM GiB", "Disk GiB", "PSI % CPU/Mem/IO",
+                    "Check/OSA-K"), hosts, right=range(2, 7), width=width)]
+    if frame["details"]:
+        for host in frame["hosts"]:
+            if "disk_error" in host:
+                blocks.append(text(f"/var/tmp · {host['disk_error']}", "warning"))
     if runs:
         headers = ("Host", "Project", "Kind", "Snapshot", "Elapsed", "CPU", "GiB", "Done", "Active")
         blocks.extend(["", grid(headers, runs, right=(4, 5, 6, 7), width=width)])

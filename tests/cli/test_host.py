@@ -44,6 +44,7 @@ class LiveHosts(HostCommands):
                         ref="topic", snapshot="f" * 40, total=2, seconds=60, cpus=3,
                         memory_bytes=1024, finished={"lint": "FAIL"}, stages=[stage])
         self.sample = dict(cpus=8, busy_cpus=4, memory_bytes=2**32, available_bytes=2**31,
+                           disk_free_bytes=7 << 30, disk_total_bytes=20 << 30,
                            pressure={"cpu": 10}, runs=[self.run], missing=0)
 
     def test_only_a_locked_fresh_snapshot_is_live(self):

@@ -37,7 +37,7 @@ async def observe(target, watch, latest):
                 if not isinstance(sample, dict) or not isinstance(sample.get("runs"), list):
                     raise ValueError("invalid host snapshot")
                 if not {"cpus", "busy_cpus", "pressure", "memory_bytes", "available_bytes",
-                        "missing"} <= sample.keys():
+                        "disk_free_bytes", "disk_total_bytes", "missing"} <= sample.keys():
                     raise ValueError("incomplete host snapshot")
                 latest[target] = sample
                 if not watch:
@@ -59,7 +59,8 @@ async def observe(target, watch, latest):
 def frame(names, latest, details):
     hosts = [dict(name=name, target=target, **latest.get(target, dict(error="connecting")))
              for target, name in names.items()]
-    incomplete = any(row.get("error") or row.get("missing") for row in hosts)
+    incomplete = any(row.get("error") or row.get("disk_error") or row.get("missing")
+                     for row in hosts)
     return dict(status="INCOMPLETE" if incomplete else "PASS", at=time.time(), hosts=hosts,
                 details=details, recent=history.recent(names))
 
