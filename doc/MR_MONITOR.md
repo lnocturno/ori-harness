@@ -99,6 +99,11 @@ checking the forge for final eligibility. It requires a passed agent review,
 human approval, no open human threads, an up-to-date branch and passing
 reported checks. The forge may enforce additional rules.
 
+A GitHub or GitLab timeout during worker startup leaves the request
+waiting for an automatic retry. The Action column shows `Wait` when the
+timeout is the only reason to inspect the request. The attempt count
+and last error remain visible in the details.
+
 A child targets its parent's source repository and branch. Only a unique
 visible match nests. Each stack stays with its root, even if a child would
 otherwise sort earlier. JSON preserves the same ordering, empty projects
@@ -158,13 +163,13 @@ inventory and journals. Use `--refresh --watch` to fetch once before watching.
 Without that initial fetch an absent or insufficient cache is reported as
 incomplete. With `--json` each update occupies one line. Stop with Ctrl+C.
 
-For GitLab, the harness retries a REST read or an open request query once
+For GitHub and GitLab, the harness retries a REST read or a GraphQL query once
 after a one-second delay on timeouts, temporary connection failures and
 HTTP 408, 429, 500, 502, 503 or 504. A paginated read restarts from the
-first page. Writes stay outside this retry policy.
+first page. The client never replays REST writes or GraphQL mutations.
 
 If a read still fails, the inventory records the endpoint and the HTTP
-status, a recognized connection error or the `glab` exit code. Raw command
+status, a recognized connection error or the CLI exit code. Raw command
 output stays out of the cached diagnostic. Use
 `ori mr status --project sample --refresh` to replace a cached error
 after the service recovers.

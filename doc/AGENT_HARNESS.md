@@ -116,6 +116,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/publish.py](../ori/mr/publish.py) | Pins branches, locks the saved plan, validates gitlinks and reports, pushes the SHA and verifies creation or reuse on either forge. |
 | [ori/mr/forge/origin.py](../ori/mr/forge/origin.py) | Checks fetch and push destinations in setup diagnostics and publication. |
 | [ori/mr/forge/pages.py](../ori/mr/forge/pages.py) | Validate GraphQL pagination and reject duplicate requests within one listing. |
+| [ori/mr/forge/reads.py](../ori/mr/forge/reads.py) | Retries transient forge reads once and limits diagnostics to safe error details. |
 | [ori/mr/forge/github.py](../ori/mr/forge/github.py) | Reads PRs, forks, Git refs, checks and patches. Posts individual line or file threads and clean status notes. |
 | [ori/mr/forge/github_threads.py](../ori/mr/forge/github_threads.py) | Joins GraphQL thread state to REST comments and handles authorized replies and resolutions. |
 | [ori/mr/forge/gitlab.py](../ori/mr/forge/gitlab.py) | Resolves the server project from `origin`, reads and writes MRs and discussions via `glab`, pins inline positions and checks the published diff. |
