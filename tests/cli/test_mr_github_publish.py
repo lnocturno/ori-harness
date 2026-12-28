@@ -165,6 +165,9 @@ class CheckedPublicationTest(Publication):
         self.assertEqual(result["status"], "PASS", result)
         self.assertEqual((result["scope"], result["report_scope"]), ("check", "check"))
         self.assertEqual(self.verify_report([*args, "--require", "check"]), result)
+        self.assertEqual(self.verify_report([*args, "--host", "lab"]), result)
+        with patch.object(sys, "stdout", io.StringIO()):
+            self.assertEqual(ori_cli.main([*args, "--host", "other", "--json"]), 1)
 
     def test_collection_through_publication_and_readback(self):
         full = self.reports.save()
