@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from ori import cli as ori_cli
-from ori.check import telemetry
+from ori.check import occupancy, telemetry
 from ori.host import history, inspection, live, probe, table
 
 
@@ -56,11 +56,11 @@ class LiveHosts(HostCommands):
         return output.getvalue()
 
     def test_workspace_space_is_sampled_on_each_frame_and_can_be_unavailable(self):
-        host = Mock()
-        host.sample.return_value = dict(cpus=8, busy_cpus=4, pressure={}, memory_bytes=4 << 30,
-                                        available_bytes=2 << 30)
+        (self.home / "stat").write_text("cpu  1 0 0 1 0 0 0 0\ncpu0\n")
+        (self.home / "meminfo").write_text("MemTotal: 4194304 kB\nMemAvailable: 2097152 kB")
+        host = occupancy.HostUsage(self.home)
         with (patch.object(probe, "active_runs", return_value=([], 0)),
-              patch.object(probe.shutil, "disk_usage", side_effect=[
+              patch.object(occupancy.shutil, "disk_usage", side_effect=[
                   Mock(free=0, total=20 << 30), OSError("no disk counters"),
               ]) as usage):
             sample = probe.snapshot(host)

@@ -1,6 +1,7 @@
 """Linux host counters shared by the worker and the standalone SSH reader."""
 
 import contextlib
+import shutil
 from pathlib import Path
 
 
@@ -33,5 +34,12 @@ class HostUsage:
                 some = (self.proc / "pressure" / name).read_text().splitlines()[0]
                 fields = dict(pair.split("=") for pair in some.split()[1:])
                 pressure[name] = float(fields["avg10"])
-        return dict(cpus=count, busy_cpus=cpus, memory_bytes=memory["MemTotal"],
-                    available_bytes=memory.get("MemAvailable"), pressure=pressure)
+        sample = dict(cpus=count, busy_cpus=cpus, memory_bytes=memory["MemTotal"],
+                      available_bytes=memory.get("MemAvailable"), pressure=pressure)
+        try:
+            disk = shutil.disk_usage(Path("/var/tmp"))
+        except OSError as exc:
+            sample.update(disk_free_bytes=None, disk_total_bytes=None, disk_error=str(exc))
+        else:
+            sample.update(disk_free_bytes=disk.free, disk_total_bytes=disk.total)
+        return sample

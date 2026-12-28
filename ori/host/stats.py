@@ -142,10 +142,8 @@ def host_sample(line):
     if ratio > 1:
         raise ValueError("invalid CPU sample")
     pressure = {k: number(v) for k, v in host["pressure"].items()}
-    available = host.get("available_bytes")
-    if available is not None:
-        number(available)
-    return at, (ratio, available, pressure)
+    return at, dict(busy=ratio, ram=optional(host.get("available_bytes")),
+                    disk=optional(host.get("disk_free_bytes")), pressure=pressure)
 
 
 def read_samples(rows):
@@ -163,7 +161,12 @@ def read_samples(rows):
                             TypeError, ValueError):
                         damaged += 1
                         continue
-                    samples.setdefault(stamp, sample)
+                    # Count one CPU/PSI reading but keep the lowest observed free space.
+                    current = samples.setdefault(stamp, sample)
+                    for key in ("ram", "disk"):
+                        value = sample[key]
+                        if value is not None and (current[key] is None or value < current[key]):
+                            current[key] = value
         except FileNotFoundError:
             continue
         except OSError:
@@ -172,16 +175,18 @@ def read_samples(rows):
 
 
 def load(samples):
-    ratios = [r for r, _, _ in samples]
-    memory = [m for _, m, _ in samples if m is not None]
+    ratios = [s["busy"] for s in samples]
+    memory = [s["ram"] for s in samples if s["ram"] is not None]
+    disk = [s["disk"] for s in samples if s["disk"] is not None]
     pressure = defaultdict(list)
-    for _, _, values in samples:
-        for name, value in values.items():
+    for sample in samples:
+        for name, value in sample["pressure"].items():
             pressure[name].append(value)
     busy = round(100 * mean(ratios), 2) if ratios else None
     return dict(samples=len(ratios), busy_percent=busy,
                 saturated_samples=sum(r >= 0.9 for r in ratios),
                 minimum_available_bytes=min(memory, default=None),
+                minimum_disk_free_bytes=min(disk, default=None), disk_samples=len(disk),
                 pressure={k: round(mean(v), 2) for k, v in pressure.items()})
 
 
