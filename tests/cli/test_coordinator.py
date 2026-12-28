@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ori.agents.codex import runs
-from ori.coordinator import jobs, plan, queue, store, tick
+from ori.coordinator import jobs, plan, queue, report, store, tick
 from ori.mr import inventory, state
 from ori.mr.review.session import Review
 from ori.project.registry import LocalProject, Registry
@@ -104,7 +104,7 @@ class CoordinatorTest(unittest.TestCase):
             jobs.owner(self.db, ident, THREAD[:-1] + "2")
         jobs.owner(self.db, ident, THREAD)
         self.lab.items[1]["version"] = version(21)
-        self.assertTrue(jobs.start(self.db, ident)["reason"])
+        self.assertEqual(jobs.start(self.db, ident)["reason"], "revision changed")
         self.assertIsNone(self.review.state.current_claim(1))
         self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
         with self.assertRaises(ValueError):
@@ -129,6 +129,7 @@ class CoordinatorTest(unittest.TestCase):
         self.event("child", "task_complete", error={"codex_error_info": "cyber_policy"})
         result = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(result["finished"][0]["reason"], "cyber_policy")
+        self.assertEqual(result["pending"][0]["reason"], "cyber_policy")
         self.assertEqual(result["archive"][0]["thread"], THREAD)
         self.assertEqual(self.review.state.current_claim(1), (0, saved))
         self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
@@ -173,6 +174,8 @@ class CoordinatorTest(unittest.TestCase):
         self.event(THREAD, "task_complete")
         entry, = tick.schedule(self.db, self.candidates(), self.codex)["finished"]
         self.assertEqual(entry["state"], "DONE")
+        self.assertEqual(entry["review"], dict(action="full_review", published=0, resolved=0,
+                                               reviewed=1, total=1))
         self.assertFalse(entry["released"])
 
     def test_release_cannot_acknowledge_work(self):
@@ -184,6 +187,86 @@ class CoordinatorTest(unittest.TestCase):
         self.event(THREAD, "task_complete")
         entry, = tick.schedule(self.db, self.candidates(), self.codex)["finished"]
         self.assertEqual(entry["state"], "PENDING")
+
+    def test_timeout_goes_behind_waiting_requests_and_keeps_the_latest_head(self):
+        ident = self.worker()
+        self.lab.add(2)
+        with patch.object(self.lab, "review_snapshot", side_effect=TimeoutError("secret")):
+            with self.assertRaises(TimeoutError):
+                jobs.start(self.db, ident)
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        self.lab.items[1]["version"] = version(21, head="new")
+        with patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=1)):
+            recovered = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual(recovered["launch"][0]["iid"], 2)
+        retry, = recovered["pending"]
+        self.assertEqual(retry["reason"], "GitLab start timeout")
+        self.assertNotIn("secret", json.dumps(recovered))
+        partial = tick.schedule(self.db, ([], [], set(), ["network"]), self.codex)
+        self.assertEqual(partial["pending"], [retry])
+        self.assertFalse(partial["launch"])
+        item, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual((item["task"], item["number"], item["head"]), (retry["task"], 2, "new"))
+        original = self.db.execute("SELECT * FROM attempts WHERE id=?", (ident,)).fetchone()
+        self.assertEqual(store.task(original).version, 20)
+
+    def test_system_error_archives_independently_and_round_report_is_stable(self):
+        ident = self.worker()
+        jobs.start(self.db, ident)
+        first = report.close(self.db, 1)
+        self.assertEqual(first["launch"][0]["thread"], THREAD)
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete", error={"codex_error_info": "other"})
+        with patch("ori.mr.forge.bind.open_forge", side_effect=TimeoutError):
+            second = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertTrue(second["finished"][0]["released"])
+        self.assertEqual(second["pending"][0]["reason"], "systemError")
+        self.assertEqual(second["archive"][0]["thread"], THREAD)
+        with patch("ori.project.registry.settings", return_value=(
+            self.home, {"report_language": "ru"}
+        )):
+            saved = report.close(self.db, second["round"])
+        self.assertEqual(saved["status"], "INCOMPLETE")
+        self.assertIn("Архивировано 0/1", saved["text"])
+        self.assertIn("systemError", saved["text"])
+        third = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual(second["archive"], third["archive"])
+        with self.codex:
+            self.codex.execute("UPDATE threads SET archived=1")
+        summary = report.close(self.db, third["round"])
+        self.assertEqual(summary["archived"], 1)
+        self.assertIn("launch unconfirmed", summary["text"])
+        self.assertEqual(report.close(self.db, second["round"]), saved)
+        self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["archive"])
+
+    def test_completed_author_input_is_quiet_until_the_stack_changes(self):
+        # Only schedule author work here. A released review is independently eligible.
+        self.entry = LocalProject(self.home, monitor=False)
+        self.lab.add(1, author=dict(id=1), target_tip="new")
+        token = self.review.start(1)["token"]
+        self.review.release(1, token)
+        observed = self.candidates()
+        entry, = tick.schedule(self.db, observed, self.codex)["launch"]
+        self.assertEqual(entry["kind"], "autofix")
+        with self.codex:
+            self.codex.execute("""
+                INSERT INTO threads (id,cwd,name,created_at,thread_source,rollout_path)
+                VALUES (?,?,?,unixepoch(),'agent_created_thread',?)
+            """, (THREAD, str(Path.cwd()), entry["title"], str(self.home / THREAD)))
+        jobs.owner(self.db, entry["id"], THREAD, start=True)
+        with self.db:
+            self.db.execute("""INSERT INTO author_work(job,iid,pin,result)
+                               VALUES (?,1,?,'no_changes')""",
+                            (entry["id"], json.dumps(dict(review_started=True))))
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        completed = tick.schedule(self.db, observed, self.codex)
+        self.assertEqual(completed["finished"][0]["state"], "DONE")
+        self.assertFalse(completed["launch"])
+        self.lab.items[1]["target_tip"] = "newer"
+        next_turn = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual(next_turn["launch"][0]["task"], entry["task"])
 
     def test_invalid_author_graph_does_not_hide_unrelated_reviews(self):
         self.lab.add(1, author=dict(id=1), version=None)
