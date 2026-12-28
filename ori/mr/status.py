@@ -159,12 +159,14 @@ def request_order(row):
     return PRIORITY.index(row["action"]), since is None, since, -row["iid"]
 
 
+def author(row):
+    return row["author"].get("username") or str(row["author"]["id"])
+
+
 def review_order(row):
-    agent = row["agent"]
-    state = agent["state"]
-    rank = (0 if state in activity.ACTIVE else 1 if state == "retry"
-            else 2 if state in ("recheck", "pending") else 3)
-    return rank, agent["since"] is None, agent["since"], row["iid"]
+    """Keep the same position while review stages and attempts change."""
+    created = row["created_at"]
+    return author(row).casefold(), created is None, created, row["iid"]
 
 
 def fill(group, state, data, entry, args, links, ledger=None):

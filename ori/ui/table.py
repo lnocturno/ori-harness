@@ -62,7 +62,7 @@ def comparison(out, heading, names, rows, *, summary=None):
         start = stop
 
 
-def grid(headers, rows, *, right=(), width=None):
+def grid(headers, rows, *, right=(), width=None, sections=()):
     """Keep numeric columns aligned and use small gaps before wrapping values."""
     cells = [[value if isinstance(value, Text) else text(value, "label" if i == 0 else "")
               for i, value in enumerate(row)] for row in rows]
@@ -71,6 +71,8 @@ def grid(headers, rows, *, right=(), width=None):
     view = table(compact=width is not None and natural > width)
     for i, header in enumerate(headers):
         view.add_column(header, justify="right" if i in right else "left")
-    for row in cells:
+    for i, row in enumerate(cells):
+        if i in sections:
+            view.add_section()
         view.add_row(*row)
     return view
