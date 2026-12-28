@@ -7,17 +7,17 @@ on a ready request without that restriction can publish findings.
 
 The monitor tracks assignments and discussion history across chats.
 Both platforms use the same local journal. Use `ori mr monitor` for queue
-actions (`status`, `next`, `release` and `scan`) and `ori mr review` for
+actions (`next`, `release` and `scan`) and `ori mr review` for
 individual reviews. Use `ori mr fix` for author responses and
 `ori mr publish` for branch publication. `IID` means the decimal request number in the
 selected project.
 
 | Task | Command or guide | Effect |
 | --- | --- | --- |
-| View your open work | [`ori mr status`](#view-personal-status) | Group personal and maintainer requests without updating the queue. |
+| View your open work | [`ori mr status`](#view-personal-status) | See your open requests, feedback and autofixes. |
 | Find author work during review | [`ori mr fix stacks`](AGENT_WORKFLOW.md#fix-stacks-autonomously) | Refresh the inventory and group author work without taking review claims. |
 | Inspect one request | `ori mr review show 123` | Read the remote state and reconcile local observations. |
-| Inspect monitored projects | `ori mr monitor status --all` | See queue status without taking work. |
+| Inspect monitored projects | `ori mr review status` | See queue status without taking work. |
 | Establish a baseline | [`scan`](#queue-selection) | Record what was already open. |
 | Take one assignment | [`next`](#take-the-next-available-mr) | Acquire a claim if work is available. |
 | Coordinate regular polling | [Scheduled monitoring chat](#scheduled-monitoring-chat) | Set the schedule, scope and permitted actions. |
@@ -30,7 +30,7 @@ monitor checks the binding and `review` capability before contacting
 the forge.
 
 Put options after the action. Use `--repository PATH` for one bound clone
-or `--all` with `status` and `next` for registered queues. Journal actions
+or `--all` with `next` for registered queues. Journal actions
 accept `--database PATH` to select a different [journal](#shared-journal).
 
 `status` displays a table and `format-finding` prints the draft. Other
@@ -47,7 +47,7 @@ Run from any directory with [registered projects](CONFIGURATION.md#local-project
 
 ```sh
 ori mr status
-ori mr status --mine
+ori mr status --project sample 123
 ori mr status --project sample --json
 ori mr status --refresh
 ori mr sync --project sample
@@ -56,12 +56,9 @@ ori mr sync --project sample
 The table keeps projects in [registry order](CONFIGURATION.md#local-project-registry)
 as review states change. Projects listed in `config.toml` appear in the
 order of their sections, followed by other registered projects by name.
-The default scope is the authenticated author's requests.
-Set `maintainer = true` on a project to include other
-authors there. A `★` to the left of the MR column marks your requests in
-those projects. Use `--mine` to narrow the view. The footer counts open
-requests, drafts and successful agent reviews, then lists projects with
-no matching requests. Failed queries appear separately.
+Only requests by the authenticated author appear, including drafts.
+The footer counts open requests, drafts and successful agent reviews,
+then lists projects with no matching requests. Failed queries appear separately.
 
 Click the request number to open GitHub or GitLab. Click a CI symbol to
 open the corresponding checks or pipeline. When the Chat column
@@ -71,10 +68,10 @@ A dash (`—`) means there is no available link.
 CI and Rebase follow the widest visible title. Long titles end in an
 ellipsis to keep the review columns visible.
 On terminals at least 120 columns wide, Chat adds the current display
-name when there is room for at least 48 columns of Title and 12 of Chat.
+name when there is room for at least 30 columns of Title and 12 of Chat.
 Long names end in an ellipsis. Narrow terminals and requests with an
 unavailable name keep the clickable arrow. When the status columns would
-leave fewer than twelve cells for a title, the review fields move below it.
+leave fewer than eight cells for a title, the review fields move below it.
 
 The first confirmed [publication](AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
 from a supported chat records its provider and thread ID locally. Later
@@ -88,12 +85,12 @@ database only for saved IDs in visible rows. Opening a chat in ChatGPT
 Desktop requires a terminal that supports
 [`codex://` links](https://learn.chatgpt.com/docs/app/commands#deep-links).
 
-Within each project, agent-reviewed requests with no remaining agent work
-come first. Approved changes without open human threads lead, followed by
-changes without human feedback and then those with open human threads.
-Next come agent findings, active reviews, rechecks, pending reviews,
-blocked or unavailable reviews, and finally drafts. Within a tier, older
-known state timestamps lead, then higher request numbers.
+Within a project the Action column puts human feedback and work to
+inspect first. Check failures, branches needing a rebase and merge candidates
+follow, then ongoing fixes, waiting requests and drafts. Merge suggests
+checking the forge for final eligibility. It requires a passed agent review,
+human approval, no open human threads, an up-to-date branch and passing
+reported checks. The forge may enforce additional rules.
 
 A child targets its parent's source repository and branch. Only a unique
 visible match nests. Each stack stays with its root, even if a child would
@@ -108,8 +105,7 @@ and native forge references.
 - **Rebase** shows `↑ Yes` whenever the merge base differs from the tip of
   this request's target branch, even for a clean merge. A child compares
   against its direct parent. A dash means the branch includes the target
-  tip and `?` means the comparison is unavailable. Neither CI nor Rebase
-  changes the review decision or ordering.
+  tip and `?` means the comparison is unavailable. These signals affect the author action independently of review.
 - **Agent** shows `Pending`, `Reviewing` or `Recheck` while work is outstanding.
   Counts in parentheses include still-open threads from prior revisions.
   `Passed` requires a completed review of the current revision, its visible
@@ -121,14 +117,19 @@ and native forge references.
   authenticated account with a journal receipt or agent signature counts
   as an agent finding. A reply does not change the root's category.
   A signature alone grants no permission to edit or resolve a thread.
-- **Rounds** counts distinct completed revisions recorded in this account's
-  journal. Rechecking replies or repeating the same revision does not
-  increase it. Times use known events only, such as a GitLab diff version,
-  the current review start or the published completion note.
+- **Autofix** links to the worker in its own cell. A stack can have a
+  published parent and a waiting or running child. Only actionable
+  members receive a status. Publication follows the output SHA when
+  the new head appears. A prepared commit still needs attention.
+  JSON keeps `autofix.chat_url` separate from the development `chat_url`.
+- Use `ori mr status --project sample 123` to see the branch, checks,
+  both chat links and per-member attempt history, including reasons
+  and prepared or published commits. The detail also counts distinct
+  reviewed revisions. Rechecking replies does not increase that count.
 
 ## Refresh remote observations
 
-`ori mr status` and `ori mr monitor status` share a local inventory. The first
+`ori mr status` and `ori mr review status` share a local inventory. The first
 read of a project fetches the requested scope. Later reads use the last
 observation, even offline, and read current assignments and receipts directly
 from the journal. Neither view changes the journal. The table
@@ -137,13 +138,18 @@ shows the oldest sync age. JSON includes `account`, `updated_at` (Unix time),
 observation. It cannot confirm that a request is still open or unchanged.
 
 Use `ori mr sync` to refresh registered projects. It reports observed counts
-and errors across the full monitored or maintainer scope, including other
+and errors across the full monitored scope, including other
 authors. Add `--refresh` to either view to update and display its own rows.
 After switching accounts, refresh before relying on the table.
 A failed project refresh keeps its previous rows and timestamp when available
 and marks them stale. A failed detail read marks that request unknown.
 The monitor also refreshes monitored projects as it visits them. A project
-becomes stale after 60 seconds. There is no background process.
+becomes stale after 60 seconds.
+
+Both views accept `--watch`. Every five seconds they reread the local
+inventory and journals. Use `--refresh --watch` to fetch once before watching.
+Without that initial fetch an absent or insufficient cache is reported as
+incomplete. With `--json` each update occupies one line. Stop with Ctrl+C.
 
 For GitLab, the harness retries a REST read or an open request query once
 after a one-second delay on timeouts, temporary connection failures and
@@ -189,7 +195,7 @@ Only a verified pair of parents can have a known `synthetic_ci.state`.
 
 Claims and `show` expose `review_language` for public feedback and drafts
 and `report_language` for chat reports. The project entries in
-`status --all --json` also expose both settings. See
+`ori mr review status --json` also expose both settings. See
 [language and attribution policy](PROJECTS.md#choose-the-language-for-each-audience).
 If a supplementary `review.md` exists, the claim and `show` include its
 absolute path in `guide`. The path stays out of the journal.
@@ -202,28 +208,42 @@ The offline helpers `file-coverage` and `series-brief` require no binding.
 
 ## Inspect the queue
 
-Use `status --all` for the monitored projects or select a single checkout.
-The shared journal keeps claims separate by forge, host,
-project and account even when requests share a number.
+Run from any directory to see open non-draft requests by all authors
+in monitored projects, including manual claims. Rows link to the request.
+The table and JSON omit worker labels, private chat identifiers and links.
 
 ```sh
-ori mr monitor status --all
-ori mr monitor status --repository ../sample
-ori mr monitor status --repository ../library
+ori mr review status
+ori mr review status --watch
+ori mr review status --project sample 123
+ori mr review status --project library --refresh --json
 ```
 
-Run `ori mr monitor status` for a table of all open non-draft MRs, including
-your own and the backlog. Use `status --json` for structured output and
-lease deadlines. The [shared inventory](#refresh-remote-observations)
-provides the last observed discussions. Use `--refresh` for a new observation.
-This view never claims work, renews leases or establishes the initial baseline. Pending roles include
-later rounds. The counts reflect saved results, not live subagent activity.
-An arrow between versions or `awaiting release` indicates a push or retarget
-while another chat still owns the MR.
+Running reviews appear first, then retries, pending work and completed
+or excluded requests. The last dispatch timestamp and result describe the
+whole round. The counts describe the selected rows. A failed inventory
+appears separately from a worker interruption.
 
-Use a different `--worker NAME` in each chat to label its claims. The label
-is optional for `start` and `repeat`. Only the private token grants
-ownership. A dash in the worker column can also mean an unnamed owner.
+- **Status** distinguishes startup, full review, incremental work (Delta),
+  Series, Reconcile and Follow up. Releasing means another revision still
+  holds the claim. Sync pending means a completion receipt exists while the
+  last observation still lacks the completion note.
+- **Passes** counts recorded results against required roles. **Try** counts
+  dispatcher attempts for the observed revision, including start failures.
+  Manual claims can have progress with no dispatcher attempt.
+- **Age** measures the current phase and **Run** the current live claim.
+  A dash means no known timestamp or no active claim. **Last error** keeps
+  the interruption visible during the next attempt on the same revision.
+- Supply a project and positive request number for role handoff and
+  recording times, plus dispatch history across revisions. Role elapsed
+  time runs from assignment issue to result recording. An attempt runs
+  from start (reservation if it never started) to a recorded outcome or
+  dispatcher reconciliation. Reconciliation can lag the end of a chat.
+  JSON timestamps are Unix seconds.
+
+Neither view claims work, renews leases or establishes a baseline.
+Use an optional `--worker NAME` with `next`, `start` or `repeat` to identify
+the owner in the journal. Only the private token grants ownership.
 
 Run `ori mr monitor scan` for JSON covering every opened
 non-draft request in the selected project. Each entry contains its URL,
@@ -404,7 +424,7 @@ forks can differ from the target. To inspect a pull request and its queue, run
 
 ```sh
 ori mr review show 123 --repository ../sample
-ori mr monitor status --repository ../sample
+ori mr review status --project sample
 ```
 
 The adapter reads the target branch in the configured repository.
@@ -635,7 +655,7 @@ before switching the installed version.
    It skips every MR already taken, including those released unfinished.
    Repeat from step 2.
 
-Use `status --all` for progress. Report the project, IID, SHA, discussion
+Use `ori mr review status` for progress. Report the project, IID, SHA, discussion
 links, newly missing thread IDs and errors. Include each assignment left
 unfinished during this poll and its blocker. A final `no_work` only means
 there are no more assignments on this walk. Stay quiet when the entire
