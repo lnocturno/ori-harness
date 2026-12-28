@@ -145,8 +145,14 @@ class FixPublicationTest(PublicationFixture):
     def submit(self, **kwargs):
         return self.publish(self.plan, fix_snapshot=self.pin, **kwargs)
 
-    def test_guard_rejects_replies_draft_changes_and_active_review(self):
+    def start_review(self):
+        with self.db:
+            self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, '{}')",
+                            (self.api.scope,))
+
+    def test_active_review_still_checks_discussions_draft_and_author(self):
         self.prepare_fix()
+        self.start_review()
         self.notes.append(dict(id=12, author=dict(id=2), body="Wait"))
         with self.assertRaisesRegex(CheckError, "discussions changed"):
             self.submit()
@@ -155,24 +161,15 @@ class FixPublicationTest(PublicationFixture):
             self.submit()
         with patch.dict(self.row, author=dict(id=2)), self.assertRaisesRegex(CheckError, "pinned"):
             self.submit()
-        with self.db:
-            self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, '{}')",
-                            (self.api.scope,))
-        with self.assertRaisesRegex(CheckError, "reviewer is active"):
-            self.submit()
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
 
     def test_saved_fix_survives_review_release_but_not_changed_inputs(self):
         self.prepare_fix()
-        with self.db:
-            self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, '{}')",
-                            (self.api.scope,))
+        self.start_review()
         item = self.author.inspect(1)
         self.assertTrue(item["review_active"])
         ref = item["prepared_ref"]
         git(self.repo, "update-ref", ref, self.plan["head"], "")
-        with self.assertRaisesRegex(CheckError, "reviewer is active"):
-            self.submit()
         with self.db:
             self.db.execute("UPDATE claims SET token=NULL, expires=0")
         current = self.author.inspect(1)

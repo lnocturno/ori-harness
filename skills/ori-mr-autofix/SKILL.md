@@ -79,24 +79,26 @@ empty update. Verify the clean result against the new target with
 `ori snapshot verify --require-no-untracked`.
 
 Refresh `ori mr fix threads` for this member. Require the original request,
-source head, expected target tip and saved `fix_snapshot`. If a reviewer is
-active, or a required parent update is still local, keep the result local.
+source head, expected target tip and saved `fix_snapshot`. Publish checked
+updates even during review. A push invalidates the review of the old head.
+Never wait for or release a review claim.
+
+If a required parent update is still local, keep the result local.
 Use the assigned target for provisional work until the parent is published.
 Save the candidate with `git update-ref PREPARED_REF SHA OLD`, using the
 returned `prepared_ref` and the previously inspected SHA (empty for creation).
 Run `ori check --reuse --base TARGET_SHA --ref SHA` and report the ref,
 commit and check result. Leave publication to a later pass. Continue with
-independent siblings. Never wait for or release a review claim.
+independent siblings.
 
-For a free request, update only a free local source branch still at the
+For publication, update only a free local source branch still at the
 assigned head or the verified tip you prepared from it. Create a missing
 branch from the assigned head. Use [ori-mr-publish](../ori-mr-publish/SKILL.md)
 once with the existing request, original remote head, expected target and
 saved `fix_snapshot`. Confirm publication before proceeding to children.
 After confirmation, remove only the consumed ref with
-`git update-ref -d PREPARED_REF OLD`. If a reviewer acquired the request
-during publication, keep the checked tip as above. Never retry without the
-guard. Reconcile uncertain writes against the live request. If publication fails,
+`git update-ref -d PREPARED_REF OLD`. Never retry without the guard.
+Reconcile uncertain writes against the live request. If publication fails,
 preserve the work and report completed and remaining requests, revisions,
 checks and report paths. Independent stacks can continue. Leave re-review
 to the monitor and fresh CI results to the next pass.
