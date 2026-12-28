@@ -219,6 +219,14 @@ class FixPublicationTest(PublicationFixture):
             self.submit()
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
 
+    def test_review_started_after_preparation_does_not_block_push_or_lose_its_claim(self):
+        self.prepare_fix()
+        self.start_review()
+        before = self.db.execute("SELECT * FROM claims").fetchall()
+        self.publish_update()
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.plan["head"])
+        self.assertEqual(self.db.execute("SELECT * FROM claims").fetchall(), before)
+
     def test_rebase_alone_can_update_a_request_without_findings(self):
         self.pin = self.author.inspect(1)["fix_snapshot"]
         self.advance_target()
@@ -228,22 +236,26 @@ class FixPublicationTest(PublicationFixture):
 
     def test_restacks_use_the_original_source_even_with_a_stale_advertised_diff(self):
         self.prepare_fix()
+        self.start_review()
         self.advance_target()
         self.thread["outdated"] = True
         self.publish_rebase()
+        self.assertTrue(self.author.review_active(1))
 
     def publish_rebase(self):
         git(self.repo, "rebase", "develop")
         self.plan = prepare(self.api, "topic", "develop")
         self.assertNotEqual(self.plan["base"], self.row["diff_refs"]["base_sha"])
+        self.publish_update(rewrite_from=self.old)
 
+    def publish_update(self, **kwargs):
         def published(iid, target_tip):
             head = git(self.origin, "rev-parse", "topic").stdout.strip()
             self.row.update(sha=head, diff_refs=dict(head_sha=head, base_sha=target_tip))
             return Project.publication(self.api, iid, target_tip)
 
         with patch.object(self.api, "publication", side_effect=published):
-            result = self.submit(rewrite_from=self.old)
+            result = self.submit(**kwargs)
         self.assertEqual(result["action"], "reused")
         self.assertEqual(result["head"], self.plan["head"])
         self.assertEqual(result["base"], self.plan["target_tip"])
