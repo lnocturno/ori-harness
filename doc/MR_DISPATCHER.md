@@ -50,6 +50,12 @@ snapshot in [ori-mr-review](../skills/ori-mr-review/SKILL.md). For an author
 stack follow [Executor](../skills/ori-mr-autofix/SKILL.md#executor) in
 parent-first order. Use the returned repository for all project commands.
 
+The dispatcher discovers stacks once per round. An autofix worker reads
+only its assigned requests, including dependencies it cannot edit. It
+rechecks the account, branch relationships, revisions, target tips, failed
+checks and eligible findings. A changed assignment returns to the queue
+before any edits. The next round discovers new requests and dependencies.
+
 The final `ori mr review complete` transaction records a receipt for
 the worker and revision. Releasing a claim leaves a review unfinished.
 Scheduled author work pins all original ranges, the target and the
