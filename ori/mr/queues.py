@@ -1,14 +1,9 @@
 """Walk the registered MR queues one claim at a time."""
 
-from pathlib import Path
-
 from ori.mr import inventory
-from ori.mr.forge import bind
 from ori.mr.forge.bind import open_forge, review_messages
-from ori.mr.monitor import Monitor, queue_status
+from ori.mr.monitor import Monitor
 from ori.mr.review.session import Review
-from ori.mr.state import ReviewJournal, reader
-from ori.project import registry as project_registry
 
 
 def remaining(names, cursor):
@@ -32,42 +27,6 @@ def remaining(names, cursor):
     order = list(skipped)
     start = order.index(name) + 1
     return {key: skipped[key] for key in order[start:] + order[:start]}
-
-
-def status(args):
-    if args.all:
-        entries = {k: v for k, v in project_registry.load().projects.items() if v.monitor}
-        if not entries:
-            raise ValueError("no monitored projects in ori-harness/config.toml")
-    else:
-        root = bind.checkout_root(args.repository or Path.cwd())
-        project = bind.projects.select(root, capability="review")
-        entries = {project.name: project_registry.LocalProject(root)}
-
-    results = list(inventory.collect(entries, queue=True, refresh=args.refresh,
-                                     database=args.database))
-    projects = []
-    rows = []
-    errors = []
-    with reader(args.database) as db:
-        for name, result, error in results:
-            context = dict(project_name=name, repository=str(entries[name].repository))
-            if error:
-                errors.append(dict(context, error=error))
-            if not result:
-                continue
-            root, project, data = result
-            view = queue_status(ReviewJournal(db, data["scope"]), data)
-            if not args.all:
-                return dict(view, project_name=name, errors=errors + view["errors"])
-            context.update(repository=str(root), project=data["project"],
-                           kernel_review=project.kernel_review,
-                           report_language=project.chat_language,
-                           review_language=project.review_language)
-            projects.append(dict(context, account=data["user_id"], **inventory.age(data)))
-            rows.extend({**context, **row} for row in view["merge_requests"])
-            errors.extend({**context, **row} for row in view["errors"])
-    return dict(projects=projects, merge_requests=rows, errors=errors)
 
 
 def walk(db, registry, *, database=None, cursor=None, worker=None,

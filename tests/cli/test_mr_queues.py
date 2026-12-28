@@ -21,7 +21,8 @@ from tests.fixture_projects import bind_fixture, fixture
 class RegisteredQueuesTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.db = self.home / "journal.db"
+        self.db = self.home / "ori-mr-monitor/reviews.sqlite3"
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home)))
         self.config = self.home / "ori-harness/config.toml"
         self.config.parent.mkdir()
         self.enterContext(patch.dict(os.environ, XDG_CONFIG_HOME=str(self.home)))
@@ -61,8 +62,10 @@ repository = "/missing"
 """)
 
     def cli(self, *args, table=False, status="PASS"):
-        group = "monitor" if args[0] in {"scan", "next", "status", "release"} else "review"
-        argv = ["mr", group, *args, "--database", str(self.db)]
+        group = "monitor" if args[0] in {"scan", "next", "release"} else "review"
+        argv = ["mr", group, *args]
+        if args[0] != "status":
+            argv += ["--database", str(self.db)]
         if not table:
             argv.append("--json")
         with (patch.object(sys, "stdout", io.StringIO()) as out,
@@ -77,13 +80,14 @@ repository = "/missing"
 
     def test_status_separates_same_iid_and_preserves_initial_scan(self):
         self.app.add(2, draft=True)
-        status = self.cli("status", "--all")
-        self.assertEqual(status["errors"], [])
-        self.assertEqual([(row["project_name"], row["iid"]) for row in status["merge_requests"]],
+        status = self.cli("status")
+        self.assertFalse(any(g["errors"] for g in status["projects"]))
+        self.assertEqual([(g["name"], r["iid"]) for g in status["projects"]
+                          for r in g["merge_requests"]],
                          [("app", 1), ("lib", 1)])
-        table, errors = self.cli("status", "--all", table=True)
+        table, errors = self.cli("status", table=True)
         self.assertEqual(errors, "")
-        self.assertRegex(table, r"^Project\s+MR\s+Version")
+        self.assertRegex(table, r"Project\s+MR\s+Author")
         self.assertEqual(table.count("!1"), 2)
         self.assertFalse(self.db.exists())
 
@@ -102,7 +106,7 @@ repository = "{repo}"
 """
         with patch("ori.mr.forge.bind.GitHub", return_value=api) as github:
             self.config.write_text(registry + "monitor = false\n")
-            self.cli("status", "--all")
+            self.cli("status")
             self.assertEqual(self.cli("next", "--all")["project_name"], "app")
             self.assertEqual(self.cli("next", "--all")["project_name"], "lib")
             idle = self.cli("next", "--all", "--include-own", "--review-existing")
@@ -114,10 +118,11 @@ monitor = true
 include_own = false
 review_existing = false
 """)
-            status = self.cli("status", "--all")
+            status = self.cli("status")
             github.assert_called_once_with(repo, "example/driver", inventory=True)
-            self.assertEqual(status["errors"], [])
-            self.assertEqual([r["reference"] for r in status["merge_requests"]],
+            self.assertFalse(any(g["errors"] for g in status["projects"]))
+            self.assertEqual([r["reference"] for g in status["projects"]
+                              for r in g["merge_requests"]],
                              ["!1", "!1", "#1"])
             driver = status["projects"][-1]
             self.assertEqual((driver["review_language"], driver["report_language"]), ("en", "ru"))
@@ -135,8 +140,8 @@ review_existing = false
 
     def test_workstation_language_applies_to_queue_and_claim(self):
         self.config.write_text('report_language = "ru"\n' + self.config.read_text())
-        status = self.cli("status", "--all")
-        for row in status["projects"] + status["merge_requests"]:
+        status = self.cli("status")
+        for row in status["projects"]:
             self.assertEqual(row["report_language"], "ru")
         claim = self.cli("next", "--all")
         self.assertEqual(claim["report_language"], "ru")
@@ -146,10 +151,10 @@ review_existing = false
             stream.write(f'[projects.sdk]\nrepository = "{self.kit.repo}"\nmonitor = true\n')
         api = Fixture(self.kit.repo, "example/sdk")
         self.enterContext(patch("ori.mr.forge.bind.GitHub", return_value=api))
-        status = self.cli("status", "--all")
-        self.assertEqual(status["errors"], [])
+        status = self.cli("status")
+        self.assertFalse(any(g["errors"] for g in status["projects"]))
         policies = {"app": True, "lib": True, "sdk": False}
-        self.assertEqual({p["project_name"]: p["kernel_review"] for p in status["projects"]},
+        self.assertEqual({p["name"]: p["kernel_review"] for p in status["projects"]},
                          policies)
         cursor = []
         for name, enabled in policies.items():
@@ -264,27 +269,25 @@ review_existing = false
             self.assertEqual(result["errors"][0]["repository"], str(self.app.repo))
             end = self.cli("next", "--all", "--cursor", result["cursor"])
             self.assertEqual(end["reason"], "no_work")
-            status = self.cli("status", "--all", status="INCOMPLETE")
-            self.assertEqual(status["errors"][0]["project_name"], "app")
-            self.assertEqual(status["merge_requests"][0]["project_name"], "lib")
-            table, errors = self.cli("status", "--all", table=True, status="INCOMPLETE")
+            status = self.cli("status", status="INCOMPLETE")
+            app, lib = status["projects"]
+            self.assertEqual((app["name"], app["errors"]), ("app", ["offline"]))
+            self.assertEqual((lib["name"], lib["merge_requests"][0]["iid"]), ("lib", 1))
+            table, errors = self.cli("status", table=True, status="INCOMPLETE")
             self.assertIn("lib", table)
-            self.assertIn("app: offline", errors)
+            self.assertIn("app  offline", table)
+            self.assertFalse(errors)
             idle = self.cli("next", "--all", status="INCOMPLETE")
             self.assertFalse(idle["claimed"])
             self.assertEqual(idle["reason"], "incomplete_scan")
 
     def test_default_journal_finds_an_existing_claim(self):
-        self.db = self.home / "ori-mr-monitor/reviews.sqlite3"
         claim = self.cli("next", "--all", "--worker", "owner")
-        with (patch.dict(os.environ, XDG_STATE_HOME=str(self.home)),
-              patch.object(sys, "stdout", io.StringIO()) as out):
-            code = ori_cli.main(["mr", "monitor", "status", "--repository", claim["repository"],
-                                 "--json"])
-        self.assertEqual(code, 0, out.getvalue())
-        row, = json.loads(out.getvalue())["merge_requests"]
-        self.assertEqual(row["assignment"]["worker"], "owner")
-        self.assertNotIn(claim["token"], out.getvalue())
+        result = self.cli("status", "--project", "app")
+        row, = result["projects"][0]["merge_requests"]
+        self.assertEqual(row["agent"]["state"], "reviewing")
+        self.assertNotIn(claim["token"], json.dumps(result))
+        self.assertNotIn("owner", json.dumps(result))
 
     def test_bad_binding_is_reported_before_network_and_does_not_hide_other_work(self):
         self.config.write_text(self.config.read_text().replace(
@@ -294,10 +297,11 @@ review_existing = false
         self.assertEqual(result["project_name"], "lib")
         self.assertIn("expected 'app'", result["errors"][0]["error"])
 
-    def test_ignore_local_config_unless_all_is_requested(self):
-        self.config.write_text("invalid")
-        result = self.cli("status", "--repository", str(self.app.repo))
-        self.assertEqual(result["project"], self.app.project)
+    def test_status_requires_a_registered_project_for_details(self):
+        for args in (("1",), ("--project", "app", "0"), ("--project", "offline"),
+                     ("--all",), ("--repository", str(self.app.repo))):
+            self.cli("status", *args, status="FAIL")
+        self.forge.assert_not_called()
 
     def test_baseline_and_own_mrs_are_opt_in(self):
         self.config.write_text(

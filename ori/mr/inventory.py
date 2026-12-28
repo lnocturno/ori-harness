@@ -172,7 +172,7 @@ def sync(args):
 
 
 def collect(entries, *, refresh=False, queue=False, sync_monitored=False, database=None,
-            required=False):
+            required=False, local=False):
     """Read projects concurrently and return in registry order. Keep errors project-local."""
     def read(name, entry):
         root = entry.checkout()
@@ -184,8 +184,13 @@ def collect(entries, *, refresh=False, queue=False, sync_monitored=False, databa
                 raise CheckError(f"{name} does not support review")
             return None
         cache = Inventory(root, project, database)
-        everyone = queue or entry.maintainer or (sync_monitored and entry.monitor)
-        data = cache.load(everyone=everyone, refresh=refresh)
+        everyone = queue or (sync_monitored and entry.monitor)
+        if local:
+            data = cache.read()
+            if not data or (everyone and not data["everyone"]):
+                raise ValueError("no local inventory for this view, use --refresh")
+        else:
+            data = cache.load(everyone=everyone, refresh=refresh)
         return root, project, data
 
     with ThreadPoolExecutor(max_workers=6) as pool:

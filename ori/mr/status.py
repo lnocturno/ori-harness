@@ -1,13 +1,17 @@
-"""Read personal merge requests and maintainer queues across registered projects."""
+"""Show personal work and monitored reviews from the same observation."""
 
+import json
 import sqlite3
-from collections import defaultdict
+import sys
+import time
 from datetime import datetime
 
 import ori.mr.inventory as inventory
 import ori.mr.state as mr_journal
-from ori.common.git import CheckBlocked
-from ori.mr import chats
+from ori.common.git import CheckBlocked, CheckError
+from ori.common.output import print_result
+from ori.mr import activity, chats, stacks
+from ori.mr.dispatcher import queue
 from ori.mr.observations import assess, needs_rebase
 
 
@@ -33,9 +37,9 @@ def agent_state(item, count, enabled):
         return "draft", None
     if not item["version"]:
         return "unknown", None
-    if reason == "in_progress" and assignment["current"]:
-        return "reviewing", assignment["started_at"]
-    if item["missing_agent_threads"]:
+    if reason == "in_progress":
+        return ("reviewing" if assignment["current"] else "releasing"), assignment["started_at"]
+    if item.get("missing_agent_threads"):
         return "blocked", None
     if reason in ("reviewed", "completion_pending") and count:
         return "findings", None
@@ -49,7 +53,7 @@ def agent_state(item, count, enabled):
         return "recheck", None
     last = item["checkpoint"]
     state = "recheck" if last and last["kind"] == "reviewed" else "pending"
-    return state, timestamp(item["diff"].get("created_at"))
+    return state, None
 
 
 def timestamp(date):
@@ -74,70 +78,104 @@ def summarize(state, item, entry, user_id, reference, approved):
     )
 
 
-def readiness(row):
-    """Rank the decisions available to the author before unfinished agent work."""
+def progress(item, state, agent, attempts, waiting):
+    """Report the claim, even when it was taken manually or the dispatcher is between rounds."""
+    assignment = item.get("assignment")
+    last = attempts[-1] if attempts else {}
+    agent.update(attempts=len(attempts), last_error=activity.failure(attempts),
+                 started_at=None, roles=[], action=item.get("action"))
+    if assignment:
+        plan = state.current_claim(item["iid"])[1]
+        passes = plan.get("passes", {})
+        agent.update(action=assignment["action"], started_at=assignment["started_at"],
+                     current=assignment["current"], version=assignment["version"],
+                     next_action=assignment["next_action"], expires_at=item["claim_expires_at"])
+    elif agent["state"] in ("passed", "findings"):
+        passes = item["checkpoint"].get("passes") or {}
+    else:
+        passes = {}
+    recorded = passes.get("recorded_at", {})
+    for role in passes.get("required", ()):
+        agent["roles"].append(dict(role=role, complete=role in passes["results"],
+                                   issued_at=passes.get("issued_at", {}).get(role),
+                                   recorded_at=recorded.get(role)))
+    if agent["state"] == "reviewing":
+        start = assignment["started_at"]
+        if assignment["action"] == "follow_up":
+            agent["state"] = "follow_up"
+        elif (assignment["next_action"] in ("reconcile", "stop")
+              or assignment["pending_roles"] == ["series"]):
+            phase = "series" if assignment["pending_roles"] == ["series"] else "reconcile"
+            event = max(recorded.values(), default=passes.get("planned_at"))
+            agent.update(state=phase, since=max(start, event) if event else None)
+        elif assignment["action"] == "incremental_review":
+            agent["state"] = "delta"
+    elif agent["state"] in ("pending", "recheck"):
+        if last.get("result") in ("starting", "running"):
+            agent.update(state="starting", since=last["created"])
+        elif last.get("result") == "interrupted":
+            agent.update(state="retry", since=last["ended"])
+        elif (last.get("result") == "completed" and item["reason"] == "completion_pending"
+              and not waiting):
+            agent.update(state="sync_pending", since=last["ended"])
+        elif waiting:
+            agent["since"] = waiting["since"]
+    elif agent["state"] == "findings" and last.get("result") == "completed":
+        agent["since"] = last["ended"]
+
+
+def decision(row):
+    agent, fix = row["agent"], row["autofix"]
     if row["draft"]:
-        return 8
-    state = row["agent"]["state"]
-    if state == "passed":
-        human = row["human"]
-        if human["open"]:
-            return 2
-        return 0 if human["approved"] else 1
-    return {"findings": 3, "reviewing": 4, "recheck": 5, "pending": 6}.get(state, 7)
+        return "draft"
+    if row["human"]["open"]:
+        return "feedback"
+    if (fix["state"] in ("prepared", "retry", "interrupted")
+            or agent["state"] in ("unknown", "blocked")
+            or agent["state"] == "retry" and agent["attempts"] > 1):
+        return "inspect"
+    if fix["state"] in ("running", "starting", "wait_parent"):
+        return "fixing"
+    if stacks.failed_ci(row):
+        return "ci"
+    if row["needs_rebase"]:
+        return "rebase"
+    if agent["state"] == "findings" and fix["state"] == "no_changes":
+        return "inspect"
+    if agent["state"] == "passed" and row["human"]["approved"] and fix["state"] != "pending":
+        ci = row["ci"]
+        merge = row["synthetic_ci"]
+        if (row["needs_rebase"] is False and (not ci or ci["current"] and ci["state"] == "passed")
+                and (not merge or merge["state"] == "passed")):
+            return "merge"
+    return "wait"
+
+
+PRIORITY = ("feedback", "inspect", "ci", "rebase", "merge", "fixing", "wait", "draft")
 
 
 def request_order(row):
     since = row["agent"]["since"]
-    return readiness(row), since is None, since, -row["iid"]
+    return PRIORITY.index(row["action"]), since is None, since, -row["iid"]
 
 
-def stack(rows, *, strict=False):
-    """Keep ambiguous rows visible in status, but never assign them for editing."""
-    sources = defaultdict(list)
-    for row in rows:
-        if version := row.get("version"):
-            sources[version["source_repository"], version["source_branch"]].append(row["iid"])
-    if strict and any(len(ids) > 1 for ids in sources.values()):
-        raise ValueError("multiple open requests for one source branch")
-    children = defaultdict(list)
-    for row in rows:
-        parent = None
-        if version := row.get("version"):
-            matches = sources[version["target_repository"], version["target_branch"]]
-            if len(matches) == 1 and (strict or matches[0] != row["iid"]):
-                parent = matches[0]
-        row["parent"] = parent
-        children[parent].append(row)
-
-    ordered = []
-    seen = set()
-
-    def visit(row):
-        if row["iid"] in seen:
-            return
-        seen.add(row["iid"])
-        ordered.append(row)
-        for child in children[row["iid"]]:
-            visit(child)
-
-    for row in children[None]:
-        visit(row)
-    for row in rows:
-        if row["iid"] not in seen:  # Break a cycle without losing requests.
-            if strict:
-                raise ValueError("cyclic request dependencies")
-            row["parent"] = None
-            visit(row)
-    return ordered
+def review_order(row):
+    agent = row["agent"]
+    state = agent["state"]
+    rank = (0 if state in activity.ACTIVE else 1 if state == "retry"
+            else 2 if state in ("recheck", "pending") else 3)
+    return rank, agent["since"] is None, agent["since"], row["iid"]
 
 
-def fill(group, state, data, entry, args, links):
+def fill(group, state, data, entry, args, links, ledger=None):
     rows = []
     user = data["user_id"]
+    waiting, history = activity.project(ledger, state, "review")
+    if not args.reviews:
+        fixes, work = activity.project(ledger, state, "autofix")
     for item in data["requests"]:
         own = item["author"]["id"] == user
-        if not own and (args.mine or not entry.maintainer):
+        if (item["draft"] if args.reviews else not own):
             continue
         ref = item["reference"]
         if item.get("warning"):
@@ -149,38 +187,94 @@ def fill(group, state, data, entry, args, links):
                        human=dict(approved=None, open=None))
         else:
             row = summarize(state, item, entry, user, ref, item["approved"])
+        iid, version = row["iid"], row["version"]
+        attempts = activity.current(history[iid], version)
+        queued = waiting.get((iid, version["id"])) if version else None
+        progress(item, state, row["agent"], attempts, queued)
+        if args.reviews:
+            if args.iid:
+                row["history"] = history[iid]
+            rows.append(row)
+            continue
         target = item.get("target_tip")
-        row.update(target_tip=target, needs_rebase=needs_rebase(row["version"], target),
+        row.update(target_tip=target, needs_rebase=needs_rebase(version, target),
                    ci=item.get("ci"), synthetic_ci=item.get("synthetic_ci"))
-        chat = links.get((data["scope"], row["iid"]))
-        if args.json:
-            row["chat_url"] = chat.url if chat else None
-        else:
+        chat = links.get((data["scope"], iid))
+        row["chat_url"] = chat.url if chat else None
+        if not args.json:
             row["chat"] = chat
+        row["autofix"] = activity.autofix(row, fixes, work)
+        row["action"] = decision(row)
+        if args.iid:
+            row["history"] = work[iid]
         rows.append(row)
-    group["merge_requests"] = stack(sorted(rows, key=request_order))
+    if args.reviews:
+        rows.sort(key=review_order)
+    else:
+        rows = stacks.stack(sorted(rows, key=request_order))
+    if args.iid:
+        rows = [r for r in rows if r["iid"] == args.iid]
+        if not rows and not group["errors"]:
+            group["errors"].append(f"{args.iid} is not in this open request view")
+    group["merge_requests"] = rows
 
 
 def status(args):
+    if args.iid is not None and (not args.project or args.iid < 1):
+        raise CheckError("a positive request number requires --project NAME")
     entries = inventory.registered(args.project)
-    # Never hold a SQLite transaction across a network request.
-    results = list(inventory.collect(entries, refresh=args.refresh, required=bool(args.project)))
-    links = chats.links()
+    if args.reviews:
+        entries = {name: entry for name, entry in entries.items() if entry.monitor}
+        if args.project and not entries:
+            raise CheckError(f"{args.project} is not monitored")
+    results = list(inventory.collect(entries, refresh=args.refresh, required=bool(args.project),
+                                     queue=args.reviews, local=args.watch and not args.refresh))
+    links = {} if args.reviews else chats.links()
     groups = []
     try:
-        with mr_journal.reader() as db:
+        with mr_journal.reader() as db, activity.reader() as ledger:
+            latest = activity.last_round(ledger)
             for name, result, error in results:
                 entry = entries[name]
-                group = dict(name=name, maintainer=entry.maintainer, monitor=entry.monitor,
-                             merge_requests=[], errors=[error] if error else [])
+                group = dict(name=name, monitor=entry.monitor, merge_requests=[],
+                             errors=[error] if error else [])
                 groups.append(group)
                 if result:
                     _, project, data = result
                     group.update(forge=project.forge, account=data["user_id"],
-                                 **inventory.age(data))
+                                 kernel_review=project.kernel_review,
+                                 report_language=project.chat_language,
+                                 review_language=project.review_language, **inventory.age(data))
                     state = mr_journal.ReviewJournal(db, data["scope"])
-                    fill(group, state, data, entry, args, links)
+                    fill(group, state, data, entry, args, links, ledger)
     except sqlite3.Error as error:
         raise CheckBlocked(f"cannot read MR state: {error}") from error
     incomplete = any(group["errors"] for group in groups)
-    return dict(status="INCOMPLETE" if incomplete else "PASS", projects=groups)
+    result = dict(status="INCOMPLETE" if incomplete else "PASS", projects=groups,
+                  reviews=args.reviews, watch=args.watch, detail=args.iid,
+                  observed_at=int(time.time()))
+    if args.reviews:
+        result.update(last_round=latest, limits=queue.limits())
+    return result
+
+
+def show(args):
+    from ori.cli import execute
+
+    try:
+        while True:
+            result = execute(args)
+            code = {"PASS": 0, "FAIL": 1}.get(result["status"], 2)
+            if args.json:
+                print(json.dumps(result, sort_keys=True), flush=True)
+            elif result["status"] in ("PASS", "INCOMPLETE"):
+                args.display(result)
+            else:
+                print_result(result)
+            if not args.watch or result["status"] in ("FAIL", "BLOCKED"):
+                return code
+            args.refresh = False
+            sys.stdout.flush()
+            time.sleep(5)
+    except KeyboardInterrupt:
+        return 0

@@ -46,12 +46,17 @@ def add_commands(group):
     review_commands(monitor, review)
     publication = subgroup("publish", "publish a checked branch or verify a publication")
 
-    status = command(actions, "status",
-                     "Show open merge requests and pull requests across projects", mr_status.status)
-    status.add_argument("--mine", action="store_true", help="only requests you authored")
-    status.add_argument("--project", help="only this registered project")
-    status.add_argument("--refresh", action="store_true", help="refresh from the forge first")
-    status.set_defaults(view="ori.mr.table.display")
+    for parent, description in (
+        (actions, "Show your open requests, feedback and autofixes"),
+        (review, "Show review progress for all authors in monitored projects"),
+    ):
+        status = command(parent, "status", description, mr_status.status)
+        status.add_argument("--project", help="only this registered project")
+        status.add_argument("iid", nargs="?", type=int, help="request details (requires --project)")
+        status.add_argument("--refresh", action="store_true", help="refresh from the forge once")
+        status.add_argument("--watch", action="store_true", help="watch local changes every 5s")
+        status.set_defaults(view="ori.mr.table.display", reviews=parent is review,
+                            entrypoint=mr_status.show)
     refresh = command(actions, "sync", "Refresh the shared project inventory", sync)
     refresh.add_argument("--project", help="only this registered project")
     refresh.set_defaults(view="ori.mr.table.display_sync")
@@ -87,11 +92,11 @@ def add_commands(group):
 
 def review_commands(monitor, review):
     def add(name, description, *, display=print_payload, journal=True):
-        actions = monitor if name in {"scan", "next", "status", "release"} else review
+        actions = monitor if name in {"scan", "next", "release"} else review
         parser = command(actions, name, description, run)
         parser.set_defaults(display=display)
         scope = parser
-        if name in ("next", "status"):
+        if name == "next":
             scope = parser.add_mutually_exclusive_group()
             scope.add_argument("--all", action="store_true", help="use all monitored projects")
         if name != "series-brief":
@@ -114,9 +119,6 @@ def review_commands(monitor, review):
     for parser in (scan, take):
         parser.add_argument("--review-existing", action="store_true", help="include baseline MRs")
         parser.add_argument("--include-own", action="store_true", help="also review your own MRs")
-    status = add("status", "show coordinators and all open non-draft MRs")
-    status.set_defaults(view="ori.mr.table.display_monitor")
-    status.add_argument("--refresh", action="store_true", help="refresh from the forge first")
     start = add("start", "claim the current MR and return its review context")
     start.add_argument("iid", type=int)
     start.add_argument("--version", help="require version.id from the queued review")
@@ -133,7 +135,7 @@ def review_commands(monitor, review):
     repeat.add_argument("version", help="version.id from the current snapshot")
     repeat.add_argument("--token", help="switch this chat's active claim to incremental review")
     for parser in (start, repeat, take):
-        parser.add_argument("--worker", help="chat label shown in status")
+        parser.add_argument("--worker", help="review owner label")
     promote = add("promote-full", "expand an incremental review to the full MR")
     promote.add_argument("iid", type=int)
     promote.add_argument("--token", required=True)
@@ -221,8 +223,6 @@ def journal(args):
 
 
 def dispatch(args):
-    if args.command == "status":
-        return mr_queues.status(args)
     if getattr(args, "all", False):
         registry = project_registry.load()
         with journal(args) as db:
