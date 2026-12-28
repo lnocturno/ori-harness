@@ -29,7 +29,7 @@ class BoundMRTest(unittest.TestCase):
         self.adapter = self.enterContext(patch("ori.mr.forge.bind.GitLab"))
 
     def monitor(self, *args, repo=None, status="PASS"):
-        group = "monitor" if args[0] in {"scan", "next", "status", "release"} else "review"
+        group = "monitor" if args[0] in {"scan", "next", "release"} else "review"
         argv = ["mr", group, *args, "--repository", str(repo or self.checkout),
                 "--database", str(self.root / "shared.db"), "--json"]
         with patch.object(sys, "stdout", io.StringIO()) as out:

@@ -17,7 +17,7 @@ import ori.mr.status as mr_status
 import ori.mr.table as mr_table
 from ori import cli as ori_cli
 from ori.agents.chats import ChatRef
-from ori.mr import chats
+from ori.mr import chats, stacks
 from ori.mr.forge.gitlab import GitLab
 from ori.mr.inventory import fetch
 from ori.mr.model import digest
@@ -71,7 +71,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home),
                                      XDG_CONFIG_HOME=str(self.home)))
-        self.entry = LocalProject(self.home, monitor=True, maintainer=True)
+        self.entry = LocalProject(self.home, monitor=True)
         self.api = GitLabFixture()
         self.item = self.api.discussion_snapshot(1)
         self.version = self.item["version"]
@@ -104,7 +104,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.item["diff"]["created_at"] = "2026-01-01T00:00:00Z"
         row = self.summary()
         self.assertEqual(row["agent"]["state"], "recheck")
-        self.assertEqual(row["agent"]["since"], 1767225600)
+        self.assertIsNone(row["agent"]["since"])  # Diff creation is not a queue event.
         self.assertEqual(row["reviewed_version"], self.version)
         self.assertEqual(row["rounds"], 1)
 
@@ -200,15 +200,14 @@ class PersonalStatusTest(unittest.TestCase):
         config.write_text(f'[projects.driver]\nrepository = "{self.home}"\nmonitor = true\n')
         with patch.object(github, "feedback", side_effect=AssertionError):
             self.assertFalse(self.invoke()["projects"][0]["merge_requests"])
-        config.write_text(config.read_text().replace("monitor = true", "maintainer = true"))
-        result = self.invoke("--project", "driver")
-        self.assertFalse(result["projects"][0]["monitor"])
-        row, = result["projects"][0]["merge_requests"]
-        self.assertEqual(row["agent"]["state"], "disabled")
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(ori_cli.main(["mr", "review", "status", "--json"]), 0)
+        row, = json.loads(out.getvalue())["projects"][0]["merge_requests"]
         self.assertFalse(row["mine"])
-        self.assertFalse(self.invoke("--mine")["projects"][0]["merge_requests"])
+        self.assertNotIn("chat", out.getvalue())
+        self.assertFalse(self.invoke()["projects"][0]["merge_requests"])
         github.pr["user"] = VIEWER
-        refreshed = self.invoke("--mine", "--refresh")
+        refreshed = self.invoke("--refresh")
         self.assertTrue(refreshed["projects"][0]["merge_requests"][0]["mine"])
         self.assertFalse(mr_journal.state_file().exists())
         self.assertFalse(github.writes)
@@ -219,8 +218,14 @@ class PersonalStatusTest(unittest.TestCase):
             self.assertEqual(ori_cli.main(["mr", "status", "--json", *args]), code)
         return json.loads(out.getvalue())
 
+    def review(self, *args, code=0):
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(ori_cli.main(["mr", "review", "status", "--json", *args]), code)
+        return json.loads(out.getvalue())
+
     def test_only_the_saved_development_chat_appears_in_status(self):
         github = Fixture()
+        github.pr["user"] = VIEWER
         registry = project_registry.Registry(dict(driver=self.entry))
         self.enterContext(patch("ori.mr.inventory.project_registry.load", return_value=registry))
         self.enterContext(patch.object(LocalProject, "checkout", return_value=self.home))
@@ -256,8 +261,8 @@ class PersonalStatusTest(unittest.TestCase):
         driver = Fixture()
         driver.pr["draft"] = True
         app = FakeGitLab()
-        first = app.add(1, draft=True)
-        app.add(2, draft=True)
+        first = app.add(1, draft=True, author={"id": 1})
+        app.add(2, draft=True, author={"id": 1})
         clients = dict(driver=driver, app=app)
         registry = project_registry.Registry(dict(driver=self.entry, app=self.entry))
 
@@ -294,6 +299,7 @@ class PersonalStatusTest(unittest.TestCase):
     def test_partial_failures_keep_the_request_and_other_projects(self):
         registry = project_registry.Registry(dict(app=self.entry, driver=self.entry))
         github = Fixture()
+        github.pr["user"] = VIEWER
         with (patch("ori.mr.inventory.project_registry.load", return_value=registry),
               patch.object(LocalProject, "checkout", return_value=self.home),
               patch("ori.mr.forge.bind.projects.select", return_value=fixture("driver")),
@@ -312,6 +318,7 @@ class PersonalStatusTest(unittest.TestCase):
     def test_rebase_tracks_each_direct_target_even_with_passing_checks_and_review(self):
         self.complete()
         parent = self.item
+        parent["author"]["id"] = 1
         parent["target_tip"] = self.version["base"]
         parent["ci"] = dict(commit="head", state="passed", current=True, url="pipeline")
         child = dict(parent, iid=2, target_tip="head", ci=None, discussions=[],
@@ -359,9 +366,9 @@ class PersonalStatusTest(unittest.TestCase):
               patch("ori.mr.forge.gitlab.time.sleep") as delay,
               patch("ori.mr.forge.gitlab.subprocess.check_output",
                     side_effect=[failed, failed, b""]) as cli):
-            result = self.invoke("--refresh", code=2)
+            result = self.review("--refresh", code=2)
             self.assertEqual(result["status"], "INCOMPLETE")
-            cached = self.invoke(code=2)
+            cached = self.review(code=2)
             self.assertEqual(cli.call_count, 2)
             delay.assert_called_once()
             self.assertNotIn("private", json.dumps(cached))
@@ -369,7 +376,7 @@ class PersonalStatusTest(unittest.TestCase):
             self.assertIn("HTTP 503", project["errors"][0])
             self.assertIn("discussions", project["errors"][0])
             self.assertEqual(project["merge_requests"][0]["agent"]["state"], "unknown")
-            current = self.invoke("--refresh")
+            current = self.review("--refresh")
             self.assertEqual(current["status"], "PASS")
             self.assertFalse(current["projects"][0]["errors"])
             self.assertEqual(cli.call_count, 3)
@@ -389,25 +396,26 @@ class PersonalStatusTest(unittest.TestCase):
                                              target_repository="same", source_branch=source,
                                              target_branch=target))
 
-        rows = mr_status.stack([row(1, "a", "b"), row(2, "b", "a")])
+        rows = stacks.stack([row(1, "a", "b"), row(2, "b", "a")])
         self.assertEqual([r["parent"] for r in rows], [None, 1])
-        rows = mr_status.stack([row(1, "a", "b"), row(2, "b", "c"), row(3, "b", "d")])
+        rows = stacks.stack([row(1, "a", "b"), row(2, "b", "c"), row(3, "b", "d")])
         self.assertTrue(all(r["parent"] is None for r in rows))
 
     def test_stacks_respect_repository_identity_and_render_links_only_in_terminals(self):
         self.complete()
         row = self.summary()
-        row.update(mine=True, title="Fix\ncontrol\033", web_url="https://example.org/1")
+        row.update(mine=True, action="wait", autofix=idle(), title="Fix\ncontrol\033",
+                   web_url="https://example.org/1")
         child = dict(row, iid=2, reference="!2", mine=False, web_url="https://example.org/2",
                      version=dict(self.version, source_branch="leaf", target_branch="topic",
                                   target_repository=self.version["source_repository"]))
         fork = dict(child, iid=3, reference="!3", web_url="https://example.org/3",
                     version=dict(child["version"], target_repository="fork"))
-        rows = mr_status.stack([child, row, fork])
+        rows = stacks.stack([child, row, fork])
         self.assertEqual([(r["iid"], r["parent"]) for r in rows], [(1, None), (2, 1), (3, None)])
-        group = dict(name="app", maintainer=True, errors=[], merge_requests=rows, forge="gitlab")
+        group = dict(name="app", errors=[], merge_requests=rows, forge="gitlab")
         plain = render([group], width=80, now=0, color=False, links=False)
-        self.assertIn("★ 1", plain)
+        self.assertNotIn("★", plain)
         self.assertIn("└─2", plain)
         self.assertNotIn("\033", plain)
         rich = render([group], width=80, now=0, color=True, links=True)
@@ -417,6 +425,10 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertNotIn("control\033", rich)
 
 
+def idle():
+    return dict(state="idle", chat_url=None, last_error=None)
+
+
 class StatusOrderTest(unittest.TestCase):
     def row(self, iid, state, *, approved=False, opened=0, since=None, target="main"):
         return dict(iid=iid, reference=f"!{iid}", mine=False, title=f"Change {iid}", parent=None,
@@ -424,10 +436,11 @@ class StatusOrderTest(unittest.TestCase):
                                  target_repository="repo", target_branch=target),
                     agent=dict(state=state, since=since, open=int(state == "findings")),
                     human=dict(approved=approved, open=opened), draft=state == "draft",
+                    autofix=idle(), action="draft" if state == "draft" else "wait",
                     rounds=1, web_url=f"https://example.org/{iid}")
 
     def group(self, name, *rows):
-        return dict(name=name, maintainer=False, errors=[], merge_requests=list(rows))
+        return dict(name=name, errors=[], merge_requests=list(rows))
 
     def test_ci_links_and_rebase_labels_keep_unknown_and_absent_results_distinct(self):
         url = "https://example.org/pipeline"
@@ -451,18 +464,16 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual(labels(rich, url), ["✓", "?"])
         self.assertEqual(labels(rich, url + "/merge"), ["M✗"])
 
-    def test_chat_cell_and_ownership_marker_align_across_stacks(self):
+    def test_chat_cells_align_across_personal_stacks(self):
         chat_provider(self)
         chat = ChatRef("example", "development")
         parent = self.row(1, "pending")
         child = dict(self.row(2, "passed"), mine=True, parent=1, chat=chat)
         other = dict(self.row(301, "draft"), mine=True)
-        groups = [dict(self.group("app", parent, child, other), maintainer=True)]
+        groups = [self.group("app", parent, child, other)]
         plain = render(groups, width=80, now=0, color=False, links=False)
         header, _, first, second, third, _, _ = plain.splitlines()
-        self.assertIn("★ └─2", second)
-        self.assertIn("★ 301", third)
-        self.assertEqual(second.index("★"), third.index("★"))
+        self.assertEqual(second.index("└─2"), third.index("301"))
         self.assertEqual(first.index("1"), header.index("MR"))
         start = header.index("Chat")
         for line, cell in [(first, " —  "), (second, " ↗  "), (third, " —  ")]:
@@ -518,7 +529,8 @@ class StatusOrderTest(unittest.TestCase):
         row = dict(self.row(1, "pending"), needs_rebase=True, rounds=9)
         groups = [self.group("engine", row)]
         plain = render(groups, width=50, now=0, color=False, links=False)
-        for value in ("Change 1", "CI", "Rebase ↑ Yes", "Agent ◷ Pending", "Human", "Rounds 9"):
+        for value in ("Change 1", "CI", "Rebase ↑ Yes", "Agent ◷ Pending", "Human", "Autofix",
+                      "Action Wait"):
             self.assertIn(value, plain)
         self.assertLessEqual(max(map(len, plain.splitlines())), 50)
 
@@ -560,18 +572,9 @@ class StatusOrderTest(unittest.TestCase):
             self.assertEqual(len(label) + label.count("界"), size)
             self.assertEqual(rich.count("example://"), 2)
 
-    def test_passed_before_findings_and_waiting_with_drafts_last(self):
-        rows = [
-            self.row(1, "passed", approved=True),
-            self.row(2, "passed", since=1),
-            self.row(3, "passed", opened=1, approved=True),
-            self.row(4, "findings"),
-            self.row(5, "reviewing"),
-            self.row(6, "recheck"),
-            self.row(7, "pending"),
-            self.row(8, "blocked"),
-            self.row(9, "draft", approved=True),
-        ]
+    def test_author_decisions_precede_waiting_and_drafts(self):
+        rows = [dict(self.row(iid, "passed"), action=action)
+                for iid, action in enumerate(mr_status.PRIORITY, 1)]
         self.assertEqual(sorted(reversed(rows), key=mr_status.request_order), rows)
         rows = [self.row(1, "pending", since=10), self.row(3, "pending", since=20),
                 self.row(2, "pending", since=20), self.row(4, "pending")]
@@ -580,21 +583,21 @@ class StatusOrderTest(unittest.TestCase):
     def test_ready_child_stays_below_parent(self):
         rows = [self.row(1, "pending"), self.row(2, "findings", target="1"),
                 self.row(3, "passed", target="1", approved=True), self.row(4, "recheck")]
-        stacked = mr_status.stack(sorted(rows, key=mr_status.request_order))
+        rows[2]["action"] = "merge"
+        stacked = stacks.stack(sorted(rows, key=mr_status.request_order))
         self.assertEqual([(r["iid"], r["parent"]) for r in stacked],
                          [(4, None), (1, None), (3, 1), (2, 1)])
 
     def test_common_columns_numeric_links_and_one_empty_project_summary(self):
         first = self.group("app", self.row(1, "passed"), self.row(2, "draft"))
         last = self.group("long-name", dict(self.row(301, "pending"), reference="#301", mine=True))
-        last["maintainer"] = True
         groups = [first, self.group("unused"), self.group("another"), last]
         plain = render(groups, width=80, now=0, color=False, links=False)
         header, gap, app, child, second_gap, other, _, total, empty = plain.splitlines()
         self.assertEqual(set(gap), {"─"})
         self.assertFalse(second_gap.strip())
         self.assertEqual(header.split(), ["Project", "MR", "Chat", "Title", "CI", "Rebase",
-                                          "Agent", "Human", "Rounds"])
+                                          "Agent", "Human", "Autofix", "Action"])
         self.assertTrue(app.startswith("app "))
         self.assertTrue(child.startswith(" "))
         self.assertTrue(other.startswith("long-name "))
@@ -607,7 +610,7 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual(empty, "No open requests in unused, another")
         term = render(groups, width=80, now=0, color=False, links=True)
         self.assertEqual(labels(term, "https://example.org/301"), ["301"])
-        self.assertIn("★ ", term)
+        self.assertNotIn("★ ", term)
         self.assertEqual(last["merge_requests"][0]["reference"], "#301")
 
     def test_no_header_for_empty_results_and_no_false_empty_on_failure(self):

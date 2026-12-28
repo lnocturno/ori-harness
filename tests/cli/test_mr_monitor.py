@@ -17,21 +17,14 @@ import ori.mr.review.passes as mr_passes
 from ori.mr.forge.gitlab import GitLab, discussion_item, note_item
 from ori.mr.forge.origin import project_from_origin
 from ori.mr.inventory import fetch
-from ori.mr.monitor import Monitor, queue_status
+from ori.mr.monitor import Monitor
 from ori.mr.review.messages import Messages
 from ori.mr.review.session import CLAIM_SECONDS, Review
 from ori.mr.state import digest
-from ori.mr.table import monitor_table
-from ori.ui.console import console
+from ori.mr.status import fill
+from ori.project.registry import LocalProject
 
 MESSAGES = Messages("ru")
-
-
-def status_table(status):
-    out = console()
-    with out.capture() as result:
-        out.print(monitor_table(status))
-    return result.get()
 
 
 def ori_monitor(api, db):
@@ -39,7 +32,11 @@ def ori_monitor(api, db):
 
 
 def queue_view(review):
-    return queue_status(review.state, fetch(review.api, everyone=True))
+    group = dict(errors=[])
+    entry = LocalProject(Path.cwd(), monitor=True, include_own=True)
+    fill(group, review.state, fetch(review.api, everyone=True), entry,
+         Mock(reviews=True, iid=1), {})
+    return group["merge_requests"][0]["agent"]
 
 
 def version(number, base="a", head="b", *, target="develop"):
@@ -1017,38 +1014,31 @@ class InventoryTest(unittest.TestCase):
                                        coverage={"reviewed": ["replica.c"]})
             peer = ori_monitor(self.api, self.db)
             now.return_value += 600
-            status = queue_view(peer)
-            busy, queued = status["merge_requests"]
-            self.assertEqual(queued["action"], "full_review")
-            self.assertEqual(busy["claim_expires_at"], 100 + CLAIM_SECONDS)
-            self.assertEqual(busy["assignment"]["completed_roles"], ["code"])
-            self.assertEqual(busy["assignment"]["worker"], "review-1")
-            self.assertNotIn(owner, json.dumps(status))
-            self.assertNotIn("agent-id", json.dumps(status))
+            busy = queue_view(peer)
+            self.assertEqual(busy["expires_at"], 100 + CLAIM_SECONDS)
+            self.assertEqual(busy["started_at"], 100)
+            self.assertEqual([r["role"] for r in busy["roles"] if r["complete"]], ["code"])
+            self.assertEqual(len(busy["roles"]), 4)
+            self.assertNotIn(owner, json.dumps(busy))
+            self.assertNotIn("agent-id", json.dumps(busy))
+            self.assertNotIn("review-1", json.dumps(busy))
             self.assertFalse(Monitor(peer).initialized())
-            text = status_table(status)
-            for value in ("!1 ", "review-1", "1/4", "10m"):
-                self.assertIn(value, text)
             self.monitor.release(1, owner)
-            unowned = queue_view(peer)["merge_requests"][0]
+            unowned = queue_view(peer)
             self.assertEqual(unowned["reason"], "unfinished")
-            self.assertIsNone(unowned["assignment"]["worker"])
-            self.assertIsNone(unowned["assignment"]["started_at"])
+            self.assertIsNone(unowned["started_at"])
             peer.start(1, worker="review-2")
             item["version"] = version(21, head="next")
-            changed = queue_view(self.monitor)
-            job = changed["merge_requests"][0]["assignment"]
+            job = queue_view(self.monitor)
             self.assertFalse(job["current"])
-            self.assertEqual(job["worker"], "review-2")
+            self.assertEqual(job["state"], "releasing")
             self.assertEqual(job["started_at"], 700)
-            self.assertIn("20->21", status_table(changed))
+            self.assertEqual(job["version"], 20)
 
     def test_status_accepts_claims_without_a_worker_label(self):
         self.api.add(1)
         self.monitor.start(1)
-        status = queue_view(self.monitor)
-        self.assertIsNone(status["merge_requests"][0]["assignment"]["worker"])
-        self.assertIn("plan_passes", status_table(status))
+        self.assertEqual(queue_view(self.monitor)["next_action"], "plan_passes")
 
     def test_start_returns_one_snapshot_and_only_the_ready_round(self):
         item = self.api.add(1)

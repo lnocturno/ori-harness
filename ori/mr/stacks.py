@@ -1,8 +1,50 @@
 """Plan one independent author assignment per tree of open requests."""
 
-from ori.mr import inventory, status
+from collections import defaultdict
+
+from ori.mr import inventory
 from ori.mr import state as mr_journal
 from ori.mr.observations import assess, needs_rebase
+
+
+def stack(rows, *, strict=False):
+    """Keep ambiguous rows visible in status, but never assign them for editing."""
+    sources = defaultdict(list)
+    for row in rows:
+        if version := row.get("version"):
+            sources[version["source_repository"], version["source_branch"]].append(row["iid"])
+    if strict and any(len(ids) > 1 for ids in sources.values()):
+        raise ValueError("multiple open requests for one source branch")
+    children = defaultdict(list)
+    for row in rows:
+        parent = None
+        if version := row.get("version"):
+            matches = sources[version["target_repository"], version["target_branch"]]
+            if len(matches) == 1 and (strict or matches[0] != row["iid"]):
+                parent = matches[0]
+        row["parent"] = parent
+        children[parent].append(row)
+
+    ordered = []
+    seen = set()
+
+    def visit(row):
+        if row["iid"] in seen:
+            return
+        seen.add(row["iid"])
+        ordered.append(row)
+        for child in children[row["iid"]]:
+            visit(child)
+
+    for row in children[None]:
+        visit(row)
+    for row in rows:
+        if row["iid"] not in seen:  # Break a cycle without losing requests.
+            if strict:
+                raise ValueError("cyclic request dependencies")
+            row["parent"] = None
+            visit(row)
+    return ordered
 
 
 def failed_ci(item):
@@ -49,7 +91,7 @@ def assignments(state, data):
 
     groups = []
     heads = {}
-    for row in status.stack(rows, strict=True):
+    for row in stack(rows, strict=True):
         parent = row["parent"]
         if parent is None:
             groups.append([])

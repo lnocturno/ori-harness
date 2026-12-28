@@ -70,7 +70,7 @@ monitor = true
         for config in (
             'report_language = "xx"', 'report_language = true',
             'projects = []', '[monitor]\ninclude_own = "false"', '[monitor]\nall = true',
-            '[projects.lib]\nrepository = "/path"\nmaintainer = "true"',
+            '[projects.lib]\nrepository = "/path"\nmaintainer = true',
             '[projects.bad_name]\nrepository = "/path"', '[projects.lib]\nrepository = "local"',
             '[projects.lib]\nrepository = "/path"\nmonitor = 1',
             '[projects.lib]\nrepository = "/path"\nmonitoring = true',

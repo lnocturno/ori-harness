@@ -5,19 +5,13 @@ from pathlib import Path
 
 from ori.common.cli import command
 
-from . import author, jobs, plan, queue, report, store, tick
+from . import author, jobs, plan, report, store, tick
 
 
 def run(args):
     with store.ledger() as db:
         if args.action == "plan":
             return tick.schedule(db, plan.observe())
-        if args.action == "status":
-            recent = db.execute("SELECT * FROM attempts WHERE ended IS NOT NULL "
-                                "ORDER BY ended DESC, id DESC LIMIT 20")
-            return dict(status="PASS", limits=queue.limits(), pending=store.waiting(db),
-                        active=[store.attempt(row) for row in store.active(db)],
-                        recent=[store.attempt(row) for row in recent])
         if args.action == "tick":
             return tick.run(db)
         if args.action == "report":
@@ -41,7 +35,6 @@ def add_commands(group):
     actions = group.add_subparsers(dest="action", required=True)
     group.set_defaults(display=display)
     command(actions, "plan", "refresh and preview available work", run)
-    command(actions, "status", "list current and recent jobs without contacting the forge", run)
     command(actions, "tick", "reconcile workers and reserve the next launches", run)
     summary = command(actions, "report", "close or read a scheduling round", run)
     summary.add_argument("round", type=int)

@@ -2,32 +2,9 @@
 
 import subprocess
 
-from ori.mr.inventory import age
 from ori.mr.observations import assess
 from ori.mr.review.session import Review, summarize_checkpoint
 from ori.mr.state import mr_write
-
-
-def queue_status(state, data):
-    """Report current leases and progress without observing or reserving any threads."""
-    rows = []
-    errors = []
-    for item in data["requests"]:
-        if item["draft"]:
-            continue
-        if "error" in item:
-            errors.append({k: item[k] for k in ("iid", "reference", "error")})
-            continue
-        assess(state, item, data["user_id"], review_existing=True)
-        version = item["version"] or {}
-        rows.append(dict(
-            iid=item["iid"], reference=item["reference"], version=version.get("id"),
-            target_branch=version.get("target_branch"), reason=item["reason"],
-            action=item["action"], assignment=item["assignment"],
-            claim_expires_at=item["claim_expires_at"],
-        ))
-    return dict(project=data["project"], account=data["user_id"], merge_requests=rows,
-                errors=errors, **age(data))
 
 
 class Monitor:

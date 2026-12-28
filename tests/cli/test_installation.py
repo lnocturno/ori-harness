@@ -434,7 +434,10 @@ executables = ["run"]
     def test_dispatcher_requires_an_explicit_skill_and_the_mr_command_group(self):
         self.installer("setup").check_returncode()
         self.assertFalse(HARNESS_ENTRY_POINTS["ori-mr-dispatcher"])
-        self.assertEqual(self.ori("mr", "dispatcher", "status")["active"], [])
+        self.ori("mr", "review", "status")
+        self.ori("mr", "dispatcher", "status", status="FAIL")
+        self.ori("mr", "monitor", "status", status="FAIL")
+        self.ori("mr", "status", "--mine", status="FAIL")
         self.ori("coordinator", "status", status="FAIL")
         self.ori("dispatcher", "status", status="FAIL")
 

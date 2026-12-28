@@ -123,6 +123,9 @@ class TwoVersionReview(unittest.TestCase):
                 subprocess.run([sys.executable, "-B", FIXTURE, step, root], check=True)
 
             fixture("create")
+            config = Path(temp) / "ori-harness/config.toml"
+            config.parent.mkdir()
+            config.write_text(f'[projects.app]\nrepository = "{root}/app"\nmonitor = true\n')
             env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
                        XDG_CONFIG_HOME=temp, XDG_STATE_HOME=str(root / "state"))
 
@@ -137,7 +140,7 @@ class TwoVersionReview(unittest.TestCase):
                 return json.loads(out)
 
             def monitor(*args, payload=None):
-                group = "monitor" if args[0] in {"scan", "next", "status", "release"} else "review"
+                group = "monitor" if args[0] in {"scan", "next", "release"} else "review"
                 result = run([*MR_CLI, group, *args, "--json"], payload)
                 self.assertEqual(result.pop("status"), "PASS", result)
                 return result
@@ -236,7 +239,9 @@ class TwoVersionReview(unittest.TestCase):
             self.assertEqual(second["previous_version"], previous)
             token = second["token"]
             status = monitor("status")
-            self.assertEqual(status["merge_requests"][0]["assignment"]["worker"], "second")
+            row, = status["projects"][0]["merge_requests"]
+            self.assertEqual(row["agent"]["state"], "delta")
+            self.assertNotIn("second", json.dumps(row))
             self.assertNotIn(token, json.dumps(status))
             self.assertEqual(monitor("next", "--worker", "other")["reason"], "no_work")
             snap = monitor("show", "1", "--token", token)
