@@ -147,10 +147,9 @@ CPUWeight = 100
 | `CPUWeight` | Relative share among competing runs, from 1 to 10000. The default is 100. | `--cpu-weight 50` |
 
 Command-line limits can only lower the host settings. The command-line
-weight replaces the configured weight. Smaller stage pools receive more
-relative weight within a run. The scheduler sizes pools in whole jobs,
-rounding up while systemd enforces the CPU time limit. There is no child
-CPU quota when the full affinity mask fits.
+weight replaces the configured weight. Systemd shares CPU time across
+the stages of a run and enforces the total quota. There is no child CPU
+quota when the full affinity mask fits.
 
 An administrator can limit all concurrent runs together on `oricheck.slice`.
 The harness reads the parent CPU quota and memory limit during the probe
@@ -166,19 +165,30 @@ all hosts. Both default to 8. Override the size for one check with
 and one additional GiB for QEMU. A smaller run budget blocks KUnit.
 Checks without a VM and OSA-K scans ignore the configured VM size.
 
-OSA-K reads the worker count once at startup. The scheduler divides the
+Each independent `ori check` build or test command can use one job per
+physical core in the worker's CPU affinity mask, up to the effective CPU
+budget rounded up and the command's `max_jobs`. Linux reports the logical
+CPUs on each core through `core_cpus_list`. Each CPU with unavailable
+topology counts separately. On a host with 40 threads across 20 cores,
+the module gets `-j20` even when other builds and lint start alongside it.
+A quota of `850%` reduces the pool to nine jobs. This controls parallelism
+without reserving CPUs for any stage.
+
+Lint runs in a private checkout. Its pool also respects the number of
+configured commands and only launches workers for selected commands.
+Each diff Checkpatch stage uses one job. The KUnit VM starts after the
+module build and keeps its configured vCPU count. Within a check, builds,
+test commands and lint have weight 1000, diff Checkpatch has 10000 and
+the guest has 100. Changing the build width leaves these weights unchanged.
+
+OSA-K reads the worker count once at startup. Its planner divides the
 CPU budget among parallel tools with the same prerequisite, rounding up
 and respecting each tool's `max_jobs`. On a 40-CPU host with all seven
 scans, the export and three independent parallel scans each get ten jobs.
 Checkpatch requests one. The three database readers get fourteen jobs
 each as soon as the export completes, even if other scans are still busy.
-These are pool sizes. Linux shares CPU time across the overlapping stages.
+Smaller analyzer pools receive more relative CPU weight within a scan.
 Running multiple projects on one host increases contention and memory use.
-`ori check` also uses a shared run budget. Independent builds start together.
-Each KUnit guest starts as soon as its module build succeeds and keeps the
-configured vCPU count. Lint runs in a private checkout alongside independent
-builds and tests. Its commands share a stage timeout and the run's resource
-limits. If the host is unavailable, no lint commands run.
 
 ## Monitor hosts
 
