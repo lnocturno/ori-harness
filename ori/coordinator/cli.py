@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ori.common.cli import command
 
-from . import author, jobs, plan, queue, store, tick
+from . import author, jobs, plan, queue, report, store, tick
 
 
 def run(args):
@@ -20,6 +20,8 @@ def run(args):
                         recent=[store.attempt(row) for row in recent])
         if args.action == "tick":
             return tick.run(db)
+        if args.action == "report":
+            return report.close(db, args.round)
         if args.action == "start":
             return jobs.start(db, args.id)
         if args.action == "result":
@@ -32,7 +34,7 @@ def run(args):
 
 
 def display(result):
-    print(json.dumps(result, indent=2, ensure_ascii=False))
+    print(result["text"] if "text" in result else json.dumps(result, indent=2, ensure_ascii=False))
 
 
 def add_commands(group):
@@ -41,6 +43,8 @@ def add_commands(group):
     command(actions, "plan", "refresh and preview available work", run)
     command(actions, "status", "list current and recent jobs without contacting the forge", run)
     command(actions, "tick", "reconcile workers and reserve the next launches", run)
+    summary = command(actions, "report", "close or read a scheduling round", run)
+    summary.add_argument("round", type=int)
     bind = command(actions, "bind", "associate a dispatched job with a new chat", run)
     start = command(actions, "start", "claim the assignment in this worker chat", run)
     result = command(actions, "result", "record one unpublished author outcome", run)
