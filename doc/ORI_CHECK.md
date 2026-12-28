@@ -34,29 +34,22 @@ configuration.
 ```sh
 config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/ori-check"
 mkdir -p "$config_dir"
-test -e "$config_dir/config.toml" || cp tools/profiles/config.example.toml "$config_dir/config.toml"
+test -e "$config_dir/config.toml" || cp tools/config.example.toml "$config_dir/config.toml"
 ```
 
 Edit `$config_dir/config.toml`. For a first host you can use
 just these tables. Replace `worker.example.org` with your SSH destination
-or an alias from your SSH configuration. Choose limits for your host.
+or an alias from your SSH configuration.
 
 ```toml
-default = "fast"
+default_host = "primary"
 
 [hosts.primary]
 ssh = "worker.example.org"
-cpus = "auto"
-ram_gib = "auto"
-
-[profiles.fast]
-parallel = 8
-hosts = [{host = "primary"}]
 ```
 
-This minimal profile covers commands without a KUnit guest. The
-[full example](../tools/profiles/config.example.toml) adds guest limits and
-a second profile with tighter limits on a shared host. For scans
+The [full example](../tools/config.example.toml) sets the shared KUnit
+VM size and adds a second host with per-run ceilings. For scans
 keep `vendor/osa-k` at the pinned revision and use Python 3.14+ with
 `compression.zstd`. See [what is transferred](DATA.md#worker-inputs).
 
@@ -107,66 +100,54 @@ the requested revision or `null` for worktree mode. `head` is its starting commi
 Project-defined gitlink fields record additional submodule revisions.
 `working_changes` lists paths that differ between `head` and `snapshot`.
 
-## Choose a profile and hosts
+## Choose a host
 
-In the [example file](../tools/profiles/config.example.toml), `primary`
-and `large` name host tables. The command-line `--target` matches the
-**value of `ssh`** in a host table. Replace the example destinations
-in both the file and commands before running them.
-
-| Example profile | SSH target | Logical CPUs / GiB | Concurrent stages | QEMU vCPUs / GiB |
-| --- | --- | --- | ---: | --- |
-| `fast` (default) | `worker.example.org` | All available CPUs / host RAM less reserve | 8 | 8 / 8 |
-| `shared` | `large.example.org` | 16 / 16 | 4 | 8 / 4 |
-
-`--profile` selects a profile for this run. If you omit it, the runner uses the
-configuration's `default`. Host selection stays within that profile. The first
-available host capable of the entire plan runs every stage. Later hosts are
-fallbacks during admission only. The selected host must
-be able to create a transient systemd slice and run a scope inside it. For checks sharing a compilation
-database, the selected host must also support private mount namespaces. The probe
-records these capabilities in `hosts.json` as `stage_runtime` and `private_mounts`.
-Plans that include KUnit require KVM and QEMU. Repeat `--target` to select
-a subset of the profile's SSH aliases. The TOML `hosts` list sets their order of preference.
+Every invocation of `ori check` or `ori osak` uses one configured host for
+the entire plan. Set `default_host` to the name in a `[hosts.NAME]` table.
+Pass `--host NAME` to choose another host for one invocation. Each name
+must have a unique SSH destination. The runner rejects unknown settings
+and stops if the selected host cannot run the plan.
 
 ```sh
-ori check --profile shared --target large.example.org --ref HEAD
+ori check --host shared --ref HEAD
+ori osak --host primary --ref HEAD
 ```
 
-To use your own VMs, add a `[hosts.NAME]` section for each VM in the local
-configuration. Add a profile listing those hosts in preference order, for example
-`hosts = [{host = "lab_a"}, {host = "lab_b"}]` under `[profiles.lab]` with
-`parallel = 4`. Select it with `--profile lab`.
+The selected host must support a transient systemd slice with a scope inside
+it. A shared compilation database also requires private mount namespaces.
+Plans with KUnit require KVM and QEMU. The controller records the host probe
+in `_worker/capabilities.json`, including `stage_runtime` and `private_mounts`.
 
 Source delivery uses `rsync` over SSH. The controller prepares a Git pack
 for the project and each submodule once per run. The selected host imports the packs and
 checks out the pinned commits, preserving the available history of shallow
 project and submodule clones. A transfer failure is recorded for that host.
 
-Each `[hosts.*]` section defines `ssh`, `cpus` and `ram_gib`. For KUnit, set
-both `guest_cpus` and `guest_mib` or supply the corresponding CLI options.
-Without both limits the host remains eligible for analyzer-only plans and
-the controller skips it for KUnit. An entry in `profiles.*.hosts` can override
-these values for that profile. Unknown host settings in a host table or
-a route cause an error. Set `cpus = "auto"` to use the target's full CPU affinity. Set
-`ram_gib = "auto"` to reserve one sixteenth of physical RAM for the host, rounded
-up to whole GiB (at least 2 GiB). The rest is available to the run.
-A fixed `ram_gib` caps the budget at the smaller of the configured limit and
-physical RAM minus 2 GiB. Host selection and stage admission use that same budget.
-
 ### CPU and memory sharing
 
-Each worker creates a transient slice under `oricheck.slice`. Concurrent runs in
-the same systemd instance have equal CPU weight, regardless of how many stages
-they start. The profile CPU count or the lower `--jobs` limit caps total CPU time
-across a run's stage scopes. Linux can schedule them on any available CPU.
+By default each run can use all CPUs in its affinity mask. The runner
+reserves one sixteenth of physical RAM for the host, rounded up to whole
+GiB with a minimum of 2 GiB. The rest is the run's memory budget.
+These calculations use capacity, independent of current load.
 
-The worker applies the RAM budget to the
-entire run. Stages share memory without individual reservations or limits.
-At full host capacity the slice uses CPU weights alone. The worker gives
-smaller pools more relative weight under contention so a serial scan can
-progress alongside busy compilers. The profile's `parallel` and a lower
-`--parallel` limit stage concurrency independently of pool size.
+Use optional positive integers `max_cpus` and `max_memory_gib` in a host
+table to lower the ceilings for each run. Omit either value for automatic
+sizing. The flags `--max-cpus` and `--max-memory-gib` can lower them further.
+For example, `ori check --host shared --max-cpus 12 --max-memory-gib 12`
+allows up to 12 logical CPUs and 12 GiB. A smaller host budget still wins.
+
+Each worker creates a transient slice under `oricheck.slice`. Concurrent runs
+share CPU time with equal weight. The worker applies `MemoryMax` to the entire
+run and a CPU quota when the run uses fewer CPUs than the affinity mask allows.
+Each run has its own ceilings. Concurrent runs can consume more in aggregate.
+Smaller pools receive more relative CPU weight under contention. Use
+`--parallel N` to limit how many jobs from the plan can run concurrently.
+
+The optional `[kunit]` table sets `cpus` and `memory_gib` for one VM across
+all hosts. Both default to 8. Override the size for one check with
+`--kunit-cpus` and `--kunit-memory-gib`. The guest needs its full vCPU count
+and one additional GiB for QEMU. A smaller run budget blocks KUnit.
+Checks without a VM and OSA-K scans ignore the configured VM size.
 
 OSA-K reads the worker count once at startup. The scheduler divides the
 CPU budget among parallel tools with the same prerequisite, rounding up
@@ -185,14 +166,13 @@ limits. If the host is unavailable, no lint commands run.
 ## Monitor hosts
 
 Use the following commands from any directory. Replace `primary` with a
-host name from `[hosts.NAME]` or its configured SSH target.
+host name from `[hosts.NAME]`.
 
 ```sh
 ori host config
-ori host config --profile shared --extended
 ori host doctor
 ori host doctor primary --extended
-ori host doctor --project scst --profile shared
+ori host doctor shared --project scst
 ori host doctor --osak
 ori host doctor primary --osak --project scst
 ori host status
@@ -202,30 +182,20 @@ ori host stats --since 7d
 ori host stats --since 24h --hourly
 ```
 
-### Check profile limits and access
+### Inspect the host configuration
 
-`config` reads the local host configuration and reports. The first
-table shows the host defaults. The second shows each profile's candidates
-in selection order after applying overrides. A star marks the default
-profile. Use `--profile NAME` to see just its routes and hosts.
-
-- **LIMIT** is the CPU and RAM setting. **GUEST** is the KUnit guest size.
-  **PARALLEL** caps concurrent stages within a run.
-- **Last seen** is the CPU affinity count and whole GiB of RAM from the
-  last local report with capacity data for that target. Check the report
-  time. A dash means no observation. **Est. budget** applies the runner's
-  CPU ceiling and RAM reserve to that observation.
-- With `--extended`, **LIVE** and **Live budget** use fresh SSH readings
-  from the selected hosts. Budgets are upper bounds. Project limits,
-  command options and available memory may reduce
-  what a run can use.
+`ori host config` reads only the local TOML file. It shows the default
+host, the shared KUnit VM size and one row per host. **Host** names the
+entry for `--host`. **SSH target** is its connection destination. **Max CPUs**
+and **Max RAM GiB** are [per-run ceilings](#cpu-and-memory-sharing).
+An omitted ceiling appears as `auto` in the table and `null` in JSON.
 
 ### Compare readiness
 
 `ori host doctor` opens one SSH connection per distinct target in parallel.
 Hosts are columns. A check mark means ready, a cross means blocked and `?`
 means unknown. Narrow terminals show successive groups of hosts. **Ready**
-counts eligible routes across the whole selection. Use `NO_COLOR=1` to disable
+counts eligible hosts across the whole selection. Use `NO_COLOR=1` to disable
 colors. Redirected output is plain text.
 
 - **SSH** reports connectivity. **Runtime** checks common tools, workspace
@@ -239,8 +209,7 @@ colors. Redirected output is plain text.
   the host could not be inspected. Other problems list affected projects.
 - Use `--project NAME` to compare individual jobs, including KUnit guest
   limits. The final row combines those prerequisites with the common runtime.
-  `--profile NAME` applies route overrides and selection order. Each route is
-  evaluated independently. A profile can run with just one ready host.
+  The doctor checks the configured VM size against each host’s budget.
 
 `--osak` compares installed versions. **Bundled** means the host supplies Git,
 Perl and `diff` for the kit's Checkpatch. The kit supplies the script and
@@ -259,7 +228,7 @@ overrides, variants and shared build requirements. A count such as `7/7 !`
 means all tools are present but another requirement blocks execution.
 See the problem column for the reason. A question mark indicates incomplete inspection.
 
-`--json` returns each route's access, runtime and project decisions, selected
+`--json` returns each host’s access, runtime and project decisions, selected
 jobs and analyzer inventory. Each issue records its scope, project, stage,
 requirement, state and detail. Local planning errors appear in `project_errors`.
 A known missing requirement gives `FAIL` and exit code 1. Incomplete inspection
@@ -308,7 +277,7 @@ come from local reports on this workstation, ordered by summary file time.
 
 `stats` works offline. The default window is seven days. Use a positive
 number of minutes, hours or days with `--since`. The command reads current
-schema summaries for assigned runs started in the window under the default
+schema summaries for runs started in the window under the default
 `ori-check` and `ori-osak` state directories. Reusing an existing report
 adds no run. Custom output directories, unfinished attempts without a summary
 and runs from other workstations are outside this history.
@@ -321,10 +290,9 @@ and runs from other workstations are outside this history.
   **BUSY %** averages those samples. **≥90%** counts samples at or above
   90% busy. **Min GiB** and **PSI** show the lowest available memory and
   mean pressure readings. `--hourly` breaks them down by local hour.
-  The worker records samples in `hosts/N/usage.jsonl` during execution only.
+  The worker records samples in `_worker/usage.jsonl` during execution only.
   Intervals without measurements provide no evidence about idle capacity.
-- Duration and resource tables repeat the project, scope, profile and job limits.
-  Each project row groups a scope, profile, CPU budget, stage concurrency
+- Duration and resource tables group runs by project, scope, CPU budget, stage concurrency
   limit and stage inventory. **P50/P90/P95** describe successful end-to-end
   durations. **CPU** is the median of those runs' average CPU counts.
   **LAST** counts which stages finished last on successful runs.
@@ -355,7 +323,7 @@ The CLI runs analysis and produces reports without editing the source.
 
 ```sh
 ori osak plan --ref HEAD --format json
-ori osak --ref HEAD --profile fast --fresh
+ori osak --ref HEAD --host primary --fresh
 ori osak --ref HEAD --only csa,clang-tidy
 ori osak --ref HEAD --only smatch
 ori report verify --require osak --head "$(git rev-parse HEAD)"
@@ -425,17 +393,15 @@ for offline verification.
 Reports live under `$XDG_STATE_HOME` (default `~/.local/state`) in a
 directory named after the command.
 `--output DIR` selects a parent directory outside the checked worktree. During the
-run, `progress.json` lists expected stages, host assignments and results received
+run, `progress.json` lists expected stages, the SSH target and results received
 so far. The controller records the resolved stages and dependencies in
-`input.json` before host admission and adds the selected host identity
-before dispatch. Both `input.json` and `summary.json` identify the `project`.
+`input.json` with the host name and SSH target before admission. Both `input.json` and `summary.json` identify the `project`.
 The selected host, remote path and effective limits go into
 `assignment.json`. After the run, `summary.json` records the overall status and any problems.
 If setup stops before a normal report is available, check for `harness-error.json`.
 
-If a host is unavailable before the run, `hosts.json` records the reason. The run
-can still pass if another host can perform the entire plan and cleanup succeeds
-on every attempted host. During execution Ctrl+C requests cancellation and
+If host admission fails, `report.txt` records the reason and the run ends
+with `INCOMPLETE`. During execution Ctrl+C requests cancellation and
 allows the worker to return partial evidence before cleanup. The controller
 returns 130. A disconnect after assignment ends the run.
 The report retains confirmed results, marks missing completions as
@@ -540,8 +506,9 @@ paths. Inspect `comparison.differences` separately from diagnostic changes.
 
 Use `--reuse` to return the latest applicable PASS or FAIL. A miss or
 incomplete attempt starts a new run. Use `--fresh` after repairs. A clean
-committed snapshot, matching plan, execution digest, profile, host settings
-and verified evidence are required. The base must match for `ori check`.
+committed snapshot, matching plan, execution digest, host name, SSH target,
+run settings and verified evidence are required. Changes to other hosts have
+no effect on reuse. The base must match for `ori check`.
 The runner also checks the host fingerprint and applicable probe results.
 
 Project check reports live at `$XDG_STATE_HOME/ori-check/PROJECT/SHA/`.
@@ -565,7 +532,8 @@ The [finalization](../skills/ori-series-finish/SKILL.md) and
 
 To verify a committed PASS locally, supply the final SHA and series base.
 Use `--require osak` for an analyzer report and include `--only` only for
-the original named selection.
+the original named selection. Use `--host NAME` to require a specific host
+name in the recorded result.
 
 ```sh
 ori report verify DIR --head SHA --base BASE

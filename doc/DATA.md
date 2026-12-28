@@ -75,8 +75,8 @@ also use the pinned OSA-K kit. The host executes the project's commands.
 An execution workspace is temporary. Logs and collected evidence return
 to the workstation. Inspect the report for cleanup failures.
 
-[`ori host config`](ORI_CHECK.md#check-profile-limits-and-access) reads local
-configuration and reports. Its `--extended` mode reads capacity over SSH.
+[`ori host config`](ORI_CHECK.md#inspect-the-host-configuration) reads only
+the local configuration file.
 `ori host doctor` sends a Python probe in memory, selected tool and package
 names and any required analyzer variant digests. It checks the workspace and available host resources,
 tests transient systemd limits and, for shared exports, checks private mount

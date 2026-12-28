@@ -131,7 +131,7 @@ ori check plan --ref HEAD
 
 Expect `project` to be `ori-harness`, `base_branch` to be `main` and
 the plan to contain worker stages `lint` and `python`. Planning runs
-without a host profile. You can now [develop a patch](AGENT_WORKFLOW.md#develop-a-patch)
+without a host configuration. You can now [develop a patch](AGENT_WORKFLOW.md#develop-a-patch)
 on a local topic. Keep the installed checkout on `main` while working
 in separate worktrees. It serves every chat using those links.
 
@@ -221,7 +221,7 @@ test logins or contact hosts.
 
 **Example.** A new harness clone with no host configuration can show `dev: PASS`
 and `check: BLOCKED`. Local development works. Configure the
-[host profile](ORI_CHECK.md#install-on-the-workstation) before running
+[host configuration](ORI_CHECK.md#install-on-the-workstation) before running
 `ori check`. The same missing prerequisite blocks `merge` and, for projects
 that support it, `publish`.
 
@@ -233,7 +233,7 @@ that support it, `publish`.
 | No matching local branch | Check `git branch --list` and the configured branch. A remote-tracking ref alone cannot serve as the registered local branch. |
 | Missing kernel review material | In the harness clone run `git submodule update --init --checkout vendor/review-prompts`. |
 | Native job waiting | Return to the coordinating chat with the job ID. See [native handoff](CONFIGURATION.md#how-a-new-run-chooses-a-model). |
-| Runner cannot select a host | Check the exact `ssh` value, profile and `hosts.json` in the [report](ORI_CHECK.md#read-the-result). |
+| Runner cannot use a host | Check `ori host config`, `ori host doctor NAME` and the [report](ORI_CHECK.md#read-the-result). |
 
 For a text report from the harness checkout use
 `python3 install.py check-setup --repo PATH`. Supply the same `--bin-dir`
