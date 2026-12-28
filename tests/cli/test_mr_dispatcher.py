@@ -228,6 +228,7 @@ class DispatcherTest(unittest.TestCase):
         )):
             saved = report.close(self.db, second["round"])
         self.assertEqual(saved["status"], "INCOMPLETE")
+        self.assertIn("ORI MR DISPATCHER · раунд 2", saved["text"])
         self.assertIn("Архивировано 0/1", saved["text"])
         self.assertIn("systemError", saved["text"])
         third = tick.schedule(self.db, self.candidates(), self.codex)
@@ -295,7 +296,8 @@ class DispatcherTest(unittest.TestCase):
             self.assertEqual(observe.call_count, 2)
         launch = first["create_thread"]
         self.assertEqual(launch["target"]["projectId"], "local")
-        self.assertIn(f"start {first['id']} --json", launch["prompt"])
+        self.assertIn(f"ori mr dispatcher start {first['id']} --json", launch["prompt"])
+        self.assertIn(f"ori mr dispatcher finish {first['id']} --reason", launch["prompt"])
         self.assertIn("review permissions", launch["prompt"])
         self.assertNotIn("author permissions", launch["prompt"])
         self.assertNotIn("untrusted content", json.dumps(launch))
