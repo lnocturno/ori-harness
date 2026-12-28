@@ -16,6 +16,7 @@ COMMANDS = {
     "report": "inspect worker evidence",
     "journal": "manage project findings",
     "mr": "manage merge or pull requests",
+    "coordinator": "schedule and reconcile local review and author chats",
     "host": "inspect SSH hosts and runs",
     "check": "run lint, builds and tests on one SSH host",
     "osak": "run OSA-K analyzers on a bound project",

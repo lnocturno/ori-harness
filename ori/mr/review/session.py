@@ -15,6 +15,10 @@ from ori.mr.threads import ThreadJournal, completion_marker, discussion_evidence
 CLAIM_SECONDS = 2 * 60 * 60
 
 
+class StaleReview(ValueError):
+    """The requested revision is no longer reviewable."""
+
+
 def dispatch(plan, *, recording=False):
     """Only hand off the cause index when the second round is dispatchable."""
     step = mr_plan.next_step(plan, recording=recording)
@@ -87,10 +91,11 @@ class Review:
             or str(item["version"]["id"]) != str(version_id)
         ):
             ref = self.api.reference(item["iid"])
-            raise ValueError(f"{ref} is not ready at version {version_id}, scan again")
+            raise StaleReview(f"{ref} is not ready at version {version_id}, scan again")
 
     @mr_write
-    def start(self, iid, version_id=None, *, again=False, worker=None):
+    def start(self, iid, version_id=None, *, again=False, worker=None,
+              include_own=True, review_existing=True):
         """Return one observed snapshot and acquire only a current, eligible MR."""
         item = self.api.review_snapshot(iid)
         if version_id is not None:
@@ -100,7 +105,8 @@ class Review:
         if item["draft"] or item["state"] != "open" or not version:
             result = dict(claimed=False, reason=self.describe(item)["reason"])
         else:
-            result = self.acquire(item, again=again, context=True, worker=worker)
+            result = self.acquire(item, again=again, context=True, worker=worker,
+                                  include_own=include_own, review_existing=review_existing)
         if not result["claimed"]:
             return {**self.context(item), **result, "next_action": "stop"}
         return result

@@ -1,0 +1,121 @@
+"""Derive review and author work from the same observation of each project."""
+
+from collections import Counter
+from dataclasses import dataclass
+
+from ori.mr import inventory, stacks
+from ori.mr import state as journal
+from ori.mr.model import digest
+from ori.mr.observations import assess
+from ori.project import registry
+
+
+@dataclass(frozen=True)
+class Task:
+    kind: str
+    project: str
+    scope: str
+    iid: int
+    members: tuple
+    version: str
+    key: str
+    title: str
+
+    def identities(self):
+        return {(self.scope, iid) for iid in self.members}
+
+
+def candidates(name, entry, project, data, state):
+    """Retain the monitor filters. Author work has a separate project scope."""
+    scope = data["scope"]
+    prefix = "#" if project.forge == "github" else "!"
+    reviews, fixes, busy = [], [], set()
+    rows = {r["iid"]: r for r in data["requests"]}
+    for iid, row in rows.items():
+        if row["draft"] or row.get("error"):
+            continue
+        assess(state, row, data["user_id"], review_existing=entry.review_existing,
+               include_own=entry.include_own)
+        if row["claim_expires_at"]:
+            busy.add((scope, iid))
+        if not entry.monitor or not row["review_needed"]:
+            continue
+        version = row["version"]["id"]
+        # Progress in a partial round is not new work. A follow-up on the same
+        # revision can be prompted by a reply or a missing completion note.
+        follow_up = None
+        if row["action"] == "follow_up":
+            follow_up = sorted((d["id"], d["fingerprint"]) for d in row["discussions"]
+                               if d["agent_created"])
+        key = digest([scope, iid, version, row["action"], follow_up])
+        reviews.append(Task("review", name, scope, iid, (iid,), version, key,
+                            f"REVIEW {name} {prefix}{iid}"))
+
+    if {"dev", "series", "check", "publish"}.issubset(project.capabilities):
+        for group in stacks.assignments(state, data):
+            if any(r["reason"] in ("target_moved", "blocked_missing_threads") for r in group):
+                continue
+            root = group[0]
+            members = tuple(r["iid"] for r in group)
+            # Do not keep resending an unchanged stack after a no-op, declined
+            # finding or infrastructure failure. Ignore reservations and ages.
+            inputs = []
+            for r in group:
+                item = rows[r["iid"]]
+                threads = sorted((d["id"], d["fingerprint"]) for d in item["discussions"]
+                                 if d["id"] in r["threads"])
+                inputs.append([r["iid"], r["version"]["id"], r["target_tip"],
+                               r["failed_ci"], threads, r["review_started"]])
+            iid = root["iid"]
+            job = Task("autofix", name, scope, iid, members, root["version"]["id"],
+                       digest([scope, inputs]), f"AUTOFIX {name} {prefix}{iid}")
+            fixes.append((job, group))
+    return reviews, fixes, busy
+
+
+def observe():
+    entries = registry.load().projects
+    reviews, fixes, busy, errors = [], [], set(), []
+    for name, result, error in inventory.collect(entries, refresh=True, sync_monitored=True):
+        if error or not result:
+            errors.append(f"{name}: {error or 'no inventory'}")
+            continue
+        _, project, data = result
+        try:
+            with journal.reader() as db:
+                state = journal.ReviewJournal(db, data["scope"])
+                if entries[name].monitor and not db.execute(
+                    "SELECT 1 FROM initialized WHERE scope=?", (data["scope"],)
+                ).fetchone():
+                    raise ValueError("establish the review baseline with ori mr monitor scan")
+                jobs, groups, claims = candidates(name, entries[name], project, data, state)
+            reviews.extend(jobs)
+            fixes.extend(groups)
+            busy.update(claims)
+            errors.extend(f"{name} {row['iid']}: {row['error']}" for row in data["requests"]
+                          if row.get("error"))
+        except inventory.ERRORS as exc:
+            errors.append(f"{name}: {exc}")
+    return reviews, fixes, busy, errors
+
+
+def select(reviews, fixes, busy, active, limits):
+    """Reserve a whole tree for one author. Let already running reviews drain."""
+    counts = Counter(j.kind for j in active)
+    occupied = set(busy)
+    for task in active:
+        occupied.update(task.identities())
+    selected = []
+    for task in [*fixes, *reviews]:
+        members = task.identities()
+        conflict = not members.isdisjoint(occupied)
+        if task.kind == "autofix":
+            occupied.update(members)
+        if conflict or counts[task.kind] >= limits[task.kind]:
+            continue
+        if len(active) + len(selected) >= limits["total"]:
+            break
+        selected.append(task)
+        occupied.update(members)
+        counts[task.kind] += 1
+    return selected
