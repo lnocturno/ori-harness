@@ -4,7 +4,6 @@ import fcntl
 import json
 import os
 import select
-import shutil
 import stat
 import time
 from pathlib import Path
@@ -54,14 +53,7 @@ def active_runs(parent):
 def snapshot(host):
     workspace = Path("/var/tmp")
     runs, missing = active_runs(workspace / f"ori-check-runs-{os.getuid()}")
-    sample = dict(**host.sample(), runs=runs, missing=missing)
-    try:
-        disk = shutil.disk_usage(workspace)
-    except OSError as exc:
-        sample.update(disk_free_bytes=None, disk_total_bytes=None, disk_error=str(exc))
-    else:
-        sample.update(disk_free_bytes=disk.free, disk_total_bytes=disk.total)
-    return sample
+    return dict(**host.sample(), runs=runs, missing=missing)
 
 
 def serve(host, watch):

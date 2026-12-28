@@ -156,14 +156,19 @@ def display_stats(result, hourly):
     if not result["hosts"]:
         out.print(text("No matching reports.", "muted"))
     for host in result["hosts"]:
-        out.print(text(host["target"], "heading"))
+        out.print(text(host["target"], "heading"),
+                  text("· available RAM and free disk in GiB", "muted"))
         saturated = host["saturated_samples"] if host["samples"] else "—"
         totals = (duration(host["active_seconds"]), duration(host["concurrent_seconds"]),
                   host["peak_runs"], host["samples"], number(host["busy_percent"]), saturated,
-                  gib(host["minimum_available_bytes"]), pressure(host["pressure"]))
-        headers = ("Active", "Overlap", "Peak runs", "Samples", "Busy %", "≥90%", "Min GiB",
-                   "PSI % CPU/Mem/IO")
-        out.print(grid(headers, [totals], right=range(8), width=out.width))
+                  gib(host["minimum_available_bytes"]), gib(host["minimum_disk_free_bytes"]),
+                  pressure(host["pressure"]))
+        headers = ("Active", "Overlap", "Peak runs", "Samples", "Busy %", "≥90%", "Min RAM",
+                   "Min disk", "PSI % CPU/Mem/IO")
+        out.print(grid(headers, [totals], right=range(9), width=out.width))
+        if host["disk_samples"] < host["samples"]:
+            out.print(text(f"Disk readings in {host['disk_samples']}/{host['samples']} samples",
+                           "warning"))
         if host["damaged_samples"]:
             count = host["damaged_samples"]
             out.print(text(f"Unreadable host samples skipped: {count}", "warning"))
@@ -201,9 +206,11 @@ def display_stats(result, hourly):
         if hourly and host["hours"]:
             out.print()
             out.print(text("Host measurements during checks and scans", "heading"))
-            headers = ("Hour", "Samples", "Busy %", "≥90%", "Min GiB", "PSI % CPU/Mem/IO")
+            headers = ("Hour", "Samples", "Busy %", "≥90%", "Min RAM", "Min disk",
+                       "PSI % CPU/Mem/IO")
             samples = [(row["hour"], row["samples"], number(row["busy_percent"]),
                         row["saturated_samples"], gib(row["minimum_available_bytes"]),
-                        pressure(row["pressure"])) for row in host["hours"]]
-            out.print(grid(headers, samples, right=range(1, 6), width=out.width))
+                        gib(row["minimum_disk_free_bytes"]), pressure(row["pressure"]))
+                       for row in host["hours"]]
+            out.print(grid(headers, samples, right=range(1, 7), width=out.width))
         out.print()
