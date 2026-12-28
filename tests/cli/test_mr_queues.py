@@ -91,6 +91,31 @@ repository = "/missing"
         self.assertEqual(table.count("!1"), 2)
         self.assertFalse(self.db.exists())
 
+    def test_review_order_and_group_labels_do_not_depend_on_the_active_claim(self):
+        older = "2026-01-02T03:00:00+03:00"
+        newer = "2026-01-02T01:00:00Z"
+        author = dict(id=3, username="alice")
+        self.app.items[1].update(author=dict(id=2, username="Bob"), created_at=older)
+        for iid, created in ((2, newer), (8, older), (6, older), (5, None)):
+            self.app.add(iid, author=author, created_at=created)
+        self.library.items[1]["author"] = dict(id=2, username="Bob")
+        for active in (False, True):
+            if active:
+                self.cli("start", "1", "--repository", str(self.app.repo))
+            app, lib = self.cli("status")["projects"]
+            self.assertEqual([r["iid"] for r in app["merge_requests"]], [6, 8, 2, 5, 1])
+            self.assertEqual(lib["name"], "lib")
+            output, _ = self.cli("status", table=True)
+            lines = [line.split() for line in output.splitlines() if "!" in line]
+            self.assertEqual([next(c for c in line if c.startswith("!")) for line in lines],
+                             ["!6", "!8", "!2", "!5", "!1", "!1"])
+            self.assertEqual(lines[0][:3], ["app", "alice", "!6"])
+            self.assertEqual(lines[3][:2], ["!5", "—"])
+            self.assertEqual(lines[-2][:2], ["Bob", "!1"])
+            self.assertEqual(lines[-1][:3], ["lib", "Bob", "!1"])
+            self.assertEqual(output.count("alice"), 1)
+            self.assertFalse(output.split("lib ", 1)[0].splitlines()[-1].strip())
+
     def test_watch_never_polls_the_forge_after_initial_refresh(self):
         with patch("ori.mr.status.time.sleep", side_effect=[None, KeyboardInterrupt]):
             with patch.object(sys, "stdout", io.StringIO()) as out:

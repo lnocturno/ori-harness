@@ -124,6 +124,7 @@ class InventoryTest(unittest.TestCase):
         def response(document, variables):
             result = query(document, variables)
             if "query OpenRequests" in document:
+                self.assertIn("createdAt", document)
                 self.assertIn("statusCheckRollup", document)
                 self.assertIn("potentialMergeCommit", document)
                 pr, = result["data"]["repository"]["pullRequests"]["nodes"]
@@ -135,6 +136,7 @@ class InventoryTest(unittest.TestCase):
               patch.object(api, "parents_of", side_effect=AssertionError)):
             before = fetch(api, everyone=True)
             row, = before["requests"]
+            self.assertEqual(row["created_at"], "2026-02-01T10:00:00Z")
             self.assertEqual(row["ci"], dict(
                 commit="head", state="failed", current=True,
                 url="https://github.com/example/driver/commit/head/checks",
@@ -164,6 +166,7 @@ class InventoryTest(unittest.TestCase):
         with (patch.object(api, "read_api", return_value=response),
               patch.object(api, "parents_of", wraps=api.parents_of) as parents):
             before = fetch(api, everyone=True)
+            self.assertEqual(before["requests"][0]["created_at"], "2026-01-01T03:00:00+03:00")
             self.assertEqual(before["requests"][0]["ci"], dict(
                 commit="head", current=True, state="running",
                 url="https://lab/group/driver/-/pipelines/1",
@@ -264,6 +267,7 @@ class InventoryTest(unittest.TestCase):
         payload = json.loads(first.kwargs["input"])
         self.assertIn("query Inventory", payload["query"])
         self.assertIn("headPipeline", payload["query"])
+        self.assertIn("createdAt", payload["query"])
         self.assertEqual(payload["variables"], dict(path="group/driver", after=None))
         delay.assert_called_once()
 
