@@ -458,6 +458,12 @@ except BrokenPipeError:
         self.assertIn("workspace startup timed out", report["errors"][0]["message"])
         self.assertTrue(all(row["state"] == "INCOMPLETE" for row in report["stages"]))
 
+    def test_unwritable_telemetry_cannot_change_a_passing_verdict(self):
+        with patch.object(controller.telemetry, "dump", side_effect=OSError("disk full")) as save:
+            report = self.check_host()
+        save.assert_called_once()
+        self.assertEqual(report["state"], "PASS")
+
     def test_failed_probe_cleanup_preserves_both_errors(self):
         error = "remote workspace cleanup unconfirmed"
         report = self.check_host(timeout=True, cleanup_error=RuntimeError(error))
@@ -675,6 +681,11 @@ for _ in range(60):
                  "plugin": "INCOMPLETE", "cli": "INCOMPLETE", "kernel": "INCOMPLETE"},
             )
             self.assertIn("vm: transport lost", (out / "report.txt").read_text())
+            record = controller.telemetry.read(out / "telemetry.json")
+            self.assertEqual(record["state"], "INCOMPLETE")
+            self.assertEqual(record["kunit"], SIZE)
+            self.assertEqual({s["name"] for s in record["stages"]}, set(report["expected"]))
+            self.assertNotIn("reason", record["stages"][0])
 
     def test_guardian_reaps_only_unlocked_workspace_leases(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
