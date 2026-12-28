@@ -22,6 +22,7 @@ class Task:
     title: str
     url: str
     head: str
+    targets: tuple = ()
 
     def identities(self):
         return {(self.scope, iid) for iid in self.members}
@@ -80,7 +81,9 @@ def candidates(name, entry, project, data, state, *, errors=None):
             iid = root["iid"]
             job = Task("autofix", name, scope, iid, members, root["version"]["id"],
                        digest([scope, inputs]), f"AUTOFIX {name} {prefix}{iid}",
-                       root["web_url"], root["version"]["head"])
+                       root["web_url"], root["version"]["head"],
+                       tuple((r["iid"], r["version"]["id"], r["version"]["head"], r["parent"])
+                             for r in group if r["review_started"]))
             fixes.append((job, group))
     return reviews, fixes, busy
 

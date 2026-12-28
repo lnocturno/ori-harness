@@ -3,6 +3,7 @@
 import json
 import re
 import shutil
+import time
 from pathlib import Path
 
 from ori.agents.execution import write_prompt
@@ -224,5 +225,7 @@ def prepare(review, iid, token, project, options):
         )))
     with review.db:
         active["issued"] = ready
+        for role in ready:
+            active["passes"].setdefault("issued_at", {}).setdefault(role, int(time.time()))
         review.state.save_plan(iid, token, active)
     return dict(next_action="dispatch", tasks=tasks, assigned_paths=paths)

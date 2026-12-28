@@ -176,6 +176,7 @@ class DispatcherTest(unittest.TestCase):
         self.event(THREAD, "task_complete")
         entry, = tick.schedule(self.db, self.candidates(), self.codex)["finished"]
         self.assertEqual(entry["state"], "DONE")
+        self.assertGreater(entry["review"].pop("completed_at"), 0)
         self.assertEqual(entry["review"], dict(action="full_review", published=0, resolved=0,
                                                reviewed=1, total=1))
         self.assertFalse(entry["released"])
