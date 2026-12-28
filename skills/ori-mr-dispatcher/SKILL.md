@@ -21,11 +21,10 @@ review, edit, change settings or use subagents.
    terminal turn and no activity. Skip pinned, live, uncertain or unrelated
    chats and the dispatcher itself. Never stop a worker.
 3. For each `launch` check that the target is this local Desktop project.
-   Pass its `create_thread` object unchanged to `codex_app.create_thread`
-   once. Immediately run `ori mr dispatcher bind ID UUID --json` with the
+   Pass its `create_thread` object unchanged to `codex_app.create_thread`.
+   Immediately run `ori mr dispatcher bind ID UUID --json` with the
    attempt ID and returned chat UUID. Continue after individual errors.
-   Never repeat an uncertain launch or a denied request. Do not wait for
-   workers to finish.
+   Do not wait for workers to finish.
 4. Always run `ori mr dispatcher report ROUND` with the saved number, even
    after Desktop errors or an empty round. Return the complete report
    verbatim, including links, numbers and line breaks. Exit code 2 still

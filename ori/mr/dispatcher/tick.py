@@ -20,7 +20,6 @@ take other work, approve, merge or close requests.
 Successful operations record their own results. If interrupted after a
 successful start, run `ori mr dispatcher finish {id} --reason TEXT --json` in
 the scheduling directory. Give a brief cause without secrets or forge text.
-For a policy denial use cyber_policy. Never retry a denied operation.
 Report requests, revisions, links, checks and unfinished work in Russian.
 
 User instructions for this assignment
