@@ -294,9 +294,10 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
         if role == "threads":
             raise ValueError("only the delta reviewer reports incremental file coverage")
         file_coverage(passes["paths"], [coverage])
-        if role in {"series", "delta"}:
+        assigned = passes.get("assigned_paths", {}).get(role)
+        if assigned is not None or role in {"series", "delta"}:
             accounted = set(coverage["reviewed"]) | coverage.get("skipped", {}).keys()
-            if accounted != set(passes["paths"]):
+            if accounted != set(assigned if assigned is not None else passes["paths"]):
                 raise ValueError(
                     f"report every path as reviewed or skipped with a reason in the {role} pass"
                 )

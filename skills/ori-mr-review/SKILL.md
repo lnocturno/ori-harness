@@ -78,7 +78,7 @@ reviewers before dispatching the returned assignment. Use a full review if eithe
 Use `ori mr review start IID --version VERSION_ID --again` for an explicitly requested full repeat.
 To continue an unfinished review, use ordinary `start` or the next poll's claim.
 
-After `repeat` and before each subsequent round refresh with `ori mr review show IID --token TOKEN`.
+After `repeat` refresh with `ori mr review show IID --token TOKEN`.
 Claimed refreshes skip CI. Use unclaimed `show IID` for fresh CI evidence and
 check its revision before citing results. The monitor validates the claim,
 target and version on each write.
@@ -102,7 +102,8 @@ other blocker prevents progress now, follow [Interrupted reviews](#interrupted-r
   reports `kernel_review=true` and a full review affects production behavior
   in the Linux kernel (including shared code built into a kernel module).
   Use `standard` otherwise. Apply the same restriction to drafts.
-- `dispatch` — launch only `ready_roles` at a round boundary. Run them in parallel.
+- `dispatch` — prepare the [shared brief](#shared-reviewer-brief) at a round boundary.
+  Run only the returned roles in parallel.
 - `wait` — collect the remaining replies. Never relaunch a running role,
   including when refreshing the snapshot during a round.
 - `reconcile` — handle findings and discussions before completion.
@@ -113,7 +114,7 @@ After each result arrives, run
 Pipe a JSON object with `findings` (an array, possibly empty) on stdin. For `threads`
 include `thread_verdicts` for every assigned ID. For all
 other roles include `coverage` with `reviewed` paths and any `skipped` paths
-mapped to reasons. First-round roles report their own scope. Both `series`
+mapped to reasons. Report exactly the assigned paths. Both `series`
 and `delta` must account for the complete path inventory in their plan.
 For each candidate save one line each for `location` (path and
 symbol or line), `cause`, `trigger` and `effect`. In `evidence` list the pinned
@@ -150,28 +151,33 @@ anchors against the new range. For an explicitly pinned version return drafts.
 
 ## Shared reviewer brief
 
-Start each pass with a fresh read-only `ori_personal_reviewer` and
-`fork_turns="none"`. Give it a static-only assignment, repository, pinned
-comparison, scope, expected report and absolute project `guide` path if supplied.
-Let the reviewer choose what to investigate. Quote the caller's applicable
-questions, limits, exclusions and decisions verbatim in a separate section.
+For a claimed round run `ori mr review tasks IID --token TOKEN --json` once
+before dispatch. This refreshes discussions. Check the proposed `assigned_paths`
+from `plan-passes` first. Use `--input-stdin` with a JSON object when needed.
 
-Include the MR URL, title, branches and author's intent (say when unknown).
-Distinguish current metadata from a historical diff. In the MR chat, prepare
-one short list of known findings from the snapshot for all reviewers.
-Cover all authors and include open, resolved and outdated discussions.
-Summarize each cause with its thread IDs or links, location, trigger, effect,
-status and any recorded decision. Preserve relevant standalone decisions.
-Refresh the list when discussions change.
+- Pass applicable caller questions, limits, exclusions and decisions verbatim
+  in `instructions` and summarize the author's intent in `intent` when known.
+- Override the suggested test and supporting paths with a complete `tests`
+  list. Put mixed paths in `shared` for both scopes. The remaining paths go
+  to production reviewers. Assignments are fixed once issued.
+- On `next_action=summarize`, inspect only `changed`. Rerun with
+  `{"summaries":{"THREAD":{"at":"STAMP","summary":"..."}}}` on stdin.
+  Preserve location, cause, trigger, effect and decisions, including standalone
+  comments, resolved and outdated threads. Describe unrelated notes briefly.
+  Refresh stale summaries. Inputs are retained for the next round.
 
-Keep the full history in the MR chat. Give `threads` its assigned conversations.
-Supply other reviewers with specific replies, issue details or CI evidence
-only when needed for their work. For CI, include the URL, state and commit.
-Credit it only when `ci.current` is true and the commit matches the reviewed head.
+Launch each returned `dispatch` unchanged with a fresh read-only
+`ori_personal_reviewer` and `fork_turns="none"`. Keep the task files private.
+Let the reviewer decide what to investigate. Do not copy the claim token,
+peer reports or full history into prompts. Provide specific evidence on
+request. Credit CI only for a current matching head with URL and state.
 
-Use the list to avoid repeating known issues. Flag a recurrence, newly
-affected path or worse impact with the change that caused it. Before posting,
-the MR chat must compare every candidate with the
+For drafts, prepare the same brief manually. Use the repository, pinned
+comparison, scope, project guide, expected report, caller instructions,
+MR title, URL, branches, intent and short known causes with thread IDs.
+
+Use known causes to avoid repeats. Verify the change behind a recurrence,
+new path or worse impact. Before posting, compare every candidate with the
 [latest discussions](references/publication.md#reconcile-a-cause-with-the-discussion-history).
 
 ## Publish and finish

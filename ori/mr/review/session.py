@@ -7,6 +7,7 @@ import uuid
 import ori.mr.review.candidates as mr_candidates
 import ori.mr.review.passes as mr_passes
 import ori.mr.review.plan as mr_plan
+import ori.mr.review.tasks as tasks
 from ori.mr.model import ReviewForge, ReviewMessages, diff_identity, older
 from ori.mr.review.findings import FindingJournal, render_thread
 from ori.mr.state import ReviewJournal, digest, mr_write
@@ -81,6 +82,8 @@ class Review:
                 "UPDATE claims SET token=NULL, expires=0 WHERE scope=? AND iid=? AND token=?",
                 (self.scope, iid, token),
             )
+        if result.rowcount:
+            tasks.cleanup(self, iid, token)
         return {"released": bool(result.rowcount)}
 
     def require_ready(self, item, version_id):
@@ -241,7 +244,7 @@ class Review:
     @mr_write
     def review_passes(
         self, iid, token, *, scope=None, role=None, agent=None, models=None,
-        coverage=None, findings=None, thread_verdicts=None,
+        coverage=None, findings=None, thread_verdicts=None, issued=False,
     ):
         self.check_scope(scope)
         item = (self.api.discussion_snapshot(iid) if scope is not None or role == "threads"
@@ -291,6 +294,8 @@ class Review:
                 raise ValueError("select the review scope once with plan-passes")
             if role is not None:
                 first_result = role not in passes["results"]
+                if issued and first_result and role not in plan.get("issued", ()):
+                    raise ValueError("prepare this round with ori mr review tasks first")
                 mr_passes.record(passes, role, agent, models=models, coverage=coverage,
                                  findings=findings, thread_verdicts=thread_verdicts)
                 if role == "threads" and first_result:
@@ -312,6 +317,8 @@ class Review:
             extra.update({key: passes[key] for key in
                           ("scope", "required", "paths", "thread_ids", "carried_paths",
                            "carried_candidates") if key in passes})
+        if role is None and passes.get("required"):
+            extra["assigned_paths"] = passes.get("assigned_paths") or tasks.paths_for(passes, {})
         return {**extra, **dispatch(plan, recording=role is not None),
                 "pending_candidates": mr_candidates.pending(passes),
                 **mr_passes.coverage_summary(passes)}
@@ -446,7 +453,10 @@ class Review:
         if not note_id and not item["outstanding_agent_threads"]:
             note_id = self.publish_completion(item, token, since, passes)
         with self.db:
+            if plan["action"] != "follow_up":
+                tasks.remember_publications(self, item, passes)
             self.state.finish_claim(iid, token, plan, threads_at)
+        tasks.cleanup(self, iid, token)
         return {
             "iid": iid,
             "reviewed": item["version"],
