@@ -337,7 +337,7 @@ the bound repository. Work can start once a review has begun, including on
 an earlier revision. A registered open agent finding also qualifies. Requests
 with `review_started=false` provide dependency information only. Drafts, forks
 and other authors' branches are outside the assignment.
-The author scope is independent of maintainer visibility and review scheduling.
+The author scope is independent of review scheduling.
 
 Each entry in `stacks` includes the bound checkout, account and parent-first
 `requests` with their revisions, target tips, initial `needs_rebase` flags,
@@ -513,7 +513,7 @@ before fast-forwarding. Use `ori branch deliver --help` for the required
 worktree and revision arguments.
 
 Use [`ori mr status`](MR_MONITOR.md#view-personal-status) to inspect your
-open requests and [`ori mr monitor status --all`](MR_MONITOR.md#inspect-the-queue)
+open requests and [`ori mr review status`](MR_MONITOR.md#inspect-the-queue)
 to see which reviews are in progress. Use `ori mr sync` to refresh the
 [shared inventory](MR_MONITOR.md#refresh-remote-observations).
 The [publication commands](#inspect-the-publication-sequence)

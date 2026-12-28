@@ -63,7 +63,7 @@ Inspect the shared compiler export and native reports.
   release pins and the upstream range. For audit,
   follow a scoped finding through assessment and, when requested, local
   repair. Keep the audit ID, finding ID and resulting branch.
-- For a GitHub review, inspect the queue with `ori mr monitor status`.
+- For a GitHub review, inspect the queue with `ori mr review status`.
   Run `ori mr review show IID` on a known fork PR, then request drafts only.
   Check the pinned repositories, range and thread states.
   Record live writes only on an authorized task. Verify an English header

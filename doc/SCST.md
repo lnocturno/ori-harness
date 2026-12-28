@@ -38,8 +38,8 @@ Review also covers PRs from contributor forks.
 
 Use `ori project show --require publish` to inspect the binding and
 guide. `$ori-mr-publish` can draft text locally. For review, run
-`ori project show --require review`. Use `ori mr status --project scst --mine`
-to see your open PRs and `ori mr monitor status` to inspect the review
+`ori project show --require review`. Use `ori mr status --project scst`
+to see your open PRs and `ori mr review status --project scst` to inspect the review
 queue without claiming work. Both views use the latest local observations.
 Run `ori mr sync --project scst` to refresh them. The local registry must
 explicitly enable scheduled monitoring.

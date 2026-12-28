@@ -101,7 +101,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/review/messages.py](../ori/mr/review/messages.py) | Renders headers, findings and completion notes in the project's public language. Adds verified model IDs to the [Codex signature](../ori/agents/codex/__init__.py). |
 | [ori/mr/state.py](../ori/mr/state.py) | Owns the versioned SQLite schema, per-MR locks, checkpoints and saved plans. |
 | [ori/mr/review/plan.py](../ori/mr/review/plan.py) | Selects review actions and exposes the next dispatchable roles. |
-| [ori/mr/status.py](../ori/mr/status.py), [ori/mr/table.py](../ori/mr/table.py) | Select personal and maintainer requests, combine observations with current journal receipts and display project groups for `ori mr status`. |
+| [ori/mr/status.py](../ori/mr/status.py), [ori/mr/table.py](../ori/mr/table.py) | Combine observations and review receipts with [dispatcher activity](../ori/mr/activity.py) for `ori mr status` and `ori mr review status`. |
 | [ori/mr/chats.py](../ori/mr/chats.py) | Record one local development chat per account and request after confirmed publication. |
 | [ori/mr/fix.py](../ori/mr/fix.py) | Inspect agent threads and guard author replies, deferrals and pushes. [ori-mr-fix](../skills/ori-mr-fix/SKILL.md) owns investigation, planning and application for one request. |
 | [ori/mr/stacks.py](../ori/mr/stacks.py) | Select stacks during or after review for [ori-mr-autofix](../skills/ori-mr-autofix/SKILL.md), which delegates each stack to one executor for author decisions and parent-first publication. |

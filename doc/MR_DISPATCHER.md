@@ -37,7 +37,8 @@ Set the recurring prompt to invoke
 Name the local project and explicitly request creating assigned chats,
 forwarding the configured role instructions and archiving finished workers.
 
-Use `ori mr dispatcher status --json` for the live queue. After the round,
+Use `ori mr review status` for monitored reviews and `ori mr status` for
+your requests and autofixes. After the round,
 `ori mr dispatcher report ROUND` reads its saved report. Add `--json` for
 the underlying assignments and acknowledgements.
 

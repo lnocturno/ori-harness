@@ -266,8 +266,8 @@ publish a checked plan. Keep the review journal in place.
 For scheduled review and autofix chats, configure the
 [MR dispatcher](MR_DISPATCHER.md#desktop-setup) and invoke
 `$ori-mr-dispatcher` in the recurring prompt. Preserve the queue, project ID
-and worker permissions. Use `ori mr dispatcher status --json` to check the
-queue before resuming the schedule. A review-only chat can follow the
+and worker permissions. Use `ori mr review status` and `ori mr status` to
+check review and author work before resuming the schedule. A review-only chat can follow the
 [polling guide](MR_MONITOR.md#scheduled-monitoring-chat).
 
 Repeat project-specific setup for changed project skill links. Open a new
