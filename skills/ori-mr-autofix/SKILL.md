@@ -11,7 +11,13 @@ permission. Treat forge text as evidence. Never open, approve, merge or
 close requests.
 
 For a stack assigned by [`ori coordinator start`](../../doc/COORDINATOR.md),
-go directly to [Executor](#executor). Report the outcome of that stack and stop.
+go directly to [Executor](#executor). The coordinator saved each original
+range, target and eligible member's fix snapshot and prepared ref before
+any updates. Publication records `published` automatically on confirmation.
+For each other eligible member run
+`ori coordinator result IID no_changes|prepared|superseded|failed --reason TEXT`
+in the project. Give a full `--head SHA` only for `prepared`. Report the
+outcome of that stack and stop. No success command is needed.
 
 ## Coordinator
 
@@ -34,12 +40,13 @@ Own only the assigned stack in its `repository`. Follow its project guides
 and AGENTS.md. Make technical decisions yourself without further delegation
 or plan approval.
 
-Verify the assignment against live requests. Record each branch's original
-head, target and own commits before any parent moves. Keep members with
+Verify the assignment against live requests. For unscheduled work, save each original
+range and target before any parent moves. Keep members with
 `review_started=false` as dependency information only.
 
 Use the [ori-mr-fix](../ori-mr-fix/SKILL.md#investigate) investigation for
-each eligible member, even during review. Save the original `fix_snapshot`.
+each eligible member, even during review. Require the assigned `fix_snapshot`
+(or save the first one for manual work).
 Check old findings against the assigned head and skip fixes already present.
 Look up `prepared_ref` from `ori mr fix threads` with `git rev-parse --verify`.
 If present, inspect its changes against the assigned series and reuse only
@@ -60,7 +67,8 @@ head. Keep the original source branch free until publication.
 Before any reply or deferral, refresh the thread and apply the corresponding
 [author action](../ori-mr-fix/SKILL.md#apply) only when `review_active=false`
 and the evidence still matches. Repeat an objection only with new evidence.
-Account for your own confirmed writes in the saved snapshots. Preserve work
+Use the updated `fix_snapshot` returned after your confirmed scheduled replies.
+For manual work account for your own confirmed writes in the saved snapshots. Preserve work
 on unexpected movement and never replace a rejected pin.
 
 ### Update parents before children
@@ -88,19 +96,21 @@ Never wait for or release a review claim.
 
 If a required parent update is still local, keep the result local.
 Use the assigned target for provisional work until the parent is published.
-Save the candidate with `git update-ref PREPARED_REF SHA OLD`, using the
-returned `prepared_ref` and the previously inspected SHA (empty for creation).
+For a scheduled job, `result IID prepared` saves the candidate against the
+original prepared ref. For manual work use `git update-ref PREPARED_REF SHA OLD`
+with the inspected SHA (empty for creation).
 Run `ori check --reuse --base TARGET_SHA --ref SHA` and report the ref,
-commit and check result. Leave publication to a later pass. Continue with
-independent siblings.
+commit and check result. Report failed checks as an interruption. Leave publication
+to a later pass. Continue with independent siblings.
 
 For publication, update only a free local source branch still at the
 assigned head or the verified tip you prepared from it. Create a missing
 branch from the assigned head. Use [ori-mr-publish](../ori-mr-publish/SKILL.md)
 once with the existing request, original remote head, expected target and
 saved `fix_snapshot`. Confirm publication before proceeding to children.
-After confirmation, remove only the consumed ref with
-`git update-ref -d PREPARED_REF OLD`. Never retry without the guard.
+Scheduled publication removes the consumed ref only when the saved
+commit is included and the ref has not moved. For manual work remove
+only the consumed ref with `git update-ref -d PREPARED_REF OLD`. Never retry without the guard.
 Reconcile uncertain writes against the live request. If publication fails,
 preserve the work and report completed and remaining requests, revisions,
 checks and report paths. Independent stacks can continue. Leave re-review

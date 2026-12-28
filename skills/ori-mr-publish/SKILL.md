@@ -43,8 +43,10 @@ description verbatim as `BODY` alongside the plan and add
 New requests default to ready. Preserve the current draft state unless
 the user requests `--draft` or `--ready`. Keep GitLab squash disabled.
 
-For autofix, always add `--fix-snapshot FIX_SNAPSHOT` from the saved
-inventory. Never supply text, change draft state or retry without the guard.
+Scheduled autofix uses the snapshot pinned to the current worker and
+checks the target against the confirmed parent. For manual autofix, add
+`--fix-snapshot FIX_SNAPSHOT` from the saved inventory. Never supply text,
+change draft state or retry without the guard.
 
 A non-fast-forward update requires rewrite authority and an existing
 request. Verify the original local tip includes the published tip.

@@ -10,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from ori.common.git import CheckBlocked, CheckError, git, git_predicate
+from ori.coordinator import author
 from ori.mr import chats
 from ori.mr import state as mr_journal
 from ori.mr.fix import Author
@@ -227,13 +228,28 @@ def verify(api, plan, attempt):
     if not row or (plan["existing"] is not None and row["iid"] != plan["existing"]):
         raise CheckError("cannot confirm the expected open request")
     action = "reused" if plan["existing"] is not None else "recovered"
-    return confirm(api, plan, saved["request"], row["iid"], action, read_only=True)
+    work = author.guard(api, plan)
+    if work and saved["request"].get("author_job") != work[0]:
+        raise CheckError("publication attempt belongs to a different assignment")
+    result = confirm(api, plan, saved["request"], row["iid"], action, read_only=True)
+    return confirmed_work(api, plan, work, result)
+
+
+def confirmed_work(api, plan, work, result):
+    if work:
+        result["member_result"] = "published"
+        if warning := author.published(api, plan, work):
+            result["ref_warning"] = warning
+    return result
 
 
 def publish(api, plan, *, attempt, folder, title=None, description_file=None, draft=None,
             rewrite_from=None, fix_snapshot=None):
     if attempt.exists():
         raise CheckBlocked("already attempted, use ori mr publish verify with this plan")
+    work = author.guard(api, plan, fix_snapshot)
+    if work:
+        fix_snapshot = work[1]["fix_snapshot"]
     has_text = title is not None or description_file is not None
     if fix_snapshot is not None and (not plan["existing"] or draft is not None or has_text):
         raise CheckError("author fixes require an existing request without draft or text changes")
@@ -242,6 +258,8 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
     if rewrite_from is not None and (not plan["existing"] or rewrite_from != plan["source_tip"]):
         raise CheckError("rewrite requires the pinned source tip of an open request")
     request = dict(ready=draft is False, folder=str(folder.resolve()))
+    if work:
+        request["author_job"] = work[0]
     if plan["existing"] is None or has_text:
         if not title or not title.strip() or description_file is None:
             raise CheckError("request text requires a nonempty --title and --description-file")
@@ -288,6 +306,8 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
 
         def send():
             if fix_snapshot is not None:
+                if work and author.guard(api, plan, fix_snapshot) != work:
+                    raise CheckError("author assignment changed before push")
                 check_refs(api, plan, previous)
                 local_source(repo, source, target, head)
             guarded = rewrite_from or fix_snapshot
@@ -320,7 +340,8 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
                 message = "creation unconfirmed, run ori mr publish verify --plan PLAN"
                 raise CheckBlocked(message) from None
             action = "recovered"
-    return confirm(api, plan, request, row["iid"], action)
+    result = confirm(api, plan, request, row["iid"], action)
+    return confirmed_work(api, plan, work, result)
 
 
 def run(args):
