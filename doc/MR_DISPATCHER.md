@@ -77,10 +77,10 @@ A task belongs to one account, repository, role and request or stack root.
 - `DONE` requires receipts. New work reopens the task. Previous attempts
   retain their revision, number, thread, timestamps and interruption reason.
 
-Unfinished tasks return to the tail for the next regular round. There is
-no failure threshold or separate retry timer. Recheck the live revision
-before starting. A policy denial stays visible as `cyber_policy` without
-replaying the denied revision. Archive confirmation is independent of task
+Unfinished tasks return to the tail for the next regular round, even if the
+revision is unchanged. The interruption reason does not affect scheduling.
+There is no failure threshold or separate retry timer. Recheck the live
+revision before starting. Archive confirmation is independent of task
 completion. Missing acknowledgements appear in the report.
 
 Review selection respects monitor filters. Author work follows the

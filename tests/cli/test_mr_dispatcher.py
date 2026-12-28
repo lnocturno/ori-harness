@@ -110,7 +110,7 @@ class DispatcherTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             jobs.start(self.db, ident)
 
-    def test_wait_for_child_release_only_matching_claim_and_retain_policy_reason(self):
+    def test_child_policy_error_releases_claim_and_retries_same_revision_next_round(self):
         ident = self.worker()
         self.assertTrue(jobs.start(self.db, ident)["claimed"])
         jobs.owner(self.db, ident, THREAD)
@@ -132,9 +132,11 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(result["pending"][0]["reason"], "cyber_policy")
         self.assertEqual(result["archive"][0]["thread"], THREAD)
         self.assertEqual(self.review.state.current_claim(1), (0, saved))
-        self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
-        self.lab.items[1]["version"] = version(21)
-        self.assertEqual(len(tick.schedule(self.db, self.candidates(), self.codex)["launch"]), 1)
+        self.assertFalse(result["launch"])
+        retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual(retry["task"], result["finished"][0]["task"])
+        self.assertEqual(retry["number"], 2)
+        self.assertIsNone(retry["reason"])
 
     def test_replaced_owner_and_pinned_chat_are_untouched(self):
         ident = self.worker()

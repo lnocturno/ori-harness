@@ -33,15 +33,7 @@ def observe(db, job, turn):
         WHERE state='PENDING' OR (state='DONE' AND json_extract(spec,'$.key')!=?)
         RETURNING id,queued
     """, (job.scope, job.kind, job.iid, spec, turn, job.key)).fetchone()
-    if not row:
-        return
-    # Keep a denied revision visible without replaying it on a later poll.
-    denied = db.execute("""SELECT 1 FROM attempts WHERE task=? AND reason='cyber_policy'
-                           AND json_extract(spec,'$.version')=?""",
-                        (row["id"], job.version)).fetchone()
-    if denied:
-        db.execute("UPDATE tasks SET reason='cyber_policy' WHERE id=?", (row["id"],))
-    elif row["queued"] <= turn:
+    if row and row["queued"] <= turn:
         return row["id"]
 
 
