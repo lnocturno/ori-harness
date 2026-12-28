@@ -87,7 +87,7 @@ repository = "/missing"
                          [("app", 1), ("lib", 1)])
         table, errors = self.cli("status", table=True)
         self.assertEqual(errors, "")
-        self.assertRegex(table, r"Project\s+MR\s+Author")
+        self.assertRegex(table, r"Project\s+Author\s+MR\s+Age")
         self.assertEqual(table.count("!1"), 2)
         self.assertFalse(self.db.exists())
 

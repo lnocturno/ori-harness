@@ -1,5 +1,6 @@
 """Render project groups without terminal escapes in redirected output."""
 
+from collections import Counter
 from datetime import datetime
 from typing import NamedTuple
 
@@ -262,41 +263,59 @@ def fix_label(fix, now):
     return ("↗ " if fix["chat_url"] else "") + name
 
 
-def author(row):
-    return row["author"].get("username") or str(row["author"]["id"])
+def review_counts(groups):
+    counts = Counter()
+    for group in groups:
+        for row in group["merge_requests"]:
+            state = row["agent"]["state"]
+            if state in activity.ACTIVE:
+                state = "running"
+            elif state in ("recheck", "pending"):
+                state = "pending"
+            elif state in ("passed", "findings"):
+                state = "reviewed"
+            counts[state] += 1
+    order = ("running", "pending", "retry", "reviewed", "blocked")
+    categories = [*order, *sorted(counts.keys() - set(order))]
+    labels = [f"{title(key)} {counts[key]}" for key in categories if counts[key]]
+    return " · ".join([*labels, f"Total {counts.total()}"])
 
 
 def reviews(out, result):
     now, groups = result["observed_at"], result["projects"]
-    data = [(g["name"], r) for g in groups for r in g["merge_requests"]]
-    data.sort(key=lambda pair: status.review_order(pair[1]))
-    states = [r["agent"]["state"] for _, r in data]
-    active = sum(state in activity.ACTIVE for state in states)
-    pending = sum(state in ("recheck", "pending") for state in states)
-    reviewed = sum(state in ("passed", "findings") for state in states)
-    out.print(text(f"Running {active} · Pending {pending} · Retry {states.count('retry')} · "
-                   f"Reviewed {reviewed} · Total {len(data)}", "heading"))
+    out.print(text(review_counts(groups), "heading"))
     if latest := result["last_round"]:
         out.print(text(f"Dispatch #{latest['id']} · {age(latest['created'], now)} ago · "
                        f"{latest['status']} · review limit {result['limits']['review']}", "muted"))
     rows = []
-    for project, row in data:
-        agent = row["agent"]
-        roles = agent["roles"]
-        count = sum(r["complete"] for r in roles)
-        passes = f"{count}/{len(roles)}" if roles else "—"
-        state = agent["state"]
-        color = labels(row, now)[1]
-        name = f"{agent['open']} open" if state == "findings" else title(state)
-        error = text(agent["last_error"] or "—", "warning" if agent["last_error"] else "muted")
-        error.truncate(max(14, out.width - 92), overflow="ellipsis")
-        ref = web_link(text(row["reference"], "link"), row["web_url"])
-        rows.append((project, ref, author(row), text(name, color), passes,
-                     agent["attempts"] or "—", age(agent["since"], now),
-                     age(agent["started_at"], now), error))
+    sections = set()
+    for group in groups:
+        project = group["name"]
+        previous = None
+        if rows and group["merge_requests"]:
+            sections.add(len(rows))
+        for row in group["merge_requests"]:
+            agent = row["agent"]
+            roles = agent["roles"]
+            count = sum(r["complete"] for r in roles)
+            passes = f"{count}/{len(roles)}" if roles else "—"
+            state = agent["state"]
+            color = labels(row, now)[1]
+            name = f"{agent['open']} open" if state == "findings" else title(state)
+            reason = agent["last_error"]
+            error = text(reason or "—", "warning" if reason else "muted")
+            error.truncate(min(30, max(12, out.width - 80)), overflow="ellipsis")
+            ref = web_link(text(row["reference"], "link"), row["web_url"])
+            author = status.author(row) if row["author"]["id"] != previous else ""
+            rows.append((project, author, ref, age(row["created_at"], now), text(name, color),
+                         passes, agent["attempts"] or "—", age(agent["since"], now),
+                         age(agent["started_at"], now), error))
+            project = ""
+            previous = row["author"]["id"]
     if rows:
-        out.print(grid(("Project", "MR", "Author", "Status", "Passes", "Try", "Age", "Run",
-                        "Last error"), rows, right=(4, 5, 6, 7), width=out.width))
+        out.print(grid(("Project", "Author", "MR", "Age", "Status", "Passes", "Try", "State",
+                        "Run", "Last error"), rows, right=(3, 5, 6, 7, 8), width=out.width,
+                       sections=sections))
     elif not groups:
         out.print(text("No monitored projects.", "muted"))
     footer(out, groups)
@@ -320,7 +339,7 @@ def details(out, result):
     now, groups = result["observed_at"], result["projects"]
     for group in groups:
         for row in group["merge_requests"]:
-            ref = f"{group['name']} {row['reference']} · {author(row)} · {row['title']}"
+            ref = f"{group['name']} {row['reference']} · {status.author(row)} · {row['title']}"
             out.print(web_link(text(ref, "heading"), row["web_url"]))
             out.print(text(row["web_url"], "muted"))
             created = row["created_at"]
