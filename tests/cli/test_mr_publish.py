@@ -10,12 +10,14 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import ori.mr.state as mr_journal
 from ori import cli as ori_cli
 from ori.agents.chats import ChatRef
 from ori.common.git import CheckBlocked, CheckError, git
+from ori.coordinator import author, jobs, plan
 from ori.mr import chats
 from ori.mr.fix import Author
 from ori.mr.forge.gitlab import GitLab
@@ -150,6 +152,71 @@ class FixPublicationTest(PublicationFixture):
             self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, '{}')",
                             (self.api.scope,))
 
+    def scheduled(self):
+        self.prepare_fix()
+        thread = "00000000-0000-0000-0000-000000000003"
+        self.enterContext(patch.dict(os.environ, CODEX_THREAD_ID=thread))
+        self.enterContext(patch("ori.mr.forge.bind.open_forge",
+                                return_value=(SimpleNamespace(name="app"), self.api)))
+        db = self.enterContext(jobs.ledger())
+        snapshot = self.author.inspect(1)
+        member = dict(iid=1, review_started=True, parent=None, version=snapshot["version"],
+                      target_tip=snapshot["target_tip"], failed_ci={}, needs_rebase=True)
+        job = plan.Task("autofix", "app", self.api.scope, 1, (1,), member["version"]["id"],
+                        "assigned", "AUTOFIX app !1")
+        jobs.schedule(db, ([], [(job, [member])], set(), []), True)
+        with db:
+            db.execute("UPDATE jobs SET thread=?, phase='running'", (thread,))
+        author.capture(db, 1, job, self.repo, [member])
+        return db, member
+
+    def test_scheduled_submission_cannot_omit_or_replace_the_guard(self):
+        db, member = self.scheduled()
+        self.start_review()
+        self.notes.append(dict(id=12, author=dict(id=2), body="Wait"))
+        with self.assertRaisesRegex(CheckError, "discussions changed"):
+            self.publish(self.plan)
+        with self.assertRaisesRegex(CheckError, "snapshot changed"):
+            self.publish(self.plan, fix_snapshot=self.author.inspect(1)["fix_snapshot"])
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+        self.notes.pop()
+        self.pin = None
+        self.assertEqual(self.publish_update()["member_result"], "published")
+        saved, = author.outcomes(db, 1)
+        self.assertEqual(saved["sha"], self.plan["head"])
+        self.assertEqual(author.outcome([saved]), "completed")
+
+    def test_prepared_ref_preserves_a_concurrent_writer(self):
+        db, member = self.scheduled()
+        ref = member["prepared_ref"]
+        args = SimpleNamespace(iid=1, repository=self.repo, result="prepared",
+                               head=self.plan["head"], reason="parent pending")
+        git(self.repo, "update-ref", ref, self.old, "")
+        with self.assertRaises(CheckBlocked):
+            author.result(db, args)
+        self.assertEqual(git(self.repo, "rev-parse", ref).stdout.strip(), self.old)
+        self.assertEqual(author.outcome(author.outcomes(db, 1)), "failed")
+        git(self.repo, "update-ref", "-d", ref, self.old)
+        author.result(db, args)
+        self.assertEqual(git(self.repo, "rev-parse", ref).stdout.strip(), args.head)
+        self.assertEqual(author.outcomes(db, 1)[0]["result"], "prepared")
+
+    def test_scheduled_child_needs_the_confirmed_parent(self):
+        db, member = self.scheduled()
+        with db:
+            db.execute("UPDATE author_work SET pin=json_set(pin, '$.parent', 2)")
+            db.execute("INSERT INTO author_work(job,iid,pin) VALUES (1,2,?)",
+                       (json.dumps(dict(review_started=True)),))
+        with self.assertRaisesRegex(CheckError, "parent publication"):
+            author.guard(self.api, self.plan)
+        with db:
+            author.record(db, 1, 2, "published", "moved")
+        with self.assertRaisesRegex(CheckError, "original author"):
+            author.guard(self.api, self.plan)
+        plan_after = dict(self.plan, base="moved", target_tip="moved")
+        self.assertEqual(author.guard(self.api, plan_after)[1]["fix_snapshot"],
+                         member["fix_snapshot"])
+
     def test_active_review_still_checks_discussions_draft_and_author(self):
         self.prepare_fix()
         self.start_review()
@@ -259,6 +326,7 @@ class FixPublicationTest(PublicationFixture):
         self.assertEqual(result["action"], "reused")
         self.assertEqual(result["head"], self.plan["head"])
         self.assertEqual(result["base"], self.plan["target_tip"])
+        return result
 
 
 class PublicationTest(PublicationFixture):
