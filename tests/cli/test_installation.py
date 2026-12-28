@@ -401,13 +401,13 @@ executables = ["run"]
         self.installer("setup").check_returncode()
         skills = self.home / ".agents/skills"
         for name in ("ori-series-finish", "ori-mr-publish", "ori-mr-fix", "ori-mr-autofix",
-                     "ori-series-osak"):
+                     "ori-mr-dispatcher", "ori-series-osak"):
             (skills / name).unlink()
         (self.bin / "ori").unlink()
 
         self.installer("setup").check_returncode()
         for name in ("ori-dev", "ori-series", "ori-series-finish", "ori-series-osak",
-                     "ori-mr-publish", "ori-mr-fix", "ori-mr-autofix"):
+                     "ori-mr-publish", "ori-mr-fix", "ori-mr-autofix", "ori-mr-dispatcher"):
             self.assertEqual((skills / name).resolve(strict=True), self.harness / "skills" / name)
         self.assertFalse((skills / "ori-osak").is_symlink())
         for args, option in ((["osak"], "--only"), (["check"], "--base"), ([], "mr")):
@@ -430,6 +430,13 @@ executables = ["run"]
         )
         for action in ("status", "sync", "monitor", "review", "publish", "fix"):
             self.assertIn(action, help_text)
+
+    def test_dispatcher_requires_an_explicit_skill_and_the_mr_command_group(self):
+        self.installer("setup").check_returncode()
+        self.assertFalse(HARNESS_ENTRY_POINTS["ori-mr-dispatcher"])
+        self.assertEqual(self.ori("mr", "dispatcher", "status")["active"], [])
+        self.ori("coordinator", "status", status="FAIL")
+        self.ori("dispatcher", "status", status="FAIL")
 
     def test_monitor_is_only_available_under_mr(self):
         self.installer("setup").check_returncode()
