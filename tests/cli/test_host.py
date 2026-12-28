@@ -111,7 +111,8 @@ class ReportStatistics(HostCommands):
         name = "ori-check" if scope == "check" else "ori-osak"
         path = self.home / name / "app" / ("a" * 40) / f"20261225-120000-{ago}-{target}"
         path.mkdir(parents=True)
-        worker = dict(jobs=8, parallel=4, seconds=seconds - 10, sampled_peak_memory_bytes=4096)
+        worker = dict(budget=dict(cpu_percent=800, cpu_weight=200, memory_bytes=12 << 30),
+                      seconds=seconds - 10, sampled_peak_memory_bytes=4096)
         stats = dict(worker=worker, phases_seconds=dict(setup=3, plan=7, worker=seconds - 10))
         if state != "INCOMPLETE":
             stats.update(cpu_seconds=36, average_cpus=36 / worker["seconds"])
@@ -142,6 +143,9 @@ class ReportStatistics(HostCommands):
         self.assertIsNone(host["busy_percent"])
         checks, scans = host["groups"]
         self.assertEqual(checks["p50"], 25)
+        self.assertEqual(checks["cpu_percent"], 800)
+        self.assertEqual(checks["memory_bytes"], 12 << 30)
+        self.assertEqual(checks["cpu_weight"], 200)
         self.assertEqual(checks["p95"], 30)
         self.assertEqual(checks["last_stages"], {"run": 2})
         self.assertEqual(checks["measured"], 3)
@@ -183,7 +187,7 @@ class ReportStatistics(HostCommands):
 class HostInventory(HostCommands):
     def test_config_uses_one_offline_table_and_one_shared_guest_size(self):
         with self.config.open("a") as out:
-            out.write("max_cpus = 32\nmax_memory_gib = 48\n")
+            out.write('[hosts.two.systemd]\nCPUQuota = "3200%"\nMemoryMax = "48G"\n')
         with (patch.object(inspection, "inspect_hosts") as inspect,
               patch.object(history, "folders") as reports):
             result = self.command("config")
@@ -192,14 +196,15 @@ class HostInventory(HostCommands):
         self.assertEqual(result["default_host"], "one")
         self.assertEqual(result["kunit"], dict(cpus=8, memory_gib=8))
         self.assertEqual(result["hosts"], [
-            dict(name="one", target="user@one", max_cpus=None, max_memory_gib=None),
-            dict(name="two", target="two", max_cpus=32, max_memory_gib=48),
+            dict(name="one", target="user@one", systemd={}),
+            dict(name="two", target="two", systemd=dict(CPUQuota="3200%", MemoryMax="48G")),
         ])
         with redirect_stdout(io.StringIO()) as out:
             table.display_config(result)
         output = out.getvalue()
         self.assertEqual(output.count("user@one"), 1)
-        for label in ("Default host", "KUnit VM", "8 vCPUs", "8 GiB", "Max RAM GiB", "auto"):
+        for label in ("Default host", "KUnit VM", "8 vCPUs", "8 GiB",
+                      "CPUQuota", "MemoryMax", "CPUWeight", "3200%", "48G", "auto"):
             self.assertIn(label, output)
 
     def test_host_commands_reject_unconfigured_destinations_and_route_options(self):

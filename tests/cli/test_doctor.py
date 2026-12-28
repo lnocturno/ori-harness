@@ -27,7 +27,8 @@ memory_gib = 4
 ssh = "user@one"
 [hosts.other]
 ssh = "user@other"
-max_memory_gib = 4
+[hosts.other.systemd]
+MemoryMax = "4G"
 """)
         self.registry = self.enterContext(patch.object(doctor.registry, "load")).return_value
         self.registry.projects = {"app": Mock()}
@@ -145,6 +146,13 @@ max_memory_gib = 4
         self.assertEqual((issue["stage"], issue["requirement"]), ("kunit", "ram_gib"))
         self.assertIn("needs 5 GiB", self.render(result))
         self.command("doctor", "one", "--project", "app")
+
+    def test_parent_cpu_quota_can_block_the_guest(self):
+        self.info["slice_limits"] = dict(cpu_percent=350)
+        host, = self.command("doctor", "one", "--project", "app", code=1)["hosts"]
+        self.assertEqual(host["budget"]["cpu_percent"], 350)
+        self.assertEqual(host["jobs"]["kunit"], "BLOCKED")
+        self.assertIn("needs 4 vCPUs, budget 3.5", host["issues"][0]["detail"])
 
     def test_osak_versions_and_required_python_without_any_project(self):
         self.info["python_zstd"] = False
