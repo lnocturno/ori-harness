@@ -73,10 +73,11 @@ def project(db, journal, kind):
             attempt = dict(id=row["id"], number=counts[iid, version], version=version, head=head,
                            created=row["created"], started=row["started"], reconciled=ended)
             if kind == "review":
-                receipt = journal.completed(iid, version, jobs.label(row["id"], row["thread"]))
+                receipt = journal.receipt(iid, version, jobs.label(row["id"], row["thread"]))
                 if receipt:
                     ended = receipt.get("completed_at") or ended
-                    result, reason = "completed", None
+                    reason = receipt.get("retry_reason")
+                    result = "interrupted" if reason else "completed"
                 elif ended and not reason:
                     result = "completed"
             else:

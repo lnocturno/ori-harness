@@ -11,7 +11,7 @@ import ori.mr.review.tasks as tasks
 from ori.mr.model import ReviewForge, ReviewMessages, diff_identity, older
 from ori.mr.review.findings import FindingJournal, render_thread
 from ori.mr.state import ReviewJournal, digest, mr_write
-from ori.mr.threads import ThreadJournal, completion_marker, discussion_evidence
+from ori.mr.threads import ThreadJournal, completion_marker, discussion_evidence, missing_reason
 
 CLAIM_SECONDS = 2 * 60 * 60
 
@@ -156,12 +156,6 @@ class Review(Claims):
                 action = "incremental_review"
             elif again:
                 action = "full_review"
-            elif status["reason"] == "blocked_missing_threads":
-                return {
-                    "claimed": False,
-                    "reason": "blocked_missing_threads",
-                    "missing_agent_threads": item["missing_agent_threads"],
-                }
             elif not status["review_needed"]:
                 return {"claimed": False, "reason": status["reason"]}
             else:
@@ -424,13 +418,6 @@ class Review(Claims):
             # Acknowledgement expires with this discussion snapshot, including on a new push.
             for tid in pending:
                 threads[tid] = "kept:" + threads[tid]
-            self.db.execute(
-                "DELETE FROM reported_missing_threads WHERE scope=? AND iid=?", (self.scope, iid)
-            )
-            self.db.executemany(
-                "INSERT INTO reported_missing_threads VALUES (?, ?, ?)",
-                ((self.scope, iid, tid) for tid in item["missing_agent_threads"]),
-            )
             key = (self.scope, iid, digest(item["version"]))
             self.db.execute(
                 """INSERT INTO followups(scope, iid, revision, threads) VALUES (?, ?, ?, ?)
@@ -474,6 +461,8 @@ class Review(Claims):
                            resolved=len(set(plan.get("resolved", []))))
             if files:
                 summary.update(reviewed=files["reviewed"], total=files["total"])
+            if item["missing_agent_threads"]:
+                summary["retry_reason"] = missing_reason(item["missing_agent_threads"])
             self.state.finish_claim(iid, token, plan, threads_at, summary)
         tasks.cleanup(self, iid, token)
         return {
@@ -483,7 +472,8 @@ class Review(Claims):
             "completion_note_id": note_id,
             "outstanding_agent_threads": item["outstanding_agent_threads"],
             "missing_agent_threads": item["missing_agent_threads"],
-            "newly_missing_agent_threads": item["newly_missing_agent_threads"],
+            **({"status": "INCOMPLETE", "reason": summary["retry_reason"]}
+               if "retry_reason" in summary else {}),
         }
 
     def publish_completion(self, reviewed, token, since, passes):

@@ -209,13 +209,15 @@ class StackTest(unittest.TestCase):
             if active:
                 Review(self.lab, self.db, MESSAGES).release(1, "private")
 
-    def test_missing_registered_discussion_still_blocks_a_changed_request(self):
+    def test_missing_registered_discussion_keeps_rebase_available(self):
         item = self.add(1, "topic", base="old-main")
         item["version"]["head"] = "new"
         item["discussions"].clear()
         result = self.discover()
-        self.assertFalse(result["stacks"])
-        self.assertEqual(result["waiting"][0]["pending"], {"1": "blocked_missing_threads"})
+        self.assertFalse(result["waiting"])
+        row, = result["stacks"][0]["requests"]
+        self.assertTrue(row["needs_rebase"])
+        self.assertEqual((row["reason"], row["threads"]), ("changed", []))
 
     def test_mixed_and_unregistered_findings_cannot_trigger_work(self):
         item = self.add(1, "topic")

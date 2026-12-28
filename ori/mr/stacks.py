@@ -83,10 +83,9 @@ def assignments(state, data):
         # Keep untouched branches in the tree for dependency information only.
         reviewed = (item["checkpoint"] or {}).get("kind") == "reviewed"
         started = reviewed or bool(item["assignment"] or threads)
-        reason = "blocked_missing_threads" if item["missing_agent_threads"] else item["reason"]
         rows.append(dict(iid=item["iid"], web_url=item["web_url"], version=version,
                          target_tip=target, needs_rebase=rebase, failed_ci=failed_ci(item),
-                         threads=threads, reason=reason, review_started=started,
+                         threads=threads, reason=item["reason"], review_started=started,
                          review_active=item["claim_expires_at"] is not None))
 
     groups = []
@@ -123,7 +122,7 @@ def discover(args):
                 if not {"dev", "series", "check", "publish"}.issubset(project.capabilities):
                     raise ValueError("author work requires dev, series, check and publish")
                 pending = {str(r["iid"]): r["reason"] for r in group
-                           if r["reason"] in ("target_moved", "blocked_missing_threads")}
+                           if r["reason"] == "target_moved"}
                 if pending:
                     waiting.append(dict(project=name, root=group[0]["iid"], pending=pending))
                 else:

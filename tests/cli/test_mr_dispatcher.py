@@ -241,7 +241,7 @@ class DispatcherTest(unittest.TestCase):
             submit_passes(self.review, token)
         snapshot = self.review.show(1, token)
         self.review.complete(1, snapshot["version"]["id"], token, snapshot["threads_at"])
-        self.assertFalse(self.review.state.completed(1, 20, jobs.label(ident + 1, THREAD)))
+        self.assertFalse(self.review.state.receipt(1, 20, jobs.label(ident + 1, THREAD)))
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
         entry, = tick.schedule(self.db, self.candidates(), self.codex)["finished"]

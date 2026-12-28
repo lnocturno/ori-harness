@@ -204,9 +204,10 @@ the refreshed inventory. Reuse the saved reviewer passes.
 On both platforms `complete` publishes a status only when no registered
 finding remains outstanding. Draft-only and incomplete reviews stay pending.
 
-Report the IDs in `complete.newly_missing_agent_threads` as unavailable.
-While the same threads remain missing, `show` and `scan` expose
-`blocked_missing_threads` and their IDs. A later change schedules follow-up.
+If `complete` returns `INCOMPLETE` with `missing_agent_threads`, report the
+unavailable IDs and stop. Coverage is saved and the claim is released.
+The dispatcher rechecks the discussions. Never treat absence as resolution
+or repeat the code passes for a missing thread.
 
 Return the version and links in publication order, existing discussions
 for duplicates and any coverage limits. For drafts, return each signed comment
