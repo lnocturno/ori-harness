@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import subprocess
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -104,7 +105,7 @@ class Fixture(GitHub):
         raise AssertionError(path)
 
     def graphql(self, document, variables):
-        if "query OpenRequests" in document:
+        if "query OpenRequests" in document or "query StackMember" in document:
             pr = self.pr
             node = dict(iid=pr["number"], title=pr["title"], url=pr["html_url"],
                         isDraft=pr["draft"], headRefOid=pr["head"]["sha"],
@@ -117,8 +118,13 @@ class Fixture(GitHub):
                         baseRefOid=pr["base"]["sha"],
                         baseRef=dict(name=pr["base"]["ref"], target=dict(oid=self.tip)),
                         author=dict(id=pr["user"]["node_id"], login=pr["user"]["login"]))
-            repo = dict(id=self.target["node_id"], nameWithOwner=self.project,
-                        pullRequests=page([node]))
+            repo = dict(id=self.target["node_id"], nameWithOwner=self.project)
+            if "query StackMember" in document:
+                assert variables["number"] == pr["number"]
+                assert "pullRequests(" not in document
+                repo["pullRequest"] = dict(node, state=pr["state"].upper())
+            else:
+                repo["pullRequests"] = page([node])
             return dict(data=dict(viewer=dict(id=VIEWER["node_id"]), repository=repo))
         if "fragment Inventory" in document:
             self.inventory_query = document
@@ -146,6 +152,55 @@ class Fixture(GitHub):
                 comments=page([dict(id=f"root{number}")], "more" if replied else None),
             ))
         return dict(data=dict(repository=dict(pullRequest=dict(reviewThreads=page(threads)))))
+
+
+class GitHubReadTest(unittest.TestCase):
+    def setUp(self):
+        self.api = GitHub(Path("."), "example/driver", inventory=True)
+        self.delay = self.enterContext(patch("ori.mr.forge.reads.time.sleep"))
+        self.read = self.enterContext(patch("ori.mr.forge.reads.subprocess.check_output"))
+
+    def test_paginated_read_discards_partial_output_before_retry(self):
+        error = subprocess.CalledProcessError(
+            1, ["gh"], output=b'[[{"id":1}]]', stderr=b"Get private: dial tcp: i/o timeout",
+        )
+        self.read.side_effect = [error, b'[[{"id":2}],[{"id":3}]]']
+        self.assertEqual(self.api.pages("pulls/1/comments"), [{"id": 2}, {"id": 3}])
+        first, second = self.read.call_args_list
+        self.assertEqual(first, second)
+        self.assertIn("--paginate", first.args[0])
+        self.delay.assert_called_once_with(1)
+
+    def test_query_retries_once_and_omits_raw_errors(self):
+        failed = subprocess.CalledProcessError(1, ["gh"], stderr=b"private HTTP 504")
+        self.read.side_effect = [subprocess.TimeoutExpired("gh", 120), failed]
+        with self.assertRaises(subprocess.SubprocessError) as failure:
+            self.api.threads.query(THREADS, number=1)
+        self.assertEqual(str(failure.exception),
+                         "gh graphql after two attempts: HTTP 504 Gateway Timeout")
+        first, second = self.read.call_args_list
+        self.assertEqual(first, second)
+        self.delay.assert_called_once_with(1)
+
+    def test_permission_error_stops_immediately(self):
+        self.read.side_effect = subprocess.CalledProcessError(1, ["gh"], stderr=b"HTTP 403")
+        with self.assertRaisesRegex(subprocess.SubprocessError, "^gh pulls: HTTP 403 Forbidden$"):
+            self.api.api("pulls?head=private")
+        self.read.assert_called_once()
+        self.delay.assert_not_called()
+
+    def test_uncertain_writes_are_never_replayed(self):
+        for path, method, payload in (("issues/1/comments", "POST", {"body": "note"}),
+                                      ("pulls/1", "PATCH", {"title": "title"}),
+                                      ("graphql", "POST", {"query": RESOLVE})):
+            timeout = subprocess.TimeoutExpired("gh", 120)
+            with (self.subTest(path=path),
+                  patch("ori.mr.forge.github.subprocess.run", side_effect=timeout) as run):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    self.api.api(path, method=method, payload=payload)
+                run.assert_called_once()
+        self.read.assert_not_called()
+        self.delay.assert_not_called()
 
 
 class GitHubReviewTest(unittest.TestCase):
@@ -204,6 +259,15 @@ class GitHubReviewTest(unittest.TestCase):
         self.assertIn("error", current["synthetic_ci"])
         self.api.pr["head"]["repo"] = None
         self.assertEqual(self.monitor.start(1)["reason"], "diff_pending")
+
+    def test_author_rejects_movement_during_the_discussion_read(self):
+        def move(iid):
+            self.api.pr["head"]["sha"] = "next"
+            return []
+
+        with patch.object(self.api, "discussions", side_effect=move):
+            with self.assertRaisesRegex(ValueError, "changed during author snapshot"):
+                self.api.author_snapshot(1)
 
     def test_english_drafts_use_the_shared_header_and_signature(self):
         draft = MESSAGES.format_finding(dict(FINDING, test=True, blocker=True))
