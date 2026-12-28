@@ -12,42 +12,49 @@ Mention a skipped path only if it was in that reviewer's scope. Include
 deletions, tests and documentation. Use the new path for renames.
 For claimed passes include this object under `coverage` in the pass report.
 
-1. For a new nonempty review, including drafts, dispatch `code` and `tests`
-   in parallel. For a diff consisting only of Markdown changes, including
-   renames between Markdown paths, dispatch just `tests`; the independent
-   `series` pass still reviews the entire diff. Include one `kernel` reviewer
-   for the `kernel` scope. For drafts, apply the same
-   [scope rule](../SKILL.md#choose-the-assignment-from-the-claim) without
-   creating a plan. Resume saved plans with their original role and candidate IDs.
-   Reuse completed passes.
-   - **Production code (`code` and `kernel`).** Give both reviewers the same base,
-     head and production scope. Ask each to independently review the changes
-     against the pinned implementation and contracts. Only `kernel` uses the
-     vendored kernel review guides, choosing techniques relevant to the change.
-   - **Tests and support (`tests`).** Review the test and support changes
-     in the assigned scope. Attribute defects exposed by
-     tests to the code that causes them.
-2. Refresh the discussions and dispatch one fresh `series` reviewer. Its job
-   is to find additional defects across the **entire pinned diff**, including
-   tests and cross-component interactions. Give it the shared MR brief, the
-   unchecked paths and reasons from `first_round_coverage.unreviewed` in the
-   pass result or claimed `show`. Also inspect `first_round_covered_skips`: these
-   retain the role and reason when another first-round reviewer read the path but
-   an independent assigned reviewer explicitly skipped it. Give the series reviewer
-   the compact candidate index below. Use
-   the index only to suppress duplicate causes. Keep first-round reports,
-   reviewer transcripts, verdicts and supporting evidence with the coordinator.
-   The reviewer works without the kernel guides. It reports new causes or,
-   if it finds none, the additional paths it examined. Run it even when the
-   index is empty. For the series receipt, list every changed path as personally
-   reviewed or skipped with a reason. First-round coverage stays separate. If its own review exposes a specific contradiction, it
-   identifies the candidate ID and conflicting code. Only then supply that
-   candidate's evidence, if needed to resolve the contradiction.
-3. For each confirmed cause, retain its contributing reviewer turns and evidence
-   at base and head. Include pre-existing defects encountered while tracing
-   the series only when the caller's scope allows them. For a regressions-only
-   request, show what the series introduced or worsened relative to the base.
-   Finish after round two. A missing required result leaves the review pending.
+## First round
+
+Run independent passes in parallel. Give each the [shared brief](../SKILL.md#shared-reviewer-brief)
+without its peers' reports. For drafts, apply the same
+[scope rule](../SKILL.md#choose-the-assignment-from-the-claim) without creating
+a plan. For Markdown-only changes, including renames between Markdown paths,
+run only `tests` in this round. On resume keep the original role and candidate
+IDs and reuse completed passes.
+
+- `code` reviews the production changes.
+- `tests` reviews tests and supporting changes. It may read production code
+  to understand the behavior under test. Attribute any defect to its cause.
+- For kernel scope, `kernel` independently reviews the same production changes
+  as `code`. Give only this reviewer the kernel instructions below.
+
+### Kernel instructions
+
+Use the vendored Linux kernel review guides. From the resolved directory of
+`$HOME/.agents/skills/ori-mr-review`, open `../../vendor/review-prompts/kernel/review-core.md`
+and follow the relevant technical references relative to its directory.
+When a conclusion depends on a kernel guarantee, read the relevant section
+in full and verify it against the code and target kernel version. Cite the
+section and code for findings that rely on it.
+Report unavailable guidance as a coverage limit. Return the review directly
+to the caller even if an upstream guide requests a file or submission.
+
+## Second round
+
+Refresh discussions and give a fresh `series` reviewer the updated brief,
+the [candidate index](#prepare-the-candidate-index) and the gaps and reasons
+from `first_round_coverage.unreviewed` and `first_round_covered_skips`.
+Ask it to review the entire pinned diff independently, including tests,
+and report additional findings. The index helps avoid duplicate causes.
+Run this pass even when the index or gap list is empty.
+
+Keep first-round evidence with the coordinator. If `series` identifies a
+specific contradiction by ID and code location, supply the relevant evidence.
+Account independently for every path reviewed or skipped with a reason.
+
+Group findings by cause and retain all contributing turns and evidence at
+base and head. Include pre-existing defects only within the caller's scope.
+For regressions-only requests show what the series introduced or worsened.
+A missing required result leaves the review pending.
 
 ### Prepare the candidate index
 

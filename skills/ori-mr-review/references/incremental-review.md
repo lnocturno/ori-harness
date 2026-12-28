@@ -21,18 +21,17 @@ follow the full review procedure. Run comparisons from the repository root.
   edits stay outside the findings unless their interaction with the series
   creates a defect. Even matching patches can behave differently on the new base.
 
-Run only the reviewers in `ready_roles`. When there are open agent threads
-at assignment, `threads` runs alongside `delta`. Otherwise only `delta` runs. Give each
-the shared MR context without the kernel guides.
+Run only `ready_roles` with the [shared brief](../SKILL.md#shared-reviewer-brief).
+Run `delta` and `threads` independently in parallel when the plan assigns both.
+Without open agent threads at planning time, run only `delta`.
 
-**Verify thread fixes.** Use the plan's `thread_ids`. Give the reviewer their
-replies and `seen_at` values from the same claimed snapshot. The
-coordinator handles later reopenings and late registrations of older threads
-listed in `recheck_threads` without
-expanding the pass assignment. Trace each original trigger at NEW, including
-fixes outside the commented lines. Return one verdict per thread (fixed,
-withdrawn, partial, unchanged or unverified), the evidence and any remaining
-trigger. Use `withdrawn` when you can demonstrate that the original finding
+**`threads`** gets the full discussions and `seen_at` values for the plan's
+`thread_ids` from one claimed snapshot. The coordinator handles late
+registrations and reopenings in `recheck_threads` separately. Reassess
+each original trigger at NEW, including fixes outside the commented lines.
+Return one verdict per thread (fixed, withdrawn, partial, unchanged or
+unverified), the evidence and any remaining trigger. Use `withdrawn`
+when you can demonstrate that the original finding
 was mistaken. Check the author's argument independently against the code.
 A disagreement alone leaves the finding open.
 For the `threads` receipt include `thread_verdicts` keyed by every discussion
@@ -44,20 +43,17 @@ that `show`, return `unverified`, describe the missing evidence and omit
 On resume read these decisions from the receipt and reconcile newer replies
 or reopens before acting.
 
-**Review new changes.** Supply the comparison above. Examine the change in
-the series, including tests and changes unrelated to discussions. Follow
-affected callers, failure paths and consumers. Return defects the update
-introduced, reintroduced or worsened, with the old and new behavior and
-concrete impact. Give this reviewer the plan's path inventory. For each
-`carried_paths` entry inspect the **entire current series change** to that
-file
+**`delta`** gets the comparison above and the plan's path inventory.
+Review the changes since the previous review, including tests and changes
+unrelated to discussions. Report what the update introduced, reintroduced
+or worsened with evidence of the old and new behavior and impact.
+For each `carried_paths` entry inspect the **entire current series change**
+to that file
 (`git diff --no-relative --ignore-submodules=none NEW_BASE NEW -- PATH`), even if
-the latest push left it untouched or one of the two original rounds read it. Report defects from
-these changes with their original attribution.
-Account for every path under `coverage` in the delta pass report. List
-examined paths in `reviewed` and map all others to reasons in `skipped`.
-A path only counts as examined after the
-reviewer has covered its assigned range.
+the latest push left it untouched or one of the original rounds read it.
+Preserve the original attribution. Under `coverage` list paths examined
+over their full assigned range in `reviewed` and map all others to reasons
+in `skipped`.
 
 Once the assigned results are available, reconcile the thread verdicts with the delta
 findings and finish.

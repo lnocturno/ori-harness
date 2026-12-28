@@ -150,28 +150,29 @@ anchors against the new range. For an explicitly pinned version return drafts.
 
 ## Shared reviewer brief
 
-Start each assigned reviewer as a fresh read-only `ori_personal_reviewer` with
-`fork_turns="none"`. Give it the repository, exact comparison pair and scope.
-Include the absolute path to the project `guide` when supplied.
-State in each assignment that the review is static only, including the tests pass.
+Start each pass with a fresh read-only `ori_personal_reviewer` and
+`fork_turns="none"`. Give it a static-only assignment, repository, pinned
+comparison, scope, expected report and absolute project `guide` path if supplied.
+Let the reviewer choose what to investigate. Quote the caller's applicable
+questions, limits, exclusions and decisions verbatim in a separate section.
 
-Quote the caller's applicable questions, scope limits, exclusions and agreed
-decisions verbatim in a separate section of each brief. Keep these separate
-from the reviewer's role and the MR author's intent. Omit unrelated chat
-history. Apply the caller's limits in every round and ask reviewers to answer
-the questions in their scope with evidence, even when they find no defect.
+Include the MR URL, title, branches and author's intent (say when unknown).
+Distinguish current metadata from a historical diff. In the MR chat, prepare
+one short list of known findings from the snapshot for all reviewers.
+Cover all authors and include open, resolved and outdated discussions.
+Summarize each cause with its thread IDs or links, location, trigger, effect,
+status and any recorded decision. Preserve relevant standalone decisions.
+Refresh the list when discussions change.
 
-Include the MR URL, title, source and target branches, and the author's intent
-from the description (say when absent). Include relevant issue references,
-labels and milestone. When `ci` is available, include its `url`, `state` and
-`commit`. Credit the pipeline only when `ci.current` is true and the commit
-matches the reviewed head. Distinguish current metadata from a historical diff.
+Keep the full history in the MR chat. Give `threads` its assigned conversations.
+Supply other reviewers with specific replies, issue details or CI evidence
+only when needed for their work. For CI, include the URL, state and commit.
+Credit it only when `ci.current` is true and the commit matches the reviewed head.
 
-Give each reviewer the open and resolved threads with links, locations, causes,
-triggers and any recorded decisions. Include relevant standalone comments.
-Use this context to trace reachable behavior against the pinned code and
-component contracts. Keep hypotheses and missing evidence visible to the
-coordinator.
+Use the list to avoid repeating known issues. Flag a recurrence, newly
+affected path or worse impact with the change that caused it. Before posting,
+the MR chat must compare every candidate with the
+[latest discussions](references/publication.md#reconcile-a-cause-with-the-discussion-history).
 
 ## Publish and finish
 
