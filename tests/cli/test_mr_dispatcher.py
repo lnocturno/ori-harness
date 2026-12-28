@@ -9,7 +9,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from ori.agents.codex import runs
 from ori.mr import inventory, state, status
@@ -60,6 +60,9 @@ class DispatcherTest(unittest.TestCase):
 
     def worker(self):
         self.lab.add(1)
+        return self.launch()
+
+    def launch(self):
         launch, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         with self.codex:
             self.codex.execute("""
@@ -186,6 +189,70 @@ class DispatcherTest(unittest.TestCase):
         self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
         with self.assertRaises(ValueError):
             jobs.start(self.db, ident)
+
+    def autofix(self):
+        self.entry = LocalProject(self.home, monitor=False)
+        parent = self.lab.add(1, author=dict(id=1), target_tip="new")
+        self.lab.add(2, author=dict(id=1), target_tip="b",
+                     version=dict(version(21, base="b", head="c", target="topic"),
+                                  source_branch="leaf"))
+        self.lab.add(3, author=dict(id=1), target_tip="a",
+                     version=dict(version(22), source_branch="unrelated"))
+        self.review.state.save(parent, "reviewed")
+        self.journal.commit()
+        return self.launch()
+
+    def test_autofix_reads_only_its_tree_and_reuses_the_live_discussions(self):
+        ident = self.autofix()
+        del self.lab.items[3]
+        with (patch.object(self.lab, "list_open", side_effect=AssertionError),
+              patch.object(self.lab, "discussions", wraps=self.lab.discussions) as reads,
+              patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout=""))):
+            root, leaf = jobs.start(self.db, ident)["requests"]
+        self.assertEqual(reads.call_args_list, [call(1), call(2)])
+        self.assertTrue(root["fix_snapshot"])
+        self.assertEqual(author.current(self.db, self.lab.scope, 1), (ident, root))
+        self.assertEqual((leaf["iid"], leaf["parent"]), (2, 1))
+        self.assertFalse(leaf["review_started"])
+        self.assertNotIn("fix_snapshot", leaf)
+
+    def test_dependency_movement_invalidates_the_whole_assignment(self):
+        ident = self.autofix()
+        self.lab.items[2]["version"].update(id=23, head="changed")
+        result = jobs.start(self.db, ident)
+        self.assertFalse(result["claimed"])
+        self.assertEqual(result["reason"], "stack changed")
+        self.assertFalse(self.db.execute("SELECT * FROM author_work").fetchall())
+
+    def test_new_failed_check_invalidates_autofix_even_on_the_same_head(self):
+        ident = self.autofix()
+        self.lab.items[1]["ci"] = dict(commit="b", state="failed", current=True, url="ci")
+        self.assertFalse(jobs.start(self.db, ident)["claimed"])
+        self.assertFalse(author.outcomes(self.db, ident))
+
+    def test_new_finding_requires_a_new_author_assignment(self):
+        ident = self.autofix()
+        register_thread(self.review, 1, "new", 41)
+        self.lab.items[1]["discussions"].append(dict(id="new", status="open", notes=[note(41, 1)]))
+        self.assertFalse(jobs.start(self.db, ident)["claimed"])
+        self.assertFalse(author.outcomes(self.db, ident))
+
+    def test_autofix_timeout_keeps_the_reason_and_waits_for_the_next_round(self):
+        ident = self.autofix()
+        with (patch.object(self.lab, "discussions", side_effect=TimeoutError("private")),
+              self.assertRaises(TimeoutError)):
+            jobs.start(self.db, ident)
+        self.assertFalse(author.outcomes(self.db, ident))
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        result = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual(result["pending"][0]["reason"], "GitLab start timeout")
+        row, = self.status(iid=1)
+        self.assertEqual(row["autofix"]["state"], "retry")
+        self.assertEqual(row["autofix"]["last_error"], "GitLab start timeout")
+        self.assertEqual(row["action"], "wait")
+        retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual((retry["kind"], retry["number"]), ("autofix", 2))
 
     def test_child_policy_error_releases_claim_and_retries_same_revision_next_round(self):
         ident = self.worker()
