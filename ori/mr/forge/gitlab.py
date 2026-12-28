@@ -25,7 +25,7 @@ query Inventory($path: ID!, $after: String) {
     mergeRequests(first: 30, after: $after, state: opened, sort: CREATED_ASC) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        iid title webUrl draft author { id username name }
+        iid title webUrl draft createdAt author { id username name }
         sourceProject { id } targetProject { id } sourceBranch targetBranch
         diffHeadSha diffRefs { baseSha startSha headSha }
         headPipeline { sha status path mergeRequestEventType }
@@ -81,7 +81,7 @@ def listed(row, host, project_id):
     author = dict(row["author"], id=numeric_id(row["author"], "User"))
     return dict(
         iid=int(row["iid"]), title=row["title"], web_url=row["webUrl"], draft=row["draft"],
-        author=author, state="open", description=None,
+        created_at=row["createdAt"], author=author, state="open", description=None,
         source_repository=(f"gitlab/{host}/{numeric_id(source, 'Project')}" if source else None),
         target_repository=f"gitlab/{host}/{project_id}",
         source_branch=row["sourceBranch"], target_branch=row["targetBranch"],

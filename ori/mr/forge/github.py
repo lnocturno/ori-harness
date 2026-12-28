@@ -21,7 +21,7 @@ query OpenRequests($owner: String!, $name: String!, $after: String) {
                  orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        iid: number title url isDraft author { login ... on Node { id } }
+        iid: number title url isDraft createdAt author { login ... on Node { id } }
         baseRefName baseRefOid baseRef { name target { oid } }
         headRefName headRefOid headRepository { nameWithOwner }
         commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
@@ -79,6 +79,7 @@ def listed(pr, project):
     merge = pr["potentialMergeCommit"] or {}
     return dict(
         iid=pr["iid"], title=pr["title"], web_url=pr["url"], draft=pr["isDraft"],
+        created_at=pr["createdAt"],
         author=dict(id=user["id"], username=user["login"]) if user else dict(id="deleted"),
         state="open", description=None,
         source_repository="github.com/" + source["nameWithOwner"].lower() if source else None,

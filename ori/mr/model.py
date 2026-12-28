@@ -137,6 +137,7 @@ class Request(TypedDict):
 
 class ListedRequest(Request):
     author: Author
+    created_at: NotRequired[str]
     title: str
     web_url: str
 

@@ -35,6 +35,7 @@ class GitLabFixture(GitLab):
     def read_api(self, path, *, variables=None):
         assert path == "graphql"
         node = dict(iid="1", title="Fix", webUrl="mr", draft=False,
+                    createdAt="2026-01-01T03:00:00+03:00",
                     author=dict(id="gid://gitlab/User/2"),
                     sourceProject=dict(id="gid://gitlab/Project/42"),
                     targetProject=dict(id="gid://gitlab/Project/10"),

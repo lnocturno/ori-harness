@@ -187,6 +187,7 @@ def fill(group, state, data, entry, args, links, ledger=None):
                        human=dict(approved=None, open=None))
         else:
             row = summarize(state, item, entry, user, ref, item["approved"])
+        row["created_at"] = timestamp(item.get("created_at"))
         iid, version = row["iid"], row["version"]
         attempts = activity.current(history[iid], version)
         queued = waiting.get((iid, version["id"])) if version else None

@@ -108,6 +108,7 @@ class Fixture(GitHub):
             pr = self.pr
             node = dict(iid=pr["number"], title=pr["title"], url=pr["html_url"],
                         isDraft=pr["draft"], headRefOid=pr["head"]["sha"],
+                        createdAt="2026-02-01T10:00:00Z",
                         commits=page([dict(commit=dict(oid=pr["head"]["sha"],
                                                        statusCheckRollup=None))]),
                         potentialMergeCommit=None,
