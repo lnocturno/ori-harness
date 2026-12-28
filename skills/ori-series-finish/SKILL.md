@@ -20,7 +20,7 @@ Stop on an ambiguous range or unexpected branch movement.
 ## Check and repair
 
 1. Run `ori check --reuse --base BASE --ref SHA` on the current committed
-   tip. Keep the requested profile and targets. Use the full project plan
+   tip. Keep the requested host and resource limits. Use the full project plan
    without adding separate builds, tests or OSA-K scans.
 2. Trace failing stages to their logs. Resolve every reported problem,
    including defects already present on the base. Append focused local
@@ -39,6 +39,6 @@ base and the passing tip. Supply the report directory and scope `check`.
 Verify the result locally as described in [report verification](../ori-series/SKILL.md#verify-a-passing-report).
 A history rewrite alone needs no new worker run.
 
-Return the base, checked and final SHAs, profile, verdict, report directory,
+Return the base, checked and final SHAs, host, verdict, report directory,
 reuse, elapsed time and repairs. Only a verified PASS can proceed to
 publication. Never push, publish or merge in this skill.

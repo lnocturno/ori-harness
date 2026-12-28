@@ -39,19 +39,12 @@ def report_directory(project, head):
 
 def same_run_settings(reference, manifest):
     """Match requests even when a newer attempt could not acquire a worker."""
-    return (all(reference[k] == manifest[k] for k in ("profile", "configured_hosts"))
-            and all(reference["options"][k] == manifest["options"][k]
-                    for k in ("timeout", "parallel")))
+    return (reference["host"] == manifest["host"] and reference["target"] == manifest["target"]
+            and all(reference["options"].get(k) == manifest["options"].get(k)
+                    for k in ("timeout", "parallel", "max_cpus", "max_memory_gib", "kunit")))
 
 
-def same_execution(reference, manifest):
-    return same_run_settings(reference, manifest) and all(
-        reference.get(key) and reference[key] == manifest.get(key)
-        for key in ("target", "environment")
-    )
-
-
-def damaged_report_start(folder, heads, profile, required, project):
+def damaged_report_start(folder, heads, host, required, project):
     """A surviving summary can disqualify an older PASS, never certify one."""
     path = folder / "summary.json"
     try:
@@ -63,7 +56,7 @@ def damaged_report_start(folder, heads, profile, required, project):
     head = summary.get("head")
     if not isinstance(head, str) or head not in heads or summary.get("snapshot") != head:
         return None
-    if profile and summary.get("profile") not in (None, profile):
+    if host and summary.get("host") not in (None, host):
         return None
     coverage = project.checks.coverage
     scope = summary.get("scope")
@@ -87,27 +80,23 @@ def validate_manifest(manifest, project):
                 for k in ("head", "snapshot", "tree", *project.checks.gitlinks))
             or not isinstance(changes, list) or not all(isinstance(c, str) for c in changes)
             or bool(changes) != (manifest["head"] != manifest["snapshot"])
-            or not isinstance(manifest.get("profile"), str) or not manifest["profile"].strip()
+            or not isinstance(manifest.get("host"), str) or not manifest["host"].strip()
             or not isinstance(options, dict) or "only" not in options):
         raise ValueError("incomplete check manifest")
     started = manifest.get("started_at_ns")
     if type(started) is not int or started <= 0:
         raise ValueError("missing report start time")
-    hosts = manifest.get("configured_hosts")
-    if not isinstance(hosts, list) or not hosts:
-        raise ValueError("missing configured hosts")
-    limits = {"cpus", "ram_gib", "guest_cpus", "memory"}
-    for host in hosts:
-        if (not isinstance(host, dict) or host.keys() != limits | {"target"}
-                or not isinstance(host["target"], str) or not host["target"]):
-            raise ValueError("invalid configured host")
-        for key in limits:
-            value = host[key]
-            if value is not None and (type(value) is not int or value <= 0):
-                raise ValueError(f"invalid host {key}")
-    for key in ("parallel", "timeout"):
-        if type(options.get(key)) is not int or options[key] <= 0:
+    if not isinstance(manifest.get("target"), str) or not manifest["target"].strip():
+        raise ValueError("missing SSH target")
+    limits = {"max_cpus", "max_memory_gib", "parallel"}
+    if not limits <= options.keys() or options.keys() - limits - {"timeout", "only", "kunit"}:
+        raise ValueError("invalid run settings")
+    for key in limits:
+        value = options[key]
+        if value is not None and (type(value) is not int or value < 1):
             raise ValueError(f"invalid check {key}")
+    if type(options.get("timeout")) is not int or options["timeout"] < 1:
+        raise ValueError("invalid check timeout")
     only = options["only"]
     if only is not None and not (
         isinstance(only, list) and only and all(
@@ -117,7 +106,7 @@ def validate_manifest(manifest, project):
         raise ValueError("invalid check selection")
 
 
-def matching_scope(manifest, heads, profile, required, project, selection):
+def matching_scope(manifest, heads, host, required, project, selection):
     validate_manifest(manifest, project)
     checked = manifest["head"]
     only = manifest["options"]["only"]
@@ -126,7 +115,7 @@ def matching_scope(manifest, heads, profile, required, project, selection):
         or checked not in heads or manifest["snapshot"] != checked
         or (heads[checked] and not project.osak_only and manifest.get("base") != heads[checked])
         or (selection and only and set(selection).isdisjoint(only))
-        or (profile and manifest.get("profile") != profile)
+        or (host and manifest.get("host") != host)
     ):
         return None
     coverage = project.checks.coverage
@@ -148,16 +137,14 @@ def verify_selection(manifest, summary, project):
     """Cross-check duplicated fields before a filter can discard a newer run."""
     if (summary.get("schema") != SCHEMA or input_id(manifest) != summary.get("input_sha256")
             or summary.get("project") != manifest.get("project")
-            or not {"head", "snapshot", "started_at_ns", "profile"} <= summary.keys()):
+            or not {"head", "snapshot", "started_at_ns", "host", "target"} <= summary.keys()):
         raise ValueError("result is not bound to the check manifest")
-    for key in ("head", "snapshot", "tree", "profile", "transport", "started_at_ns",
-                "options", "configured_hosts", *project.checks.gitlinks):
+    for key in ("head", "snapshot", "tree", "host", "transport", "started_at_ns",
+                "options", "target", *project.checks.gitlinks):
         if key in summary and summary[key] != manifest.get(key):
             raise ValueError(f"report {key} differs from the check manifest")
     if summary.get("kernel") != manifest.get("kernel"):
         raise ValueError("report kernel differs from the assigned worker")
-    if "target" in summary and summary["target"] != manifest.get("target", ""):
-        raise ValueError("report target differs from the assigned worker")
     options = manifest["options"]
     label = project.checks.coverage.scope(options["only"])
     if summary.get("scope") != label:
@@ -264,16 +251,9 @@ def validate_receipt(repo, folder, manifest, summary, project):
     if (manifest.get("plan") != run.describe() or not run.matches(stages)
             or sorted(expected) != sorted(run.stages)):
         raise ValueError("reported inventory differs from the pinned plan")
-    target = manifest.get("target")
-    if (any(row.get("host") != target for row in stages)
-            or (not target and any(row["state"] in {"PASS", "FAIL"} for row in stages))):
+    if any(row.get("target") != manifest["target"] for row in stages):
         raise ValueError("stage host differs from the assigned worker")
-    kunit.validate_backend(run.tasks, options)
-    if run.guest and summary.get("target") and not any(
-        h["target"] == summary["target"] and h["guest_cpus"] and h["memory"]
-        for h in manifest["configured_hosts"]
-    ):
-        raise ValueError("missing KUnit host limits")
+    kunit.validate_size(run.tasks, options)
     issues = result_issues(summary)
     if summary.get("state") not in {"PASS", "FAIL", "INCOMPLETE"} or not isinstance(issues, list):
         raise ValueError("missing final report state")
@@ -342,7 +322,7 @@ def stored_result(repo, folder, manifest, head, required, *, project, drivers, f
 
 
 def lookup(
-    repo, parent, head, required, *, project, profile=None, folder=None,
+    repo, parent, head, required, *, project, host=None, folder=None,
     compatible=None, additional_parent=None, base=None, only=None,
 ):
     """Use one full report for full PASS; a newer component failure supersedes it."""
@@ -360,7 +340,7 @@ def lookup(
         match = None
         try:
             manifest = read_object(path)
-            match = matching_scope(manifest, heads, profile, required, project, only)
+            match = matching_scope(manifest, heads, host, required, project, only)
             started = manifest["started_at_ns"]
             summary_path = path.with_name("summary.json")
             if summary_path.is_file():
@@ -370,7 +350,7 @@ def lookup(
                 raise
             # Either record may be the damaged one. Respect both possible
             # start times and scopes, without treating either as proof of PASS.
-            fallback = damaged_report_start(path.parent, heads, profile, required, project)
+            fallback = damaged_report_start(path.parent, heads, host, required, project)
             if match or fallback is not None:
                 latest = max(started if match else 0, fallback or 0)
                 candidates.append((latest, path, None))

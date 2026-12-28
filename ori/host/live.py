@@ -4,36 +4,13 @@ import asyncio
 import contextlib
 import json
 import time
-import tomllib
 from importlib.resources import files
 
-from ori.check.profile import ssh_target
 from ori.common.git import CheckError
 from ori.common.ssh import ssh
 
 from . import history
-
-
-def configured_hosts(config):
-    data = tomllib.loads(config.expanduser().read_text())
-    try:
-        names = {name: ssh_target(spec) for name, spec in data["hosts"].items()}
-    except (AttributeError, KeyError, TypeError) as error:
-        raise ValueError(f"invalid host configuration in {config}: {error}") from error
-    if not names:
-        raise ValueError(f"no configured hosts in {config}")
-    return data, names
-
-
-def targets(names, selected):
-    if selected in names:
-        return {names[selected]: selected}
-    by_target = {target: name for name, target in names.items()}
-    if not selected:
-        return by_target
-    if selected not in by_target:
-        raise CheckError(f"unknown host {selected!r}")
-    return {selected: by_target[selected]}
+from .config import select_hosts
 
 
 def reader_command(target, watch):
@@ -106,8 +83,8 @@ async def monitor(names, args):
 def status(args):
     if args.watch and args.json:
         raise CheckError("use --json for one snapshot or --watch for a live table")
-    _, configured = configured_hosts(args.config)
-    names = targets(configured, args.host)
+    _, hosts = select_hosts(args)
+    names = {host.target: host.name for host in hosts}
     try:
         return asyncio.run(monitor(names, args))
     except KeyboardInterrupt:

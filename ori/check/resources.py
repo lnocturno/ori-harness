@@ -107,7 +107,7 @@ def stage_usage(log):
 
 
 def unspent_kib(locks):
-    """Count active reservations, including slots outside a smaller profile's budget."""
+    """Count active reservations, including slots outside a smaller run's budget."""
     leased = Counter()
     for path in locks.glob("gib-*"):
         with path.open() as stream:

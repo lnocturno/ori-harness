@@ -1,4 +1,4 @@
-"""Export the selected Git history and its gitlinks once for all rsync targets."""
+"""Export the selected Git history and its gitlinks for the selected SSH host."""
 
 import json
 import os

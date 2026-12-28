@@ -38,12 +38,8 @@ def archive():
     return output.getvalue()
 
 
-def inspect_host(target, request=None, payload=None):
-    if request is None:
-        code = files("ori.host").joinpath("machine.py").read_text()
-        args = [code + "\nimport json\nprint(json.dumps(machine()))\n"]
-    else:
-        args = [INSPECT, json.dumps(request)]
+def inspect_host(target, request, payload):
+    args = [INSPECT, json.dumps(request)]
     command = ssh(target, ["python3", "-B", "-c", *args], connect_timeout=2)
     try:
         result = subprocess.run(command, input=payload, capture_output=True, timeout=12)
@@ -64,34 +60,31 @@ def inspect_host(target, request=None, payload=None):
         if (not isinstance(info, dict) or not isinstance(info.get("kernel"), str)
                 or any(type(info.get(k)) is not int for k in ("cpus", "ram_gib"))):
             raise ValueError("invalid capacity")
-        if request is not None:
-            tools = info.get("analyzers", {})
-            if (not isinstance(info.get("tools"), dict)
-                    or type(info.get("stage_runtime")) is not bool
-                    or type(info.get("workspace_writable")) is not bool
-                    or type(info.get("python_zstd")) is not bool
-                    or not {"private_mounts", "kernel_devel"} <= info.keys()
-                    or not isinstance(tools, dict) or set(tools) != set(request["scans"])
-                    or any(not isinstance(tool, dict)
-                           or tool.get("state") not in STATES
-                           or not {"version", "path", "revision"} <= tool.keys()
-                           or (name != "checkpatch"
-                               and tool["state"] in {"READY", "INCOMPATIBLE"}
-                               and not (isinstance(tool["version"], str) and tool["version"]))
-                           or (tool["state"] != "READY" and not isinstance(tool.get("error"), str))
-                           for name, tool in tools.items())):
-                raise ValueError("invalid probe data")
+        tools = info.get("analyzers", {})
+        if (not isinstance(info.get("tools"), dict)
+                or type(info.get("stage_runtime")) is not bool
+                or type(info.get("workspace_writable")) is not bool
+                or type(info.get("python_zstd")) is not bool
+                or not {"private_mounts", "kernel_devel"} <= info.keys()
+                or not isinstance(tools, dict) or set(tools) != set(request["scans"])
+                or any(not isinstance(tool, dict)
+                       or tool.get("state") not in STATES
+                       or not {"version", "path", "revision"} <= tool.keys()
+                       or (name != "checkpatch"
+                           and tool["state"] in {"READY", "INCOMPATIBLE"}
+                           and not (isinstance(tool["version"], str) and tool["version"]))
+                       or (tool["state"] != "READY" and not isinstance(tool.get("error"), str))
+                       for name, tool in tools.items())):
+            raise ValueError("invalid probe data")
     except (ValueError, TypeError):
         return dict(access="online", error="invalid host inspection response")
     return dict(access="online", machine=info)
 
 
-def inspect_hosts(names, request=None):
-    payload = archive() if request is not None else None
+def inspect_hosts(names, request):
+    payload = archive()
 
     def inspect(target):
-        if request is None:
-            return inspect_host(target)
         return inspect_host(target, request, payload)
 
     with ThreadPoolExecutor(max_workers=8) as pool:

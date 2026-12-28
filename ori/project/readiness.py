@@ -6,8 +6,7 @@ import subprocess
 
 import install
 import projects
-from ori.check.profile import load_profile
-from ori.cli import parse_args
+from ori.check.hosts import config_path, load_config
 from ori.common.git import CheckBlocked, CheckError, git
 from ori.mr.forge.origin import github_project, origin_url, project_from_origin, publication_origin
 from ori.project import registry as project_registry
@@ -63,7 +62,7 @@ def diagnose(root, project, bindir, *, entry=None):
     if "check" in errors:
         errors["check"].extend(errors.get("lint", ()))
         try:
-            load_profile(parse_args(["check"]))
+            load_config(config_path())
         except (OSError, ValueError, KeyError) as exc:
             errors["check"].append(str(exc))
     if "merge" in errors:

@@ -103,7 +103,7 @@ the final branch before returning, even if the series was already in order.
 ori report verify DIR --json --require SCOPE --branch BRANCH --base BASE --head FINAL_SHA
 ```
 
-Keep the caller's profile, targets and any `--only` analyzer selection.
+Keep the caller's host, resource limits and any `--only` analyzer selection.
 Return the checked SHA (`checked_head`) and final SHA (`head`). Keep the
 original report intact. A verified rewrite preserves the base and tree.
 If verification fails, return the reason to the caller. The caller must

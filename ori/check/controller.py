@@ -1,4 +1,4 @@
-"""Select one source revision, select one capable host and collect evidence."""
+"""Select one source revision, check the selected host and collect evidence."""
 
 import concurrent.futures
 import contextlib
@@ -12,7 +12,6 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
-from functools import cache
 from pathlib import Path
 
 from integrations.osa_k import discovery
@@ -22,9 +21,9 @@ from ori.osak import analyzers, inventory
 from .bundle import build_runner
 from .common import dump, git, read_object, say
 from .history import verify_collected
+from .hosts import Host
 from .packs import write_packs
 from .plan import RunPlan
-from .profile import Host, host_settings, load_profile
 from .project import assignment_key
 from .report import SCHEMA, input_id, outcome, overview, runner_digest, stage_artifacts
 from .snapshot import Source, select_source
@@ -45,7 +44,6 @@ class Node:
     remote: str
     caps: dict
     assignment: RunPlan | None = None
-    width: int = 1
     guardian: contextlib.ExitStack = field(default_factory=contextlib.ExitStack)
     timer: Timeline = field(default_factory=Timeline)
     runtime: dict = field(default_factory=dict)
@@ -64,32 +62,28 @@ def prepare(stack, host, folder, runner, run, project, scans=None):
     tasks = run.tasks
     probe = ["_probe", project]
     if run.guest:
-        if not host.guest_cpus or not host.guest_mib:
-            raise ValueError("KUnit requires guest_cpus and guest_mib in the host profile")
         probe.append("kunit" if len(tasks) == 1 else "guest")
     if run.shared:
         probe.append("shared")
     if scans:
         probe.extend(["scans", json.dumps(scans)])
     remote = stack.enter_context(workspace(host.target))
-    sync("-a", "--", runner(), f"{host.target}:{remote}/ori-check")
+    sync("-a", "--", runner, f"{host.target}:{remote}/ori-check")
     node = Node(host, folder, remote, {})
     node.caps = json.loads(sp.check_output(node.command(*probe), timeout=SETUP_TIMEOUT))
-    node.host = host.resolve(node.caps)
     return node
 
 
-def choose(plan, nodes, run, parallel):
-    failures = []
-    for node in nodes:
-        issues = plan.host_issues(node.caps, run.tasks, host=node.host)
-        if not issues:
-            node.assignment = run
-            node.width = plan.width(run.jobs, parallel, node.host.cpus)
-            return node
-        for stage, messages in issues.items():
-            failures.append(f"{node.host.target} {stage}: {', '.join(messages)}")
-    raise RuntimeError(f"no host can run the entire plan ({'; '.join(failures)})")
+def admit(plan, node, run, options):
+    budget = node.host.resolve(node.caps)
+    issues = plan.host_issues(node.caps, run.tasks, budget=budget, size=options.get("kunit"))
+    if issues:
+        detail = "; ".join(f"{stage}: {', '.join(items)}" for stage, items in issues.items())
+        raise RuntimeError(f"{node.host.target} cannot run the plan ({detail})")
+    node.assignment = run
+    width = plan.width(run.jobs, options["parallel"] or len(run.jobs), budget.cpus)
+    return dict(options, jobs=budget.cpus, ram_gib=budget.ram_gib,
+                reserve_gib=budget.reserve_gib, parallel=width)
 
 
 def probe_checkout(node, binding, names):
@@ -338,24 +332,18 @@ def resolve_snapshot(project, source, tmp, only, meta):
     return plan, run, drivers
 
 
-def with_target(args, root, out, *, project, revision=None, timer=None):
+def with_target(args, root, out, host, options, *, project, revision=None, timer=None):
     started_at_ns = time.time_ns()
     timer = timer or Timeline()
     timer.switch("plan")
-    profile, hosts, parallel = load_profile(args)
-    issues, unavailable, rows, expected, owners = [], {}, {}, [], {}
-    options = dict(
-        only=args.only,
-        timeout=args.timeout,
-        parallel=parallel,
-    )
+    issues, rows = [], {}
     meta = dict(
         started_at_ns=started_at_ns,
         project=project.name,
         binding=assignment_key(project),
-        profile=profile,
+        host=host.name,
+        target=host.target,
         checkout=str(root),
-        configured_hosts=host_settings(hosts),
         ref=args.ref,
         transport="rsync",
         schema=SCHEMA,
@@ -365,9 +353,9 @@ def with_target(args, root, out, *, project, revision=None, timer=None):
     selected = None
 
     def record(target, row):
-        rows[row["name"]] = dict(row, host=target)
+        rows[row["name"]] = dict(row, target=target)
         dump(out / "progress.json",
-             dict(expected=expected, owners=owners, stages=list(rows.values())))
+             dict(expected=expected, target=host.target, stages=list(rows.values())))
 
     with (tempfile.TemporaryDirectory(prefix="ori-check-send-") as tmp,
           contextlib.ExitStack() as repair):
@@ -403,80 +391,41 @@ def with_target(args, root, out, *, project, revision=None, timer=None):
                                      tmp / "discovery") if run.scans else None)
         if drivers:
             say(f"vendor/osa-k {drivers.commit}")
-        if run.guest:
-            options["kunit_backend"] = "qemu"
         dump(out / "input.json", meta)
         expected = run.stages
-        available = {}
-        send = None
         stack = contextlib.ExitStack()
-
-        @cache
-        def runner():
-            # Multiple host probes share the first transfer's exact assignment.
-            return build_runner(tmp / "ori-check", project)
-
         try:
-            for i, host in enumerate(hosts):
-                folder = out / "hosts" / str(i)
-                folder.mkdir(parents=True)
-                candidate = contextlib.ExitStack()
-                try:
-                    if stop.is_set():
-                        raise InterruptedError("cancelled during host selection")
-                    timer.switch("host")
-                    n = prepare(candidate, host, folder, runner, run, meta["binding"], scans)
-                    available[host.target] = n.caps
-                    choose(plan, [n], run, parallel)
-                    n.caps["environment"] = environment_key(host, project.checks)
-                    if send is None:
-                        timer.switch("pack")
-                        send = prepare_transfer(source, tmp / "packs", drivers=drivers)
-                    timer.switch("upload")
-                    send(n, stop, options["timeout"])
-                    probes = project.checks.checkout_probes
-                    if probes:
-                        timer.switch("probe")
-                        meta["checkout_probe"] = probe_checkout(n, meta["binding"], probes)
-                    if run.scans:
-                        timer.switch("probe")
-                        meta["observations"] = probe_scans(
-                            n, meta["binding"], run.scans, meta["osa_k_project"])
-                except (OSError, ValueError, RuntimeError, sp.SubprocessError) as err:
-                    unavailable[host.target] = str(err)
-                    try:
-                        candidate.close()
-                    except (OSError, RuntimeError) as cleanup:
-                        issues.append(str(cleanup))
-                    say(f"Unavailable {host.target}: {err}")
-                    continue
-                except BaseException:
-                    candidate.close()
-                    raise
-
-                n.guardian = candidate
-                stack.callback(n.release, issues)
-                selected = n
-                break
-            dump(out / "hosts.json", dict(available=available, unavailable=unavailable))
             timer.switch("host")
-            if selected is None:
-                raise RuntimeError("no host can run the entire plan (see hosts.json)")
-            selected.timer = timer
-            host = selected.host
-            host_options = dict(options, jobs=host.cpus, ram_gib=host.ram_gib,
-                                reserve_gib=host.reserve_gib, parallel=selected.width)
-            if run.guest:
-                host_options.update(guest_cpus=host.guest_cpus, memory=host.guest_mib)
-            assignment = dict(target=host.target, remote=selected.remote, options=host_options)
+            folder = out / "_worker"
+            folder.mkdir()
+            runner = build_runner(tmp / "ori-check", project)
+            node = prepare(stack, host, folder, runner, run, meta["binding"], scans)
+            dump(folder / "capabilities.json", node.caps)
+            host_options = admit(plan, node, run, options)
+            environment = environment_key(host, project.checks)
+            timer.switch("pack")
+            send = prepare_transfer(source, tmp / "packs", drivers=drivers)
+            timer.switch("upload")
+            send(node, stop, options["timeout"])
+            probes = project.checks.checkout_probes
+            if probes:
+                timer.switch("probe")
+                meta["checkout_probe"] = probe_checkout(node, meta["binding"], probes)
+            if run.scans:
+                timer.switch("probe")
+                meta["observations"] = probe_scans(
+                    node, meta["binding"], run.scans, meta["osa_k_project"])
+            timer.switch("host")
+            node.guardian = stack
+            node.timer = timer
+            selected = node
+            assignment = dict(target=host.target, remote=node.remote, options=host_options)
             dump(out / "assignment.json", assignment)
-            meta["harness_sha256"] = hashlib.sha256(runner().read_bytes()).hexdigest()
-            meta.update(target=host.target, remote=selected.remote, kernel=selected.caps["kernel"],
-                        environment=selected.caps["environment"])
+            meta.update(remote=node.remote, kernel=node.caps["kernel"], environment=environment,
+                        harness_sha256=hashlib.sha256(runner.read_bytes()).hexdigest())
             dump(out / "input.json", meta)
-            owners = dict.fromkeys(run.stages, host.target)
-            dump(out / "progress.json", dict(expected=expected, owners=owners, stages=[]))
-            say(f"Snapshot {meta['snapshot']} | profile {profile} | {host.target}")
+            dump(out / "progress.json", dict(expected=expected, target=host.target, stages=[]))
+            say(f"Snapshot {meta['snapshot']} | host {host.name} | {host.target}")
             # Let the worker flush partial invocations before closing its workspace.
             with contextlib.ExitStack() as signals:
                 if threading.current_thread() is threading.main_thread():
@@ -499,12 +448,12 @@ def with_target(args, root, out, *, project, revision=None, timer=None):
         for name in expected:
             if name not in rows:
                 record(
-                    owners.get(name),
+                    host.target,
                     dict(
                         name=name,
                         state="INCOMPLETE",
                         examples=[],
-                        reason="no completion received" if name in owners else "not assigned",
+                        reason="no completion received" if selected else "not assigned",
                     ),
                 )
         timer.switch("verify")
@@ -522,14 +471,13 @@ def with_target(args, root, out, *, project, revision=None, timer=None):
             project=project.name,
             started_at_ns=started_at_ns,
             scope=scope,
-            target=meta.get("target", ""),
+            target=host.target,
             **outcome(run, stages, scope, issues),
-            unavailable=unavailable,
             stages=stages,
             expected=expected,
             head=meta["head"],
             snapshot=meta["snapshot"],
-            profile=profile,
+            host=host.name,
             kernel=selected.caps["kernel"] if selected else None,
         )
         if not issues:
@@ -538,7 +486,7 @@ def with_target(args, root, out, *, project, revision=None, timer=None):
             except (OSError, ValueError, TypeError, KeyError, sp.CalledProcessError) as err:
                 issues.append(f"cannot verify collected report: {err}")
             report.update(outcome(run, stages, scope, issues))
-        dump(out / "progress.json", dict(expected=expected, owners=owners, stages=stages))
+        dump(out / "progress.json", dict(expected=expected, target=host.target, stages=stages))
         stats = statistics(selected.runtime if selected else {}, stages)
         stats["stage_bytes"] = collected_bytes(out, expected)
         report["seconds"], stats["phases_seconds"] = timer.finish()

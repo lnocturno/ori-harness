@@ -1,0 +1,17 @@
+# Copy to $XDG_CONFIG_HOME/ori-check/config.toml (default ~/.config/ori-check/).
+default_host = "primary"
+
+# Optional. All hosts use the same KUnit VM size.
+[kunit]
+cpus = 8
+memory_gib = 8
+
+# Omit ceilings to use automatic sizing.
+[hosts.primary]
+ssh = "worker.example.org"
+
+# These ceilings apply to each run on this host.
+[hosts.shared]
+ssh = "large.example.org"
+max_cpus = 16
+max_memory_gib = 16

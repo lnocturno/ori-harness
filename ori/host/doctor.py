@@ -1,4 +1,4 @@
-"""Plan host checks locally and evaluate each configured route independently."""
+"""Plan host checks locally and evaluate each configured host independently."""
 
 import subprocess
 from dataclasses import asdict, dataclass
@@ -6,13 +6,13 @@ from dataclasses import asdict, dataclass
 import projects
 from integrations.osa_k import discovery, pinned
 from ori.check import readiness
-from ori.check.profile import configured_host, routes
 from ori.common.git import CheckBlocked, CheckError
 from ori.osak import analyzers, inventory
 from ori.osak import plan as osak_plan
 from ori.project import registry
 
-from . import inspection, live
+from . import inspection
+from .config import select_hosts
 
 
 @dataclass(frozen=True)
@@ -20,27 +20,6 @@ class Assessment:
     plan: object
     tasks: list
     checks: object
-
-
-def select_hosts(args):
-    data, names = live.configured_hosts(args.config)
-    if args.profile:
-        if args.profile not in data.get("profiles", {}):
-            raise CheckError(f"unknown host profile {args.profile!r}")
-        candidates, _ = routes(data, args.profile, osak=args.osak)
-    else:
-        try:
-            candidates = [(name, configured_host(data["hosts"][name], osak=args.osak))
-                          for name in names]
-        except (KeyError, TypeError) as exc:
-            raise ValueError(f"invalid host configuration: {exc}") from exc
-    if not args.host:
-        return candidates
-    selected = [(name, host) for name, host in candidates if name == args.host]
-    selected = selected or [(n, h) for n, h in candidates if h.target == args.host]
-    if not selected:
-        raise CheckError(f"unknown host {args.host!r} in the selected configuration")
-    return selected
 
 
 def assess_project(name, entry, osak):
@@ -101,7 +80,7 @@ def verdict(findings):
     return "BLOCKED" if findings else "READY"
 
 
-def assess_host(row, host, plans, errors, request, args):
+def assess_host(row, host, plans, errors, request, args, size):
     caps = row.get("machine")
     projects = dict.fromkeys([*plans, *errors], "UNKNOWN")
     jobs = dict.fromkeys(plans[args.project].tasks, "UNKNOWN") if args.project in plans else {}
@@ -127,7 +106,8 @@ def assess_host(row, host, plans, errors, request, args):
     result["runtime"] = verdict(common)
     record(common)
     for name, assessment in plans.items():
-        specific = list(assessment.plan.findings(caps, assessment.tasks, host=resolved))
+        specific = list(assessment.plan.findings(caps, assessment.tasks,
+                                                 budget=resolved, size=size))
         projects[name] = verdict(common + specific)
         record(specific, "osak" if args.osak else "check", name)
         for job in jobs:
@@ -149,24 +129,24 @@ def assess_host(row, host, plans, errors, request, args):
 
 
 def doctor(args):
-    candidates = select_hosts(args)
+    config, candidates = select_hosts(args)
     plans, errors, request = requirements(args)
-    names = {host.target: name for name, host in candidates}
+    names = {host.target: host.name for host in candidates}
     observed = inspection.inspect_hosts(names, request)
     hosts = []
-    for name, host in candidates:
-        row = dict(observed[host.target], name=name)
+    for host in candidates:
+        row = observed[host.target]
         try:
-            result = assess_host(row, host, plans, errors, request, args)
+            result = assess_host(row, host, plans, errors, request, args, config.kunit)
         except (KeyError, TypeError) as exc:
             row.pop("machine", None)
             row["error"] = f"incomplete host facts: {exc}"
-            result = assess_host(row, host, plans, errors, request, args)
+            result = assess_host(row, host, plans, errors, request, args, config.kunit)
         hosts.append(result)
     issues = [item for row in hosts for item in row["issues"]]
     incomplete = errors or any(issue["state"] == "UNKNOWN" for issue in issues)
     status = "INCOMPLETE" if incomplete else "FAIL" if issues else "PASS"
-    return dict(status=status, hosts=hosts, profile=args.profile, project=args.project,
+    return dict(status=status, hosts=hosts, project=args.project,
                 osak=args.osak, extended=args.extended, project_errors=errors,
                 tasks={name: plan.tasks for name, plan in plans.items()},
                 analyzers=list(request["scans"]))
