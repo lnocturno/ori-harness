@@ -166,7 +166,7 @@ class StackTest(unittest.TestCase):
         stack, = self.discover()["stacks"]
         row, = stack["requests"]
         self.assertEqual(row["failed_ci"]["head"]["commit"], "new")
-        self.assertTrue(row["review_started"])
+        self.assertTrue(row["actionable"])
 
     def test_busy_child_does_not_hide_work_but_moved_target_still_blocks(self):
         self.add(1, "parent")
@@ -191,12 +191,15 @@ class StackTest(unittest.TestCase):
         row = self.discover()["stacks"][0]["requests"][1]
         self.assertEqual((row["reason"], row["threads"]), ("changed", ["one"]))
 
-    def test_first_review_opens_preparation_and_release_keeps_it_available(self):
+    def test_rebase_is_available_before_during_and_after_a_review(self):
         item = self.add(1, "topic", clean=True, base="old-main")
         with self.db:
             self.db.execute("DELETE FROM checkpoints")
             self.db.execute("DELETE FROM followups")
-        self.assertFalse(self.discover()["stacks"])
+        stack, = self.discover()["stacks"]
+        row, = stack["requests"]
+        self.assertTrue(row["actionable"])
+        self.assertEqual((row["review_active"], row["reason"]), (False, "new"))
         plan = dict(worker="review", version=item["version"], action="full_review", started_at=1)
         with self.db:
             self.db.execute("INSERT INTO claims VALUES (?, 1, 'private', 9999999999, ?)",
@@ -204,7 +207,7 @@ class StackTest(unittest.TestCase):
         for active, reason in ((True, "in_progress"), (False, "unfinished")):
             stack, = self.discover()["stacks"]
             row, = stack["requests"]
-            self.assertTrue(row["review_started"])
+            self.assertTrue(row["actionable"])
             self.assertEqual((row["review_active"], row["reason"]), (active, reason))
             if active:
                 Review(self.lab, self.db, MESSAGES).release(1, "private")

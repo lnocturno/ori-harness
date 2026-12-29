@@ -128,7 +128,8 @@ class DispatcherTest(unittest.TestCase):
         with self.db:
             self.db.execute("UPDATE attempts SET thread=?, started=unixepoch()", (THREAD,))
             self.db.executemany("INSERT INTO author_work(job,iid,pin) VALUES (?,?,?)",
-                                [(entry["id"], r["iid"], json.dumps(r)) for r in group])
+                                [(entry["id"], r["iid"], json.dumps(dict(r, fix_snapshot="pin")))
+                                 for r in group])
         root, leaf = self.status()
         self.assertEqual(root["autofix"]["state"], "running")
         self.assertEqual(leaf["autofix"]["state"], "wait_parent")
@@ -164,12 +165,12 @@ class DispatcherTest(unittest.TestCase):
                 self.assertEqual(tick.schedule(second, observed, self.codex)["launch"], [])
         self.assertEqual(len(tick.schedule(self.db, observed, self.codex)["launch"]), 8)
 
-    def test_review_before_fix_and_whole_tree_exclusion(self):
+    def test_rebase_before_review_and_whole_tree_exclusion(self):
         for iid, branch, target in ((1, "parent", "main"), (2, "child", "parent")):
             pin = version(iid, base="old", head=branch, target=target)
             pin["source_branch"] = branch
             self.lab.add(iid, version=pin, target_tip=target, author={"id": 1})
-        self.assertEqual(self.candidates()[1], [])
+        self.assertEqual(self.candidates()[1][0][0].members, (1, 2))
         result = self.review.start(2)
         self.lab.add(3)
         observed = self.candidates()
@@ -217,8 +218,8 @@ class DispatcherTest(unittest.TestCase):
         self.assertTrue(root["fix_snapshot"])
         self.assertEqual(author.current(self.db, self.lab.scope, 1), (ident, root))
         self.assertEqual((leaf["iid"], leaf["parent"]), (2, 1))
-        self.assertFalse(leaf["review_started"])
-        self.assertNotIn("fix_snapshot", leaf)
+        self.assertTrue(leaf["actionable"])
+        self.assertTrue(leaf["fix_snapshot"])
 
     def test_dependency_movement_invalidates_the_whole_assignment(self):
         ident = self.autofix()
@@ -546,7 +547,7 @@ class DispatcherTest(unittest.TestCase):
         with self.db:
             self.db.execute("""INSERT INTO author_work(job,iid,pin,result)
                                VALUES (?,1,?,'no_changes')""",
-                            (entry["id"], json.dumps(dict(review_started=True))))
+                            (entry["id"], json.dumps(dict(fix_snapshot="pin"))))
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
         completed = tick.schedule(self.db, observed, self.codex)

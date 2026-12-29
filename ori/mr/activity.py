@@ -101,7 +101,7 @@ def project(db, journal, kind):
         job = store.task(row)
         pin = json.loads(row["pin"]) if row["pin"] else None
         if pin:
-            if not pin["review_started"]:
+            if not pin.get("fix_snapshot"):
                 continue
             members = [(row["iid"], pin["version"]["id"], pin["version"]["head"], pin["parent"])]
         else:

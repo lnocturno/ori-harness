@@ -1,9 +1,9 @@
 ---
 name: ori-mr-autofix
-description: Maintain GitLab MR or GitHub PR stacks during or after review. Fix CI failures, address review findings and rebase outdated branches.
+description: Maintain GitLab MR or GitHub PR stacks. Fix CI failures, address review findings and rebase outdated branches, including before the first review.
 ---
 
-# Maintain stacks during and after review
+# Maintain merge request and pull request stacks
 
 Work within the caller's authorized projects and actions, including replies,
 deferrals, branch rewrites and publication. Registration grants no write
@@ -43,7 +43,9 @@ or plan approval.
 
 Verify the assignment against live requests. For unscheduled work, save each original
 range and target before any parent moves. Keep members with
-`review_started=false` as dependency information only.
+`actionable=false` as dependency information only. Rebases and failed CI
+can require work before the first review. Include actionable descendants
+so they can follow a published parent.
 
 Use the [ori-mr-fix](../ori-mr-fix/SKILL.md#investigate) investigation for
 each eligible member, even during review. Require the assigned `fix_snapshot`

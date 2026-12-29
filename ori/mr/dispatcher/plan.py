@@ -92,13 +92,13 @@ def autofixes(name, project, data, state):
             threads = sorted((d["id"], d["fingerprint"]) for d in item["discussions"]
                              if d["id"] in r["threads"])
             inputs.append([r["iid"], r["version"]["id"], r["target_tip"],
-                           r["failed_ci"], threads, r["review_started"]])
+                           r["failed_ci"], threads, r["actionable"]])
         iid = root["iid"]
         job = Task("autofix", name, scope, iid, members, root["version"]["id"],
                    digest([scope, inputs]), f"AUTOFIX {name} {prefix}{iid}",
                    root["web_url"], root["version"]["head"],
                    tuple((r["iid"], r["version"]["id"], r["version"]["head"], r["parent"])
-                         for r in group if r["review_started"]))
+                         for r in group if r["actionable"]))
         yield job, group
 
 

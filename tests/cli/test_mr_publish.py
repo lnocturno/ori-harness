@@ -160,7 +160,7 @@ class FixPublicationTest(PublicationFixture):
                                 return_value=(SimpleNamespace(name="app"), self.api)))
         db = self.enterContext(store.ledger())
         snapshot = self.author.inspect(1)
-        member = dict(iid=1, review_started=True, parent=None, version=snapshot["version"],
+        member = dict(iid=1, actionable=True, parent=None, version=snapshot["version"],
                       target_tip=snapshot["target_tip"], failed_ci={}, needs_rebase=True)
         job = plan.Task("autofix", "app", self.api.scope, 1, (1,), member["version"]["id"],
                         "assigned", "AUTOFIX app !1", "", self.old)
@@ -206,7 +206,7 @@ class FixPublicationTest(PublicationFixture):
         with db:
             db.execute("UPDATE author_work SET pin=json_set(pin, '$.parent', 2)")
             db.execute("INSERT INTO author_work(job,iid,pin) VALUES (1,2,?)",
-                       (json.dumps(dict(review_started=True)),))
+                       (json.dumps(dict(fix_snapshot="parent")),))
         with self.assertRaisesRegex(CheckError, "parent publication"):
             author.guard(self.api, self.plan)
         with db:
