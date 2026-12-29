@@ -134,6 +134,7 @@ and native forge references.
   against its direct parent. A dash means the branch includes the target
   tip and `?` means the comparison is unavailable.
 - **Agent** shows the same state and stage as `ori mr review status`.
+  The table aligns elapsed times and open thread counts across projects.
   A yellow `● 2` means two unresolved agent threads, including any from
   prior revisions. The count disappears when all threads are closed.
   A complete review can leave findings for the author. Check **Next**
@@ -149,8 +150,9 @@ and native forge references.
   members receive a status. Publication follows the output SHA when
   the new head appears. A prepared commit still needs attention.
   JSON keeps `autofix.chat_url` separate from the development `chat_url`.
-- Agent and Autofix show elapsed time for queued work, startup, running
-  work and retries. Published shows time since publication. Cyan
+- Agent and Autofix color the state and stage together. A dim timer
+  shows elapsed time for queued work, startup, running work and retries.
+  Published shows time since publication. Cyan
   `◷ Waiting Review` and `◷ Waiting Autofix` identify the dependency.
   A child waiting for its parent shows `◷ Waiting #482` on GitHub or
   `◷ Waiting !482` on GitLab. The start of a dependency wait is unknown.
@@ -269,10 +271,10 @@ fail. Open findings counts outstanding agent threads across visible requests.
 - **Status** reports progress independently of open findings. Cyan Queued
   awaits dispatch. Waiting indicates a dependency. Running and Starting
   are bold blue. Yellow Retry means another attempt is due. Green Complete
-  means the checks finished and the report is confirmed. Orange Partial
-  means checks ended with gaps. Syncing waits for an inventory at least
+  means the checks finished and the report is confirmed. Orange `! Partial`
+  means the review finished with gaps. Syncing waits for an inventory at least
   as recent as the local review. Red Error marks an inventory failure.
-  The current or next stage follows the state in the same cell, as in
+  The current or next stage shares the state's color, as in
   `↻ Running Series` or `↻ Retry Delta`. Full and Delta come from the
   review plan. A changed target may require a new full review. Series
   can proceed after a waived check. Autofix means the stack must be free
@@ -295,13 +297,19 @@ fail. Open findings counts outstanding agent threads across visible requests.
   until the next full review. Request details list previous roles separately
   and JSON exposes them in `agent.previous_roles`. A check mark says nothing
   about whether the pass found problems.
-- **Failed/Tries** counts interrupted dispatcher attempts out of all
-  attempts for the revision, including start failures. For example,
-  `3/4` can mean three interruptions and one running attempt. Several
-  stopped reviewers in one attempt count once. A dash means no dispatcher
-  attempts, even if a manual review is active. Only the failure count
-  changes color, yellow for one to three and red from four. The color
-  threshold has no effect on dispatch.
+- **Failed/Done** shows two independent totals across all recorded
+  revisions of the request. A dash means both counts are zero.
+  **Failed** counts interrupted dispatcher attempts, including start
+  failures. Several stopped reviewers in one attempt count once. One
+  or two failures are yellow and three or more are red. **Done** counts
+  distinct reviewed revisions, including manual and partial reviews.
+  Checking replies again on the same revision does not increase it.
+  One to four revisions are green, five to nine yellow and ten or more
+  orange. For example, `5/1` means five interruptions and one reviewed
+  revision. The local review journal may predate the dispatcher history.
+  JSON exposes these counts as `agent.failed` and `rounds`. The total
+  dispatcher attempt count in `agent.attempts` also spans revisions.
+  Colors have no effect on dispatch.
 - **Age** measures time since request creation. **In state** measures
   time in the current phase. For unscheduled requests the clock starts
   with the first cached observation of the relevant revision or discussion.
