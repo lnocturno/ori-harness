@@ -660,6 +660,18 @@ class StatusOrderTest(unittest.TestCase):
                                        last_round=None))
         self.assertIn("!1 — ◷ Pending 0 — — — ✓ ✗2/3", " ".join(result.get().split()))
 
+    def test_dispatch_summary_separates_global_slots_from_visible_findings(self):
+        row = dict(self.row(1, "complete"), created_at=None, author=dict(id=1))
+        row["review"].update(open=12, roles=[], last_error=None)
+        out = console()
+        out.width = 120
+        with out.capture() as result:
+            mr_table.reviews(out, dict(observed_at=180, projects=[self.group("app", row)],
+                                       last_round=dict(id=7, created=60, status="PASS"),
+                                       active_reviews=2, limits=dict(review=5)))
+        self.assertIn("Dispatch #7 · 2m ago · PASS · Review slots 2/5 · Open findings 12",
+                      result.get())
+
     def test_every_review_counts_once_including_waiting_and_unavailable(self):
         states = ["running"] * 5
         states += ["pending"] * 4 + ["complete"] * 7 + ["waiting"]
@@ -783,7 +795,7 @@ class StatusOrderTest(unittest.TestCase):
             output = result.get()
             self.assertNotIn("In state", output)
             header = next(line for line in output.splitlines() if "Status" in line)
-            self.assertIn(checks, header)
+            self.assertIn(f"Status Open {checks}", " ".join(header.split()))
             status = slice(header.index("Status"), header.index("Open"))
             cells = [line[status].rstrip() for line in output.splitlines() if "!" in line]
             self.assertEqual([" ".join(cell.split()) for cell in cells],
