@@ -1,0 +1,80 @@
+"""Resolve a registered primary checkout or the caller's own worktree."""
+
+import subprocess
+from pathlib import Path
+
+import projects
+from ori.common.git import CheckBlocked, CheckError, git, worktrees
+from ori.mr.dispatcher import supports_autofix
+
+from . import registry
+
+ERRORS = (CheckBlocked, CheckError, OSError, ValueError, subprocess.SubprocessError)
+
+
+def entries(name=None):
+    registered = registry.load().projects
+    if not name:
+        return registered
+    if name not in registered:
+        raise CheckError(f"unknown project: {name}")
+    return {name: registered[name]}
+
+
+def current():
+    return Path(git(Path.cwd(), "rev-parse", "--show-toplevel").stdout.rstrip("\n")).resolve()
+
+
+def matching(root, name):
+    """Never borrow another clone's monitor policy or registered branch."""
+    entry = registry.load().projects.get(name)
+    if not entry or not (entry.repository / ".git").exists():
+        return None
+    return entry if entry.repository.resolve() in worktrees(root) else None
+
+
+def resolve(name, entry, *, capability=None):
+    if not (entry.repository / ".git").exists():
+        raise ValueError(f"missing checkout at {entry.repository}")
+    paths = worktrees(entry.repository)
+    root = paths[0].resolve()
+    bound = projects.binding(root)
+    if bound == name:
+        project = projects.select(root, capability=capability)
+    elif (bound or entry.monitor or projects.local_setting(root, "harness.projectDir")
+          or projects.local_setting(root, "harness.branchPrefix")):
+        raise ValueError(f"expected harness.project={name} at {root}")
+    elif capability:
+        raise ValueError(f"{name} is registered for audit only")
+    else:
+        project = None
+    return root, project, len(paths)
+
+
+def policy(name, entry, project):
+    if not project and not entry.ref:
+        project = projects.description(name)
+    return dict(ref=entry.ref or (project.base_branch if project else "main"),
+                monitor=entry.monitor, include_own=entry.include_own,
+                review_existing=entry.review_existing)
+
+
+def show(args):
+    if args.name:
+        entry = entries(args.name)[args.name]
+        root, project, _ = resolve(args.name, entry, capability=args.require)
+        if not project:
+            return dict(status="PASS", project=args.name, repository=str(root),
+                        audit_only=True, capabilities=[], registered=True,
+                        **policy(args.name, entry, None))
+    else:
+        root = current()
+        project = projects.select(root, capability=args.require)
+        entry = None if args.require else matching(root, project.name)
+    info = projects.info(root, project, args.require)
+    if not args.require:
+        info.update(registered=bool(entry), autofix=supports_autofix(project),
+                    adapter="external" if project.directory else "bundled")
+        if entry:
+            info.update(policy(project.name, entry, project))
+    return dict(status="PASS", **info)

@@ -6,13 +6,7 @@ from pathlib import Path
 import projects
 from ori.common.cli import command, root
 
-from . import registry
-
-
-def show(args):
-    repo = root(args)
-    project = projects.select(repo, capability=args.require)
-    return dict(status="PASS", **projects.info(repo, project, args.require))
+from . import inventory, registry
 
 
 def bind(args):
@@ -41,8 +35,9 @@ def doctor(args):
 
 def add_commands(group):
     actions = group.add_subparsers(dest="command", required=True)
-    info = command(actions, "show", "Describe the bound project in this worktree", show)
-    info.add_argument("--repository", type=Path)
+    info = command(actions, "show", "Describe the current worktree or a registered project",
+                   inventory.show)
+    info.add_argument("name", nargs="?", help="registered project name")
     info.add_argument("--require", help="require a supported project capability")
 
     setup = command(actions, "bind", "Register a checkout and its project", bind)
