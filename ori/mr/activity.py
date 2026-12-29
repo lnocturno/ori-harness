@@ -57,6 +57,10 @@ def review_outcome(row, receipt, report):
             reason = jobs.interruption(reason, outcome)
             if not reason:
                 reason = "missing_receipt" if row["started"] else "not_started"
+        elif row["started"] and (live := runs.running_children(row["thread"])):
+            # A coordinator can report an interruption before its reviewers finish.
+            roles = [t["role"] for t in jobs.review_turns(live) if t["role"] in ROLES]
+            return dict(result="running", reason=reason, ended=None, running_roles=roles)
     if not reason:
         result = "completed" if row["ended"] else ("running" if row["started"] else "starting")
         return dict(result=result, reason=None, ended=None)
@@ -142,7 +146,7 @@ def current(history, version):
 
 def failure(attempts):
     for attempt in reversed(attempts):
-        if attempt["result"] == "interrupted":
+        if attempt["result"] in ("interrupted", "running") and attempt.get("reason"):
             return attempt["reason"]
         if attempt["result"] not in ("running", "starting"):
             break
