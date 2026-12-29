@@ -63,6 +63,11 @@ def render(data, ru):
         f"{(member['sha'] or '')[:12]}".rstrip()
         for item in data["finished"] for member in item.get("members", []) if member["result"]
     ])
+    # A same-round retry no longer appears in the pending list.
+    relaunched = {item["task"] for item in data["launch"]}
+    section(tr("Interrupted", "Прерваны"),
+            [f"{reference(item)} · {item['reason']}" for item in data["finished"]
+             if item["reason"] and item["task"] in relaunched])
     section(tr("Launched", "Новые запуски"), [reference(item) for item in launched])
     section(tr("Pending retries", "Ожидают повтора"),
             [f"{reference(item)} · {item['reason']}" for item in retries])

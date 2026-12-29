@@ -48,6 +48,8 @@ class DispatcherTest(unittest.TestCase):
                                 return_value=(self.project, self.lab)))
         self.journal = self.enterContext(closing(sqlite3.connect(state.state_file())))
         self.review = Review(self.lab, self.journal, MESSAGES)
+        with self.journal:
+            self.journal.execute("INSERT INTO initialized VALUES (?)", (self.lab.scope,))
         self.codex = self.enterContext(closing(sqlite3.connect(self.home / "state_1.sqlite")))
         self.codex.executescript("""
             CREATE TABLE threads (id, cwd, name, created_at, thread_source, agent_role,
@@ -58,7 +60,7 @@ class DispatcherTest(unittest.TestCase):
 
     def candidates(self):
         data = inventory.fetch(self.lab, everyone=True)
-        return (*plan.candidates("app", self.entry, self.project, data, self.review.state), [])
+        return [("app", self.entry, self.project, data)], []
 
     def worker(self):
         self.lab.add(1)
@@ -124,7 +126,7 @@ class DispatcherTest(unittest.TestCase):
         self.journal.commit()
         observed = self.candidates()
         entry, = tick.schedule(self.db, observed, self.codex)["launch"]
-        group = observed[1][0][1]
+        group = plan.evaluate(*observed)[1][0][1]
         with self.db:
             self.db.execute("UPDATE attempts SET thread=?, started=unixepoch()", (THREAD,))
             self.db.executemany("INSERT INTO author_work(job,iid,pin) VALUES (?,?,?)",
@@ -170,11 +172,11 @@ class DispatcherTest(unittest.TestCase):
             pin = version(iid, base="old", head=branch, target=target)
             pin["source_branch"] = branch
             self.lab.add(iid, version=pin, target_tip=target, author={"id": 1})
-        self.assertEqual(self.candidates()[1][0][0].members, (1, 2))
+        self.assertEqual(plan.evaluate(*self.candidates())[1][0][0].members, (1, 2))
         result = self.review.start(2)
         self.lab.add(3)
         observed = self.candidates()
-        self.assertEqual(observed[1][0][0].members, (1, 2))
+        self.assertEqual(plan.evaluate(*observed)[1][0][0].members, (1, 2))
         preview = tick.schedule(self.db, observed)
         self.assertEqual([j["iid"] for j in preview["launch"]], [3])
         self.review.release(2, result["token"])
@@ -190,7 +192,7 @@ class DispatcherTest(unittest.TestCase):
                      version=dict(version(21, base="b", head="c", target="topic"),
                                   source_branch="leaf"))
         with self.db:
-            for job in self.candidates()[0]:
+            for job in plan.evaluate(*self.candidates())[0]:
                 queue.observe(self.db, job, 0)
         parent.update(version=version(22, target="main"), target_tip="new")
         with patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=1)):
@@ -316,7 +318,7 @@ class DispatcherTest(unittest.TestCase):
         retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual((retry["kind"], retry["number"]), ("autofix", 2))
 
-    def test_child_policy_error_releases_claim_and_retries_same_revision_next_round(self):
+    def test_child_policy_error_releases_claim_and_retries_in_the_same_round(self):
         ident = self.worker()
         token = jobs.start(self.db, ident)["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
@@ -359,16 +361,15 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(self.review.state.current_claim(1), (expires, saved))
         result = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(result["finished"][0]["reason"], "cyber_policy")
-        self.assertEqual(result["pending"][0]["reason"], "cyber_policy")
+        self.assertFalse(result["pending"])
         self.assertEqual(result["archive"][0]["thread"], THREAD)
         self.assertEqual(self.review.state.current_claim(1), (0, saved))
-        self.assertFalse(result["launch"])
         with patch.object(runs, "observed", side_effect=AssertionError):
             after, = self.status(reviews=True, iid=1)
         self.assertEqual(after["agent"]["roles"], roles)
-        self.assertEqual(after["agent"]["since"], stopped)
+        self.assertEqual(after["agent"]["state"], "starting")
         self.assertTrue(after["history"][0]["reconciled"])
-        retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        retry, = result["launch"]
         self.assertEqual(retry["task"], result["finished"][0]["task"])
         self.assertEqual(retry["number"], 2)
         self.assertIsNone(retry["reason"])
@@ -440,15 +441,16 @@ class DispatcherTest(unittest.TestCase):
     def test_lost_launch_returns_to_queue_without_a_retry_limit(self):
         self.lab.add(1)
         observed = self.candidates()
+        result = tick.schedule(self.db, observed, self.codex)
         for attempt in range(5):
-            item, = tick.schedule(self.db, observed, self.codex)["launch"]
+            item, = result["launch"]
             self.assertEqual(item["number"], attempt + 1)
             with self.db:
                 self.db.execute("UPDATE attempts SET created=0 WHERE ended IS NULL")
             result = tick.schedule(self.db, observed, self.codex)
             self.assertEqual(result["finished"][0]["state"], "PENDING")
-            self.assertFalse(result["launch"])
-            self.assertEqual(result["pending"][0]["reason"], "launch_timeout")
+            self.assertEqual(result["finished"][0]["reason"], "launch_timeout")
+            self.assertFalse(result["pending"])
 
     def test_idle_worker_needs_final_review_receipt_even_on_repeat(self):
         ident = self.worker()
@@ -547,7 +549,7 @@ class DispatcherTest(unittest.TestCase):
         retry, = recovered["pending"]
         self.assertEqual(retry["reason"], "start_timeout")
         self.assertNotIn("secret", json.dumps(recovered))
-        partial = tick.schedule(self.db, ([], [], set(), ["network"]), self.codex)
+        partial = tick.schedule(self.db, ([], ["network"]), self.codex)
         self.assertEqual(partial["pending"], [retry])
         self.assertFalse(partial["launch"])
         item, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
@@ -565,7 +567,8 @@ class DispatcherTest(unittest.TestCase):
         with patch("ori.mr.forge.bind.open_forge", side_effect=TimeoutError):
             second = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertTrue(second["finished"][0]["released"])
-        self.assertEqual(second["pending"][0]["reason"], "system_error")
+        self.assertEqual(second["finished"][0]["reason"], "system_error")
+        self.assertEqual(second["launch"][0]["number"], 2)
         self.assertEqual(second["archive"][0]["thread"], THREAD)
         with patch("ori.project.registry.settings", return_value=(
             self.home, {"report_language": "ru"}
@@ -575,13 +578,13 @@ class DispatcherTest(unittest.TestCase):
         self.assertIn("ORI MR DISPATCHER · раунд 2", saved["text"])
         self.assertIn("Архивировано 0/1", saved["text"])
         self.assertIn("system_error", saved["text"])
+        self.assertIn("launch unconfirmed", saved["text"])
         third = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(second["archive"], third["archive"])
         with self.codex:
             self.codex.execute("UPDATE threads SET archived=1")
         summary = report.close(self.db, third["round"])
         self.assertEqual(summary["archived"], 1)
-        self.assertIn("launch unconfirmed", summary["text"])
         self.assertEqual(report.close(self.db, second["round"]), saved)
         self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["archive"])
 
