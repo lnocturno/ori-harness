@@ -59,6 +59,31 @@ class ProjectJournal(unittest.TestCase):
             body="The waiter sleeps forever.", ok=ok,
         )
 
+    def test_configured_journal_claims_owner_on_first_write(self):
+        project_registry.state_file().unlink()
+        config = project_registry.settings()[0]
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('[projects.sample]\nrepository = "~/sample"\nref = "develop"\n')
+        args = ("add", "main.c", "--project", "sample", "--title", "One")
+        self.cli(*args, body="A problem")
+        other = self.home / "other"
+        git(self.home, "clone", "-q", str(self.repo), str(other))
+        git(other, "branch", "develop", self.base)
+        git(other, "remote", "set-url", "origin", "git@git.example:other/sample")
+        config.write_text('[projects.sample]\nrepository = "~/other"\nref = "develop"\n')
+        # A separate root cannot inherit the original journal.
+        git(other, "switch", "--orphan", "new")
+        git(other, "config", "user.name", "Test")
+        git(other, "config", "user.email", "test@example.com")
+        (other / "main.c").touch()
+        git(other, "add", ".")
+        git(other, "commit", "-qm", "other")
+        git(other, "branch", "-f", "develop")
+        result = subprocess.run([ORI, "journal", *args, "--json"], cwd=self.repo, text=True,
+                                input="A problem", capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("another repository", json.loads(result.stdout)["errors"][0])
+
     def test_manual_lifecycle_without_an_audit(self):
         self.assertEqual(self.cli("list")["items"], [])
         self.assertFalse(journal.directory().exists())
