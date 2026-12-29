@@ -159,7 +159,10 @@ class ReviewJournal:
         ).fetchone()
         if not row:
             return None
-        return dict(kind=row[0], **json.loads(row[1]))
+        data = dict(kind=row[0], **json.loads(row[1]))
+        if data["kind"] == "reviewed":
+            data["completeness"] = completeness(data["passes"])
+        return data
 
     def reviewed_revisions(self, iid):
         # Completion upserts one receipt per revision, including reviews with findings.
@@ -177,7 +180,6 @@ class ReviewJournal:
             data["full_review_roles"] = full_review_roles(previous)
         if kind == "reviewed":
             data["reviewed_at"] = time.time()
-            data["completeness"] = completeness(passes) if passes is not None else "limited"
         if "order" in item:
             data["order"] = item["order"]
         self.db.execute(

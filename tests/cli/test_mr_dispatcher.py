@@ -460,7 +460,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertFalse(kernel["interrupted"])
         self.assertEqual(row["agent"]["failed"], 1)
 
-    def test_dispatcher_recovers_a_stopped_role_and_limited_review_is_terminal(self):
+    def test_dispatcher_recovers_a_stopped_role_and_partial_review_is_terminal(self):
         ident = self.worker()
         token = jobs.start(self.db, ident)["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
@@ -486,12 +486,12 @@ class DispatcherTest(unittest.TestCase):
         self.review.review_passes(1, token, role="series", agent="s", ids=[],
                                   coverage=dict(reviewed=["f"]))
         result = self.review.complete(1, 20, token, resumed["threads_at"])
-        self.assertEqual(result["completeness"], "limited")
+        self.assertEqual(result["completeness"], "partial")
         note_body = self.lab.items[1]["discussions"][-1]["notes"][0]["body"]
         self.assertIn("| Review | 🟠 Completed without Kernel |", note_body)
         self.assertIn("| First pass | ✅ Code · ✅ Tests · ❌ Kernel · 1/1 file |", note_body)
         row, = self.status(reviews=True)
-        self.assertEqual(row["agent"]["state"], "limited")
+        self.assertEqual(row["agent"]["state"], "partial")
         self.assertEqual([r["role"] for r in row["agent"]["roles"] if r["interrupted"]],
                          ["kernel"])
         row.update(autofix=dict(state="disabled"), human=dict(approved=True, open=0),

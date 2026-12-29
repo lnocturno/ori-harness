@@ -13,6 +13,7 @@ from ori.common.output import print_result
 from ori.mr import activity, chats, stacks
 from ori.mr.dispatcher import plan, queue
 from ori.mr.observations import assess_requests, needs_rebase
+from ori.mr.review.passes import incomplete_roles
 from ori.mr.threads import missing_reason
 
 
@@ -42,8 +43,8 @@ def agent_state(item, count, enabled):
         return ("reviewing" if assignment["current"] else "releasing"), assignment["started_at"]
     if reason == "syncing":
         return "syncing", int(item["checkpoint"]["reviewed_at"])
-    if reason == "reviewed" and item["checkpoint"].get("completeness") == "limited":
-        return "limited", int(item["checkpoint"]["reviewed_at"])
+    if reason == "reviewed" and item["checkpoint"].get("completeness") == "partial":
+        return "partial", int(item["checkpoint"].get("reviewed_at", 0)) or None
     if reason in ("reviewed", "completion_pending") and count:
         return "findings", None
     if reason == "reviewed" and item["completion_note_id"]:
@@ -106,7 +107,7 @@ def progress(item, state, agent, attempts, waiting):
         if agent["action"] == "incremental_review":
             agent["previous_roles"] = mr_journal.full_review_roles(checkpoint)
         elif agent["action"] == "follow_up" or agent["state"] in (
-            "passed", "findings", "limited", "syncing", "retry"
+            "passed", "findings", "partial", "syncing", "retry"
         ):
             passes = checkpoint["passes"] or {}
             agent["previous_roles"] = checkpoint.get("full_review_roles", [])
@@ -121,11 +122,13 @@ def progress(item, state, agent, attempts, waiting):
             break
         for role, outcome in attempt.get("role_outcomes", {}).items():
             outcomes.setdefault(role, outcome)
+    gaps = incomplete_roles(passes) if passes else set()
     for role in passes.get("required", ()):
         complete = role in passes["results"]
         interrupted = not complete and (
             role in interruptions or outcomes.get(role, "idle") != "idle")
         agent["roles"].append(dict(role=role, complete=complete, interrupted=interrupted,
+                                   partial=complete and role in gaps,
                                    issued_at=passes.get("issued_at", {}).get(role),
                                    recorded_at=recorded.get(role)))
     if agent["state"] == "reviewing":
@@ -161,7 +164,7 @@ def next_step(row):
         return "draft"
     if row["human"]["open"]:
         return "reply"
-    if fix in ("prepared", "interrupted") or agent == "unknown":
+    if fix in ("prepared", "interrupted") or agent in ("unknown", "error"):
         return "inspect"
     if fix in ("running", "starting"):
         return "rebasing" if row["needs_rebase"] else "fixing"
@@ -171,7 +174,7 @@ def next_step(row):
         return "await_review"
     if fix in ("pending", "retry", "wait_parent"):
         return "await_fix"
-    if agent == "limited" or row["needs_rebase"] is None:
+    if agent == "partial" or row["needs_rebase"] is None:
         return "inspect"
 
     # No automatic repair is outstanding. Stale head checks cannot demand a fix.
@@ -243,7 +246,7 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
         if "error" in item:
             group["errors"].append(f"{ref} {item['error']}")
             row = dict(item, mine=own, version=None, reviewed_version=None, rounds=None,
-                       agent=dict(state="unknown", open=None, since=None, reason="error"),
+                       agent=dict(state="error", open=None, since=None, reason="error"),
                        human=dict(approved=None, open=None))
         else:
             row = summarize(state, item, entry, data, ref, item["approved"])

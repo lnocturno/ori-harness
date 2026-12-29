@@ -400,7 +400,7 @@ class PartialReview(unittest.TestCase):
             self.complete()
         self.review.update_thread(1, self.token, tid)
         result = self.complete()
-        self.assertEqual(result["completeness"], "limited")
+        self.assertEqual(result["completeness"], "partial")
         self.assertEqual(result["file_coverage"]["reviewed"], 0)
         self.assertFalse(self.review.start(1)["claimed"])
         body = self.item["discussions"][-1]["notes"][0]["body"]
@@ -442,7 +442,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(step["waived_roles"], ["threads"])
         self.assertEqual(len(self.item["discussions"]), 2)
         result = self.complete()
-        self.assertEqual(result["completeness"], "limited")
+        self.assertEqual(result["completeness"], "partial")
         self.assertEqual(self.item["discussions"][0]["status"], "open")
         self.assertFalse(self.review.start(1)["claimed"])
         body = self.item["discussions"][-1]["notes"][0]["body"]
@@ -469,4 +469,4 @@ class PartialReview(unittest.TestCase):
             self.complete()
         decision = dict(status="rejected", reason="caller already checks lag")
         self.review.decide(1, self.token, {"delta-1": decision})
-        self.assertEqual(self.complete()["completeness"], "limited")
+        self.assertEqual(self.complete()["completeness"], "partial")
