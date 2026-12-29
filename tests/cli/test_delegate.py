@@ -3,12 +3,11 @@
 import io
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import chdir, closing
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,13 +22,10 @@ class Delegate(unittest.TestCase):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=tmp, XDG_CONFIG_HOME=tmp,
                                      KIMI_CODE_HOME=tmp))
-        os.environ.pop("CODEX_THREAD_ID", None)
-        os.environ.pop("ORI_CALLER_MODEL", None)
-        os.environ.pop("ORI_CALLER_EFFORT", None)
         self.root = Path(tmp)
         self.config = self.root / "ori-harness/execution.toml"
         self.config.parent.mkdir()
-        self.config.write_text('delegate = "kimi"\n')
+        self.config.write_text('[delegate]\nexecutor = "kimi"\n')
         self.catalog("k3.1-pro")
 
     def catalog(self, *models):
@@ -319,113 +315,45 @@ class Delegate(unittest.TestCase):
         binding = git(repo, "config", "--local", "--get", "harness.project", check=False)
         self.assertEqual(binding.returncode, 1)
 
-    def test_native_requires_live_selection_and_uses_xhigh(self):
-        args = ("run", "--executor", "native", "--no-repo")
-        with self.assertRaisesRegex(CheckError, "ORI_CALLER_MODEL"):
-            self.call(*args)
-        self.assertFalse((self.root / "ori-delegate").exists())
-        job = self.call(*args, "--model", "selected-native")
-        self.assertEqual(job["settings"]["profile"], "native")
-        self.assertEqual(job["settings"]["executor"], "native")
-        self.assert_dispatch(job["task"], "selected-native", "xhigh")
-
-    def codex_state(self):
-        path = self.root / "state_5.sqlite"
-        with closing(sqlite3.connect(path)) as db, db:
-            db.execute("CREATE TABLE threads(id TEXT PRIMARY KEY, model, reasoning_effort)")
-            db.execute("INSERT INTO threads VALUES ('active','chat-cli','medium')")
-            db.execute("INSERT INTO threads VALUES ('other','wrong','low')")
-        path.chmod(0o400)
-        return path
-
-    def test_cli_invocation_reads_only_current_thread_metadata_and_pins_it(self):
-        self.config.unlink()
-        database = self.codex_state()
-        body = "  Read '$HOME' exactly.\r\n\tSecond line.  \n"
-        with patch.dict(os.environ, CODEX_HOME=str(self.root), CODEX_THREAD_ID="active"):
-            os.environ.pop("CODEX_SQLITE_HOME", None)
-            receipt = json.loads(self.cli("run", "--chat", "--no-repo",
-                                          text="$ori-delegate native\r\n" + body))
-            task = receipt["task"]
-            self.assert_dispatch(task, "chat-cli", "medium")
-            self.assertTrue(Path(task["prompt"]).read_bytes().endswith(body.encode()))
-            job = self.call("status", receipt["id"])
-            self.submit(job, "--paused")
-            database.unlink()
-            resumed = self.call("resume", job["id"])
-            self.assertEqual(resumed["settings"], job["settings"])
-            self.assertEqual(self.submit(resumed)["status"], "completed")
-
-    def test_thread_lookup_preserves_plain_input_and_explicit_effort(self):
-        self.config.unlink()
-        self.codex_state()
-        body = "$ori-delegate kimi\r\n  This is source text.\n"
-        with patch.dict(os.environ, CODEX_THREAD_ID="active", CODEX_HOME=str(self.root / "other"),
-                        CODEX_SQLITE_HOME=str(self.root)):
-            job = self.call("run", "--no-repo", "--effort", "high", text=body)
-        task = job["task"]
-        self.assert_dispatch(task, "chat-cli", "high")
-        prompt = Path(task["prompt"]).read_bytes()
-        self.assertEqual(prompt.partition(b"User request:\n")[2], body.encode())
-
-    def test_wrong_thread_and_ambiguous_cli_invocation_cannot_start_a_job(self):
-        self.config.unlink()
-        self.codex_state()
-        with patch.dict(os.environ, CODEX_SQLITE_HOME=str(self.root), CODEX_THREAD_ID="missing"):
-            with self.assertRaisesRegex(CheckError, "ORI_CALLER_MODEL"):
-                self.call("run", "--chat", "--no-repo", text="$ori-delegate Exact task")
-            for text in ("$ori-delegate resume id", "$ori-delegate kimi Exact task"):
-                with self.assertRaisesRegex(CheckError, "resume|executor"):
-                    self.call("run", "--chat", "--no-repo", text=text)
-            self.assertFalse((self.root / "ori-delegate").exists())
-            explicit = self.call("run", "--no-repo", "--model", "chosen")
-            self.assertEqual(explicit["task"]["dispatch"]["model"], "chosen")
-
-    def test_cli_fails_closed_on_missing_state_and_incompatible_schema(self):
-        self.config.unlink()
-        with patch.dict(os.environ, CODEX_SQLITE_HOME=str(self.root), CODEX_THREAD_ID="active"):
-            with self.assertRaisesRegex(CheckError, "ORI_CALLER_MODEL"):
-                self.call("run", "--no-repo")
-            self.assertEqual(list(self.root.glob("state_*.sqlite")), [])
-            self.codex_state()
-            incompatible = self.root / "state_10.sqlite"
-            with closing(sqlite3.connect(incompatible)) as db:
-                db.execute("CREATE TABLE threads(id TEXT PRIMARY KEY)")
-            with self.assertRaisesRegex(CheckError, "ORI_CALLER_MODEL"):
-                self.call("run", "--no-repo")
-            self.assertFalse((self.root / "ori-delegate").exists())
-
-    def test_clean_install_pins_the_caller_across_configuration_changes(self):
+    def test_clean_install_pins_astra_without_caller_metadata(self):
         self.config.unlink()
         (self.root / "config.toml").unlink()
-        with patch.dict(os.environ, ORI_CALLER_MODEL="chat-a", ORI_CALLER_EFFORT="medium"):
-            message = json.dumps([dict(type="text", text="$ori-delegate Read the guide")])
-            job = self.call("run", "--chat", "--no-repo", text=message)
-        task = job["task"]
-        self.assertEqual(job["settings"]["executor"], "native")
-        self.assert_dispatch(task, "chat-a", "medium")
-        self.config.write_text('delegate = "kimi"\n')
+        body = "  Read '$HOME' exactly.\r\n\tSecond line.  \n"
+        with patch.dict(os.environ, CODEX_SQLITE_HOME=str(self.root), CODEX_THREAD_ID="missing"):
+            receipt = json.loads(self.cli("run", "--chat", "--no-repo",
+                                          text="$ori-delegate\r\n" + body))
+        task = receipt["task"]
+        self.assert_dispatch(task, "gpt-6.3-astra", "xhigh")
+        self.assertTrue(Path(task["prompt"]).read_bytes().endswith(body.encode()))
+        job = self.call("status", receipt["id"])
         self.submit(job, "--paused")
-        with patch.dict(os.environ, ORI_CALLER_MODEL="chat-b", ORI_CALLER_EFFORT="low"):
-            resumed = self.call("resume", job["id"])
+        self.config.write_text('[default]\nmodel = "another-model"\neffort = "low"\n')
+        resumed = self.call("resume", job["id"])
         self.assertEqual(resumed["settings"], job["settings"])
+        self.assert_dispatch(resumed["task"], "gpt-6.3-astra", "xhigh")
         self.assertEqual(self.submit(resumed)["status"], "completed")
 
-    def test_explicit_settings_override_user_preferences_and_caller(self):
+    def test_workflow_and_explicit_options_override_the_default_independently(self):
         self.config.write_text(
-            'delegate = "kimi"\n[native]\nmodel = "preferred"\neffort = "high"\n'
+            '[default]\nmodel = "shared"\neffort = "high"\n[delegate]\nmodel = "preferred"\n'
         )
-        with patch.dict(os.environ, ORI_CALLER_MODEL="caller", ORI_CALLER_EFFORT="low"):
-            args = ("run", "--executor", "native", "--no-repo")
-            task = self.call(*args)["task"]
-            self.assert_dispatch(task, "preferred", "high")
-            task = self.call(*args, "--model", "explicit", "--effort", "medium")["task"]
-            self.assert_dispatch(task, "explicit", "medium")
+        args = ("run", "--no-repo")
+        self.assert_dispatch(self.call(*args)["task"], "preferred", "high")
+        task = self.call(*args, "--model", "explicit", "--effort", "medium")["task"]
+        self.assert_dispatch(task, "explicit", "medium")
+
+    def test_native_override_does_not_inherit_kimi_settings_or_parse_plain_text(self):
+        self.config.write_text('[delegate]\nexecutor = "kimi"\nmodel = "kimi-code/k3.1-pro"\n')
+        body = "$ori-delegate kimi\r\n  This is source text.\n"
+        job = self.call("run", "--no-repo", "--executor", "native", "--effort", "high", text=body)
+        self.assert_dispatch(job["task"], "gpt-6.3-astra", "high")
+        prompt = Path(job["task"]["prompt"]).read_bytes()
+        self.assertEqual(prompt.partition(b"User request:\n")[2], body.encode())
 
     def test_bad_preferences_block_new_work_only(self):
         job = self.call("run", "--executor", "native", "--model", "chat", "--no-repo")
-        for value in ('delegation = "kimi"', 'delegate = "other"', '[kimi]\nmodel = 1',
-                      '[native]\neffort = ""', '[native]\nextra = true'):
+        for value in ('delegate = "kimi"', '[unknown]', '[delegate]\nexecutor = "other"',
+                      '[audit]\nmodel = 1', '[default]\neffort = ""', '[fix]\nextra = true'):
             self.config.write_text(value)
             with self.subTest(value=value), self.assertRaisesRegex(CheckError, "execution.toml"):
                 self.call("run", "--no-repo")

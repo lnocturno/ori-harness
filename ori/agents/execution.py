@@ -5,42 +5,21 @@ import os
 import shutil
 import subprocess
 import time
-import tomllib
-from pathlib import Path
 
-from ori.agents import EXECUTORS, cli_executor
+from ori.agents import EXECUTORS, cli_executor, profiles
 from ori.common.git import CheckError
 from ori.common.task_tree import require
 
 
 def configure(args, kind):
     """Resolve workstation preferences once, before creating a job or plan."""
-    home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    path = home / "ori-harness/execution.toml"
-    try:
-        with path.open("rb") as stream:
-            config = tomllib.load(stream)
-    except FileNotFoundError:
-        config = {}
-    workflows = {"delegate", "audit", "triage", "fix"}
-    unknown = config.keys() - workflows - set(EXECUTORS)
-    require(not unknown, f"{path}: unknown settings {sorted(unknown)}")
-    for key in workflows & config.keys():
-        require(
-            config[key] in EXECUTORS, f"{path}: expected {' or '.join(EXECUTORS)} for {key}"
-        )
-    for name in EXECUTORS:
-        options = config.get(name, {})
-        require(
-            isinstance(options, dict) and not options.keys() - {"model", "effort"}
-            and all(isinstance(v, str) and v.strip() for v in options.values()),
-            f"{path}: expected optional model and effort strings in [{name}]",
-        )
-    args.preferences = config
+    config = profiles.load()
+    selected = config[kind]
+    args.preferences = {"native": config["default"], selected["executor"]: selected}
     if args.executor is None:
-        args.executor = config.get(kind, "native")
+        args.executor = selected["executor"]
     if kind == "audit" and args.triage is None:
-        args.triage = config.get("triage", "native")
+        args.triage = config["triage"]["executor"]
 
 
 def write_prompt(folder, prompt):
@@ -61,7 +40,7 @@ def native_task(root, prompt, folder, settings, submit):
         attempt=attempt,
         workspace=str(root),
         prompt=str(path),
-        dispatch=codex.native_dispatch(attempt, model, effort),
+        dispatch=dict(task_name=f"delegate_{attempt}", **codex.agent_options(settings)),
         submit=[*submit, "--attempt", attempt, "--model", model, "--effort", effort],
     )
 
@@ -122,7 +101,7 @@ def invoke(root, prompt, folder, settings):
 
 def arguments(parser):
     parser.add_argument("--executor", help=", ".join(EXECUTORS) + " or a trusted executable")
-    parser.add_argument("--model", help="override the caller model or configured executor model")
+    parser.add_argument("--model", help="override the executor model")
     parser.add_argument("--effort", help="override the requested reasoning effort")
     parser.add_argument("--timeout", type=int, default=2400, help="seconds per CLI attempt")
 
@@ -135,16 +114,7 @@ def settings(args, *, resolve=True):
         preferences = args.preferences.get(executor, {})
         model = args.model if args.model is not None else preferences.get("model")
         effort = args.effort if args.effort is not None else preferences.get("effort")
-        if executor == "native":
-            from ori.agents import codex
-
-            if model is None:
-                model = os.environ.get("ORI_CALLER_MODEL")
-            if effort is None:
-                effort = os.environ.get("ORI_CALLER_EFFORT")
-            model, effort = codex.native_settings(model, effort, resolve=resolve)
-            require(not resolve or model, "set ORI_CALLER_MODEL or pass --model for native work")
-        else:
+        if executor != "native":
             model, effort = cli_executor(executor).settings(model, effort, resolve=resolve)
     else:
         require(args.model and args.effort, "a CLI adapter requires --model and --effort")
