@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 
 from ori.agents.codex import runs, threads
 from ori.mr.dispatcher import author, jobs, store
+from ori.mr.model import LINEAGE
 from ori.mr.review.tasks import ROLES
 
 
@@ -165,6 +166,8 @@ def project(db, journal, kind):
                 attempt.update(key=job.key, parent=parent, sha=row["sha"], ended=ended,
                                chat_url=threads.url(row["thread"]), result=result,
                                reason=reason, detail=report.get("detail"))
+                if pin:
+                    attempt["lineage"] = {k: pin["version"][k] for k in LINEAGE}
             history[iid].append(attempt)
     return waiting, history
 
@@ -194,19 +197,17 @@ def unobserved_publication(history, version, observed_at):
         return last
 
 
-def author_phase(row, waiting, history, work, latest):
+def author_phase(row, waiting, work, latest, parent):
     result = latest.get("result")
     if row["draft"] or not row["version"]:
         return phase()
     if result in ("running", "starting"):
         since = latest["created"]
-        if parent := latest["parent"]:
-            previous = next((a for a in reversed(history[parent])
-                             if a["id"] == latest["id"]), None)
-            if previous and previous["result"] not in ("published", "no_changes"):
-                return phase("waiting", since=since, waiting_for=f"{row['reference'][0]}{parent}")
-            if previous and previous["ended"]:
-                since = previous["ended"]
+        if parent and parent["result"] not in ("published", "no_changes"):
+            return phase("waiting", since=since,
+                         waiting_for=f"{row['reference'][0]}{latest['parent']}")
+        if parent and parent["ended"]:
+            since = parent["ended"]
         return phase("running", since=since)
     if result == "prepared":
         return phase("prepared")
@@ -226,11 +227,28 @@ def author_phase(row, waiting, history, work, latest):
     return phase()
 
 
+def follows_parent(row, active, parent):
+    """A parent push in this attempt can change just the child's merge base and revision ID."""
+    version = row["version"]
+    return (version and active["result"] == "running" and active["version"] != version["id"]
+            and parent["result"] == "published" and parent["sha"] == row["target_tip"]
+            and active["head"] == version["head"]
+            and all(version[k] == active["lineage"][k] for k in LINEAGE))
+
+
 def autofix(row, waiting, history, work):
-    jobs = current(history[row["iid"]], row["version"])
-    # Do not show the next fix while a previous author still owns the stack.
+    attempts = history[row["iid"]]
+    jobs = current(attempts, row["version"])
+    parent = None
+    if attempts and attempts[-1]["parent"] and attempts[-1]["result"] in ("starting", "running"):
+        active = attempts[-1]
+        parent = next((a for a in reversed(history[active["parent"]])
+                       if a["id"] == active["id"]), None)
+        if parent and follows_parent(row, active, parent):
+            jobs.append(active)
+    # Do not show the next fix while the current author still owns the stack.
     if row.get("published_head"):
-        jobs = history[row["iid"]][-1:]
+        jobs = attempts[-1:]
         work = None
     elif work and work.deferred and row["review"]["waiting_for"] == "autofix":
         work = None
@@ -239,7 +257,7 @@ def autofix(row, waiting, history, work):
         jobs = [a for a in jobs if a["key"] == work.job.key
                 or a["result"] in ("running", "starting", "prepared")]
     latest = jobs[-1] if jobs else {}
-    status = author_phase(row, waiting, history, work, latest)
+    status = author_phase(row, waiting, work, latest, parent)
     return dict(status, attempts=len(jobs), result=latest.get("result"),
                 reason=latest.get("reason"), parent=latest.get("parent"),
                 chat_url=latest.get("chat_url"), sha=latest.get("sha"))
