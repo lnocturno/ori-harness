@@ -165,12 +165,12 @@ def publish(monitor, token, payload):
     return monitor.publish_thread(1, token, inspected, payload)
 
 
-def submit_passes(monitor, token, *, reconcile=True, models=None):
+def submit_passes(monitor, token, *, reconcile=True, models=None, scope="standard"):
     snapshot = monitor.show(1, token)
     if snapshot["review_plan"]["action"] == "follow_up":
         reconcile_threads(monitor, token)
         return
-    passes = monitor.review_passes(1, token, scope="standard")
+    passes = monitor.review_passes(1, token, scope=scope)
     snapshots = {d["id"]: d.get("seen_at") for d in monitor.show(1, token)["discussions"]}
     for role in passes["required"]:
         coverage = {"reviewed": passes["paths"] if role != "tests" else []}
@@ -1035,6 +1035,43 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(job["state"], "releasing")
             self.assertEqual(job["started_at"], 700)
             self.assertEqual(job["version"], 20)
+
+    def test_status_keeps_full_roles_through_retries_and_successive_deltas(self):
+        thread = dict(id="agent", status="open", notes=[note(1, 1)])
+        item = self.api.add(1, discussions=[thread])
+        register_thread(self.monitor, 1, "agent", 1)
+        full = ["code", "tests", "kernel", "series"]
+        token = self.monitor.start(1)["token"]
+        submit_passes(self.monitor, token, scope="kernel")
+        self.monitor.complete(1, 20, token, self.monitor.show(1, token)["threads_at"])
+        self.assertEqual(queue_view(self.monitor)["previous_roles"], [])
+
+        for revision in (21, 22):
+            item["version"] = version(revision, head=str(revision))
+            self.assertEqual(queue_view(self.monitor)["previous_roles"], full)
+            token = self.monitor.start(1)["token"]
+            self.monitor.review_passes(1, token, scope="standard")
+            self.monitor.release(1, token)
+            retry = queue_view(self.monitor)
+            self.assertEqual(retry["previous_roles"], full)
+            self.assertEqual([r["role"] for r in retry["roles"]], ["threads", "delta"])
+            self.assertFalse(any(r["complete"] for r in retry["roles"]))
+            self.finish("incremental_review")
+            done = queue_view(self.monitor)
+            self.assertEqual(done["previous_roles"], full)
+            self.assertTrue(all(r["complete"] for r in done["roles"]))
+            self.assertEqual(set(self.monitor.state.checkpoint(1)["passes"]["results"]),
+                             {"threads", "delta"})
+
+        thread["notes"].append(note(2, 2))
+        self.assertEqual(queue_view(self.monitor)["previous_roles"], full)
+        self.finish("follow_up")
+        self.assertEqual(queue_view(self.monitor)["previous_roles"], full)
+        item["version"] = version(23, head="new", target="release")
+        self.assertEqual(queue_view(self.monitor)["previous_roles"], [])
+        self.finish()
+        item["version"] = version(24, head="next", target="release")
+        self.assertEqual(queue_view(self.monitor)["previous_roles"], ["code", "tests", "series"])
 
     def test_status_accepts_claims_without_a_worker_label(self):
         self.api.add(1)
