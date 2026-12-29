@@ -1,6 +1,5 @@
 """Register ori project commands."""
 
-import sys
 from pathlib import Path
 
 import projects
@@ -18,19 +17,9 @@ def bind(args):
 
 
 def doctor(args):
-    from ori.project.readiness import diagnose, inventory
+    from .readiness import inspect_projects
 
-    command = Path(sys.argv[0]).absolute()
-    default = command.parent if command.is_symlink() else Path.home() / ".local/bin"
-    bindir = (args.bin_dir or default).expanduser().absolute()
-    if args.all:
-        result = inventory(bindir)
-    else:
-        repo = root(args)
-        result = diagnose(repo, projects.select(repo), bindir)
-    if not args.json:
-        args.display_failure = args.display
-    return result
+    return inspect_projects(args)
 
 
 def add_commands(group):
@@ -55,8 +44,7 @@ def add_commands(group):
     remove.add_argument("repository", type=Path, nargs="?", help="default: registered checkout")
 
     inspect = command(actions, "doctor", "Check local installation and project readiness", doctor)
-    inspect.set_defaults(view="ori.project.table.display")
-    scope = inspect.add_mutually_exclusive_group()
-    scope.add_argument("--repository", type=Path)
-    scope.add_argument("--all", action="store_true", help="inspect all registered checkouts")
-    inspect.add_argument("--bin-dir", type=Path, help="override the installed command directory")
+    inspect.set_defaults(view="ori.project.table.doctor", view_errors=True)
+    inspect.add_argument("name", nargs="?", help="registered project name or . for this worktree")
+    inspect.add_argument("--extended", action="store_true",
+                         help="show checkout revisions, local paths and tools")

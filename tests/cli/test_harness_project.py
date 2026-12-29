@@ -75,16 +75,20 @@ class HarnessProject(unittest.TestCase):
         self.assertIn("Branch prefix: alice", text.splitlines())
 
         # The check skill is missing. Surface the same problem outside any clone.
-        text = self.command("ori", "project", "doctor", "--all", cwd=self.home, status=2).stdout
-        data = self.ori("project", "doctor", "--all", cwd=self.home, status=2)
+        text = self.command("ori", "project", "doctor", cwd=self.home, status=1).stdout
+        data = self.ori("project", "doctor", cwd=self.home, status=1)
         row = data["projects"]["ori-harness"]
-        self.assertIn("BLOCKED", text)
-        self.assertIn(str(self.root), text)
-        self.assertIn(row["readiness"]["check"]["errors"][0], text)
+        self.assertIn("FAIL", text)
+        self.assertIn("Check", text)
+        self.assertIn("ori-series-finish", "".join(text.split()))
+        self.assertNotIn(self.base, text)
+        issue = next(i for i in row["issues"] if i["requirement"] == "ori-series-finish")
+        self.assertEqual(issue["affected"], ["check", "merge", "publish"])
 
     def test_installed_ori_requires_a_group_and_an_explicit_action(self):
         for args in (("bind",), ("project",), ("project", "show", "--req", "dev"),
-                     ("project", "doctor", "--all", "--repository", str(self.root))):
+                     ("project", "doctor", "--all"), ("project", "show", "--repository", "."),
+                     ("project", "doctor", "--repository", ".")):
             with self.subTest(args=args):
                 result = self.ori(*args, status=1)
                 self.assertEqual(result["status"], "FAIL")
@@ -97,53 +101,54 @@ class HarnessProject(unittest.TestCase):
                  "commit", "--allow-empty", "-qm", "base", cwd=repo)
         self.command("ori", "audit", "register", "sample", repo, "--ref", "stable")
         self.ori("project", "unbind", "ori-harness")
-        row = self.ori("project", "doctor", "--all")["projects"]["sample"]
+        row = self.ori("project", "doctor")["projects"]["sample"]
         self.assertTrue(row["audit_only"])
         self.assertEqual(row["capabilities"], [])
         self.assertEqual(row["revision"], self.git("rev-parse", "HEAD", cwd=repo))
-        self.ori("project", "doctor", cwd=repo, status=2)
+        self.ori("project", "doctor", ".", cwd=repo, status=2)
         self.git("branch", "-m", "other", cwd=repo)
-        self.ori("project", "doctor", "--all", status=2)
+        self.ori("project", "doctor", status=1)
         self.git("branch", "-m", "stable", cwd=repo)
         self.git("config", "harness.project", "other", cwd=repo)
-        self.ori("project", "doctor", "--all", status=2)
+        self.ori("project", "doctor", status=1)
         result = self.ori("project", "unbind", "sample", cwd=self.home)
         self.assertTrue(result["unregistered"])
         self.assertFalse(result["unbound"])
         self.assertEqual(self.git("config", "harness.project", cwd=repo), "other")
-        self.assertEqual(self.ori("project", "doctor", "--all")["projects"], {})
+        self.assertEqual(self.ori("project", "doctor")["projects"], {})
         self.assertFalse((self.home / "state/ori-harness/journal").exists())
 
     def test_readiness_tracks_live_links_across_checkout_updates(self):
-        report = self.ori("project", "doctor", "--all", status=2)
+        report = self.ori("project", "doctor", "--extended", status=1)
         self.assertEqual(set(report["projects"]), {"ori-harness"})
         self.assertEqual(report["checkout"]["harness"], self.base)
         harness = report["projects"]["ori-harness"]
-        self.assertEqual(harness["readiness"]["check"]["status"], "BLOCKED")
+        self.assertEqual(harness["readiness"]["check"], "BLOCKED")
         self.assertFalse(harness["monitor"])
         (self.root / "example").touch()
         updated = self.commit(self.root)
-        current = self.ori("project", "doctor", "--all", status=2)
+        current = self.ori("project", "doctor", "--extended", status=1)
         self.assertEqual(current["checkout"]["harness"], updated)
         self.assertEqual(current["projects"]["ori-harness"]["readiness"], harness["readiness"])
 
     def test_single_and_all_agree_on_missing_check_skill(self):
-        row = self.ori("project", "doctor", "--all", status=2)["projects"]["ori-harness"]
-        single = self.ori("project", "doctor", "--repository", self.root, status=2)
+        row = self.ori("project", "doctor", status=1)["projects"]["ori-harness"]
+        single = self.ori("project", "doctor", "ori-harness", status=1)["projects"]["ori-harness"]
         self.assertEqual(row, single)
-        self.assertEqual(single["readiness"]["dev"]["status"], "PASS")
+        self.assertEqual(single["readiness"]["dev"], "READY")
 
     def test_missing_series_skill_blocks_merge_without_poisoning_lint(self):
         (self.home / ".agents/skills/ori-series").unlink()
-        report = self.ori("project", "doctor", "--all", status=2)
+        report = self.ori("project", "doctor", status=1)
         harness = report["projects"]["ori-harness"]
         self.assertEqual(harness["revision"], self.base)
         ready = harness["readiness"]
-        for name in ("series", "merge"):
-            self.assertEqual(ready[name]["status"], "BLOCKED")
-            self.assertIn("ori-series", ready[name]["errors"][0])
+        issue = next(i for i in harness["issues"] if i["requirement"] == "ori-series")
+        self.assertEqual(issue["affected"], ["series", "merge", "publish"])
+        for name in issue["affected"]:
+            self.assertEqual(ready[name], "BLOCKED")
         for name in ("lint", "dev"):
-            self.assertEqual(ready[name]["status"], "PASS")
+            self.assertEqual(ready[name], "READY")
 
     def test_github_review_and_publication_target_the_harness(self):
         task = self.task("topic")
@@ -162,7 +167,7 @@ class HarnessProject(unittest.TestCase):
 
     def test_two_tasks_share_the_binding_and_deliver_independent_branches(self):
         code, docs = self.task("code"), self.task("docs")
-        setup = self.ori("project", "doctor", cwd=code, status=2)
+        setup = self.ori("project", "doctor", ".", cwd=code, status=1)["projects"]["ori-harness"]
         self.assertEqual(setup["capabilities"],
                          ["dev", "series", "lint", "check", "merge", "review", "publish"])
         for task, capability in ((code, "dev"), (docs, "series")):

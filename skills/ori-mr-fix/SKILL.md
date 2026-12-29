@@ -32,7 +32,7 @@ write journal entries, post replies or resolve anything.
    an inherited issue. Check earlier replies and fixes already on the source
    branch. Use read-only Git or forge reads at exact SHAs. Before proposing a
    deferral, verify the same problem independently on the registered local
-   project branch (`projects.NAME.revision` from `ori project doctor --all --json`).
+   project branch (`projects.NAME.revision` from `ori project doctor NAME --json`).
    A stack's target may include unmerged changes.
 
 ## Plan

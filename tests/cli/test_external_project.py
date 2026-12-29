@@ -66,12 +66,12 @@ class ExternalProject(unittest.TestCase):
 
     def test_inventory_lists_only_registered_clones_and_reports_missing_ones(self):
         self.command(sys.executable, self.install, "setup")
-        self.assertEqual(self.ori("project", "doctor", "--all")["projects"], {})
+        self.assertEqual(self.ori("project", "doctor")["projects"], {})
         self.ori("project", "bind", self.directory)
-        self.assertEqual(self.ori("project", "doctor", "--all")["projects"],
-                         {"sample": self.ori("project", "doctor")})
+        self.assertEqual(self.ori("project", "doctor")["projects"],
+                         self.ori("project", "doctor", "sample")["projects"])
         self.repo.rename(self.home / "moved")
-        report = self.ori("project", "doctor", "--all", cwd=self.home, status=2)
+        report = self.ori("project", "doctor", cwd=self.home, status=1)
         self.assertEqual(list(report["projects"]), ["sample"])
         self.assertEqual(report["projects"]["sample"]["status"], "BLOCKED")
 
@@ -80,13 +80,13 @@ class ExternalProject(unittest.TestCase):
         self.ori("project", "bind", self.directory)
         moved = self.repo.rename(self.home / "moved")
         self.ori("project", "bind", self.directory, moved, cwd=self.home)
-        row = self.ori("project", "doctor", "--all", cwd=self.home)["projects"]["sample"]
+        row = self.ori("project", "doctor", cwd=self.home)["projects"]["sample"]
         self.assertEqual(row["repository"], str(moved))
         shutil.rmtree(moved)
         result = self.ori("project", "unbind", "sample", cwd=self.home)
         self.assertTrue(result["unregistered"])
         self.assertFalse(result["unbound"])
-        self.assertEqual(self.ori("project", "doctor", "--all", cwd=self.home)["projects"], {})
+        self.assertEqual(self.ori("project", "doctor", cwd=self.home)["projects"], {})
 
     def test_unbind_one_clone_even_when_adapter_is_gone(self):
         self.command(sys.executable, self.install, "setup")
@@ -97,7 +97,7 @@ class ExternalProject(unittest.TestCase):
         self.ori("project", "unbind", "sample", second, status=2)
         self.ori("project", "bind", self.directory, second)
         self.assertFalse(self.ori("project", "unbind", "sample", second)["unregistered"])
-        row = self.ori("project", "doctor", "--all")["projects"]["sample"]
+        row = self.ori("project", "doctor")["projects"]["sample"]
         self.assertEqual(row["repository"], str(self.repo))
         task = self.home / "linked"
         self.git("worktree", "add", "-q", "--detach", task)
@@ -108,7 +108,7 @@ class ExternalProject(unittest.TestCase):
         self.assertEqual(self.git("config", "--local", "--get-regexp", "^harness[.]"),
                          "harness.other keep")
         self.assertEqual(self.git("rev-parse", "HEAD", cwd=task), self.base)
-        self.assertEqual(self.ori("project", "doctor", "--all")["projects"], {})
+        self.assertEqual(self.ori("project", "doctor")["projects"], {})
 
     def test_monitor_requires_a_review_binding_and_explicit_config_is_preserved(self):
         self.command(sys.executable, self.install, "setup")
@@ -116,10 +116,10 @@ class ExternalProject(unittest.TestCase):
         config.parent.mkdir(parents=True, exist_ok=True)
         text = '[projects.sample]\nrepository = "~/repo"\nref = "trunk"\nmonitor = true\n'
         config.write_text(text)
-        self.ori("project", "doctor", "--all", status=2)
+        self.ori("project", "doctor", status=1)
         self.ori("project", "bind", self.directory)
-        report = self.ori("project", "doctor", "--all", status=2)
-        self.assertIn("review", report["projects"]["sample"]["errors"][0])
+        report = self.ori("project", "doctor", status=1)
+        self.assertIn("review", report["projects"]["sample"]["issues"][0]["detail"])
         self.ori("project", "unbind", "sample", status=2)
         self.assertEqual(config.read_text(), text)
         self.assertEqual(self.git("config", "harness.project"), "sample")
@@ -225,8 +225,8 @@ class ExternalProject(unittest.TestCase):
     def test_setup_checks_tools_in_path_without_importing_external_code(self):
         self.manifest.write_text(MANIFEST + '\n[setup]\ntools = ["sample-helper"]\n')
         self.command(sys.executable, self.install, "setup", "--project", self.directory)
-        errors = self.ori("project", "doctor", status=2)["errors"]
-        self.assertIn("sample-helper: missing from PATH", errors)
+        row = self.ori("project", "doctor", status=1)["projects"]["sample"]
+        self.assertIn("sample-helper: missing from PATH", [i["detail"] for i in row["issues"]])
         helper = self.home / ".local/bin/sample-helper"
         helper.write_text("#!/bin/sh\nexit 1\n")
         helper.chmod(0o755)
@@ -252,12 +252,14 @@ include = ["tools/cli-*"]
         uvx = self.home / ".local/bin/uvx"
         uvx.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/ruff"\n')
         uvx.chmod(0o755)
-        problems = self.ori("project", "doctor", status=2)["errors"]
+        row = self.ori("project", "doctor", status=1)["projects"]["sample"]
+        problems = [i["detail"] for i in row["issues"]]
         self.assertTrue(any("tools/check style" in error for error in problems))
         self.assertTrue(any("ruff.toml" in error for error in problems))
         script.chmod(0o755)
         (self.repo / "ruff.toml").touch()
-        self.assertEqual(self.ori("project", "doctor", status=2)["readiness"]["lint"]["errors"], [])
+        row = self.ori("project", "doctor", status=1)["projects"]["sample"]
+        self.assertEqual(row["readiness"]["lint"], "READY")
         for path in ("app.py", "tools/cli-foo", "tools/cli-bar.py", "tools/example"):
             (self.repo / path).touch()
         self.git("add", ".")
