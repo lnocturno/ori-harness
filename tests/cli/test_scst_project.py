@@ -105,6 +105,36 @@ head -1 "$3" >> "$CALLS"
             "checkpatch": None, "userspace": None,
         })
 
+    def test_project_links_and_selected_scan_preview(self):
+        rules = self.root / "scripts/policy"
+        (rules / "checkpatch").mkdir()
+        (rules / "project.json").write_text(json.dumps(dict(
+            version=1, name="scst", analyzers=["checkpatch"], scopes=dict(src=["scst"]))))
+        (rules / "checkpatch/config.json").write_text(json.dumps(dict(
+            scope="src", coverage="Module sources", strict=True, max_line_length=100)))
+        self.git("add", ".")
+        self.git("commit", "-qm", "enable source checks")
+
+        def output(*args):
+            return subprocess.check_output([sys.executable, "-B", HARNESS / "bin/ori", *args],
+                                           cwd=self.root, env=self.env, text=True)
+
+        card = output("project", "config", ".")
+        for command in ("check", "osak"):
+            self.assertIn(f"ori {command} plan --ref HEAD", card)
+        named = output("project", "config", "scst")
+        self.assertIn("ori osak plan --project scst --ref HEAD", named)
+        args = ("osak", "plan", "--ref", "HEAD", "--only", "checkpatch")
+        result = json.loads(output(*args, "--extended", "--json"))
+        self.assertEqual((result["scope"], result["config"]), ("selected", "scripts/policy"))
+        step, = result["plan"]
+        self.assertEqual((step["name"], step["max_jobs"]), ("checkpatch", 1))
+        self.assertNotIn("max_jobs", json.loads(output(*args, "--json"))["plan"][0])
+        view = output(*args, "--extended")
+        self.assertIn(step["action"], view)
+        self.assertIn("Tracked sources", view)
+        self.assertNotIn("analyzer-build", view)
+
     def test_personal_reports_leave_public_feedback_in_english(self):
         info = self.project("config", ".", "--require", "review")
         self.assertEqual(info["report_language"], "en")
