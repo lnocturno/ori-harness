@@ -110,3 +110,14 @@ class LocalStorage(unittest.TestCase):
         item, = self.inspect("--project", "app")["stores"]
         self.assertEqual(Path(item["path"]), self.home / "ori/projects/app/journal.sqlite3")
         self.assertGreater(item["bytes"], 0)
+
+    def test_project_filter_includes_its_run_files_and_journal(self):
+        for name in ("app", "other"):
+            directory = self.home / "ori/projects" / name
+            folder = directory / "runs/audit/abc"
+            folder.mkdir(parents=True)
+            (folder / "run.json").write_text("{}")
+            (directory / "journal.sqlite3").write_bytes(b"fixture")
+        paths = {Path(row["path"]) for row in self.inspect("--project", "app")["stores"]}
+        app = self.home / "ori/projects/app"
+        self.assertEqual(paths, {app / "journal.sqlite3", app / "runs"})
