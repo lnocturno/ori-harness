@@ -163,7 +163,10 @@ and native forge references.
   `↻ Running` from launch through completion. Dependency waits show the
   prerequisite directly, for example `… Review`, `… Autofix`, `… Sync`
   or a parent such as `… #482` or `… !482`. Right-aligned timers show
-  time pending, running or since publication. Unknown durations stay blank.
+  time pending, running, waiting or since publication. A child waits from
+  stack reservation until its parent finishes. A blank timer means the
+  start is unknown. A worker and a request waiting on it can have different
+  start times.
   **Autofix retries** groups pending attempts by interruption reason.
 - Use `ori mr status --project sample 123` to see the branch, checks,
   both chat links and per-member attempt history, including reasons
@@ -279,23 +282,22 @@ fail. Open findings counts outstanding agent threads across visible requests.
 
 - **Status** reports review activity independently of open findings.
   `◷ Pending` awaits launch, including retries. `↻ Running` includes startup.
-  `… Waiting` requires a dependency. `✓ Complete` confirms full coverage of
+  A wait names the dependency, as in `… Autofix`, `… Release`, `… Diff`,
+  `… Discussion` or `… Sync`. `✓ Complete` confirms full coverage of
   the assigned checks. `! Partial` is a finished review with gaps.
   `✗ Error` indicates unavailable data or a missing revision source.
   A dash means no applicable review.
-- **Step** identifies the current or next work. Start covers launch, Full
-  covers the first file checks and Series covers the series pass, including
-  incremental updates. Threads appears when only that pass remains.
-  Follow up handles
-  discussion changes or a missing report. Reconcile brings the results
-  together. For waiting reviews, Step names the dependency instead.
-  Autofix needs the stack, Release waits for an older claim, Diff waits
-  for consistent revision data, Discussion waits for a missing thread
-  and Sync waits for fresh observations.
+- Both views time waits for Review, Autofix and missing discussions from
+  the first dispatcher round that recorded the block. Diff starts with
+  the first observation of an unavailable diff for the target. Release
+  starts when a newer revision is observed while an older claim is held.
+  Sync starts at a confirmed push or a recorded review awaiting refresh.
+  The timer stays blank until a start is known. JSON exposes the dependency
+  in `waiting_for` and the start time in `since`.
 - The timer at the right edge of Status continues across steps of a run.
   Pending uses the interruption time, queue entry or first observation
   of the revision or discussion. Complete and Partial show time since
-  completion. Dependency waits and unknown start times stay blank.
+  completion.
 - **Open** counts outstanding agent threads. Zero is green, positive
   counts are yellow and a dash indicates unavailable data.
 - **Code**, **Tests**, **Kernel**, **Series** and **Threads** show
@@ -317,25 +319,23 @@ fail. Open findings counts outstanding agent threads across visible requests.
   until the next full review. Request details list previous roles separately
   and JSON exposes them in `review.previous_roles`. A check mark says nothing
   about whether the pass found problems.
-- **Failed/Done** shows two independent totals across all recorded
-  revisions of the request. A dash means both counts are zero.
-  **Failed** counts interrupted dispatcher attempts, including start
-  failures. Several stopped reviewers in one attempt count once. One
-  or two failures are yellow and three or more are red. **Done** counts
-  distinct reviewed revisions, including manual and partial reviews.
-  Checking replies again on the same revision does not increase it.
-  One to four revisions are green, five to nine yellow and ten or more
-  orange. For example, `5/1` means five interruptions and one reviewed
-  revision. The local review journal may predate the dispatcher history.
-  JSON exposes these counts as `review.failed` and `rounds`. The total
-  dispatcher attempt count in `review.attempts` also spans revisions.
-  Colors have no effect on dispatch.
 - **Age** measures time since request creation. A dash means the creation
   time is unavailable.
 - **Retries** groups pending reviews by interruption reason below the
   table. A new launch clears the previous reason. Request details show
   the interruption counts for individual roles. History retains the worker's
   optional explanation.
+- Request details show **Step** for current or upcoming work. Start covers
+  launch, Full the first file checks, Series the series pass and Threads
+  the remaining discussion checks. Follow up handles changed discussions
+  or a missing report. Reconcile brings the results together.
+- Details count distinct **Reviewed revisions** (`rounds`) in the local
+  review journal, including manual and partial reviews. Checking replies
+  again on the same revision leaves that count unchanged. **Recorded
+  review attempts** (`review.attempts`) and **Interrupted attempts**
+  (`review.failed`) cover the available dispatcher history for the account
+  and project, which can span a different period. A failed launch counts
+  once, as does a single attempt with several stopped reviewers.
 - Supply a project and positive request number for the full HEAD and base,
   live claim duration, role times and dispatch history across revisions. Role elapsed
   time runs from assignment issue to result recording. An attempt runs

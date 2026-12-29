@@ -101,6 +101,11 @@ A task belongs to one account, repository, role and request or stack root.
   A completed autofix still suppresses unchanged work. Previous attempts
   retain their revision, number, thread, timestamps and interruption reason.
 
+Each round records when a task first waits on a dependency, including
+a worker reserved in that round. The clock follows the task inputs,
+stack member and dependency until the wait ends. Reading status and
+previewing a round leave the clocks and queue priorities unchanged.
+
 An interrupted review returns to the tail of the queue in the round that
 detects the interruption. After releasing stopped workers' claims, the
 dispatcher checks which requests still need review. An eligible review can
