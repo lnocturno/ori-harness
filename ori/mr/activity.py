@@ -158,6 +158,17 @@ def current(history, version):
     )]
 
 
+def unobserved_publication(history, version, observed_at):
+    """The forge listing may still describe the input of a confirmed push."""
+    if not history or not version or observed_at is None:
+        return None
+    last = history[-1]
+    if (last["result"] == "published" and last["head"] == version["head"]
+            and last["sha"] != version["head"] and last["ended"] is not None
+            and int(observed_at) <= last["ended"]):
+        return last["sha"]
+
+
 def failure(attempts):
     for attempt in reversed(attempts):
         if attempt["result"] in ("interrupted", "running") and attempt.get("reason"):
@@ -171,7 +182,10 @@ def autofix(row, waiting, history, work):
     current_jobs = current(history[row["iid"]], version)
     # While the previous author still owns the stack, show its result
     # instead of the prospective fix that would follow the blocked review.
-    if work and work.deferred and row["agent"]["stage"] == "autofix":
+    if row.get("published_head"):
+        current_jobs = history[row["iid"]][-1:]
+        work = None
+    elif work and work.deferred and row["agent"]["stage"] == "autofix":
         work = None
     # A new stack can share the previous head without sharing its findings.
     # Keep live workers and unpublished commits visible across input changes.

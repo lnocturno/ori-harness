@@ -105,6 +105,10 @@ def progress(item, state, row, history, waiting, work):
     agent.update(attempts=len(history), failed=sum(a["result"] == "interrupted" for a in history),
                  last_error=activity.failure(attempts),
                  started_at=None, roles=[], previous_roles=[], action=item.get("action"))
+    if row.get("published_head"):
+        agent.update(state="syncing", reason="published", since=None, action=None,
+                     open=None, last_error=None, interruptions={})
+        return
     plan = None
     passes = {}
     if assignment:
@@ -186,6 +190,8 @@ def next_step(row):
     fix = row["autofix"]["state"]
     if row["draft"]:
         return "draft"
+    if row.get("published_head"):
+        return "await_review"
     if row["human"]["open"]:
         return "reply"
     if fix in ("prepared", "interrupted") or agent in ("unknown", "error"):
@@ -262,7 +268,7 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
     review_jobs = {w.job.iid: w for w in workflow if w.job.kind == "review"}
     if not args.reviews:
         planned = {iid: w for w in workflow if w.job.kind == "autofix" for iid, *_ in w.job.targets}
-        fixes, attempts_by_member = activity.project(ledger, state, "autofix")
+    fixes, attempts_by_member = activity.project(ledger, state, "autofix")
     for item in data["requests"]:
         own = item["author"]["id"] == user
         if args.reviews and item["draft"]:
@@ -282,6 +288,10 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
             row = summarize(state, item, entry, data, ref, item["approved"])
         row["created_at"] = timestamp(item.get("created_at"))
         iid, version = row["iid"], row["version"]
+        published = activity.unobserved_publication(
+            attempts_by_member[iid], version, data.get("observed_at"))
+        if published:
+            row.update(published_head=published, human=dict(approved=None, open=None))
         queued = waiting.get((iid, version["id"])) if version else None
         progress(item, state, row, history[iid], queued, review_jobs.get(iid))
         if args.reviews:
@@ -292,6 +302,8 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
         target = item.get("target_tip")
         row.update(target_tip=target, needs_rebase=needs_rebase(version, target),
                    ci=item.get("ci"), synthetic_ci=item.get("synthetic_ci"))
+        if published:
+            row.update(needs_rebase=None, ci=None, synthetic_ci=None)
         chat = links.get((data["scope"], iid))
         row["chat_url"] = chat.url if chat else None
         if not args.json:
