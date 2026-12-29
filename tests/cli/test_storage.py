@@ -25,7 +25,7 @@ class LocalStorage(unittest.TestCase):
     def test_empty_state_stays_empty_and_sqlite_sidecars_count(self):
         self.assertEqual(self.inspect()["bytes"], 0)
         self.assertEqual(list(self.home.iterdir()), [])
-        db = self.home / "ori-harness/projects.sqlite3"
+        db = self.home / "ori/registry.sqlite3"
         db.parent.mkdir()
         wal = db.with_name(db.name + "-wal")
         for path in (db, wal):
