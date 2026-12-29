@@ -356,7 +356,7 @@ class GitHubReviewTest(unittest.TestCase):
         self.ready()
         self.publish()
         self.finish()
-        self.assertIn("| Findings | 1 new · 1 open |", self.api.issues[0]["body"])
+        self.assertIn("| Findings | 1 new · [1 open](comment) |", self.api.issues[0]["body"])
         self.api.resolved = True
         follow = self.monitor.start(1)
         self.assertEqual(follow["action"], "follow_up")
@@ -415,16 +415,16 @@ class GitHubReviewTest(unittest.TestCase):
         self.api.pr["head"]["sha"] = "next"
         self.assertEqual(self.monitor.start(1)["action"], "incremental_review")
 
-    def test_clean_review_posts_one_status_with_coverage(self):
+    def test_clean_review_posts_one_compact_status(self):
         self.ready()
         self.assertEqual(self.finish()["completion_note_id"], 20)
         [(path, payload)] = self.api.writes
         self.assertEqual(path, "issues/1/comments")
         self.assertIn("| Revision | `head` · base <code>master</code> (`base`) |", payload["body"])
         self.assertNotIn(self.version, payload["body"])
-        self.assertIn("| First pass | ✅ Code · ✅ Tests · 1/1 file |", payload["body"])
-        self.assertIn("| Series | ✅ Reviewed 1 of 1 file |", payload["body"])
-        self.assertIn("| Findings | 0 new · 0 open |", payload["body"])
+        self.assertIn("| First pass | ✅ Code · ✅ Tests |", payload["body"])
+        self.assertIn("| Series | ✅ Series reviewed |", payload["body"])
+        self.assertIn("| Outcome | No findings |", payload["body"])
         self.assertEqual(self.monitor.show(1)["reason"], "reviewed")
 
     def test_unmatched_quote_opens_a_file_thread(self):
@@ -439,7 +439,7 @@ class GitHubReviewTest(unittest.TestCase):
         self.assertNotIn("side", payload)
         self.assertIn("Location — <code>old.c</code>", payload["body"])
         self.assertEqual(self.finish()["completion_note_id"], 20)
-        self.assertIn("| Findings | 1 new · 1 open |", self.api.issues[0]["body"])
+        self.assertIn("| Findings | 1 new · [1 open](comment) |", self.api.issues[0]["body"])
 
     def test_missing_clean_status_schedules_follow_up(self):
         self.ready()

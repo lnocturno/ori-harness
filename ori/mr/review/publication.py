@@ -9,6 +9,18 @@ from ori.mr.state import digest, mr_write
 from ori.mr.threads import completion_marker, discussion_evidence
 
 
+def thread_links(item):
+    """Use only owned roots. A closed thread has no outstanding link."""
+    links = {}
+    for thread in item["discussions"]:
+        if not thread["agent_created"]:
+            continue
+        root = thread["notes"][0]
+        url = root.get("url") or f"{item['web_url']}#note_{root['id']}"
+        links[thread["id"]] = url if thread["status"] == "open" else None
+    return links
+
+
 def publish_status(review, reviewed, token, passes, since, *, pending=()):
     iid = reviewed["iid"]
     version = reviewed["version"]
@@ -16,7 +28,7 @@ def publish_status(review, reviewed, token, passes, since, *, pending=()):
     body = review.messages.review_note(
         version, since, passes=passes, pending=pending,
         published=len(review.findings.published_discussions(iid, version)),
-        outstanding=len(reviewed["outstanding_agent_threads"]),
+        threads=thread_links(reviewed),
     )
     body += "\n\n" + marker
     # Reconcile the forge first, including after a write with a lost response.

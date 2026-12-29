@@ -1,6 +1,5 @@
 """Render one review format in the bound project's public language."""
 
-from collections import Counter
 from html import escape
 
 import ori.mr.review.passes as mr_passes
@@ -99,8 +98,8 @@ class Messages:
             paragraphs.append(self.phrase("Место в коде", "Location") + f" — {place}.")
         return "\n\n".join([*paragraphs, signature(finding.get("models", []))])
 
-    def review_note(self, version, reviewed_from, *, passes, published, outstanding, pending=()):
-        """Keep one table per revision. Detailed coverage stays in the journal."""
+    def review_note(self, version, reviewed_from, *, passes, published, threads, pending=()):
+        """Summarize this revision and the next action using current thread state."""
         mr_passes.require_inventory(passes)
         tr = self.phrase
         title = tr("Основное ревью", "Review")
@@ -111,96 +110,124 @@ class Messages:
         target = escape(version["target_branch"]).replace("|", "&#124;").replace("`", "&#96;")
         revision += f" · {tr('база', 'base')} <code>{target}</code> (`{version['base'][:9]}`)"
 
-        missing = [role.title() for role in passes["required"] if role not in passes["results"]]
+        gaps = mr_passes.incomplete_roles(passes)
         if pending:
             status = tr("🟡 Продолжается", "🟡 In progress")
-        elif missing:
-            status = tr("🟠 Завершено без ", "🟠 Completed without ") + ", ".join(missing)
+        elif gaps:
+            status = tr("🟠 Завершено частично", "🟠 Partially completed")
         else:
             status = tr("🟢 Завершено", "🟢 Completed")
 
-        new = ru_form(published, "новое", "новых", "новых")
-        opened = ru_form(outstanding, "открыто", "открытых", "открытых")
-        findings = tr(f"{published} {new} · {outstanding} {opened}",
-                      f"{published} new · {outstanding} open")
-        rows = [
-            (title, status),
-            (tr("Ревизия", "Revision"), revision),
-            *self.check_rows(passes, pending),
-            (tr("Замечания", "Findings"), findings),
-        ]
+        opened = {tid: url for tid, url in sorted(threads.items()) if url}
+        rows = [(title, status), (tr("Ревизия", "Revision"), revision)]
+        rows.extend(self.check_rows(passes, pending, gaps, threads, published))
+        # Threads already lists outstanding discussions from the previous revision.
+        covered = "threads" in passes["results"] and opened.keys() <= set(passes["thread_ids"])
+        if published or (opened and not covered):
+            parts = []
+            if published:
+                new = ru_form(published, "новое", "новых", "новых")
+                parts.append(tr(f"{published} {new}", f"{published} new"))
+            if opened and not covered:
+                n = len(opened)
+                parts.append(link_threads(tr(f"Открыто {n}", f"{n} open"), opened.values()))
+            rows.append((tr("Замечания", "Findings"), " · ".join(parts)))
+        if not pending and gaps:
+            rows.append((tr("Итог", "Outcome"), self.partial_outcome(passes, gaps)))
+        elif not pending and not published and not opened and "delta" not in passes["required"]:
+            rows.append((tr("Итог", "Outcome"), tr("Замечаний нет", "No findings")))
+
         lines = [f"| {label} | {value} |" for label, value in rows]
         lines.insert(1, "|---|---|")
         return "\n".join([*lines, "", signature(mr_passes.reviewer_models(passes))])
 
-    def check_rows(self, passes, pending):
+    def partial_outcome(self, passes, gaps):
+        tr = self.phrase
+        if passes.get("interruptions", {}).get("threads", 0) >= THREAD_LIMIT:
+            if "delta" in gaps:
+                return tr("Повторы исчерпаны. Проверьте исправления и изменения вручную.",
+                          "Retry limit reached. Verify the fixes and changes manually.")
+            return tr("Повторы исчерпаны. Проверьте исправления вручную.",
+                      "Retry limit reached. Verify the fixes manually.")
+        if gaps == {"delta"}:
+            return tr("Автоповтора не будет. Проверьте изменения вручную.",
+                      "No automatic retry. Review the changes manually.")
+        if gaps == {"threads"}:
+            return tr("Автоповтора не будет. Проверьте исправления вручную.",
+                      "No automatic retry. Verify the fixes manually.")
+        checks = ", ".join(role.title() for role in passes["required"] if role in gaps)
+        return tr(f"Автоматическое ревью завершено. Нужна ручная проверка ({checks}).",
+                  f"Automated review has ended. Review the remaining scope manually ({checks}).")
+
+    def check_rows(self, passes, pending, gaps, threads, published):
         tr = self.phrase
         required, results = passes["required"], passes["results"]
         failures = passes.get("interruptions", {})
 
-        def outcome(role):
-            if role in results:
-                return "✅", ""
-            if role not in pending:
-                return "❌", tr("Прервана", "Interrupted")
-            if role in failures:
-                return "🔄", tr("Ожидает повтора", "Retry pending")
-            return "⏳", tr("Ожидает отчёта", "Awaiting report")
+        def icon(role):
+            if role in pending:
+                return "🔄" if role in failures else "⏳"
+            if role not in results:
+                return "❌"
+            return "⚠️" if role in gaps else "✅"
 
         if "series" in required:
-            first = [f"{outcome(role)[0]} {role.title()}" for role in required if role != "series"]
-            first.append(self.file_count(mr_passes.first_round_coverage(passes)))
+            first = [f"{icon(role)} {role.title()}" for role in required if role != "series"]
+            if (gaps & results.keys()) - {"series"}:
+                first.append(tr("Есть пропущенные файлы", "Files skipped"))
+            if (set(pending) & failures.keys()) - {"series"}:
+                first.append(tr("Запланирован автоповтор", "Automatic retry scheduled"))
             yield tr("Первый проход", "First pass"), " · ".join(first)
 
         for role in required:
             if role not in ("threads", "delta", "series"):
                 continue
-            icon, status = outcome(role)
-            if role == "threads":
-                if role not in results and (count := failures.get(role)):
+            if role not in results:
+                if role not in pending:
+                    detail = tr("Проверка прервана", "Check interrupted")
+                elif role in failures:
+                    detail = tr("Запланирован автоповтор", "Automatic retry scheduled")
+                else:
+                    detail = tr("Ожидает отчёта", "Awaiting report")
+                if role == "threads" and (count := failures.get(role)):
                     if count >= THREAD_LIMIT:
-                        status = tr("Лимит попыток исчерпан", "Attempt limit reached")
-                    status += f" ({count}/{THREAD_LIMIT})"
-                detail = self.thread_summary(passes)
-            elif role in results:
-                detail = self.file_count(mr_passes.coverage_for(passes, role), completed=True)
-            elif role == "delta":
-                detail = self.file_count(mr_passes.coverage_for(passes))
+                        detail = tr("Исправления не подтверждены", "Fixes not verified")
+                    detail += f" ({count}/{THREAD_LIMIT})"
+            elif role == "threads":
+                detail = self.thread_summary(passes, threads)
+            elif role in gaps:
+                detail = tr("Часть файлов пропущена", "Files skipped")
+            elif role == "series":
+                detail = tr("Серия проверена", "Series reviewed")
+            elif published or pending:
+                detail = tr("Изменения проверены", "Changes reviewed")
             else:
-                detail = ""
-            text = " · ".join(part for part in (status, detail) if part)
-            yield role.title(), f"{icon} {text}"
+                detail = tr("Новых замечаний нет", "No new findings")
+            yield role.title(), f"{icon(role)} {detail}"
 
-    def file_count(self, report, *, completed=False):
-        reviewed, total = report["reviewed"], report["total"]
-        if not total:
-            return self.phrase("Нет изменений", "No changes")
-        en = "file" if total == 1 else "files"
-        if completed:
-            files = ru_form(total, "файла", "файлов", "файлов")
-            return self.phrase(f"Проверено {reviewed} из {total} {files}",
-                               f"Reviewed {reviewed} of {total} {en}")
-        files = "файл" if total == 1 else "файлов"
-        return self.phrase(f"{reviewed}/{total} {files}", f"{reviewed}/{total} {en}")
-
-    def thread_summary(self, passes):
-        receipt = passes["results"].get("threads", {}).get("thread_verdicts", {})
-        verdicts = {tid: row["status"] for tid, row in receipt.items()}
-        verdicts.update(passes.get("rechecked", {}))
-        counts = Counter(verdicts.get(tid, "unverified") for tid in passes["thread_ids"])
+    def thread_summary(self, passes, threads):
+        tr = self.phrase
+        assigned = passes["thread_ids"]
+        closed = sum(tid in threads and threads[tid] is None for tid in assigned)
+        opened = [threads[tid] for tid in assigned if threads.get(tid)]
+        if closed == len(assigned):
+            return tr("Все прежние треды ревьюера закрыты", "All previous reviewer threads closed")
         parts = []
-        if n := counts["fixed"]:
-            fixes = ru_form(n, "исправление", "исправления", "исправлений")
-            parts.append(self.phrase(f"Подтверждено {n} {fixes}", f"{n} fixed"))
-        if n := counts["partial"] + counts["unchanged"]:
-            text = ru_form(n, "замечание актуально", "замечания актуальны", "замечаний актуальны")
-            parts.append(self.phrase(f"{n} {text}", f"{n} still valid"))
-        if n := counts["withdrawn"]:
-            parts.append(self.phrase(f"Отозвано {n}", f"{n} withdrawn"))
-        if n := counts["unverified"]:
-            text = ru_form(n, "тред не проверен", "треда не проверены", "тредов не проверено")
-            parts.append(self.phrase(f"{n} {text}", f"{n} unverified"))
+        if closed:
+            parts.append(tr(f"Закрыто {closed}", f"{closed} closed"))
+        if opened:
+            n = len(opened)
+            parts.append(link_threads(tr(f"Осталось {n}", f"{n} remaining"), opened))
+        if n := len(mr_passes.unverified_threads(passes)):
+            parts.append(tr(f"Не проверено {n}", f"{n} unverified"))
         return " · ".join(parts)
+
+
+def link_threads(label, urls):
+    if len(urls) == 1:
+        return f"[{label}]({next(iter(urls))})"
+    links = " ".join(f"[{i}]({url})" for i, url in enumerate(urls, 1))
+    return f"{label} · {links}"
 
 
 def ru_form(count, one, few, many):

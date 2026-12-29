@@ -488,8 +488,8 @@ class DispatcherTest(unittest.TestCase):
         result = self.review.complete(1, 20, token, resumed["threads_at"])
         self.assertEqual(result["completeness"], "partial")
         note_body = self.lab.items[1]["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Review | 🟠 Completed without Kernel |", note_body)
-        self.assertIn("| First pass | ✅ Code · ✅ Tests · ❌ Kernel · 1/1 file |", note_body)
+        self.assertIn("| Review | 🟠 Partially completed |", note_body)
+        self.assertIn("| First pass | ✅ Code · ✅ Tests · ❌ Kernel |", note_body)
         row, = self.status(reviews=True)
         self.assertEqual(row["agent"]["state"], "partial")
         self.assertEqual([r["role"] for r in row["agent"]["roles"] if r["interrupted"]],

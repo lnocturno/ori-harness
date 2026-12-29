@@ -149,7 +149,7 @@ class PartialReview(unittest.TestCase):
         thread, status = self.item["discussions"]
         self.assertEqual(receipt["discussion"], thread["id"])
         body = status["notes"][0]["body"]
-        self.assertIn("| Первый проход | ⏳ Code · ⏳ Tests · 0/1 файл |", body)
+        self.assertIn("| Первый проход | ⏳ Code · ⏳ Tests |", body)
         snap = self.review.show(1, self.token)
         self.assertEqual(snap["pending_candidates"], [])
         self.assertIsNone(snap["completion_note_id"])
@@ -174,7 +174,8 @@ class PartialReview(unittest.TestCase):
         snap = self.review.show(1, self.token)
         end = self.review.complete(1, 20, self.token, snap["threads_at"])
         self.assertEqual(end["completion_note_id"], receipt["status_note"])
-        self.assertIn("| Замечания | 2 новых · 2 открытых |", status["notes"][0]["body"])
+        self.assertIn("| Замечания | 2 новых · Открыто 2 · [1](mr/1#note_100) "
+                      "[2](mr/1#note_102) |", status["notes"][0]["body"])
         self.assertNotIn("Продолжается", status["notes"][0]["body"])
         self.assertEqual(len(self.item["discussions"]), 3)
         history = self.review.journal(1)["entries"]["R-1"]["history"]
@@ -404,9 +405,9 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(result["file_coverage"]["reviewed"], 0)
         self.assertFalse(self.review.start(1)["claimed"])
         body = self.item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Повторное ревью | 🟠 Завершено без Delta |", body)
-        self.assertIn("| Threads | ✅ Подтверждено 1 исправление |", body)
-        self.assertIn("| Delta | ❌ Прервана · 0/1 файл |", body)
+        self.assertIn("| Повторное ревью | 🟠 Завершено частично |", body)
+        self.assertIn("| Threads | ✅ Все прежние треды ревьюера закрыты |", body)
+        self.assertIn("| Delta | ❌ Проверка прервана |", body)
         self.assertNotIn("a.c", body)
         self.item["version"] = version(22, head="third")
         self.start()
@@ -446,7 +447,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(self.item["discussions"][0]["status"], "open")
         self.assertFalse(self.review.start(1)["claimed"])
         body = self.item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("❌ Лимит попыток исчерпан (4/4) · 1 тред не проверен", body)
+        self.assertIn("❌ Исправления не подтверждены (4/4)", body)
         self.item["version"] = version(22, head="third")
         self.start()
         step = self.review.review_passes(1, self.token, scope="standard")
