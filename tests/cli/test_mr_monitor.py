@@ -147,7 +147,7 @@ class FakeGitLab(GitLab):
 
 
 def register_thread(monitor, iid, tid, root):
-    """Seed an already published thread. Live ownership comes only from publish-thread."""
+    """Seed an already published thread. Live ownership comes only from confirmed delivery."""
     with monitor.db:
         monitor.db.execute("INSERT INTO agent_threads VALUES (?, ?, ?, ?)",
                            (monitor.scope, iid, tid, root))
@@ -338,7 +338,8 @@ class InventoryTest(unittest.TestCase):
         inspected = self.monitor.show(1, token)["discussions"]
         threads[1]["notes"][0]["body"] = "edited while reviewer was working"
         fixed = dict(status="fixed", evidence="guard in new version", remaining=None)
-        verdicts = {d["id"]: {**fixed, "seen_at": d["seen_at"]} for d in inspected}
+        verdicts = {d["id"]: {**fixed, "seen_at": d["seen_at"]} for d in inspected
+                    if d["agent_created"]}
         self.monitor.review_passes(1, token, role="threads", agent="reviewer",
                                    findings=[], thread_verdicts=verdicts)
         self.api.post = Mock(wraps=self.api.post)
@@ -435,7 +436,8 @@ class InventoryTest(unittest.TestCase):
         passes = self.monitor.review_passes(1, token, scope="standard")
         inspected = self.monitor.show(1, token)["discussions"]
         fixed = dict(status="fixed", evidence="guard on amended head", remaining=None)
-        verdicts = {d["id"]: {**fixed, "seen_at": d["seen_at"]} for d in inspected}
+        verdicts = {d["id"]: {**fixed, "seen_at": d["seen_at"]} for d in inspected
+                    if d["agent_created"]}
         rows[1]["notes"].append(note(3, 2, body="Does the guard cover this caller?"))
         saved = self.monitor.review_passes(1, token, role="threads", agent="t",
                                            findings=[], thread_verdicts=verdicts)
@@ -460,6 +462,8 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pending fixed"):
             self.monitor.complete(1, 21, token, snap["threads_at"], keep_open=["outdated"])
         self.monitor.complete(1, 21, token, snap["threads_at"], keep_open=["same"])
+        body = item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("✅ Подтверждено 1 исправление · 1 замечание актуально", body)
         self.assertEqual(self.monitor.state.checkpoint(1)["version"]["id"], 21)
         self.assertFalse(self.summary()["review_needed"])
         rows[0]["notes"].append(note(4, 2, body="What about retries?"))
@@ -601,7 +605,9 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(snapshot["checkpoint"]["version"], item["version"])
         row = self.queue.scan()["merge_requests"][0]
         self.assertEqual(row["reason"], "reviewed")
-        self.assertEqual([d["agent_created"] for d in row["discussions"]], [True, False, False])
+        self.assertEqual([d["agent_created"] for d in row["discussions"]],
+                         [True, False, False, False])
+        self.assertEqual(row["discussions"][-1]["status"], "comment")
         self.api.scope = "host/11/1"
         other = Monitor(ori_monitor(self.api, self.db)).scan()["merge_requests"][0]
         self.assertEqual(other["reason"], "baseline")
@@ -1559,9 +1565,10 @@ class InventoryTest(unittest.TestCase):
         )
         expected = [dict(role="kernel", path="replica.c", reason="no kernel tree")]
         self.assertEqual(mr_passes.coverage_summary(passes)["first_round_covered_skips"], expected)
-        body = MESSAGES.completion_note(version(20), passes=passes)
-        self.assertIn("kernel: <code>replica.c</code> — no kernel tree", body)
-        self.assertIn("Первый проход: 1 из 1", body)
+        body = MESSAGES.review_note(version(20), None, passes=passes, published=0, outstanding=0)
+        self.assertNotIn("replica.c", body)
+        self.assertNotIn("no kernel tree", body)
+        self.assertIn("| Первый проход | ✅ Code · ✅ Tests · ✅ Kernel · 1/1 файл |", body)
         with patch("ori.mr.review.passes.changed_files", return_value=[]):
             inventory = mr_passes.incremental_inventory(
                 "repo", dict(version=version(20), passes=passes), version(21)
@@ -1609,9 +1616,10 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(report["series_coverage"]["reviewed"], 2)
             self.assertEqual(report["first_round_coverage"]["reviewed"], 0)
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("Первый проход: 0 из 2", body)
-        self.assertIn("notes.md</code> — unavailable", body)
-        self.assertIn("Второй проход: 2 из 2", body)
+        self.assertIn("| Первый проход | ✅ Code · ✅ Tests · ✅ Kernel · 0/2 файлов |", body)
+        self.assertNotIn("notes.md", body)
+        self.assertNotIn("unavailable", body)
+        self.assertIn("| Series | ✅ Проверено 2 из 2 файлов |", body)
 
         item["version"] = version(21, head="amended")
         token = self.monitor.claim(1, 21)["token"]
@@ -1669,11 +1677,11 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(result["file_coverage"]["unreviewed"], {"notes.md": "binary"})
         self.assertEqual(self.monitor.show(1)["file_coverage"], result["file_coverage"])
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("1 из 2", body)
-        self.assertIn("Второй проход: 0 из 2", body)
+        self.assertIn("| Первый проход | ✅ Code · ✅ Tests · 1/2 файлов |", body)
+        self.assertIn("| Series | ✅ Проверено 0 из 2 файлов |", body)
         self.assertEqual(result["series_coverage"]["unreviewed"]["replica.c"], "source unavailable")
-        self.assertIn("notes.md</code> — binary", body)
-        self.assertNotIn("Проверена вся серия", body)
+        self.assertNotIn("notes.md", body)
+        self.assertNotIn("binary", body)
 
         # A metadata-only amend still owes the original diff for notes.md.
         item["version"] = version(21, head="amended")
@@ -1694,7 +1702,9 @@ class InventoryTest(unittest.TestCase):
         self.monitor.review_passes(1, token, role="delta", agent="delta", findings=[],
                                    coverage={"reviewed": [], "skipped": {"notes.md": "binary"}})
         self.monitor.complete(1, 21, token, self.monitor.show(1, token)["threads_at"])
-        self.assertIn("notes.md</code> — binary", item["discussions"][-1]["notes"][0]["body"])
+        body = item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("| Delta | ✅ Проверено 0 из 1 файла |", body)
+        self.assertNotIn("notes.md", body)
 
         item["version"] = version(22, head="updated")
         token = self.monitor.claim(1, 22)["token"]
@@ -2101,7 +2111,7 @@ class InventoryTest(unittest.TestCase):
             self.monitor.complete(1, 20, token, snap["threads_at"])
         reconcile_threads(self.monitor, token)
         self.monitor.complete(1, 20, token, snap["threads_at"])
-        self.assertEqual(len(item["discussions"]), 1)
+        self.assertEqual([d["status"] for d in item["discussions"]], ["open", "comment"])
 
     @patch("ori.mr.review.anchors.unique_line", return_value=4)
     def test_interrupted_publication_recovers_ownership_before_completion(self, unique):
@@ -2129,9 +2139,10 @@ class InventoryTest(unittest.TestCase):
         receipt = publish(monitor, token, payload)
         self.assertEqual(len(item["discussions"]), 1)
         self.assertEqual(receipt["discussion"], item["discussions"][0]["id"])
-        self.assertIsNone(
+        self.assertIsNotNone(
             monitor.complete(1, 20, token, inspected["threads_at"])["completion_note_id"]
         )
+        self.assertEqual([d["status"] for d in item["discussions"]], ["open", "comment"])
 
     def test_unclaimed_show_recovers_observations_without_recording_a_review(self):
         item = self.api.add(1)
@@ -2321,10 +2332,10 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(self.monitor.show(1, token)["review_plan"]["reviewed_from"], "b")
         submit_passes(self.monitor, token)
         result = self.monitor.complete(1, 22, token, threads)
-        self.assertIsNone(result["completion_note_id"])
+        self.assertIsNotNone(result["completion_note_id"])
         ours["status"] = "resolved"
         self.finish("follow_up")
-        self.assertIn("от `b` до `latest`", item["discussions"][-1]["notes"][0]["body"])
+        self.assertIn("`b` → `latest`", item["discussions"][-1]["notes"][0]["body"])
         item["version"] = version(23, head="another")
         self.assertEqual(self.monitor.claim(1, 23)["previous_version"], version(22, head="latest"))
 
@@ -2334,7 +2345,7 @@ class InventoryTest(unittest.TestCase):
         item["version"] = version(21, head="v2")
         existing = self.finish("incremental_review")["completion_note_id"]
         row = item["discussions"][-1]["notes"][0]
-        self.assertIn("от `b` до `v2`", row["body"])
+        self.assertIn("`b` → `v2`", row["body"])
         token = self.monitor.claim(1, 21, again=True)["token"]
         submit_passes(self.monitor, token)
         inspected = self.monitor.show(1, token)["threads_at"]
@@ -2350,7 +2361,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(self.summary()["reason"], "completion_pending")
         with patch.object(self.api, "post", side_effect=AssertionError):
             self.assertEqual(self.finish("follow_up")["completion_note_id"], existing)
-        self.assertIn("Проверена вся серия", row["body"])
+        self.assertIn("| Основное ревью | 🟢 Завершено |", row["body"])
         self.assertEqual(len(item["discussions"]), 2)
 
     def test_explicit_full_repeat_and_promotion_record_full_coverage(self):
@@ -2365,7 +2376,8 @@ class InventoryTest(unittest.TestCase):
         ours["status"] = "resolved"
         submit_passes(self.monitor, token)
         self.monitor.complete(1, 21, token, self.monitor.show(1, token)["threads_at"])
-        self.assertIn("Проверена вся серия", item["discussions"][-1]["notes"][0]["body"])
+        body = item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("| Основное ревью | 🟢 Завершено |", body)
         item["version"] = version(22, head="v3")
         token = self.monitor.claim(1, 22)["token"]
         self.monitor.promote_full(1, token)
@@ -2480,7 +2492,7 @@ class InventoryTest(unittest.TestCase):
         manual = {"id": "manual", "status": "open", "notes": [note(2, 1)]}
         item = self.api.add(1, discussions=[ours, manual])
         register_thread(self.monitor, 1, "ours", 1)
-        self.assertIsNone(self.finish()["completion_note_id"])
+        self.assertIsNotNone(self.finish()["completion_note_id"])
         manual["notes"].append(note(3, 2))
         ours["notes"].append(note(4, 2, system=True))
         self.assertFalse(self.summary()["review_needed"])
@@ -2601,7 +2613,7 @@ class InventoryTest(unittest.TestCase):
         item = self.api.add(1, discussions=[{"id": "d", "status": "open", "notes": [note(1, 1)]}])
         register_thread(self.monitor, 1, "d", 1)
         self.finish()
-        discussion = item["discussions"].pop()
+        discussion = item["discussions"].pop(0)
         result = self.finish("follow_up")
         self.assertIsNone(result["completion_note_id"])
         self.assertEqual(result["outstanding_agent_threads"], ["d"])
@@ -2660,7 +2672,7 @@ class InventoryTest(unittest.TestCase):
                 self.monitor.complete(1, 20, token, inspected)
         self.monitor.release(1, token)
         self.assertEqual(self.summary()["action"], "follow_up")
-        self.assertIsNone(self.finish("follow_up")["completion_note_id"])
+        self.assertIsNotNone(self.finish("follow_up")["completion_note_id"])
 
 
 class GitLabTest(unittest.TestCase):

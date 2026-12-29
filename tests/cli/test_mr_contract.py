@@ -23,7 +23,7 @@ class ReviewContractTest(unittest.TestCase):
         self.messages = Mock(spec=ReviewMessages)
         self.messages.format_finding.return_value = "Project finding"
         self.messages.format_reply.return_value = "Project reply"
-        self.messages.completion_note.return_value = "Project summary"
+        self.messages.review_note.return_value = "Project summary"
         self.version = Revision(
             id="revision-z", base="base", head="head",
             source_repository="host/fork", source_branch="topic",

@@ -9,11 +9,12 @@ import ori.mr.review.history as history
 import ori.mr.review.journal as journal
 import ori.mr.review.passes as mr_passes
 import ori.mr.review.plan as mr_plan
+import ori.mr.review.publication as publication
 import ori.mr.review.tasks as tasks
 from ori.mr.model import ReviewForge, ReviewMessages, diff_identity, older
 from ori.mr.review.findings import FindingJournal, render_thread
 from ori.mr.state import ReviewJournal, digest, mr_write
-from ori.mr.threads import ThreadJournal, completion_marker, discussion_evidence, missing_reason
+from ori.mr.threads import ThreadJournal, discussion_evidence, missing_reason
 
 CLAIM_SECONDS = 2 * 60 * 60
 
@@ -177,6 +178,8 @@ class Review(Claims):
                 plan["order"] = item["order"]
             mr_candidates.refresh_duplicates(saved.get("passes"), discussion_evidence(item))
             resume = not again and (status["reason"] == "unfinished" or token)
+            if resume and saved.get("action") == action and "rechecked" in saved:
+                plan["rechecked"] = saved["rechecked"]
             if resume and saved.get("action") == action and "passes" in saved:
                 plan["passes"] = saved["passes"]
                 if status["reason"] == "unfinished" and "brief" in saved:
@@ -444,10 +447,13 @@ class Review(Claims):
             # Acknowledgement expires with this discussion snapshot, including on a new push.
             for tid in pending:
                 threads[tid] = "kept:" + threads[tid]
+            # Readback includes the acknowledgement we are about to commit.
+            item["threads_at"] = digest(threads)
             key = (self.scope, iid, digest(item["version"]))
             self.db.execute(
                 """INSERT INTO followups(scope, iid, revision, threads) VALUES (?, ?, ?, ?)
-                   ON CONFLICT(scope, iid, revision) DO UPDATE SET threads=excluded.threads""",
+                   ON CONFLICT(scope, iid, revision)
+                   DO UPDATE SET threads=excluded.threads, note_id=NULL""",
                 (*key, json.dumps(threads)),
             )
             mr_passes.require_results(plan)
@@ -459,14 +465,8 @@ class Review(Claims):
                 passes = self.state.checkpoint(iid)["passes"]
             elif not plan.get("finished"):
                 history.sample(self, iid, plan, complete=True)
-            if plan["action"] != "follow_up" and item["completion_note_id"]:
-                # A repeat replaces the coverage even at the same revision. Keep
-                # publication pending until the visible summary matches this pass.
-                self.db.execute(
-                    "UPDATE followups SET note_id=NULL WHERE scope=? AND iid=? AND revision=?",
-                    key,
-                )
-                item["completion_note_id"] = None
+            if plan.get("rechecked"):
+                passes.setdefault("rechecked", {}).update(plan["rechecked"])
             if not self.state.save(item, "reviewed", since, passes):
                 raise ValueError(f"{self.api.reference(iid)} already has a newer checkpoint")
             # The code review is durable even if the status-note request is interrupted.
@@ -474,9 +474,9 @@ class Review(Claims):
                 "UPDATE claims SET plan=json_set(plan, '$.finished', 1) WHERE scope=? AND iid=?",
                 (self.scope, iid),
             )
-        note_id = item["completion_note_id"]
-        if not note_id and not item["outstanding_agent_threads"]:
-            note_id = self.publish_completion(item, token, since, passes)
+        note_id = None
+        if not item["missing_agent_threads"]:
+            note_id = publication.publish_status(self, item, token, passes, since)
         with self.db:
             self.db.execute("DELETE FROM review_access WHERE token=?", (token,))
             own = plan.get("passes")
@@ -491,7 +491,7 @@ class Review(Claims):
                 summary.update(reviewed=files["reviewed"], total=files["total"])
             if item["missing_agent_threads"]:
                 summary["retry_reason"] = missing_reason(item["missing_agent_threads"])
-            self.state.finish_claim(iid, token, plan, threads_at, summary)
+            self.state.finish_claim(iid, token, plan, item["threads_at"], summary)
         tasks.cleanup(self, iid, token)
         return {
             "iid": iid,
@@ -504,48 +504,6 @@ class Review(Claims):
             **({"status": "INCOMPLETE", "reason": summary["retry_reason"]}
                if "retry_reason" in summary else {}),
         }
-
-    def publish_completion(self, reviewed, token, since, passes):
-        iid = reviewed["iid"]
-        version = reviewed["version"]
-        marker = completion_marker(version)
-        body = self.messages.completion_note(version, since, passes=passes) + "\n\n" + marker
-        # Reconcile the forge first, including after a write with a lost response.
-        item = self.api.discussion_snapshot(iid)
-        self.observe_claimed_threads(item, token)
-        if (
-            item["pending_publications"]
-            or item["version"] != version
-            or item["threads_at"] != reviewed["threads_at"]
-        ):
-            raise ValueError("version or agent threads changed before posting; refresh the MR")
-        existing = next(
-            (
-                d["notes"][0]
-                for d in item["discussions"]
-                if d["notes"]
-                and d["notes"][0]["author"]["id"] == self.api.user_id
-                and marker in d["notes"][0]["body"].splitlines()
-            ),
-            None,
-        )
-        if not existing:
-            note = self.api.post_note(iid, body)
-        elif existing["body"] == body:
-            note = existing
-        else:
-            note = self.api.edit_note(iid, existing["id"], body)
-        if (not note.get("id") or note.get("system")
-                or note["author"]["id"] != self.api.user_id or note["body"] != body
-                or (existing and note["id"] != existing["id"])):
-            raise ValueError("could not confirm the completion note; refresh the MR")
-        with self.db:
-            self.db.execute(
-                """UPDATE followups SET note_id=?
-                   WHERE scope=? AND iid=? AND revision=?""",
-                (note["id"], self.scope, iid, digest(version)),
-            )
-            return note["id"]
 
     @mr_write
     def publish_thread(self, iid, token, inspected, payload):
@@ -604,10 +562,14 @@ class Review(Claims):
         if body is not None:
             body = self.messages.format_reply(body, model=model)
         result = self.threads.update(item, discussion_id, body, verdict, seen_at)
-        if "resolved" in result:
-            with self.db:
+        with self.db:
+            if "resolved" in result:
                 plan.setdefault("resolved", []).append(discussion_id)
-                self.state.save_plan(iid, token, plan)
+            elif "verdict" in result:
+                plan.setdefault("rechecked", {})[discussion_id] = result["verdict"]["status"]
+            else:
+                return result
+            self.state.save_plan(iid, token, plan)
         return result
 
     @mr_write
