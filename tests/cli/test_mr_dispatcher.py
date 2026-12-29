@@ -435,8 +435,21 @@ class DispatcherTest(unittest.TestCase):
         self.codex.execute("UPDATE threads SET is_pinned=1")
         result = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertFalse(result["finished"][0]["released"])
+        self.assertFalse(result["launch"])
         self.assertFalse(result["archive"])
         self.assertGreater(self.review.state.current_claim(1)[0], time.time())
+
+    def test_interrupted_review_yields_to_a_new_rebase_in_the_same_round(self):
+        item = self.lab.add(1, author=dict(id=1), target_tip="a")
+        jobs.start(self.db, self.launch())
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "turn_aborted")
+        item["target_tip"] = "new"
+        result = tick.schedule(self.db, self.candidates(), self.codex)
+        launch, = result["launch"]
+        self.assertEqual((launch["kind"], launch["iid"]), ("autofix", 1))
+        retry, = result["pending"]
+        self.assertEqual((retry["kind"], retry["reason"]), ("review", "turn_aborted"))
 
     def test_lost_launch_returns_to_queue_without_a_retry_limit(self):
         self.lab.add(1)
@@ -531,8 +544,12 @@ class DispatcherTest(unittest.TestCase):
         jobs.report(self.db, ident, "interrupted", "completed")
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
-        entry, = tick.schedule(self.db, self.candidates(), self.codex)["finished"]
+        result = tick.schedule(self.db, self.candidates(), self.codex)
+        entry, = result["finished"]
         self.assertEqual(entry["state"], "PENDING")
+        self.assertFalse(entry["released"])
+        retry, = result["launch"]
+        self.assertEqual((retry["task"], retry["number"]), (entry["task"], 2))
 
     def test_timeout_goes_behind_waiting_requests_and_keeps_the_latest_head(self):
         ident = self.worker()
@@ -581,6 +598,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertIn("launch unconfirmed", saved["text"])
         third = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(second["archive"], third["archive"])
+        self.assertFalse(third["launch"])
         with self.codex:
             self.codex.execute("UPDATE threads SET archived=1")
         summary = report.close(self.db, third["round"])
@@ -637,7 +655,9 @@ class DispatcherTest(unittest.TestCase):
         instructions = "Return drafts only.\nKeep {id} verbatim."
         path.write_text(f'dispatcher_thread="{THREAD}"\nproject_id="local"\n'
                         f'review={json.dumps(instructions)}\nautofix="author permissions"\n')
-        with (patch("ori.mr.dispatcher.plan.observe", return_value=self.candidates()) as observe,
+        data = inventory.fetch(self.lab, everyone=True)
+        projects = [("app", (self.home, self.project, data), None)]
+        with (patch.object(inventory, "collect", return_value=projects) as observe,
               patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=1))):
             first, = tick.run(self.db)["launch"]
             self.assertFalse(tick.run(self.db)["launch"])
