@@ -37,7 +37,7 @@ def last_turn(path):
                     elapsed = msg["completed_at"] - start["started_at"]
                     blocked |= (msg.get("error") or {}).get("codex_error_info") == "cyber_policy"
                     if msg.get("error"):
-                        end = "systemError"
+                        end = "system_error"
                     else:
                         end = "turn_aborted" if msg["type"] == "turn_aborted" else "idle"
     except (OSError, KeyError, TypeError, ValueError, AttributeError):

@@ -133,9 +133,6 @@ def progress(item, state, agent, attempts, waiting):
         agent["since"] = last["ended"]
 
 
-FORGE_TIMEOUTS = {"GitHub start timeout", "GitLab start timeout"}
-
-
 def decision(row):
     agent, fix = row["agent"], row["autofix"]
     if row["draft"]:
@@ -144,10 +141,10 @@ def decision(row):
         return "feedback"
     if (fix["state"] in ("prepared", "interrupted") or agent["state"] == "unknown"
             or agent["state"] == "retry" and agent["attempts"] > 1
-            and agent["last_error"] not in FORGE_TIMEOUTS):
+            and agent["last_error"] != "start_timeout"):
         return "inspect"
     if fix["state"] == "retry":
-        return "wait" if fix["last_error"] in FORGE_TIMEOUTS else "inspect"
+        return "wait" if fix["last_error"] == "start_timeout" else "inspect"
     if fix["state"] in ("running", "starting", "wait_parent"):
         return "fixing"
     if stacks.failed_ci(row):

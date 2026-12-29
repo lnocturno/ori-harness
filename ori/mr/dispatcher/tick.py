@@ -18,8 +18,9 @@ take other work, approve, merge or close requests.
 {role}
 
 Successful operations record their own results. If interrupted after a
-successful start, run `ori mr dispatcher finish {id} --reason TEXT --json` in
-the scheduling directory. Give a brief cause without secrets or forge text.
+successful start, run `ori mr dispatcher finish {id} --reason CODE --json` in
+the scheduling directory. Choose CODE from {reasons}. Use cyber_policy for
+a confirmed policy stop. Optional --detail must omit secrets and forge text.
 Report requests, revisions, links, checks and unfinished work in Russian.
 
 User instructions for this assignment
@@ -47,7 +48,8 @@ def settings():
 
 def launch(item, config):
     kind = item["kind"]
-    prompt = COMMON.format(id=item["id"], role=ROLE[kind], instructions=config[kind])
+    prompt = COMMON.format(id=item["id"], role=ROLE[kind], instructions=config[kind],
+                           reasons=", ".join(jobs.WORKER_REASONS))
     target = dict(type="project", projectId=config["project_id"], environment=dict(type="local"))
     return dict(prompt=prompt, title=item["title"], thinking="xhigh", target=target)
 

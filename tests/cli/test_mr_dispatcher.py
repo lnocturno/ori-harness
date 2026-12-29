@@ -248,10 +248,10 @@ class DispatcherTest(unittest.TestCase):
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
         result = tick.schedule(self.db, self.candidates(), self.codex)
-        self.assertEqual(result["pending"][0]["reason"], "GitLab start timeout")
+        self.assertEqual(result["pending"][0]["reason"], "start_timeout")
         row, = self.status(iid=1)
         self.assertEqual(row["autofix"]["state"], "retry")
-        self.assertEqual(row["autofix"]["last_error"], "GitLab start timeout")
+        self.assertEqual(row["autofix"]["last_error"], "start_timeout")
         self.assertEqual(row["action"], "wait")
         retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual((retry["kind"], retry["number"]), ("autofix", 2))
@@ -345,7 +345,7 @@ class DispatcherTest(unittest.TestCase):
             result = tick.schedule(self.db, observed, self.codex)
             self.assertEqual(result["finished"][0]["state"], "PENDING")
             self.assertFalse(result["launch"])
-            self.assertEqual(result["pending"][0]["reason"], "launch timeout")
+            self.assertEqual(result["pending"][0]["reason"], "launch_timeout")
 
     def test_idle_worker_needs_final_review_receipt_even_on_repeat(self):
         ident = self.worker()
@@ -421,7 +421,7 @@ class DispatcherTest(unittest.TestCase):
         ident = self.worker()
         token = jobs.start(self.db, ident)["token"]
         self.review.release(1, token)
-        jobs.report(self.db, ident, "completed")
+        jobs.report(self.db, ident, "interrupted", "completed")
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
         entry, = tick.schedule(self.db, self.candidates(), self.codex)["finished"]
@@ -440,7 +440,7 @@ class DispatcherTest(unittest.TestCase):
             recovered = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(recovered["launch"][0]["iid"], 2)
         retry, = recovered["pending"]
-        self.assertEqual(retry["reason"], "GitLab start timeout")
+        self.assertEqual(retry["reason"], "start_timeout")
         self.assertNotIn("secret", json.dumps(recovered))
         partial = tick.schedule(self.db, ([], [], set(), ["network"]), self.codex)
         self.assertEqual(partial["pending"], [retry])
@@ -460,7 +460,7 @@ class DispatcherTest(unittest.TestCase):
         with patch("ori.mr.forge.bind.open_forge", side_effect=TimeoutError):
             second = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertTrue(second["finished"][0]["released"])
-        self.assertEqual(second["pending"][0]["reason"], "systemError")
+        self.assertEqual(second["pending"][0]["reason"], "system_error")
         self.assertEqual(second["archive"][0]["thread"], THREAD)
         with patch("ori.project.registry.settings", return_value=(
             self.home, {"report_language": "ru"}
@@ -469,7 +469,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(saved["status"], "INCOMPLETE")
         self.assertIn("ORI MR DISPATCHER · раунд 2", saved["text"])
         self.assertIn("Архивировано 0/1", saved["text"])
-        self.assertIn("systemError", saved["text"])
+        self.assertIn("system_error", saved["text"])
         third = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(second["archive"], third["archive"])
         with self.codex:

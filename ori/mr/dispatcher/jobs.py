@@ -19,6 +19,10 @@ from . import author, store
 from .store import task
 
 START_TIMEOUT = 600
+WORKER_REASONS = ("cyber_policy", "turn_aborted", "system_error", "forge_error",
+                  "revision_changed", "claim_lost", "interrupted")
+REASONS = (*WORKER_REASONS, "launch_timeout", "start_timeout", "start_error",
+           "not_started", "claim_declined", "missing_receipt", "missing_thread")
 
 
 def owner(db, ident, thread, *, start=False):
@@ -47,18 +51,20 @@ def owner(db, ident, thread, *, start=False):
         return task(row)
 
 
-def report(db, ident, reason):
-    reason = " ".join(reason.split())[:200]
-    if not reason:
-        raise ValueError("explain the interruption")
-    if "cyber_policy" in reason.lower():
-        reason = "cyber_policy"
+def report(db, ident, reason, detail=None):
+    if reason not in REASONS:
+        raise ValueError("unknown interruption code")
+    detail = " ".join(detail.split())[:200] if detail else None
     with db:
         result = db.execute("""UPDATE attempts SET reason=? WHERE id=? AND thread=?
                                AND started IS NOT NULL AND ended IS NULL AND reason IS NULL""",
                             (reason, ident, threads.current_thread()))
         if not result.rowcount:
             raise ValueError("expected your running assignment without an interruption")
+        db.execute("""CREATE TABLE IF NOT EXISTS attempt_reports (
+            attempt INTEGER PRIMARY KEY, reported INTEGER, detail TEXT
+        )""")
+        db.execute("INSERT INTO attempt_reports VALUES (?, unixepoch(), ?)", (ident, detail))
 
 
 @contextmanager
@@ -88,7 +94,8 @@ def start(db, ident):
         timeout |= any(w in str(exc).lower() for w in ("timeout", "timed out", "deadline exceeded"))
         detail = "timeout" if timeout else type(exc).__name__
         service = "GitHub" if "#" in job.title else "GitLab"
-        report(db, ident, f"{service} start {detail}")
+        report(db, ident, "start_timeout" if timeout else "start_error",
+               f"{service} start {detail}")
         raise
 
 
@@ -116,7 +123,7 @@ def acquire(db, ident, thread, job):
             return dict(status="PASS", project=job.project, repository=str(root),
                         forge=project.forge, account=api.user_id, requests=group)
         reason = "stack changed"
-    report(db, ident, reason)
+    report(db, ident, "claim_declined", reason)
     return dict(status="PASS", claimed=False, reason=reason)
 
 
@@ -155,16 +162,16 @@ def finish(db, row, turn, terminal):
         receipt = review_receipt(row, job)
         if receipt:
             info["review"] = receipt
-            reason = receipt.get("retry_reason")
+            reason = "missing_thread" if receipt.get("retry_reason") else None
         else:
-            reason = reason or "missing review receipt"
+            reason = reason or "missing_receipt"
     elif row["started"]:
         members = author.outcomes(db, row["id"])
         info["members"] = members
         missing = author.interruption(members)
         reason = (reason or missing) if missing else None
     else:
-        reason = reason or "worker did not start"
+        reason = reason or "not_started"
     state = "PENDING" if reason else "DONE"
     db.execute("""UPDATE attempts SET ended=unixepoch(), reason=?, archived=thread IS NULL
                   WHERE id=?""", (reason, row["id"]))
@@ -193,7 +200,7 @@ def reconcile(db, local, turn):
         thread = row["thread"]
         if not thread:
             if time.time() - row["created"] > START_TIMEOUT:
-                finished.append(finish(db, row, turn, "launch timeout"))
+                finished.append(finish(db, row, turn, "launch_timeout"))
             continue
         meta = local.execute("""
             SELECT archived,is_pinned,name,cwd FROM threads WHERE id=?
