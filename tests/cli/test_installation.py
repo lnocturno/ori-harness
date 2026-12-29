@@ -500,17 +500,14 @@ executables = ["run"]
         self.assertNotIn("harness.branchprefix", settings)
         self.assertNotIn("harness.project", settings)
 
-    def test_missing_review_guide_keeps_review_available(self):
+    def test_missing_review_guide_blocks_review(self):
         self.copy_harness()
         self.cli("setup").check_returncode()
-        before = self.cli("check-setup")
         (self.project / "review.md").unlink()
-        info = self.ori("project", "show", "--require", "review", cwd=self.worktree)
-        self.assertIn("review", info["capabilities"])
-        self.assertNotIn("guide", info)
-        report = self.cli("check-setup")
-        self.assertEqual((report.returncode, report.stdout, report.stderr),
-                         (before.returncode, before.stdout, before.stderr))
+        info = self.ori("project", "show", "--require", "review", cwd=self.worktree,
+                        status="BLOCKED")
+        self.assertIn("review.md", info["errors"][0])
+        self.assertIn("profiles/app/review.md", self.cli("check-setup").stdout)
         (self.project / "publish.md").unlink()
         result = self.ori("project", "show", "--require", "publish", cwd=self.app, status="BLOCKED")
         self.assertIn("publish.md", result["errors"][0])

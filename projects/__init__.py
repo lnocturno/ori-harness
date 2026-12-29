@@ -173,10 +173,10 @@ class Project:
     def guide(self, capability):
         directory = self.directory or Path(__file__).resolve().parent / self.name
         path = directory / f"{capability}.md"
-        if capability == "review" and not path.exists():
-            return None
         if not path.is_file():
             raise ValueError(f"missing project guide: {path}")
+        if capability == "review" and (path.is_symlink() or not path.read_text().strip()):
+            raise ValueError(f"expected a nonempty regular review guide: {path}")
         return str(path)
 
     @cached_property
@@ -189,13 +189,12 @@ class Project:
 
     def review_context(self):
         """Read the local review policy before claiming work."""
-        result = dict(kernel_review=self.kernel_review, review_language=self.review_language,
+        result = dict(guide=self.guide("review"), kernel_review=self.kernel_review,
+                      review_language=self.review_language,
                       report_language=self.chat_language,
                       forge=self.forge, allowed_attributions=self.allowed_attributions)
         if self.github_repository:
             result["github_repository"] = self.github_repository
-        if guide := self.guide("review"):
-            result["guide"] = guide
         return result
 
     def validate_revision(self, root, revision):
@@ -361,9 +360,7 @@ def info(root, project, capability=None):
     if capability == "review":
         result.update(project.review_context())
     elif capability in GUIDED_CAPABILITIES:
-        guide = project.guide(capability)
-        if guide:
-            result["guide"] = guide
+        result["guide"] = project.guide(capability)
     return result
 
 

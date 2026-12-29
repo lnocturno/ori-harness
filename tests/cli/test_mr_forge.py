@@ -119,17 +119,14 @@ required_submodules = []
                 self.assertIn("invalid guide", self.monitor(*args, status="FAIL")["errors"][0])
                 self.assertFalse((self.root / "shared.db").exists())
 
-    def test_review_without_guide_still_accepts_one_kernel_assignment(self):
+    def test_resume_rechecks_kernel_review_policy(self):
         bind_fixture(self.root, "app")
         api = FakeGitLab()
         self.adapter.return_value = api
         api.add(1)
         monitor = self.monitor
-        with patch.object(projects.Project, "guide", return_value=None):
-            claim = monitor("start", "1")
-            self.assertTrue(claim["claimed"])
-            self.assertNotIn("guide", claim)
-            self.assertNotIn("guide", monitor("show", "1"))
+        claim = monitor("start", "1")
+        self.assertTrue(claim["claimed"])
         with patch("ori.mr.review.passes.changed_files", return_value=[("shared.c", "shared.c")]):
             plan = monitor("plan-passes", "1", "kernel", "--token", claim["token"])
         self.assertEqual(plan["ready_roles"], ["code", "tests", "kernel"])
@@ -172,8 +169,9 @@ required_submodules = []
         guide = str(FIXTURES / "app/review.md")
         self.assertEqual(first["guide"], guide)
         self.assertEqual(monitor(app, "show", "1")["guide"], guide)
-        self.assertNotIn("guide", second)
-        self.assertNotIn("guide", monitor(lib_api, "show", "1"))
+        library_guide = str(FIXTURES / "lib/review.md")
+        self.assertEqual(second["guide"], library_guide)
+        self.assertEqual(monitor(lib_api, "show", "1")["guide"], library_guide)
         for api in (app, lib_api):
             self.assertFalse(monitor(api, "start", "1")["claimed"])
         with patch("ori.mr.review.passes.changed_files", return_value=[("codec/x.c", "codec/x.c")]):
