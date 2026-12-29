@@ -746,7 +746,7 @@ class StatusOrderTest(unittest.TestCase):
             term = render(groups, width=150, now=241, color=False, links=True)
             self.assertEqual("".join(labels(term, url)), f"◷ Waiting {prefix}482")
         row["autofix"].update(state="published")
-        self.assertEqual(mr_table.fix_label(row, 241).plain, "↗ Published 4m")
+        self.assertEqual(mr_table.fix_cell(row, 241).render().plain, "↗ Published 4m")
 
     def test_ci_links_and_rebase_labels_keep_unknown_and_absent_results_distinct(self):
         url = "https://example.org/pipeline"
