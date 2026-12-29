@@ -219,16 +219,20 @@ def display_stats(result, hourly, stages):
     out = console()
     context(out, ("Since", since), ("Project", result["project"]), ("Runs", str(result["count"])),
             ("Run times", "mm:ss"), ("Percentiles", None if "runs" in result else "PASS only"))
-    if result["skipped"]:
-        out.print(text(f"Invalid or unsupported telemetry skipped: {result['skipped']}", "warning"))
+    failures = result["discovery_errors"]
+    for error in failures:
+        out.print(text(f"Cannot read local reports at {error}", "warning"))
+    invalid = result["skipped"] - len(failures)
+    if invalid:
+        out.print(text(f"Skipped {invalid} invalid or unsupported telemetry records.", "warning"))
     if "runs" in result:
         if result["runs"]:
             out.print(run_table(result["runs"], out.width))
-        else:
+        elif not failures:
             out.print(text("No matching local reports.", "muted"))
         return
     out.print(text("Local reports · ori host stats --runs", "muted"))
-    if not result["hosts"]:
+    if not result["hosts"] and not failures:
         out.print(text("No matching telemetry. A fresh check or scan records new runs.", "muted"))
     for host in result["hosts"]:
         out.print(text(host["target"], "heading"),

@@ -35,9 +35,9 @@ class LocalStorage(unittest.TestCase):
         wal = db.with_name(db.name + "-wal")
         for path in (db, wal):
             path.write_bytes(b"fixture")
-        result = self.inspect()
+        result = self.inspect("--paths")
         self.assertEqual(result["bytes"], (db.stat().st_blocks + wal.stat().st_blocks) * 512)
-        self.assertIn(str(db), [item["path"] for item in result["stores"]])
+        self.assertEqual({str(db), str(wal)}, {item["path"] for item in result["shared"]["paths"]})
 
     def test_registry_and_dispatcher_preview_leave_no_state(self):
         self.assertEqual(registry.load().projects, {})
@@ -62,10 +62,11 @@ class LocalStorage(unittest.TestCase):
         db = cache / "one/inventory.sqlite3"
         wal = db.with_suffix(".sqlite3-wal")
         wal.write_bytes(b"fixture")
-        self.assertEqual(len([s for s in self.inspect()["stores"] if s["group"] == "Cache"]), 2)
-        result = self.inspect("--project", "one")
-        row, = result["stores"]
-        self.assertEqual(row["path"], str(db))
+        self.assertEqual(len(self.inspect()["projects"]), 2)
+        result = self.inspect("--project", "one", "--paths")
+        row, = result["projects"]
+        self.assertEqual({str(db), str(wal)}, {item["path"] for item in row["paths"]})
+        self.assertEqual(row["cache"], result["bytes"])
         self.assertEqual(result["bytes"], (db.stat().st_blocks + wal.stat().st_blocks) * 512)
         self.assertFalse((self.home / "ori").exists())
 
@@ -84,11 +85,11 @@ class LocalStorage(unittest.TestCase):
         (folder / "link").symlink_to(self.home)
         (folder.parents[2] / folder.name).mkdir()
         run("osak", "two")
-        self.assertEqual(len(self.inspect()["reports"]), 2)
+        self.assertEqual(len(self.inspect()["projects"]), 2)
         result = self.inspect("--project", "one")
-        report, = result["reports"]
-        self.assertEqual((report["runs"], report["repair_packs"]), (1, 1))
-        self.assertEqual(result["stores"], [])
+        row, = result["projects"]
+        self.assertEqual(row["check"], result["bytes"])
+        self.assertEqual(row["osak"], 0)
         self.assertEqual(result["bytes"], sum(p.stat().st_blocks for p in (folder, packs, pack))
                          * 512)
         with redirect_stdout(io.StringIO()) as out:
@@ -100,10 +101,11 @@ class LocalStorage(unittest.TestCase):
             directory = self.home / "ori/projects" / name
             directory.mkdir(parents=True)
             (directory / "journal.sqlite3").write_bytes(b"fixture")
-        self.assertEqual(self.inspect("--project", "unknown")["stores"], [])
-        item, = self.inspect("--project", "app")["stores"]
+        self.assertEqual(self.inspect("--project", "unknown")["projects"], [])
+        row, = self.inspect("--project", "app", "--paths")["projects"]
+        item, = row["paths"]
         self.assertEqual(Path(item["path"]), self.home / "ori/projects/app/journal.sqlite3")
-        self.assertGreater(item["bytes"], 0)
+        self.assertGreater(row["journal"], 0)
 
     def test_shared_locks_and_project_review_workspaces(self):
         with state.reader("app") as db:
@@ -116,12 +118,12 @@ class LocalStorage(unittest.TestCase):
             root = self.home / "ori/projects" / name / "review-tasks"
             root.mkdir(parents=True)
             (root / "input").write_text("private")
-        items = [Path(row["path"]) for row in self.inspect()["stores"]]
-        self.assertEqual(items.count(locks), 1)
-        items = self.inspect("--project", "app")["stores"]
-        self.assertEqual({Path(item["path"]).name for item in items},
-                         {"journal.sqlite3", "review-tasks"})
-        self.assertTrue(all(Path(item["path"]).parent.name == "app" for item in items))
+        shared, = self.inspect("--paths")["shared"]["paths"]
+        self.assertEqual(Path(shared["path"]), locks)
+        app, = self.inspect("--project", "app", "--paths")["projects"]
+        items = [Path(row["path"]) for row in app["paths"]]
+        self.assertEqual({item.name for item in items}, {"journal.sqlite3", "review-tasks"})
+        self.assertTrue(all(item.parent.name == "app" for item in items))
 
     def test_project_filter_includes_its_run_files_and_journal(self):
         for name in ("app", "other"):
@@ -130,6 +132,7 @@ class LocalStorage(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / "run.json").write_text("{}")
             (directory / "journal.sqlite3").write_bytes(b"fixture")
-        paths = {Path(row["path"]) for row in self.inspect("--project", "app")["stores"]}
+        row, = self.inspect("--project", "app", "--paths")["projects"]
+        paths = {Path(item["path"]) for item in row["paths"]}
         app = self.home / "ori/projects/app"
         self.assertEqual(paths, {app / "journal.sqlite3", app / "runs"})

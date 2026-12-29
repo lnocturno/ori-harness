@@ -13,7 +13,7 @@ COMMANDS = {
     "project": "inspect projects, skills and local readiness",
     "branch": "deliver or integrate a topic",
     "snapshot": "verify or recover a worktree",
-    "storage": "show local databases, workspaces and report sizes",
+    "storage": "summarize local disk usage by project",
     "report": "inspect worker evidence",
     "journal": "manage, assess and repair project findings",
     "mr": "manage merge or pull requests",

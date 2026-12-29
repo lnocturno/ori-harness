@@ -33,21 +33,29 @@ def report_root(name, osak):
     return paths.project(name) / ("osak" if osak else "check")
 
 
-def report_runs(osak, project=None):
-    """Enumerate default report locations, including interrupted runs."""
-    for directory in paths.projects(project):
-        folder = report_root(directory.name, osak)
-        if folder.is_symlink() or not folder.is_dir():
-            continue
-        for revision in folder.iterdir():
-            if not re.fullmatch("[a-f0-9]{40,64}", revision.name):
-                continue
-            if revision.is_symlink() or not revision.is_dir():
-                continue
-            for run in revision.iterdir():
-                if (re.fullmatch("[0-9]{8}-[0-9]{6}-.+", run.name)
-                        and not run.is_symlink() and run.is_dir()):
-                    yield directory.name, run
+def report_runs(folder, *, on_error=None):
+    """Enumerate managed runs. Storage must account for every entry or fail."""
+    def directories(parent, pattern):
+        try:
+            if not paths.directory(parent):
+                return
+            for child in parent.iterdir():
+                if not re.fullmatch(pattern, child.name):
+                    continue
+                try:
+                    if paths.directory(child):
+                        yield child
+                except OSError as error:
+                    if on_error is None:
+                        raise
+                    on_error(child, error)
+        except OSError as error:
+            if on_error is None:
+                raise
+            on_error(parent, error)
+
+    for revision in directories(folder, "[a-f0-9]{40,64}"):
+        yield from directories(revision, "[0-9]{8}-[0-9]{6}-.+")
 
 
 def report_directory(project, head):
