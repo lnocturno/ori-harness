@@ -99,7 +99,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori](../bin/ori), [cli.py](../ori/cli.py) | Parse [local commands](AGENT_WORKFLOW.md#local-workflow-commands) and print text or JSON. |
 | [branch/operations.py](../ori/branch/operations.py) | Deliver detached worktrees, replace a same-tree series and [integrate a local branch](AGENT_WORKFLOW.md#merge-a-local-series). |
 | [snapshot/worktree.py](../ori/snapshot/worktree.py), [snapshot/history.py](../ori/snapshot/history.py) | Validate and restore snapshots. Check source and submodule history for delivery and publication. |
-| [report/verify.py](../ori/report/verify.py) | Verify local worker evidence for the requested commit and scope, including publication. |
+| [report/cli.py](../ori/report/cli.py) and [report/verify.py](../ori/report/verify.py) | Resolve Git revisions with [common/git.py](../ori/common/git.py) at the CLI. Verify pinned commits and scope for local reports and publication. |
 | [ori/mr/model.py](../ori/mr/model.py) | Defines the shared revision identity, diff coordinates, CI, discussion and publication interfaces. |
 | [ori/mr/snapshot.py](../ori/mr/snapshot.py) | Checks the target ref, diff, discussion inventory and CI evidence for both forges. |
 | [ori/mr/review/messages.py](../ori/mr/review/messages.py) | Renders headers, findings and completion notes in the project's public language. Adds verified model IDs to the [Codex signature](../ori/agents/codex/__init__.py). |

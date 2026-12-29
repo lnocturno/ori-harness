@@ -504,7 +504,8 @@ checkout with `--project NAME`. Give the option after the action.
 | --- | --- |
 | `check`, `osak` and their plans | Include edits in a worktree. Named projects use committed HEAD. `--ref REV` pins either source. |
 | `audit plan`, `audit run`, `delegate run` | Committed HEAD or `--ref REV`. Delegation also supports `--no-repo`. |
-| `report verify`, `snapshot verify` | Supply the full expected SHA with `--head`. |
+| `report verify` | Committed HEAD or `--ref REV`. Use `--base REV` to constrain the series base. |
+| `snapshot verify` | Supply the full expected SHA with `--head`. |
 | `snapshot restore`, `branch` actions | The report or supplied commits pin the input. `--worktree` identifies the separate task directory. |
 | Single-checkout MR actions | The request, source branch or saved plan identifies the change. |
 
@@ -549,9 +550,10 @@ scans. Use `ori host stats --runs` for local check and scan history.
 [`ori host stats --since 24h`](ORI_CHECK.md#compare-runs-over-time) summarizes local telemetry across projects.
 Both commands work outside a bound checkout.
 
-Use `ori report verify DIR --head SHA --base BASE` to verify an
-`ori check` report. Supply `--branch BRANCH` to check that its local tip
-still matches, or `--require osak` for separate analyzer evidence. Repeat
+Use `ori report verify` to verify the latest applicable `ori check` report
+for committed HEAD. Use `ori report verify DIR --ref SHA --base BASE` for
+a specific report and range. Supply `--branch BRANCH` to check that its local
+tip still matches, or `--require osak` for separate analyzer evidence. Repeat
 the original `--only` list for a named analyzer selection. In JSON, compare
 `checked_head` with `head` to see whether the series was rewritten.
 
