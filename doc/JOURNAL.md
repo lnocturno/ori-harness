@@ -153,6 +153,13 @@ A [local repair](AUDIT.md#journal-repairs) leaves new fixes open until
 the result is verified on the registered branch. Repairs skip open findings
 without a currently confirmed observation.
 
+For [independent assessment](AUDIT.md#independent-assessment) of deferred
+audit observations use `ori journal triage plan --run "$AUDIT_ID"` and
+`ori journal triage run --run "$AUDIT_ID"`. Each source audit gets a fresh
+assessor on its original revision. The selection excludes every observation
+with a decision, including an explicit `pending` verdict. For a second
+opinion on that verdict use `ori journal triage run --reassess O-43`.
+
 Inside an [audit assignment](AUDIT.md#findings), commands operate on the
 assigned snapshot. The controller checks and imports staged observations,
 decisions and closures. Routine journal use needs no assignment or executor.
