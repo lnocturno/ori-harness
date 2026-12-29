@@ -91,6 +91,24 @@ class HarnessProject(unittest.TestCase):
         self.assertEqual(row["review"], "off")
         self.assertFalse(row["autofix"])
 
+    def test_project_help_and_details_distinguish_automation_from_support(self):
+        help_text = self.command("ori", "project", cwd=self.home).stdout
+        for action in ("list", "status", "show", "skills", "doctor"):
+            self.assertIn(action, help_text)
+        self.git("remote", "set-url", "origin", "https://u:secret@github.com/org/p.git?q=secret")
+        item = self.ori("project", "show", "ori-harness")
+        self.assertEqual(item["origin"], "github.com/org/p")
+        self.assertNotIn("secret", str(item))
+        self.assertEqual(item["project_dir"], str(self.root / "projects/ori-harness"))
+        self.assertTrue(item["supports_autofix"])
+        self.assertFalse(item["autofix"])
+        self.assertIn("harness_lint", item["lint"])
+        card = self.command("ori", "project", "show").stdout
+        self.assertIn("Automation", card)
+        self.assertNotIn("PASS", card)
+        self.assertNotIn("secret", card)
+        self.assertIn("~/ori-harness", self.command("ori", "project", "list").stdout)
+
     def test_installed_ori_reports_the_same_project_in_text_and_json(self):
         text = self.command("ori", "project", "show", "--require", "dev").stdout
         data = self.ori("project", "show", "--require", "dev")
@@ -149,6 +167,11 @@ class HarnessProject(unittest.TestCase):
         report = self.ori("project", "doctor", "--extended", status=1)
         self.assertEqual(set(report["projects"]), {"ori-harness"})
         self.assertEqual(report["components"]["ori-harness"]["head"], self.base)
+        component = report["components"]["osa-k"]
+        self.assertEqual(component["state"], "missing")
+        self.assertIsNone(component["head"])
+        self.assertEqual(component["pin"], self.git("rev-parse", "HEAD:vendor/osa-k"))
+        self.assertEqual(report["skills"]["ori-harness"]["missing"], 1)
         harness = report["projects"]["ori-harness"]
         self.assertEqual(harness["readiness"]["check"], "BLOCKED")
         self.assertEqual(harness["review"], "off")
