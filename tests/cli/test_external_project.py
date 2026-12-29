@@ -76,7 +76,7 @@ class ExternalProject(unittest.TestCase):
         (self.repo / "README.md").write_text("Changed\n")
         (self.repo / "untracked\n# branch.head wrong").touch()
         index = (self.repo / ".git/index").read_bytes()
-        row = self.ori("project", "status", cwd=self.home)["projects"]["sample"]
+        row = self.ori("project", "list", "--git", cwd=self.home)["projects"]["sample"]
         self.assertEqual(row["branch"], "trunk")
         self.assertEqual(row["head"], self.git("rev-parse", "HEAD"))
         self.assertEqual((row["upstream"], row["ahead"], row["behind"]), ("upstream", 1, 0))
@@ -84,7 +84,7 @@ class ExternalProject(unittest.TestCase):
         self.assertNotIn("autofix", row)
         self.assertEqual((self.repo / ".git/index").read_bytes(), index)
         self.git("switch", "--detach", "-q")
-        row = self.ori("project", "status")["projects"]["sample"]
+        row = self.ori("project", "list", "--git")["projects"]["sample"]
         self.assertIsNone(row["branch"])
         self.assertIsNone(row["ahead"])
 
@@ -126,7 +126,7 @@ class ExternalProject(unittest.TestCase):
         listed = self.ori("project", "list", status=2)["projects"]
         self.assertEqual(listed["other"]["repository"], str(self.home / "other"))
         self.assertEqual(listed["sample"]["adapter"], "external")
-        rows = self.ori("project", "status", status=2)["projects"]
+        rows = self.ori("project", "list", "--git", status=2)["projects"]
         self.assertIn("missing checkout", rows["other"]["error"])
         self.assertEqual(rows["sample"]["head"], self.base)
         self.assertEqual(self.ori("project", "doctor", "sample")["status"], "PASS")

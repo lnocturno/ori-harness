@@ -7,7 +7,7 @@ from rich.table import Table
 
 from ori.ui.console import console, context, link, path, text
 from ori.ui.status import mark
-from ori.ui.table import Row, comparison, grid
+from ori.ui.table import Row, comparison, grid, grouped
 
 CAPABILITIES = ("dev", "series", "lint", "check", "merge", "review", "publish")
 
@@ -192,20 +192,26 @@ def errors(out, projects):
 def list_projects(result):
     out = console()
     projects = result["projects"]
-    context(out, ("Registered projects", str(len(projects))))
-    rows = []
-    for name, row in projects.items():
-        settings = ("?", "?") if "error" in row else automation(row)
-        rows.append((name, forge(row), row.get("adapter", "?"), *settings, path(row["repository"])))
-    if rows:
-        out.print(grid(("Project", "Forge", "Adapter", "Auto review", "Autofix", "Repository"),
-                       rows, width=out.width))
+    if result["git"]:
+        git_state(out, projects)
+    else:
+        adapters = {"bundled": "Bundled", "external": "External", "audit": "Audit only",
+                    None: "Unavailable"}
+        groups = {title: [] for title in adapters.values()}
+        for name, row in projects.items():
+            settings = ("?", "?") if "error" in row else automation(row)
+            group = groups[adapters[row.get("adapter")]]
+            group.append((name, forge(row), row.get("base_branch", row.get("ref", "—")),
+                          *settings, path(row["repository"])))
+        context(out, ("Registered projects", str(len(projects))),
+                *((key, str(len(rows))) for key, rows in groups.items() if rows))
+        if projects:
+            headers = ("Project", "Forge", "Base", "Auto review", "Autofix", "Repository")
+            out.print(grouped(headers, groups, width=out.width))
     errors(out, projects)
 
 
-def status(result):
-    out = console()
-    projects = result["projects"]
+def git_state(out, projects):
     context(out, ("Projects", str(len(projects))), ("", "Local tracking refs · no fetch"))
     rows = []
     for name, row in projects.items():
@@ -218,22 +224,29 @@ def status(result):
     if rows:
         out.print(grid(("Project", "Branch", "HEAD", "Upstream", "Changed", "Untracked",
                         "Worktrees"), rows, right=(4, 5, 6), width=out.width))
-    errors(out, projects)
 
 
 def skills(result):
     out = console()
     items = result["skills"]
+    counts = Counter(item["state"] for item in items)
     context(out, ("Project", result["project"]), ("Skills", str(len(items))),
-            ("Installed", str(sum(item["state"] == "installed" for item in items))))
-    groups = {}
+            *((key.title(), str(counts[key])) for key in ("installed", "missing", "invalid")))
+    groups = {key: [] for key in ("Development", "Merge requests", "Audit", "Delegation")}
     for item in items:
         name = link(text(item["name"], "link"), Path(item["path"]).as_uri())
         state = item["state"]
-        badge = text(state, "ready" if state == "installed" else "blocked")
-        groups.setdefault(item["group"], []).append((name, badge, item["description"] or "—"))
-    for name, rows in groups.items():
-        out.print(grid((name, "Installation", "Description"), rows, width=out.width))
+        badge = mark("READY") if state == "installed" else text(state, "blocked")
+        heading = item["group"]
+        if heading not in groups:
+            heading = "Project · " + heading
+        groups.setdefault(heading, []).append((name, badge, item["description"] or "—"))
+    if items:
+        out.print(grouped(("Skill", "State", "Description"), groups, width=out.width))
+    paths = [(item["name"], path(item["link"]), path(item["path"])) for item in items
+             if result["extended"] or item["state"] != "installed"]
+    if paths:
         out.print()
+        out.print(grid(("Skill", "Installed link", "Expected source"), paths, width=out.width))
     for name, detail in result["errors"].items():
         out.print(text(f"{name}  {detail}", "warning"))

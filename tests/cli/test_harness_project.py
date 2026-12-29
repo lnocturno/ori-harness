@@ -93,7 +93,7 @@ class HarnessProject(unittest.TestCase):
 
     def test_project_help_and_details_distinguish_automation_from_support(self):
         help_text = self.command("ori", "project", cwd=self.home).stdout
-        for action in ("list", "status", "show", "skills", "doctor"):
+        for action in ("list", "--git", "show", "skills", "doctor"):
             self.assertIn(action, help_text)
         self.git("remote", "set-url", "origin", "https://u:secret@github.com/org/p.git?q=secret")
         item = self.ori("project", "show", "ori-harness")

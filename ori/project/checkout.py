@@ -41,7 +41,3 @@ def snapshot(root):
 def inspect(name, entry):
     root, count = inventory.checkout(entry)
     return dict(repository=str(root), worktrees=count, **snapshot(root))
-
-
-def status(args):
-    return inventory.registered(inspect)
