@@ -10,7 +10,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from unittest.mock import patch
 
 from ori import cli as ori_cli
@@ -171,14 +171,11 @@ class Audit(unittest.TestCase):
     def submit(self, state, answer, *extra, name=None):
         name = name or state.get("triage", {}).get("slot", "A-1")
         task = state["passes"][name]["task"]
-        kind = state["kind"]
-        command = runner.COMMANDS[kind]
-        self.assertEqual(task["submit"][:len(command) + 2], [*command, "submit", state["id"]])
+        self.assertEqual(task["submit"][0], "ori")
         self.assertEqual(task["dispatch"]["task_name"], "ori_" + task["attempt"])
         self.assertEqual(task["dispatch"]["fork_turns"], "none")
-        return self.call(
-            *task["submit"][len(command):], "--agent", "agent-1", *extra, text=answer, kind=kind
-        )
+        options = ori_cli.parse_args([*task["submit"][1:], "--agent", "agent-1", *extra])
+        return cli.dispatch(self.repo, options, io.StringIO(answer))
 
     def commit(self, job, *groups):
         workspace = Path(job["passes"]["A-1"]["task"]["workspace"])
@@ -227,19 +224,32 @@ class Audit(unittest.TestCase):
             self.assertEqual((launch["model"], launch["reasoning_effort"]),
                              (native["model"], native["effort"]))
 
+    def test_shared_kimi_alias_requires_one_effort_across_stages(self):
+        self.config.write_text(
+            '[audit]\nexecutor="kimi"\nmodel="shared"\neffort="medium"\n'
+            '[triage]\nexecutor="kimi"\nmodel="shared"\neffort="high"\n'
+        )
+        with patch.object(execution, "invoke", side_effect=AssertionError):
+            for action in ("plan", "run"):
+                with self.assertRaisesRegex(CheckError, "same effort"):
+                    self.call(action, *TASK)
+
     def test_native_stage_profiles_follow_the_handoff(self):
         self.config.write_text(
+            '[default]\nmodel="shared"\neffort="xhigh"\n'
             '[audit]\nmodel="investigator"\neffort="medium"\n'
             '[triage]\nmodel="assessor"\neffort="high"\n'
             '[fix]\nmodel="editor"\neffort="low"\n'
         )
         job = self.call("run", *TASK)
-        audit = self.audit_reply(job, [issue(TEST)])
-        review = self.call(*audit["next_triage"][3:], kind="triage")
+        self.config.write_text(self.config.read_text().replace("assessor", "changed")
+                               .replace('effort="high"', 'effort="low"'))
+        review = self.audit_reply(job, [issue(TEST)])
         self.submit(review, self.decisions(review, "confirmed"))
         for stage, model, effort in ((job, "investigator", "medium"),
                                      (review, "assessor", "high"), (self.fix(), "editor", "low")):
-            launch = stage["passes"]["A-1"]["task"]["dispatch"]
+            slot = "A-2" if stage is review else "A-1"
+            launch = stage["passes"][slot]["task"]["dispatch"]
             self.assertEqual((launch["model"], launch["reasoning_effort"]), (model, effort))
 
     def test_mixed_execution_keeps_each_providers_settings(self):
@@ -731,6 +741,8 @@ class Audit(unittest.TestCase):
             self.assertNotIn("triage", job)
             self.assertEqual(done["triage"]["selected"], 2)
             self.assertEqual(done["triage"]["slot"], "A-3")
+            stage = runner.read(Path(done["folder"]) / "A-3/job.json")
+            self.assertIsNone(stage["settings"]["deadline"])
             final = self.submit(done, self.decisions(done, "confirmed", "rejected"))
             self.assertEqual(final["status"], "completed")
 
@@ -1491,7 +1503,7 @@ class Audit(unittest.TestCase):
         self.approve(run)
         selected = self.entry("list", "--all", "--run", run["id"])["items"]
         self.assertEqual([r["id"] for r in selected], ["app:F-1", "app:F-2"])
-        self.audit_reply(self.call("run", *TASK, *NATIVE), [issue(TEST, "Another trace")])
+        self.audit_reply(self.call("run", *TASK, *NATIVE, *DEFER), [issue(TEST, "Another trace")])
         self.entry("assess", "O-3", "confirmed", "--priority", "normal",
                    "--finding", "F-1", "--reason", "Linked")
         job = self.triage("--reassess", "O-1")
@@ -2434,7 +2446,7 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         self.entry("assess", "O-1", "confirmed", "--priority", "normal", "--reason", "On main")
         corrected = dict(issue(SECOND, "Corrected title"), description="Corrected steps",
                          evidence="second")
-        self.audit_reply(self.call("run", *TASK, *NATIVE), [corrected])
+        self.audit_reply(self.call("run", *TASK, *NATIVE, *DEFER), [corrected])
         self.entry("assess", "O-2", "confirmed", "--priority", "normal", "--reason", "Reproduced",
                    "--finding", "F-1", "--evidence", "Run the reproducer")
         job = self.fix(SECOND, *NATIVE)
@@ -2651,6 +2663,16 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         with self.assertRaisesRegex(CheckError, "pinned assignment"):
             self.call("resume", job["id"])
 
+    def test_resume_rejects_restored_auditor_while_assessor_waits(self):
+        job = self.call("run", *TASK, *NATIVE)
+        path = Path(job["folder"]) / "A-1/job.json"
+        waiting = runner.read(path)
+        active = self.audit_reply(job, [issue(TEST)])
+        self.assertEqual(active["triage"]["status"], "waiting")
+        runner.save(path, waiting)
+        with self.assertRaisesRegex(CheckError, "finished attempt"):
+            self.call("resume", job["id"])
+
     def test_cannot_mix_efforts_for_one_kimi_alias(self):
         with patch.object(execution, "invoke", side_effect=AssertionError):
             with self.assertRaisesRegex(CheckError, "same effort"):
@@ -2785,3 +2807,218 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         self.submit(resumed, "Done")
         self.assertFalse(second.exists())
         self.assertEqual(self.discoveries(), [])
+
+    def test_triage_requires_the_journal_command_and_a_coordinator(self):
+        for command in ("triage", "projects", "register"):
+            with self.assertRaises(CheckError):
+                ori_cli.parse_args(["audit", command, "status"])
+        args = ori_cli.parse_args(["journal", "--assignment", "grant", "triage", "run", "--all"])
+        with self.assertRaisesRegex(CheckError, "private journal"):
+            cli.dispatch(self.repo, args, io.StringIO())
+        self.accepted(TEST)
+        repair = self.fix(*NATIVE)
+        work = Path(repair["passes"]["A-1"]["task"]["workspace"])
+        with self.assertRaisesRegex(ValueError, "managed workspace"):
+            self.call("run", "--all", kind="triage", repo=work / "app")
+
+    def test_standalone_triage_runs_only_from_the_journal(self):
+        job = self.seed(TEST)
+        with self.assertRaisesRegex(CheckError, "original"):
+            self.call("status", job["id"], kind="triage")
+        standalone = self.triage("--run", job["id"])
+        task = standalone["passes"]["A-1"]["task"]
+        self.assertEqual(task["submit"][:4], ["ori", "journal", "triage", "submit"])
+        self.submit(standalone, self.decisions(standalone, "pending"))
+        self.assertEqual(self.triage("--all")["targets"], 0)
+        again = self.triage("--reassess", "app:O-1")
+        item, = self.journal(self.assessor_workspace(again), "show")["items"]
+        self.assertEqual(item, dict(issue(TEST), id="O-1", project="app"))
+
+    def test_audit_selects_only_undecided_evidence_from_this_run(self):
+        self.seed(OTHER)
+        question = "  Inspect this parser.\r\nKeep the scope.\n"
+        job = self.call("run", "--prompt", question, TEST, *NATIVE)
+        auditor = job["passes"]["A-1"]["task"]
+        record_findings(Path(auditor["workspace"]), issue(TEST), issue(SECOND))
+        self.assertNotIn("triage", self.call("status", job["id"]))
+        self.entry("assess", "O-2", "pending", "--reason", "request details first")
+        self.git("commit", "-qm", "advance", "--allow-empty")
+        active = self.submit(job, "Private recommendation")
+        self.assertEqual(active["triage"]["selected"], 1)
+        assessor = active["passes"]["A-2"]["task"]
+        self.assertEqual(assessor["submit"][:4], ["ori", "audit", "submit", job["id"]])
+        self.assertNotEqual(assessor["workspace"], auditor["workspace"])
+        prompt = Path(assessor["prompt"]).read_bytes().decode()
+        self.assertTrue(prompt.endswith(question))
+        self.assertEqual(prompt.count(question), 1)
+        self.assertIn(self.base, prompt)
+        for hidden in ("live-native", "Private recommendation", "request details first"):
+            self.assertNotIn(hidden, prompt)
+        work = Path(assessor["workspace"])
+        self.assertEqual(git(work, "rev-parse", "HEAD").stdout.strip(), self.base)
+        self.assertEqual(self.journal(work, "show")["items"],
+                         [dict(issue(SECOND), id="O-3", project="app")])
+        self.entry("assess", "O-3", "rejected", "--reason", "independent decision")
+        done = self.submit(active, self.decisions(active, "confirmed"))
+        self.assertEqual(done["triage"]["skipped"], 1)
+        self.assertEqual(done["counts"]["rejected"], 1)
+        self.assertEqual(self.findings(), [])
+
+    def test_empty_audit_skips_the_assessor_even_with_an_unrelated_backlog(self):
+        self.seed(TEST)
+        with patch.object(execution, "invoke", return_value=("Clean", {})) as invoke:
+            job = self.call("run", *TASK, "--executor", "kimi", "--triage", "kimi")
+            self.assertEqual(job["status"], "completed")
+            self.assertNotIn("triage", job)
+            self.assertEqual(self.call("resume", job["id"]), job)
+            invoke.assert_called_once()
+
+    def test_concurrent_finishes_issue_one_assessor_and_accept_identical_replays(self):
+        job = self.call("run", *TASK, "--executor", "native,native")
+        for slot, path in zip(job["passes"], (TEST, SECOND), strict=True):
+            record_findings(Path(job["passes"][slot]["task"]["workspace"]), issue(path))
+        barrier = Barrier(2, timeout=10)
+        advance = runner.advance_one
+
+        def together(*args):
+            result = advance(*args)
+            barrier.wait()
+            return result
+
+        with (
+            patch.object(runner, "advance_one", side_effect=together),
+            patch.object(execution, "native_task", wraps=execution.native_task) as launch,
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            results = [pool.submit(self.submit, job, name, name=name) for name in job["passes"]]
+            for result in results:
+                result.result()
+            launch.assert_called_once()
+        active = self.call("status", job["id"])
+        self.assertEqual(active["triage"]["selected"], 2)
+        self.assertEqual(self.submit(job, "A-1"), active)
+        done = self.submit(active, self.decisions(active, "confirmed", "rejected"))
+        self.assertEqual(self.submit(active, "Assessment complete."), done)
+        self.assertEqual(self.call("resume", job["id"]), done)
+        self.assertEqual(done["passes"]["A-3"]["attempts"], 1)
+
+    def test_assessment_rechecks_the_latest_auditor_round_before_freezing(self):
+        job = self.call("run", *TASK, *NATIVE, "--time", "1h")
+        waiting = self.audit_reply(job, [issue(TEST)])
+        self.assertEqual(waiting["passes"]["A-1"]["round"], 2)
+        stale = {"status": "pending", "triage": {"status": "pending"}, "passes": {}}
+        with patch.object(runner, "advance_one", return_value=stale):
+            result = self.call("resume", job["id"])
+        self.assertNotIn("triage", result)
+        self.assertFalse((Path(job["folder"]) / "A-2").exists())
+
+    def test_status_stays_pending_during_selection_publication(self):
+        job = self.call("run", *TASK, *NATIVE)
+        create = runner.selection.create
+
+        def paused(*args):
+            self.entry("assess", "O-1", "rejected", "--reason", "manual")
+            self.assertEqual(self.call("status", job["id"])["status"], "pending")
+            return create(*args)
+
+        with patch.object(runner.selection, "create", side_effect=paused):
+            result = self.audit_reply(job, [issue(TEST)])
+        self.assertEqual(result["status"], "waiting")
+
+    def test_clean_audit_status_distinguishes_readers_from_a_busy_slot(self):
+        job = self.call("run", *TASK, *NATIVE, "--time", "1h")
+        root = Path(job["folder"])
+        with patch.object(runner.investigation, "time_left", return_value=False):
+            self.assertEqual(self.submit(job, "Done")["status"], "completed")
+            with runner.lock(root, shared=True), runner.lock(root / "A-1", shared=True):
+                self.assertEqual(self.call("status", job["id"])["status"], "completed")
+            with runner.lock(root / "A-1"):
+                self.assertEqual(self.call("status", job["id"])["status"], "pending")
+                self.assertEqual(self.call("status")["runs"][0]["status"], "pending")
+
+    def test_freeze_waits_for_a_timed_slot_to_publish_its_next_round(self):
+        job = self.call("run", *TASK, "--executor", "native,native", "--time", "1h")
+        root = Path(job["folder"])
+        record_findings(root / "A-2/work", issue(SECOND))
+        installing, waiting, release = Event(), Event(), Event()
+        save, lock = runner.tasks.save, runner.lock
+
+        def pause(folder, data):
+            if folder == root / "A-1-2" and not installing.is_set():
+                installing.set()
+                self.assertTrue(release.wait(15))
+            return save(folder, data)
+
+        def time_left(_plan):
+            return not installing.is_set()
+
+        def watch(folder, *, wait=False, shared=False):
+            if wait and folder == root / "A-1":
+                waiting.set()
+            return lock(folder, wait=wait, shared=shared)
+
+        with (
+            patch.object(runner.tasks, "save", side_effect=pause),
+            patch.object(runner, "lock", side_effect=watch),
+            patch.object(runner.investigation, "time_left", side_effect=time_left),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            first = pool.submit(self.submit, job, "Round one", name="A-1")
+            try:
+                self.assertTrue(installing.wait(10))
+                second = pool.submit(self.submit, job, "Finished", name="A-2")
+                self.assertTrue(waiting.wait(10))
+                self.assertFalse((root / "A-3").exists())
+            finally:
+                release.set()
+            first.result()
+            self.assertNotIn("triage", second.result())
+            latest = self.call("status", job["id"])
+            record_findings(root / "A-1-2/work", issue(TEST))
+            active = self.submit(latest, "Round two", name="A-1")
+        self.assertEqual(active["triage"]["selected"], 2)
+
+    def test_audit_recovers_selection_partial_decisions_and_a_lost_receipt(self):
+        job = self.call("run", *TASK, *NATIVE)
+        with patch.object(runner.selection, "create", side_effect=OSError("interrupted")):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                self.audit_reply(job, [issue(TEST), issue(SECOND)])
+        with patch.object(execution, "native_task", side_effect=AssertionError):
+            self.assertEqual(self.call("status", job["id"])["status"], "pending")
+            self.assertEqual(self.call("status")["runs"][0]["status"], "pending")
+        active = self.call("resume", job["id"])
+        self.assertEqual(active["passes"]["A-1"]["attempts"], 1)
+        work = self.assessor_workspace(active)
+        self.journal(work, "assess", "O-1", "pending", "--reason", "missing trace")
+        paused = self.submit(active, "Partial", "--paused")
+        self.assertEqual(paused["status"], "paused")
+        self.assertEqual(paused["triage"]["remaining"], 1)
+        self.assertEqual(self.submit(job, "Assessment"), paused)
+        resumed = self.call("resume", job["id"])
+        self.assertEqual(self.journal(work, "list", "--remaining")["items"][0]["id"], "O-2")
+        answer = self.decisions(resumed, "confirmed")
+        with patch.object(records, "record", side_effect=OSError("lost receipt")):
+            with self.assertRaisesRegex(OSError, "lost receipt"):
+                self.submit(resumed, answer)
+        self.assertEqual(self.call("status", job["id"])["status"], "pending")
+        summary = runner.triage.summary
+
+        def import_before_read(*args):
+            with patch.object(runner.triage, "summary", summary):
+                self.call("resume", job["id"])
+            return summary(*args)
+
+        with patch.object(runner.triage, "summary", side_effect=import_before_read):
+            first = self.call("status", job["id"], "--reports")
+        self.assertEqual(first["status"], "completed")
+        self.assertEqual(first["counts"], first["triage"]["counts"])
+        with patch.object(execution, "native_task", side_effect=AssertionError):
+            done = self.call("resume", job["id"])
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["triage"]["remaining"], 0)
+        self.assertEqual(done["triage"]["counts"], done["counts"])
+        self.assertEqual(done["passes"]["A-2"]["attempts"], 2)
+        self.assertEqual(self.triage("--run", job["id"])["targets"], 0)
+        report = self.call("status", job["id"], "--reports")
+        self.assertEqual(report["triage"]["decisions"]["O-1"]["reason"], "missing trace")
+        self.assertEqual(len(self.discoveries("O-1")[0]["assessments"]), 1)
