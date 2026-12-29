@@ -159,7 +159,7 @@ def review_commands(monitor, review):
             passes.add_argument("scope", choices=("standard", "kernel", "empty"))
         else:
             passes.add_argument("role")
-            passes.add_argument("agent", help="returned subagent ID")
+            passes.add_argument("agent", help="returned subagent UUID or full agent path")
             passes.add_argument(
                 "--model", action="append", help="verified reviewer model ID (repeatable)"
             )

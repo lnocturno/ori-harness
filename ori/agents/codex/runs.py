@@ -127,18 +127,21 @@ def turn_model(path, *, completed):
 def reviewer_model(agent=None):
     """Only inspect the current chat or a direct child in its local thread tree."""
     owner = threads.current_thread()
-    if not owner or (agent is not None and not threads.url(agent)):
+    if not owner:
         return None
     try:
         with state.reader() as db:
-            if agent is not None and not db.execute(
-                "SELECT 1 FROM thread_spawn_edges WHERE parent_thread_id=? AND child_thread_id=?",
-                (owner, agent),
-            ).fetchone():
-                return None
-            row = db.execute("SELECT rollout_path FROM threads WHERE id=?",
-                             (agent or owner,)).fetchone()
-        if row:
-            return turn_model(row[0], completed=agent is not None)
+            if agent is None:
+                rows = db.execute("SELECT rollout_path FROM threads WHERE id=?", (owner,))
+            else:
+                # A path is local to this coordinator and can be reused across attempts.
+                rows = db.execute("""
+                    SELECT t.rollout_path FROM thread_spawn_edges e
+                    JOIN threads t ON t.id=e.child_thread_id
+                    WHERE e.parent_thread_id=? AND (t.id=? OR t.agent_path=?)
+                """, (owner, agent, agent))
+            matches = rows.fetchmany(2)
+        if len(matches) == 1:
+            return turn_model(matches[0][0], completed=agent is not None)
     except (OSError, sqlite3.Error, KeyError, TypeError, ValueError, AttributeError):
         return None
