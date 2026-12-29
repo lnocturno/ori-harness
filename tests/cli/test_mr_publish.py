@@ -3,12 +3,10 @@
 import io
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -17,6 +15,7 @@ import ori.mr.state as mr_journal
 from ori import cli as ori_cli
 from ori.agents.chats import ChatRef
 from ori.common.git import CheckBlocked, CheckError, git
+from ori.journal import database
 from ori.mr import chats
 from ori.mr.dispatcher import author, plan, queue, store
 from ori.mr.fix import Author
@@ -99,7 +98,7 @@ class PublicationFixture(unittest.TestCase):
         git(self.repo, "switch", "-c", "topic")
         self.commit("feature")
         self.api = Project(self.repo)
-        self.plan = prepare(self.api, None, "develop")
+        self.plan = prepare(self.api, "app", None, "develop")
 
     def publish(self, plan, title=None, description=None, **kwargs):
         with tempfile.TemporaryDirectory() as tmp:
@@ -124,9 +123,7 @@ class FixPublicationTest(PublicationFixture):
         self.row, = self.api.rows
         self.row["author"] = dict(id=1)
         self.old = self.plan["head"]
-        path = mr_journal.state_file()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = self.enterContext(closing(sqlite3.connect(path)))
+        self.db = self.enterContext(mr_journal.writer("app"))
         self.author = Author(self.api, self.db)
         self.enterContext(patch.object(self.api, "discussions", return_value=[]))
         self.enterContext(patch.object(self.api, "branch_tip", return_value=self.plan["base"]))
@@ -142,15 +139,17 @@ class FixPublicationTest(PublicationFixture):
         self.api.discussions.return_value = [self.thread]
         self.pin = self.author.inspect(1)["fix_snapshot"]
         self.commit("repair")
-        self.plan = prepare(self.api, "topic", "develop")
+        self.plan = prepare(self.api, "app", "topic", "develop")
 
     def submit(self, **kwargs):
         return self.publish(self.plan, fix_snapshot=self.pin, **kwargs)
 
     def start_review(self):
         with self.db:
-            self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, '{}')",
-                            (self.api.scope,))
+            plan = dict(worker="review", action="full_review", started_at=1,
+                        version=self.author.inspect(1)["version"])
+            self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, ?)",
+                            (self.api.scope, json.dumps(plan)))
 
     def scheduled(self):
         self.prepare_fix()
@@ -266,7 +265,7 @@ class FixPublicationTest(PublicationFixture):
             self.submit()
         git(self.repo, "reset", "--hard", self.plan["base"])
         self.commit("replacement")
-        self.plan = prepare(self.api, "topic", "develop")
+        self.plan = prepare(self.api, "app", "topic", "develop")
         with self.assertRaisesRegex(CheckError, "rewrite-from"):
             self.submit()
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
@@ -282,7 +281,7 @@ class FixPublicationTest(PublicationFixture):
     def test_autofix_cannot_push_even_a_fast_forward_missing_the_target_tip(self):
         self.prepare_fix()
         self.advance_target()
-        self.plan = prepare(self.api, "topic", "develop")
+        self.plan = prepare(self.api, "app", "topic", "develop")
         with self.assertRaisesRegex(CheckError, "rebase"):
             self.submit()
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
@@ -312,7 +311,7 @@ class FixPublicationTest(PublicationFixture):
 
     def publish_rebase(self):
         git(self.repo, "rebase", "develop")
-        self.plan = prepare(self.api, "topic", "develop")
+        self.plan = prepare(self.api, "app", "topic", "develop")
         self.assertNotEqual(self.plan["base"], self.row["diff_refs"]["base_sha"])
         self.publish_update(rewrite_from=self.old)
 
@@ -336,16 +335,17 @@ class PublicationTest(PublicationFixture):
         with patch("ori.agents.chats.current", return_value=first):
             self.publish(self.plan, "Feature", "body")
         self.assertNotIn(first.thread_id, json.dumps(self.api.rows))
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
         with patch("ori.agents.chats.current", return_value=ChatRef("other", "update")):
             self.publish(plan)
             self.publish(plan)
-        self.assertEqual(chats.links(), {(self.api.scope, 1): first})
+        with mr_journal.reader("app") as db:
+            self.assertEqual(chats.links(db, self.api.scope), {1: first})
 
     def test_publication_without_a_calling_chat_creates_no_link(self):
         with patch("ori.agents.chats.current", return_value=None):
             self.publish(self.plan, "Feature", "body")
-        self.assertFalse(chats.database().exists())
+        self.assertFalse(database.path("app").exists())
 
     def test_local_chat_failure_does_not_invalidate_publication(self):
         with (patch("ori.agents.chats.current", return_value=ChatRef("editor", "local")),
@@ -427,7 +427,7 @@ class PublicationTest(PublicationFixture):
     def test_refresh_preserves_gitlab_draft_and_uses_the_observed_version(self):
         self.publish(self.plan, "Feature", "Description", draft=True)
         self.api.rows[0]["lock_version"] = 2
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
         with patch.object(self.api, "post", wraps=self.api.post) as post:
             result = self.publish(plan, "Revised", "New scope")
         post.assert_called_once_with(f"{self.api.mrs}/1", dict(
@@ -439,7 +439,7 @@ class PublicationTest(PublicationFixture):
         self.publish(self.plan, "Feature", "Description", draft=True)
         row, = self.api.rows
         row["title"] = "[Draft] Feature"
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
         self.publish(plan, "Feature", "Revised")
         self.assertEqual((row["title"], row["description"]), ("[Draft] Feature", "Revised"))
 
@@ -449,7 +449,7 @@ class PublicationTest(PublicationFixture):
         self.api.rows[0]["squash_on_merge"] = True
         with self.assertRaisesRegex(CheckError, "changed since preparation"):
             self.publish(self.plan, "Different title", "Replacement")
-        updated = prepare(self.api, "topic", "develop")
+        updated = prepare(self.api, "app", "topic", "develop")
         second = self.publish(updated)
         self.assertEqual(first["action"], "recovered")
         self.assertTrue(first["title_matches"] and first["description_matches"])
@@ -471,7 +471,7 @@ class PublicationTest(PublicationFixture):
         self.publish(self.plan, "Feature", "body")
         git(self.repo, "reset", "--hard", self.plan["base"])
         self.commit("rewritten patch")
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
         with self.assertRaisesRegex(CheckError, "pinned source tip"):
             self.publish(plan, rewrite_from=plan["head"])
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), old)
@@ -485,7 +485,7 @@ class PublicationTest(PublicationFixture):
         self.commit("Snapshot working tree for local validation")
         self.commit("Fix a failing check")
         with self.assertRaisesRegex(CheckError, "temporary validation snapshot"):
-            prepare(self.api, "topic", "develop")
+            prepare(self.api, "app", "topic", "develop")
         self.assertFalse(git(self.origin, "branch", "--list", "topic").stdout)
 
     def test_fork_with_same_branch_and_explicit_draft(self):
@@ -496,7 +496,7 @@ class PublicationTest(PublicationFixture):
     def test_reusing_a_draft_requires_explicit_ready_to_expose_it(self):
         result = self.publish(self.plan, "Feature", "body", draft=True)
         self.assertTrue(result["draft"] and result["title_matches"])
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
         with patch.object(self.api, "set_draft") as change:
             result = self.publish(plan)
             self.assertTrue(result["draft"])
@@ -523,7 +523,7 @@ class PublicationTest(PublicationFixture):
     def test_existing_mr_is_draft_even_if_diff_refresh_times_out(self):
         self.publish(self.plan, "Feature", "body")
         self.commit("In progress")
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
 
         def mark_draft(api, iid, draft):
             before_push = git(self.origin, "rev-parse", "topic").stdout.strip()
@@ -541,7 +541,7 @@ class PublicationTest(PublicationFixture):
     def test_unconfirmed_draft_keeps_old_remote_tip(self):
         self.publish(self.plan, "Feature", "body")
         self.commit("In progress")
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
         with (patch.object(GitLab, "set_draft", autospec=True) as update,
               self.assertRaisesRegex(CheckError, "confirm Draft")):
             self.publish(plan, draft=True)
@@ -551,7 +551,7 @@ class PublicationTest(PublicationFixture):
     def test_existing_draft_stays_draft_until_new_diff_is_ready(self):
         self.publish(self.plan, "Feature", "body", draft=True)
         self.commit("Finish the change")
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
         with (patch.object(GitLab, "set_draft", autospec=True) as update,
               patch("ori.mr.publish.time.monotonic", side_effect=[0, 60]),
               self.assertRaisesRegex(CheckError, "mr/1: expected")):
@@ -593,15 +593,15 @@ class PublicationTest(PublicationFixture):
         self.api.rows[0]["diff_refs"]["base_sha"] = "different"
         with patch("ori.mr.publish.time.monotonic", side_effect=[0, 60]):
             with self.assertRaisesRegex(CheckError, "mr/1: expected"):
-                self.publish(prepare(self.api, "topic", "develop"))
+                self.publish(prepare(self.api, "app", "topic", "develop"))
         self.assertEqual(self.api.rows[0]["description"], "body")
 
     def test_prepare_requires_the_checked_sha_even_when_the_tree_is_unchanged(self):
         checked = self.plan["head"]
-        self.assertEqual(prepare(self.api, "topic", "develop", checked)["head"], checked)
+        self.assertEqual(prepare(self.api, "app", "topic", "develop", checked)["head"], checked)
         git(self.repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "new tip")
         with self.assertRaisesRegex(CheckError, "source branch moved"):
-            prepare(self.api, "topic", "develop", checked)
+            prepare(self.api, "app", "topic", "develop", checked)
 
 
 class BranchPublicationTest(PublicationFixture):
@@ -618,7 +618,7 @@ class BranchPublicationTest(PublicationFixture):
         git(module, "push", "origin", "HEAD:refs/heads/pinned")
         git(self.repo, "add", path)
         git(self.repo, "commit", "-qm", "Pin module")
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
         with self.assertRaisesRegex(CheckError, "temporary validation snapshot .*app/lib"):
             self.publish(plan, "Title", "body")
         self.assertFalse(git(self.origin, "branch", "--list", "topic").stdout)
@@ -643,7 +643,7 @@ class BranchPublicationTest(PublicationFixture):
         git(self.repo, "switch", "develop")
         self.api.repo = self.repo / "scripts"
         self.api.repo.mkdir()
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
         with self.assertRaisesRegex(CheckBlocked, f"{first}: .*app/lib at {oid}"):
             self.publish(plan, "Title", "description")
         self.assertEqual(self.api.rows, [])
@@ -664,7 +664,7 @@ class BranchPublicationTest(PublicationFixture):
         for url in ("../other.git", "../module.git"):
             git(self.repo, "submodule", "set-url", path, url)
             git(self.repo, "commit", "-qam", "change the module remote")
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
         with self.assertRaisesRegex(CheckBlocked, "cannot obtain submodule"):
             self.publish(plan, "Title", "description")
         self.assertEqual(git(self.origin, "branch", "--list", "topic").stdout, "")
@@ -678,7 +678,7 @@ class BranchPublicationTest(PublicationFixture):
         self.commit("additional change")
         with self.assertRaisesRegex(CheckError, "source branch moved"):
             self.publish(self.plan, "Title", "body")
-        plan = prepare(self.api, "topic", "develop")
+        plan = prepare(self.api, "app", "topic", "develop")
         git(self.repo, "push", "origin", f"{self.plan['head']}:develop")
         with self.assertRaisesRegex(CheckError, "merge base changed"):
             self.publish(plan, "Title", "body")

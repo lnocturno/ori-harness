@@ -2,10 +2,8 @@
 
 import json
 import os
-import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -27,22 +25,21 @@ class StackTest(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home),
                                      XDG_CONFIG_HOME=str(self.home)))
-        path = mr_journal.state_file()
-        path.parent.mkdir()
-        self.db = self.enterContext(closing(sqlite3.connect(path)))
+        self.db = self.enterContext(mr_journal.writer("app"))
         self.lab = FakeGitLab()
         self.projects = {"app": self.lab}
         self.errors = {}
 
-    def record(self, api, iid, tid=None, root=None):
-        review = Review(api, self.db, MESSAGES)
+    def record(self, api, iid, tid=None, root=None, *, project="app"):
+        db = self.enterContext(mr_journal.writer(project))
+        review = Review(api, db, MESSAGES)
         if tid:
             register_thread(review, iid, tid, root)
         item = api.discussion_snapshot(iid)
         seen = review.observe(item)
-        with self.db:
+        with db:
             review.state.save(item, "reviewed", passes=dict(required=[], results={}, paths=[]))
-            self.db.execute("INSERT INTO followups VALUES (?, ?, ?, ?, ?)",
+            db.execute("INSERT INTO followups VALUES (?, ?, ?, ?, ?)",
                             (api.scope, iid, digest(item["version"]), json.dumps(seen),
                              None if tid else 42))
 
@@ -273,7 +270,7 @@ class StackTest(unittest.TestCase):
         github.pr["user"] = VIEWER
         github.pr["head"]["repo"] = github.target
         github.api(github.prefix + "/pulls/1/comments", payload=dict(commit_id="head", body="x"))
-        self.record(github, 1, "t", 10)
+        self.record(github, 1, "t", 10, project="driver")
         self.projects["driver"] = github
         self.add(1, "a", "b")
         other = self.add(2, "b", "a")

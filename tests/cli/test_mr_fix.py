@@ -1,11 +1,10 @@
 """Exercise author commands with isolated review and issue journals."""
 
 import io
+import json
 import os
-import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
 from unittest.mock import patch
 
 import ori.mr.state as mr_journal
@@ -28,9 +27,7 @@ class AuthorTest(unittest.TestCase):
         forge.open_forge.return_value = (fixture("driver"), self.api)
         self.pin = self.enterContext(patch("ori.project.sources.pin",
                                      return_value={"base": "main"}))
-        path = mr_journal.state_file()
-        path.parent.mkdir(parents=True)
-        self.db = self.enterContext(closing(sqlite3.connect(path)))
+        self.db = self.enterContext(mr_journal.writer("driver"))
         self.author = Author(self.api, self.db)
         self.url = "https://git.example/group/driver/-/merge_requests/1"
         self.notes = [note(1, 1, resolvable=True, resolved=False)]
@@ -68,6 +65,8 @@ class AuthorTest(unittest.TestCase):
         ])
         for tid, root in (("mixed", 5), ("done", 7), ("changed", 9), ("missing", 10)):
             register_thread(self.author, 1, tid, root)
+        file = database.path("driver")
+        saved = file.read_bytes()
         before = list(self.db.iterdump())
         result = self.cli("threads")
         self.assertEqual([t["id"] for t in result["threads"]], ["one"])
@@ -76,7 +75,8 @@ class AuthorTest(unittest.TestCase):
         self.assertEqual(result["language"], "en")
         self.assertEqual(list(self.db.iterdump()), before)
         self.assertFalse(self.author.state.lock_dir.exists())
-        self.assertFalse(database.path("driver").exists())
+        self.assertEqual(file.read_bytes(), saved)
+        self.assertFalse(self.db.execute("SELECT 1 FROM observations").fetchone())
         for tid in ("mixed", "unknown", "human", "manual", "done"):
             self.cli("decline", tid, "--snapshot", self.snapshot(), status="FAIL")
 
@@ -94,8 +94,10 @@ class AuthorTest(unittest.TestCase):
         with patch.dict(self.notes[0], body="edited"):
             self.cli("decline", *args, status="FAIL")
         with self.db:
-            self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, '{}')",
-                            (self.author.scope,))
+            plan = dict(worker="review", action="full_review", started_at=1,
+                        version=self.item["version"])
+            self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, ?)",
+                            (self.author.scope, json.dumps(plan)))
         result = self.cli("decline", *args, status="FAIL")
         self.assertIn("reviewer is active", result["errors"][0])
         self.assertEqual(len(self.notes), 1)

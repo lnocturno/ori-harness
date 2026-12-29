@@ -1,9 +1,7 @@
 """Handle approved author responses without taking a review assignment."""
 
-import sqlite3
 import sys
 import time
-from contextlib import closing
 
 import ori.mr.forge.bind as mr_forge
 import ori.mr.stacks as mr_stacks
@@ -137,7 +135,7 @@ class Author:
 
     def review_active(self, iid):
         claim = self.state.current_claim(iid)
-        return bool(claim and claim[0] > time.time())
+        return bool(claim and claim[0] > time.time()) or self.state.active_elsewhere(iid)
 
     @mr_journal.mr_write
     def push(self, iid, expected, plan, send):
@@ -217,12 +215,11 @@ def run(args):
         require(args.iid > 0, "expected a positive request number")
         project, api = mr_forge.open_forge(selection.checkout(args), "review")
         if args.command == "threads":
-            with mr_journal.reader() as db:
+            with mr_journal.reader(project.name) as db:
                 result = Author(api, db).inspect(args.iid)
         else:
             body = mr_forge.review_messages(project).format_reply(sys.stdin.read())
-            uri = mr_journal.state_file().as_uri() + "?mode=ro"
-            with closing(sqlite3.connect(uri, uri=True)) as db:
+            with mr_journal.writer(project.name) as db:
                 result = Author(api, db).respond(
                     args.iid, args.thread, args.snapshot, body, project.name,
                     getattr(args, "finding", None),

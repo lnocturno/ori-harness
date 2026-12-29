@@ -15,7 +15,8 @@ from ori import cli as ori_cli
 from ori.agents.chats import ChatRef
 from ori.branch import operations as branches
 from ori.common.git import git
-from ori.mr import chats
+from ori.journal import database
+from ori.mr import chats, state
 from tests.check.driver_reports import DriverReports
 from tests.cli.test_mr_github import Fixture
 from tests.fixture_projects import bind_fixture, fixture
@@ -362,11 +363,12 @@ class GitHubPublicationTest(Publication):
         self.api.pr.update(draft=True, body="different")
         self.body.write_text("different")
         self.assertIn("description", self.verify(status="FAIL")["errors"][0])
-        self.assertFalse(chats.database().exists())
+        self.assertFalse(database.path("driver").exists())
         self.api.pr["body"] = "intent"
         with patch("ori.agents.chats.current", return_value=ChatRef("other", "recovery")):
             self.assertTrue(self.verify()["draft"])
-        self.assertEqual(chats.links(), {(self.api.scope, 1): original})
+        with state.reader("driver") as db:
+            self.assertEqual(chats.links(db, self.api.scope), {1: original})
         self.assertNotIn(original.thread_id, json.dumps(self.api.writes))
         self.assertEqual((len(self.api.writes), len(self.pushes)), (1, 1))
         self.gitlinks.assert_called_once()
