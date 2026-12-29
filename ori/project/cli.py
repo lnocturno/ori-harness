@@ -1,5 +1,6 @@
 """Register ori project commands."""
 
+import argparse
 from pathlib import Path
 
 import projects
@@ -23,12 +24,28 @@ def doctor(args):
 
 
 def add_commands(group):
-    actions = group.add_subparsers(dest="command", required=True)
+    group.formatter_class = argparse.RawDescriptionHelpFormatter
+    group.epilog = """Examples:
+  ori project list              Find a checkout and its automation settings
+  ori project show scst         Inspect one registered project
+  ori project doctor .          Diagnose the current worktree
+  ori project doctor --extended Inspect the installation and tools"""
+
+    def usage(args):
+        args.display = lambda result: group.print_help()
+        return dict(status="PASS")
+
+    group.set_defaults(handler=usage, json=False)
+    actions = group.add_subparsers(dest="command")
+    listing = command(actions, "list", "Find registered repositories, adapters and automation",
+                      inventory.list_projects)
+    listing.set_defaults(view="ori.project.table.list_projects")
     overview = command(actions, "status", "Compare local Git state without fetching",
                        status.status)
     overview.set_defaults(view="ori.project.table.status")
     info = command(actions, "show", "Describe the current worktree or a registered project",
                    inventory.show)
+    info.set_defaults(view="ori.project.table.show")
     info.add_argument("name", nargs="?", help="registered project name")
     info.add_argument("--require", help="require a supported project capability")
 

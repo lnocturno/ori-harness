@@ -77,24 +77,26 @@ class HarnessProject(unittest.TestCase):
         named = self.ori("project", "show", "ori-harness", cwd=self.home)
         self.assertEqual(here["repository"], str(task))
         self.assertEqual(named["repository"], str(self.root))
-        for item in (here, named):
+        row = self.ori("project", "list", cwd=task)["projects"]["ori-harness"]
+        for item in (here, named, row):
             self.assertEqual(item["review"], "all")
             self.assertFalse(item["autofix"])
             self.assertFalse(item["review_existing"])
             self.assertEqual(item["ref"], "main")
+        self.assertIn("all", self.command("ori", "project", "list").stdout.split())
         config.write_text(config.read_text().replace("~/ori-harness", "~/topic"))
         self.assertEqual(self.ori("project", "show")["review"], "all")
         config.unlink()
-        row = self.ori("project", "show")
+        row = self.ori("project", "list")["projects"]["ori-harness"]
         self.assertEqual(row["review"], "off")
         self.assertFalse(row["autofix"])
 
     def test_installed_ori_reports_the_same_project_in_text_and_json(self):
         text = self.command("ori", "project", "show", "--require", "dev").stdout
         data = self.ori("project", "show", "--require", "dev")
-        self.assertIn("Project: ori-harness", text.splitlines())
-        self.assertIn(f"Guide: {data['guide']}", text.splitlines())
-        self.assertIn("Branch prefix: alice", text.splitlines())
+        self.assertIn("ori-harness  ·  GitHub", text)
+        self.assertIn(str(Path(data["guide"]).relative_to(self.home)), text)
+        self.assertIn("Branch prefix alice", " ".join(text.split()))
 
         # The check skill is missing. Surface the same problem outside any clone.
         text = self.command("ori", "project", "doctor", cwd=self.home, status=1).stdout
@@ -108,7 +110,7 @@ class HarnessProject(unittest.TestCase):
         self.assertEqual(issue["affected"], ["check", "merge", "publish"])
 
     def test_installed_ori_requires_a_group_and_an_explicit_action(self):
-        for args in (("bind",), ("project",), ("project", "show", "--req", "dev"),
+        for args in (("bind",), ("project", "show", "--req", "dev"),
                      ("project", "doctor", "--all"), ("project", "show", "--repository", "."),
                      ("project", "doctor", "--repository", ".")):
             with self.subTest(args=args):
@@ -127,6 +129,7 @@ class HarnessProject(unittest.TestCase):
         self.assertTrue(row["audit_only"])
         self.assertTrue(self.ori("project", "show", "sample")["audit_only"])
         self.ori("project", "show", "sample", "--require", "dev", status=2)
+        self.assertTrue(self.ori("project", "list")["projects"]["sample"]["audit_only"])
         self.assertEqual(row["capabilities"], [])
         self.assertEqual(row["revision"], self.git("rev-parse", "HEAD", cwd=repo))
         self.ori("project", "doctor", ".", cwd=repo, status=2)

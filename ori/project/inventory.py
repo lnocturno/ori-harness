@@ -6,6 +6,7 @@ from pathlib import Path
 import projects
 from ori.common.git import CheckBlocked, CheckError, git, worktrees
 from ori.mr.dispatcher import supports_autofix
+from ori.mr.forge.origin import origin_url, project_from_origin
 
 from . import registry
 from .installation import ROOT
@@ -58,18 +59,6 @@ def resolve(name, entry, *, capability=None):
     return root, project
 
 
-def registered(inspect):
-    rows = {}
-    for name, entry in sorted(entries().items()):
-        row = rows[name] = dict(repository=str(entry.repository))
-        try:
-            row.update(inspect(name, entry))
-        except ERRORS as exc:
-            row["error"] = str(exc)
-    incomplete = any("error" in row for row in rows.values())
-    return dict(status="INCOMPLETE" if incomplete else "PASS", projects=rows)
-
-
 def policy(name, entry, project):
     if not project and not entry.ref:
         project = projects.description(name)
@@ -87,13 +76,42 @@ def adapter(project):
                 supports_autofix=supports_autofix(project))
 
 
+def registered(inspect):
+    rows = {}
+    for name, entry in sorted(entries().items()):
+        row = rows[name] = dict(repository=str(entry.repository))
+        try:
+            row.update(inspect(name, entry))
+        except ERRORS as exc:
+            row["error"] = str(exc)
+    incomplete = any("error" in row for row in rows.values())
+    return dict(status="INCOMPLETE" if incomplete else "PASS", projects=rows)
+
+
+def describe(name, entry):
+    root, project = resolve(name, entry)
+    return dict(repository=str(root), **adapter(project), **policy(name, entry, project))
+
+
+def list_projects(args):
+    return registered(describe)
+
+
+def origin(root):
+    # Display only a host and project path. Never expose userinfo or query strings.
+    try:
+        return "/".join(project_from_origin(origin_url(root)))
+    except ERRORS:
+        return None
+
+
 def show(args):
     if args.name:
         entry = entries(args.name)[args.name]
         root, project = resolve(args.name, entry, capability=args.require)
         if not project:
             return dict(status="PASS", project=args.name, repository=str(root),
-                        audit_only=True, capabilities=[], registered=True,
+                        audit_only=True, capabilities=[], registered=True, origin=origin(root),
                         **policy(args.name, entry, None))
     else:
         root = current()
@@ -101,7 +119,11 @@ def show(args):
         entry = None if args.require else matching(root, project.name)
     info = projects.info(root, project, args.require)
     if not args.require:
-        info.update(registered=bool(entry), **adapter(project))
+        info.update(registered=bool(entry), origin=origin(root), **adapter(project))
+        info["lint"] = project.lint.names if project.lint else []
+        info["skills"] = list(project.prerequisites.skills)
+        if "review" in project.capabilities:
+            info["review_language"] = project.review_language
         if entry:
             info.update(policy(project.name, entry, project))
     return dict(status="PASS", **info)

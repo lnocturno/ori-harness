@@ -1,6 +1,10 @@
 """Present local checkout state and readiness independently of SSH hosts."""
 
-from ori.ui.console import console, context, text
+from pathlib import Path
+
+from rich.table import Table
+
+from ori.ui.console import console, context, link, text
 from ori.ui.status import mark, outcome, ratio
 from ori.ui.table import Row, comparison, grid
 
@@ -110,10 +114,94 @@ def tracking(row):
     return text("synced", "ready")
 
 
+def path(value):
+    location = Path(value).absolute()
+    home = Path.home()
+    label = "~" / location.relative_to(home) if location.is_relative_to(home) else location
+    return link(text(label, "link"), location.as_uri())
+
+
+def section(out, heading, fields):
+    out.print(text(heading, "heading"))
+    view = Table.grid(padding=(0, 2))
+    view.add_column(min_width=16)
+    view.add_column()
+    for key, value in fields:
+        if value:
+            view.add_row(text(key, "muted"), text(value) if isinstance(value, str) else value)
+    out.print(view)
+    out.print()
+
+
+def forge(row):
+    return {"github": "GitHub", "gitlab": "GitLab"}.get(row.get("forge"), row.get("forge", "—"))
+
+
+def automation(row):
+    review = row.get("review", "off")
+    fix = "on" if row.get("autofix") else "off"
+    return (review if row.get("supports_review") or review != "off" else "—",
+            fix if row.get("supports_autofix") or fix == "on" else "—")
+
+
+def show(row):
+    out = console()
+    title = row["project"]
+    if row.get("audit_only"):
+        title += "  ·  Audit only"
+    else:
+        title += "  ·  " + forge(row)
+    if row.get("adapter"):
+        title += "  ·  " + row["adapter"] + " adapter"
+    location = [("Repository", path(row["repository"])), ("Origin", row.get("origin"))]
+    if row.get("project_dir"):
+        location.append(("Adapter", path(row["project_dir"])))
+    if row.get("registered") is False:
+        location.append(("Registration", "Unregistered"))
+    if row.get("ref") and row["ref"] != row.get("base_branch"):
+        location.append(("Registered ref", row.get("ref")))
+    if row.get("guide"):
+        location.append(("Guide", path(row["guide"])))
+    section(out, title, location)
+    if row.get("audit_only"):
+        return
+    section(out, "Development", [
+        ("Base branch", row["base_branch"]), ("Branch prefix", row["branch_prefix"]),
+        ("Workflows", ", ".join(row["capabilities"])), ("Lint", ", ".join(row.get("lint", []))),
+        ("Report language", row["report_language"]),
+        ("Review language", row.get("review_language")),
+        ("Project skills", ", ".join(row.get("skills", []))),
+    ])
+    if "registered" in row:
+        review, fix = automation(row)
+        if review != "—" or fix != "—":
+            scope = {"all": "All requests, including mine", "others": "Other authors", "off": "Off"}
+            backlog = "Include" if row.get("review_existing") else "Skip"
+            section(out, "Automation", [
+                ("Auto review", scope.get(review)),
+                ("Existing requests", backlog if review in ("all", "others") else None),
+                ("Autofix", fix.title() if fix != "—" else None),
+            ])
+
+
 def errors(out, projects):
     for name, row in projects.items():
         if "error" in row:
             out.print(text(f"{name}  {row['error']}", "warning"), soft_wrap=True)
+
+
+def list_projects(result):
+    out = console()
+    projects = result["projects"]
+    context(out, ("Registered projects", str(len(projects))))
+    rows = []
+    for name, row in projects.items():
+        settings = ("?", "?") if "error" in row else automation(row)
+        rows.append((name, forge(row), row.get("adapter", "?"), *settings, path(row["repository"])))
+    if rows:
+        out.print(grid(("Project", "Forge", "Adapter", "Auto review", "Autofix", "Repository"),
+                       rows, width=out.width))
+    errors(out, projects)
 
 
 def status(result):
