@@ -12,9 +12,9 @@ from ori.mr.dispatcher import supports_autofix
 from ori.mr.forge.origin import github_project, origin_url, project_from_origin, publication_origin
 
 from . import inventory
-from .installation import ROOT, project_links
+from .installation import ROOT
 from .sources import validate_snapshot
-from .workstation import Workstation, links, revisions
+from .workstation import Workstation
 
 # A finding belongs to one stage. Propagate its impact without copying its description.
 DEPENDENTS = {
@@ -53,7 +53,7 @@ def forge_requirements(root, project, station):
 def requirements(root, project, station, details):
     capabilities = project.capabilities
     for issue in station.installation:
-        if issue.stage == "local" or issue.stage in capabilities:
+        if issue.stage in ("local", "skills") or issue.stage in capabilities:
             yield issue
     if projects.binding(root) is None:
         command = shlex.join(["ori", "project", "bind", str(project.directory or project.name),
@@ -65,7 +65,7 @@ def requirements(root, project, station, details):
                 project.guide(capability)
             except ValueError as exc:
                 yield Finding(capability, "guide", str(exc))
-    yield from links(project_links(Path.home(), project))
+    yield from station.project_skills(project)
     for name in project.prerequisites.tools:
         if not station.tool(name):
             yield Finding("local", name, f"{name}: missing from PATH")
@@ -171,5 +171,5 @@ def inspect_projects(args):
     status = "INCOMPLETE" if "UNKNOWN" in states else "FAIL" if "BLOCKED" in states else "PASS"
     result = dict(status=status, projects=rows, focused=bool(args.name))
     if args.extended:
-        result.update(checkout=revisions(), tools=station.tools, bin_dir=str(station.bindir))
+        result.update(station.details())
     return result

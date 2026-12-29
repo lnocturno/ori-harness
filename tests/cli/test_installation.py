@@ -632,7 +632,8 @@ executables = ["run"]
                 skill = self.home / ".agents/skills" / name
                 skill.unlink()
                 issue = next(i for i in doctor()["issues"] if str(skill) in i["detail"])
-                self.assertEqual(issue["affected"], ["publish"])
+                expected = ["publish"] if name == "ori-mr-publish" else []
+                self.assertEqual(issue["affected"], expected)
                 self.cli("setup").check_returncode()
 
         shadow = self.home / "shadow"

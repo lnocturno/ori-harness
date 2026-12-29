@@ -1,7 +1,9 @@
 """Probe shared installation requirements once per invocation."""
 
+import re
 import shutil
 import subprocess
+from collections import Counter
 from functools import cached_property
 from pathlib import Path
 
@@ -9,40 +11,70 @@ from ori.agents import codex
 from ori.check.hosts import config_path, load_config
 from ori.check.readiness import Finding
 
-from .installation import ROOT, personal_links, role_copy, source_available
-
-LINK_CAPABILITIES = {
-    "ori-series-finish": "check", "ori-series-osak": "check",
-    "ori-dev": "dev",
-    "ori-series": "series",
-    "ori-mr-autofix": "publish",
-    "ori-mr-dispatcher": "review",
-    "ori-mr-publish": "publish",
-    "ori-mr-review": "review",
-}
+from . import registry, skills
+from .installation import ROOT, role_copy
 
 
-def revisions():
-    values = {}
-    for key, ref in (("harness", "HEAD"), ("osa_k", "HEAD:vendor/osa-k"),
-                     ("review_prompts", "HEAD:vendor/review-prompts")):
-        result = subprocess.run(["git", "--no-lazy-fetch", "-C", ROOT, "rev-parse",
-                                 "--verify", ref], text=True, capture_output=True)
-        values[key] = result.stdout.strip() if not result.returncode else None
+def revision(directory, ref="HEAD"):
+    if not (directory / ".git").exists():
+        return None
+    result = subprocess.run(["git", "--no-lazy-fetch", "-C", directory, "rev-parse",
+                             "--verify", ref], text=True, capture_output=True)
+    return result.stdout.strip() if not result.returncode else None
+
+
+def components():
+    values = {"ori-harness": dict(head=revision(ROOT), path=str(ROOT))}
+    for name in ("osa-k", "review-prompts"):
+        directory = ROOT / "vendor" / name
+        head = revision(directory)
+        pin = revision(ROOT, "HEAD:vendor/" + name)
+        state = "missing" if not head else "pinned" if pin == head else "mismatch"
+        values[name] = dict(head=head, pin=pin, state=state, path=str(directory))
     return values
 
 
-def links(pairs):
-    for source, target in pairs:
-        stage = LINK_CAPABILITIES.get(target.name, "local")
-        if not target.is_symlink() or target.resolve() != source or not source_available(source):
-            yield Finding(stage, target.name, f"{target}: run setup from {ROOT}")
+def skill_problems(items):
+    for item in items:
+        if item["state"] != "installed":
+            name = item["name"]
+            stage = skills.WORKFLOWS.get(name, "skills")
+            yield Finding(stage, name, f"{item['link']} is {item['state']}. Run setup from {ROOT}")
 
 
 class Workstation:
     def __init__(self, bindir):
         self.bindir = bindir
         self.tools = {}
+        self.skills = {"ori-harness": list(skills.inspect())}
+
+    def project_skills(self, project):
+        if project.prerequisites.skills:
+            items = list(skills.inspect(project))
+            self.skills[project.name] = items
+            yield from skill_problems(items)
+
+    def details(self):
+        checkout = components()
+        if (command := self.tool("ori")) and Path(command).resolve() == ROOT / "bin/ori":
+            self.tools["ori"]["version"] = checkout["ori-harness"]["head"]
+        for name in ("gh", "glab"):
+            if not (path := self.tool(name)):
+                continue
+            try:
+                result = subprocess.run([path, "--version"], text=True, capture_output=True,
+                                        timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            match = re.search(r"\b\d+\.\d+(?:\.\d+)*", result.stdout)
+            if not result.returncode and match:
+                self.tools[name]["version"] = match[0]
+        paths = dict(harness=str(ROOT), commands=str(self.bindir),
+                     skills=str(Path.home() / ".agents/skills"), config=str(registry.settings()[0]),
+                     registry=str(registry.state_file()))
+        counts = {name: Counter(item["state"] for item in items)
+                  for name, items in self.skills.items()}
+        return dict(components=checkout, tools=self.tools, paths=paths, skills=counts)
 
     def tool(self, name):
         if name not in self.tools:
@@ -51,7 +83,10 @@ class Workstation:
 
     @cached_property
     def installation(self):
-        issues = list(links(personal_links(Path.home(), self.bindir)))
+        issues = list(skill_problems(self.skills["ori-harness"]))
+        target = self.bindir / "ori"
+        if not target.is_symlink() or target.resolve() != ROOT / "bin/ori":
+            issues.append(Finding("local", "ori", f"{target}: run setup from {ROOT}"))
         command = self.tool("ori")
         if not command or Path(command).resolve() != ROOT / "bin/ori":
             issues.append(Finding("local", "ori", f"ori resolves to {command or 'nothing'}; "
@@ -73,7 +108,7 @@ class Workstation:
             except OSError as exc:
                 issues.append(Finding("local", name, str(exc), "UNKNOWN"))
                 continue
-            self.tools[name]["version"] = result.stdout.strip()
+            self.tools[name]["version"] = result.stdout.strip().removeprefix("git version ")
             if result.returncode:
                 issues.append(Finding("local", name, reason))
         return issues
