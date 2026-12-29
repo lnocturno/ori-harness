@@ -447,9 +447,9 @@ Telemetry has its own format independent of the verification schema.
 Failure to save telemetry leaves the check verdict intact.
 
 History begins with the first fresh run using this format. Both local views
-read the default `ori-check` and `ori-osak` state directories. Reusing an
-existing report adds no run. Custom output directories, runs from other
-workstations and attempts without telemetry are outside this history.
+read each project's `check` and `osak` directories, including those of offline
+projects. Reusing an existing report adds no run. Custom output directories,
+runs from other workstations and attempts without telemetry are outside this history.
 Unsupported or corrupt records and malformed samples produce partial
 statistics with exit code 2. A missing optional measurement appears as a dash.
 
@@ -501,7 +501,7 @@ The complete selection has scope `osak`. An explicit list has scope
 `selected`. With `--reuse`, a selected PASS applies only to the same set of
 analyzers. It cannot certify a full scan. Without `--reuse` scans run fresh.
 The standalone history lives at
-`${XDG_STATE_HOME:-$HOME/.local/state}/ori-osak/PROJECT/SHA/`.
+`${XDG_STATE_HOME:-$HOME/.local/state}/ori/projects/PROJECT/osak/SHA/`.
 Project checks and publication use separate evidence.
 
 ## Select checks
@@ -546,8 +546,8 @@ for offline verification.
    edits the run covered.
 3. Rerun on the fixed ref or worktree. Each run writes a new report directory.
 
-Reports live under `$XDG_STATE_HOME` (default `~/.local/state`) in a
-directory named after the command.
+Default reports live under `$XDG_STATE_HOME/ori/projects/PROJECT/` in
+`check/SHA/` or `osak/SHA/`. All worktrees of a project share these reports.
 `--output DIR` selects a parent directory outside the checked worktree. During the
 run, `progress.json` lists expected stages, the SSH target and results received
 so far. The controller records the resolved stages and dependencies in
@@ -665,7 +665,7 @@ run settings and verified evidence are required. Changes to other hosts have
 no effect on reuse. The base must match for `ori check`.
 The runner also checks the host fingerprint and applicable probe results.
 
-Project check reports live at `$XDG_STATE_HOME/ori-check/PROJECT/SHA/`.
+Project check reports live at `$XDG_STATE_HOME/ori/projects/PROJECT/check/SHA/`.
 After `ori branch rewrite`, the clone records the original tip,
 final tip, base and preserved tree. Lookup follows these records only on
 the same series base and verifies both Git trees. It checks native evidence

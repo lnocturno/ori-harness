@@ -86,7 +86,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [audit/cli.py](../ori/audit/cli.py), [investigation.py](../ori/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |
 | [Checkout selection](../ori/project/selection.py) | Resolve a registered name, explicit path or current worktree. Each workflow selects its revision. |
 | [Project inventory](../ori/project/inventory.py) | Select all registrations, one primary checkout or the current worktree for configuration, skills and diagnostics. |
-| [Local storage](../ori/storage/cli.py) | Measure owned state paths and [report folders](../ori/check/history.py) without opening the stores. |
+| [Storage paths](../ori/storage/paths.py), [local storage](../ori/storage/cli.py) | Locate state and cache directories, discover projects on disk and measure [report folders](../ori/check/history.py) without opening the stores. |
 | [Project readiness](../ori/project/readiness.py) and [workstation](../ori/project/workstation.py) | Share local prerequisites with setup, evaluate workflow dependencies and render [diagnostics](../ori/project/table.py). |
 | [project/sources.py](../ori/project/sources.py) | Pin revisions and enforce export exclusions using the [shared registry](../ori/project/registry.py). |
 | [journal/cli.py](../ori/journal/cli.py), [journal/store.py](../ori/journal/store.py) | Project findings, sources, lifecycle and the `ori journal` commands. |
