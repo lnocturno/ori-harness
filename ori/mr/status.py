@@ -31,7 +31,10 @@ def open_threads(item, user_id):
 
 def review_step(action, plan):
     if plan and "passes" in plan:
-        pending = review_plan.next_step(plan)["pending_roles"]
+        step = review_plan.next_step(plan)
+        if plan.get("assessor") or step["next_action"] == "triage":
+            return "triage"
+        pending = step["pending_roles"]
         if not pending:
             return "reconcile"
         if {review_plan.role_of(s) for s in pending} == {"threads"}:

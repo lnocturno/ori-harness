@@ -100,15 +100,17 @@ def event(db, finding, action, actor, reason, *, assessment=None, assignment=Non
     )
 
 
-def duplicate_cycle(db, obs, other):
+def duplicate_cycle(db, obs, other, sample=None):
+    """Project links and each independent PR assessment form separate graphs."""
     seen = {obs}
     while other is not None:
         if other in seen:
             return True
         seen.add(other)
         row = db.execute(
-            "SELECT duplicate_of FROM assessments WHERE observation=? ORDER BY id DESC LIMIT 1",
-            (other,),
+            """SELECT duplicate_of FROM assessments WHERE observation=?
+               AND json_extract(assessor,'$.sample') IS ? ORDER BY id DESC LIMIT 1""",
+            (other, sample),
         ).fetchone()
         other = row[0] if row else None
     return False
@@ -137,7 +139,7 @@ def assess(db, identity, verdict, reason, *, priority=None, assessor=MANUAL, ass
         other = number(duplicate_of, "O")
         found = db.execute("SELECT 1 FROM observations WHERE id=?", (other,)).fetchone()
         require(other != obs and found, "expected another observation")
-        require(not duplicate_cycle(db, obs, other), "duplicate cycle")
+        require(not duplicate_cycle(db, obs, other, assessor.get("sample")), "duplicate cycle")
     decision = db.execute(
         """INSERT INTO assessments(observation,verdict,reason,priority,assessor,created,
                                    assignment,duplicate_of,attribution,evidence)
@@ -165,7 +167,7 @@ def assess(db, identity, verdict, reason, *, priority=None, assessor=MANUAL, ass
             db.execute("UPDATE findings SET priority=? WHERE id=?", (priority, target))
         if not row["finding"]:
             db.execute("INSERT INTO links VALUES (?,?)", (obs, target))
-    if target:
+    if target and "sample" not in assessor:
         event(db, target, action, assessor, reason, assessment=decision, assignment=assignment)
     return dict(id=identity, assessment_id=decision, verdict=verdict,
                 finding=f"F-{target}" if target else None,

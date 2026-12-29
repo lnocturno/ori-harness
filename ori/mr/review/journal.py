@@ -38,12 +38,15 @@ def save(db, plan):
         if ready.get("candidate") == key:
             decision = dict(status="confirmed", reason=ready["reason"])
             marker = ready.get("marker")
+        assessment = review.get("assessments", {}).get(key, {}).get("id")
         db.execute("""
-            INSERT INTO review_decisions(observation,sample,decision,marker) VALUES (?,?,?,?)
-            ON CONFLICT(observation,sample) DO UPDATE SET decision=excluded.decision,
-                                                    marker=excluded.marker
-            WHERE decision IS NOT excluded.decision OR marker IS NOT excluded.marker
-        """, (int(key[2:]), sample, json.dumps(decision) if decision else None, marker))
+            INSERT INTO review_decisions(observation,sample,assessment,decision,marker)
+            VALUES (?,?,?,?,?)
+            ON CONFLICT(observation,sample) DO UPDATE SET assessment=excluded.assessment,
+                decision=excluded.decision, marker=excluded.marker
+            WHERE assessment IS NOT excluded.assessment OR decision IS NOT excluded.decision
+                OR marker IS NOT excluded.marker
+        """, (int(key[2:]), sample, assessment, json.dumps(decision) if decision else None, marker))
 
 
 def entries(db, scope, iid):
@@ -53,10 +56,12 @@ def entries(db, scope, iid):
         SELECT o.id,o.provenance,o.cause,o.trigger,o.effect,o.evidence,o.created,
                json_extract(a.response, '$.agent'),d.sample,s.base,s.head,
                d.decision,t.discussion,t.root_note,f.verdict,
+               v.verdict,v.reason,v.attribution,v.evidence,v.duplicate_of,
                json_extract(s.reports, '$."' || json_extract(o.provenance, '$.slot') || '"')
         FROM review_samples s JOIN review_decisions d ON d.sample=s.id
         JOIN observations o ON o.id=d.observation
         JOIN attempts a ON a.id=json_extract(o.provenance, '$.attempt')
+        LEFT JOIN assessments v ON v.id=d.assessment
         LEFT JOIN finding_publications t ON t.scope=s.scope AND t.iid=s.iid
             AND (t.marker=d.marker OR t.discussion=json_extract(d.decision, '$.discussion'))
         LEFT JOIN finding_stats f ON f.marker=t.marker
@@ -64,7 +69,8 @@ def entries(db, scope, iid):
     """, (scope, iid))
     for row in rows:
         number, raw, cause, trigger, effect, refs, created, agent = row[:8]
-        sample, base, head, choice, discussion, root, verdict, metadata = row[8:]
+        sample, base, head, choice, discussion, root, verdict = row[8:15]
+        metadata = row[20]
         identity = f"O-{number}"
         if identity not in records:
             origin = json.loads(raw)
@@ -82,8 +88,12 @@ def entries(db, scope, iid):
             if decision["status"] == "confirmed":
                 decision.update(status="published", discussion=discussion)
             decision.update(root_note=root, latest_verdict=verdict)
-        record["history"].append(dict(sample=sample, base=base, head=head,
-                                      decision=decision))
+        entry = dict(sample=sample, base=base, head=head, decision=decision)
+        if row[15]:
+            entry["assessment"] = dict(verdict=row[15], reason=row[16], attribution=row[17],
+                                       evidence=row[18], duplicate_of=f"O-{row[19]}" if row[19]
+                                       else None)
+        record["history"].append(entry)
     return records
 
 

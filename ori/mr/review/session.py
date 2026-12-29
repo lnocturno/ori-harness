@@ -14,6 +14,7 @@ import ori.mr.review.plan as mr_plan
 import ori.mr.review.planner as planner
 import ori.mr.review.publication as publication
 import ori.mr.review.tasks as tasks
+import ori.mr.review.triage as triage
 from ori.agents.codex import runs
 from ori.investigation import runner
 from ori.mr.model import ReviewForge, ReviewMessages, older
@@ -48,7 +49,8 @@ def summarize_checkpoint(item):
     if not passes:
         return
     for key in ("carried_candidates", "decisions", "duplicate_snapshots", "paths", "carried_paths",
-                "verifications", "assignments"):
+                "verifications", "assignments", "assessments", "assessors", "triage_batch",
+                "triage_profile"):
         passes.pop(key, None)
     for receipt in passes["results"].values():
         for key in ("coverage", "findings", "ids", "thread_verdicts"):
@@ -76,6 +78,9 @@ class Claims:
             return None
         token, raw = row
         plan = json.loads(raw)
+        if retire and plan.get("assessor"):
+            triage.collect(self, iid, token, plan)
+            self.state.save_plan(iid, token, plan)
         if plan.get("issued") and not plan.get("finished"):
             self.collect(iid, plan, stop=plan["issued"] if retire else ())
             self.state.save_plan(iid, token, plan)
@@ -264,8 +269,9 @@ class Review(Claims):
             if not saved.get("finished"):
                 warnings = list(saved.get("recovery_warnings", ()))
                 for role, errors in saved.get("checkpoint_errors", {}).items():
-                    task = saved["issued"][role]
-                    warnings.append(dict(role=role, assignment=task["assignment"], errors=errors))
+                    path = (saved["triage_checkpoint"] if role == "triage"
+                            else saved["issued"][role]["assignment"])
+                    warnings.append(dict(role=role, assignment=path, errors=errors))
                 if warnings:
                     plan["recovery_warnings"] = warnings
             mr_candidates.refresh_duplicates(saved.get("passes"), discussion_evidence(item))
@@ -350,6 +356,8 @@ class Review(Claims):
         # The request lock spans both transactions. Publish the new deadline
         # only after it is durable, even if a later operation is rejected.
         self.db.commit()
+        if plan.get("assessor"):
+            triage.renew(plan["assessor"], now + CLAIM_SECONDS)
         self.collect(item["iid"], plan, expires=now + CLAIM_SECONDS)
         self.state.save_plan(item["iid"], token, plan)
         return plan
@@ -362,6 +370,8 @@ class Review(Claims):
             if plan["action"] == "follow_up":
                 raise ValueError("use an explicit full review to repeat a completed revision")
             if plan["action"] != "full_review":
+                if plan.get("assessor"):
+                    triage.collect(self, iid, token, plan)
                 mr_candidates.refresh_duplicates(plan.get("passes"), discussion_evidence(item))
                 self.collect(iid, plan, stop=plan.get("issued", ()))
                 tasks.retain_errors(self, iid, token, plan)
@@ -384,11 +394,14 @@ class Review(Claims):
     def interrupt(self, iid, token, attempt):
         with self.db:
             plan = self.renew(self.api.pin_revision(iid), token)
-            role = planner.issued(plan, attempt)["slot"]
-            self.collect(iid, plan, stop=(role,))
-            mr_plan.interrupt(plan, role)
-            evidence.observe(plan, role)
-            history.sample(self, iid, plan)
+            if plan.get("assessor", {}).get("attempt") == attempt:
+                triage.collect(self, iid, token, plan)
+            else:
+                role = planner.issued(plan, attempt)["slot"]
+                self.collect(iid, plan, stop=(role,))
+                mr_plan.interrupt(plan, role)
+                evidence.observe(plan, role)
+                history.sample(self, iid, plan)
             self.state.save_plan(iid, token, plan)
         return mr_plan.next_step(plan)
 
@@ -496,8 +509,7 @@ class Review(Claims):
                 if ready.get("marker"):
                     raise ValueError("reconcile the attempted publication first")
                 del passes["ready"]
-            published = self.findings.published_discussions(iid, item["version"])
-            mr_candidates.decide(passes, decisions, discussion_evidence(item), published)
+            mr_candidates.decide(passes, decisions, discussion_evidence(item))
             history.sample(self, iid, plan)
             self.state.save_plan(iid, token, plan)
         return {"pending_candidates": mr_candidates.pending(passes)}
@@ -517,7 +529,6 @@ class Review(Claims):
             return self.context(item, token)
 
     def context(self, item, token=None):
-        iid = item["iid"]
         if token is not None:
             self.check_scope(item["review_plan"].get("passes", {}).get("scope"))
             item.update(mr_plan.next_step(item["review_plan"]))
@@ -533,11 +544,6 @@ class Review(Claims):
             item["recheck_threads"] = self.threads.threads_to_recheck(item, item["review_plan"])
             item["publication_due"] = bool(notes.obsolete(self, item))
             if passes := item["review_plan"].get("passes"):
-                if not item["review_plan"].get("finished") and mr_candidates.refresh_duplicates(
-                    passes, snapshots
-                ):
-                    journal.save(self.db, item["review_plan"])
-                    self.state.save_plan(iid, token, item["review_plan"])
                 item["pending_candidates"] = mr_candidates.pending(passes)
                 item["publication_due"] |= bool(passes.get("ready") or passes.get("note_due"))
         record = item.get("review_plan", {})
@@ -552,7 +558,14 @@ class Review(Claims):
         # receipts even if the requested operation rejects this snapshot.
         with self.db:
             plan = self.renew(item, token)
-            return plan, self.threads.thread_status(item) if "discussions" in item else None
+            if "discussions" not in item:
+                return plan, None
+            if not plan.get("finished") and mr_candidates.refresh_duplicates(
+                plan.get("passes"), discussion_evidence(item)
+            ):
+                history.sample(self, item["iid"], plan)
+                self.state.save_plan(item["iid"], token, plan)
+            return plan, self.threads.thread_status(item)
 
     @mr_write
     def complete(self, iid, version_id, token=None, threads_at=None, *, keep_open=()):
@@ -596,7 +609,8 @@ class Review(Claims):
             )
             mr_passes.require_results(plan)
             passes = plan.get("passes")
-            mr_candidates.refresh_duplicates(passes, discussion_evidence(item))
+            if plan.get("assessor"):
+                raise ValueError("finish the active triage assignment")
             if passes and (pending := mr_candidates.pending(passes)):
                 raise ValueError("pending candidate decisions: " + ", ".join(pending))
             if passes and not plan.get("finished"):

@@ -144,6 +144,12 @@ def page(db, name, values, observations, run, origin, search, assessment, priori
     return count, rows
 
 
+def repair_decision(obs):
+    """A verdict on a PR head cannot reassess the registered project branch."""
+    return next((row for row in reversed(obs["assessments"])
+                 if "sample" not in row["assessor"]), {})
+
+
 def expand(db, items, observations):
     selected = {int(item["id"][2:]): item for item in items}
     ids = json.dumps(list(selected))
@@ -245,7 +251,7 @@ def select(selectors, *, project=None, closed=False, titles_only=False, assessme
                 if repair and values:
                     roots = [v.rstrip("/") for v in values if not store.ID.fullmatch(v)]
                     rows = [r for r in rows if r["id"] in values or any(
-                        o["assessments"][-1]["verdict"] == "confirmed" and under(o["path"], roots)
+                        repair_decision(o).get("verdict") == "confirmed" and under(o["path"], roots)
                         for o in r["observations"])]
             if qualify:
                 for item in rows:

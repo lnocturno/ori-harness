@@ -16,7 +16,7 @@ from ori.common.git import CheckError
 from ori.investigation import journal as private
 from ori.mr.review import publication, tasks, workspace
 from ori.mr.review.session import Review
-from tests.cli.mr_database import journal, submit
+from tests.cli.mr_database import assess, journal, submit
 from tests.cli.test_mr_github import INLINE, MESSAGES, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab, note, ori_monitor, register_thread, version
 from tests.fixture_projects import fixture
@@ -69,6 +69,7 @@ class PartialReview(unittest.TestCase):
             return workspace.request(path.parent, *args, **kwargs)
 
     def confirm(self, candidate="O-1", draft=DRAFT):
+        assess(self.review, self.token)
         snap = self.review.show(1, self.token)
         return publication.confirm(self.review, 1, self.token, snap["discussion_at"], candidate,
                                    "Compared base and head.", draft)
@@ -320,7 +321,10 @@ class PartialReview(unittest.TestCase):
         saved = self.request(self.access["tests"], "add", finding=OBSERVATION)
         with self.assertRaisesRegex(ValueError, "already published"):
             self.confirm("O-2")
-        self.review.decide(1, self.token, {"O-2": dict(status="duplicate", candidate="O-1")})
+        thread = self.review.show(1, self.token)["discussions"][0]
+        self.review.decide(1, self.token, {"O-2": dict(
+            status="duplicate", discussion=thread["id"], discussion_at=thread["discussion_at"]
+        )})
         self.assertEqual(publication.publish_ready(self.review, 1, self.token), {})
         submit(self.review, 1, self.token, role="tests", agent="t", ids=[saved["id"]],
                coverage=dict(reviewed=[]))
@@ -528,7 +532,8 @@ class PartialReview(unittest.TestCase):
         token = review.start(1)["token"]
         review.review_passes(1, token, scope="standard")
         submit(review, 1, token, role="code", agent="agent", findings=[OBSERVATION],
-                             models=["model-code"], coverage=dict(reviewed=["a.c"]))
+               models=["model-code"], coverage=dict(reviewed=["a.c"]))
+        assess(review, token)
         snap = review.show(1, token)
         with patch("ori.mr.review.anchors.unique_line", return_value=1):
             publication.confirm(review, 1, token, snap["discussion_at"], "O-1",
@@ -645,14 +650,14 @@ class PartialReview(unittest.TestCase):
         self.record("series")
         self.assertEqual(self.complete()["completeness"], "complete")
 
-    def exhaust(self, *roles, limit=6):
+    def exhaust(self, *roles, limit=6, between="stop"):
         for attempt in range(1, limit + 1):
             for role in roles:
                 for _ in range(2):
                     step = self.review.interrupt(1, self.token, self.files[role].stem)
                     self.assertEqual(step["interruptions"][role], attempt)
             if attempt < limit:
-                self.assertEqual(step["next_action"], "stop")
+                self.assertEqual(step["next_action"], between)
                 self.review.release(1, self.token)
                 self.assertCountEqual(self.start()["ready_roles"], roles)
                 self.issue()
@@ -709,13 +714,11 @@ class PartialReview(unittest.TestCase):
     def test_solo_series_exhaustion_preserves_candidates_and_carries_the_gap(self):
         access = self.repeat(with_threads=False)
         self.request(access["series"], "add", finding=OBSERVATION)
-        step = self.exhaust("series")
-        self.assertEqual(step["next_action"], "reconcile")
+        step = self.exhaust("series", between="triage")
+        self.assertEqual(step["next_action"], "triage")
         with self.assertRaisesRegex(ValueError, "pending candidate decisions"):
             self.complete()
-        self.review.decide(1, self.token, {
-            "O-1": dict(status="rejected", reason="caller already checks lag"),
-        })
+        assess(self.review, self.token, {"O-1": dict(verdict="rejected")})
         self.assertEqual(self.complete()["outcome"], "partial")
         body = self.item["discussions"][-1]["notes"][0]["body"]
         self.assertIn("Series | ❌ Проверка прервана (6/6)", body)
@@ -821,8 +824,8 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(step["waived_roles"], ["series", "threads"])
         with self.assertRaisesRegex(ValueError, "pending candidate decisions"):
             self.complete()
-        decision = dict(status="rejected", reason="caller already checks lag")
-        self.review.decide(1, self.token, {"O-2": decision})
+        self.assertEqual(step["next_action"], "triage")
+        assess(self.review, self.token, {"O-2": dict(verdict="rejected")})
         self.assertEqual(self.complete()["completeness"], "partial")
 
     def test_three_failed_first_batches_reserve_three_series_attempts(self):
