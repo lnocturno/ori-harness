@@ -1163,7 +1163,7 @@ class InventoryTest(unittest.TestCase):
             item["version"] = version(21, head="next")
             job = queue_view(self.monitor)
             self.assertFalse(job["current"])
-            self.assertEqual(job["state"], "releasing")
+            self.assertEqual((job["state"], job["stage"]), ("waiting", "releasing"))
             self.assertEqual(job["started_at"], 700)
             self.assertEqual(job["version"], 20)
 

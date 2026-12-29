@@ -104,7 +104,7 @@ class DispatcherTest(unittest.TestCase):
         with self.db:
             queue.reserve(self.db, store.pending(self.db)[0]["id"], 2)
         row, = self.status(reviews=True)
-        self.assertEqual(row["agent"]["state"], "starting")
+        self.assertEqual(row["agent"]["state"], "running")
         self.assertEqual(row["agent"]["attempts"], 2)
         self.assertEqual(row["agent"]["failed"], 1)
         self.assertEqual(row["agent"]["last_error"], "cyber_policy")
@@ -438,7 +438,7 @@ class DispatcherTest(unittest.TestCase):
         with patch.object(runs, "observed", side_effect=AssertionError):
             after, = self.status(reviews=True, iid=1)
         self.assertEqual(after["agent"]["roles"], roles)
-        self.assertEqual(after["agent"]["state"], "starting")
+        self.assertEqual(after["agent"]["state"], "running")
         self.assertTrue(after["history"][0]["reconciled"])
         retry, = result["launch"]
         self.assertEqual(retry["task"], result["finished"][0]["task"])
@@ -610,7 +610,7 @@ class DispatcherTest(unittest.TestCase):
         reviews, _, _ = plan.candidates("app", self.entry, self.project, old, self.review.state)
         self.assertFalse(reviews)
         row, = self.status(reviews=True)
-        self.assertEqual(row["agent"]["state"], "findings")
+        self.assertEqual(row["agent"]["state"], "complete")
         self.lab.items[1]["discussions"].clear()
         row, = self.status(reviews=True)
         self.assertEqual(row["agent"]["state"], "retry")

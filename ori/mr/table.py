@@ -4,8 +4,10 @@ from collections import Counter
 from datetime import datetime
 from typing import NamedTuple
 
+from rich.text import Text
+
 from ori.agents import chats
-from ori.mr import activity, status
+from ori.mr import status
 from ori.mr.review.plan import THREAD_LIMIT
 from ori.mr.review.tasks import ROLES
 from ori.ui.console import clean, console, link, text
@@ -31,37 +33,38 @@ def freshness(groups):
     return f" · oldest sync {label} ago{suffix}"
 
 
-def review_label(agent):
-    state = agent["state"]
-    label = title(state)
-    if state == "retry" and (attempts := agent.get("interruptions", {}).get("threads")):
-        if any(r["role"] == "threads" and not r["complete"] for r in agent["roles"]):
-            label += f" {attempts}/{THREAD_LIMIT}"
-    return label
+REVIEW_STYLES = {
+    "queued": "waiting", "waiting": "waiting", "running": "active",
+    "retry": "running", "complete": "ready", "partial": "partial",
+    "syncing": "muted", "disabled": "muted", "draft": "muted",
+    "unknown": "muted", "error": "blocked",
+}
+
+
+def stage_label(agent):
+    stage = agent["stage"]
+    if not stage:
+        return "—"
+    if agent["state"] == "retry" and stage == "threads":
+        if count := agent["interruptions"].get("threads"):
+            return f"Threads {count}/{THREAD_LIMIT}"
+    return title(stage)
 
 
 def labels(row, now, *, compact=False):
     agent, human = row["agent"], row["human"]
     state = agent["state"]
-    if state == "findings":
-        label, color = f"● {agent['open']} open", "warning"
-    elif state in activity.ACTIVE:
-        label, color = "↻ " + title(state), "running"
-    elif state == "retry":
-        label, color = "↻ " + review_label(agent), "running"
-    elif state == "partial":
-        label, color = "Partial", "partial"
-    elif state in ("pending", "recheck"):
-        label, color = "◷ " + title(state), ""
-    elif state in ("disabled", "draft", "syncing"):
-        label, color = title(state), "muted"
-    else:
-        symbol, color = STATES[state.upper()]
-        label = f"{symbol} {state.title()}"
-    if agent["since"] is not None:
-        label += " " + elapsed(max(0, now - agent["since"]))
-    if agent["open"] and agent["state"] != "findings":
-        label += f" ● {agent['open']}" if compact else f" · {agent['open']} open"
+    color = REVIEW_STYLES[state]
+    prefix = {"queued": "◷ ", "waiting": "◷ ", "running": "↻ ", "retry": "↻ ",
+              "complete": "✓ ", "error": "✗ "}.get(state, "")
+    label = text(prefix + title(state), color)
+    if agent["stage"]:
+        label.append(" " + stage_label(agent))
+    if agent["since"] is not None and not (compact and agent["stage"]):
+        label.append(" " + elapsed(max(0, now - agent["since"])))
+    if agent["open"]:
+        count = f" ● {agent['open']}" if compact else f" · {agent['open']} open"
+        label.append(text(count, "warning"))
     feedback = {True: "✓", False: "", None: "?"}[human["approved"]]
     if human["open"]:
         feedback = f"{feedback} ● {human['open']}".strip()
@@ -85,7 +88,7 @@ class Line(NamedTuple):
     prefix: str
     age: str
     fix: str
-    agent: str
+    agent: Text
     style: str
     human: str
 
@@ -206,7 +209,7 @@ def requests(out, data):
         feedback = "warning" if row["human"]["open"] else (
             "ready" if row["human"]["approved"] else "muted")
         fix = row["autofix"]
-        values = (checks, rebase, text(line.agent, line.style), text(line.human, feedback),
+        values = (checks, rebase, line.agent, text(line.human, feedback),
                   link(text(line.fix, "link" if fix["chat_url"] else ""), fix["chat_url"]),
                   next_label(row["next"]))
         lead = text(line.project, "label"), ref, text(line.age), cell
@@ -231,7 +234,7 @@ def overview(out, groups, now):
     if not groups:
         out.print(text("No registered projects with review support.", "muted"))
         return
-    data = list(request_lines(groups, now, compact=out.width < 110))
+    data = list(request_lines(groups, now, compact=out.width < 120))
     if data:
         requests(out, data)
     for group in groups:
@@ -243,10 +246,11 @@ def overview(out, groups, now):
     errors = [f"{g['name']}  {error}" for g in groups for error in g["errors"]]
     empty = [g["name"] for g in groups if not g["merge_requests"] and not g["errors"]]
     drafts = sum(line.row["draft"] for line in data)
-    passed = sum(line.row["agent"]["state"] == "passed" for line in data)
+    complete = sum(line.row["agent"]["state"] == "complete" for line in data)
+    opened = sum(line.row["agent"]["open"] or 0 for line in data)
     count = f"{len(data)} shown · incomplete" if errors else f"{len(data)} open"
     draft_count = "1 draft" if drafts == 1 else f"{drafts} drafts"
-    summary = text(f"{count} · {draft_count} · {passed} passed review")
+    summary = text(f"{count} · {draft_count} · {complete} complete · {opened} open findings")
     summary.append(text(freshness(groups), "muted"))
     out.print(summary)
     if empty:
@@ -317,21 +321,24 @@ def fix_label(fix, now):
 
 
 def review_counts(groups):
-    counts = Counter()
-    for group in groups:
-        for row in group["merge_requests"]:
-            state = row["agent"]["state"]
-            if state in activity.ACTIVE:
-                state = "running"
-            elif state in ("recheck", "pending"):
-                state = "pending"
-            elif state in ("passed", "findings"):
-                state = "reviewed"
-            counts[state] += 1
-    order = ("running", "pending", "retry", "syncing", "reviewed")
-    categories = [*order, *sorted(counts.keys() - set(order))]
-    labels = [f"{title(key)} {counts[key]}" for key in categories if counts[key]]
-    return " · ".join([*labels, f"Total {counts.total()}"])
+    counts = Counter(row["agent"]["state"] for group in groups for row in group["merge_requests"])
+    labels = [text(f"{title(key)} {counts[key]}", style)
+              for key, style in REVIEW_STYLES.items() if counts[key]]
+    labels.append(text(f"Total {counts.total()}", "heading"))
+    return text(" · ", "muted").join(labels)
+
+
+def open_count(count):
+    if count is None:
+        return text("—", "muted")
+    return text(count, "warning" if count else "ready")
+
+
+def failed_count(agent):
+    failed = agent["failed"]
+    if not agent["attempts"]:
+        return text("—", "muted")
+    return text(failed, "blocked" if failed >= 4 else "warning" if failed else "muted")
 
 
 def role_marks(agent):
@@ -343,18 +350,64 @@ def role_marks(agent):
             yield text("!", "partial")
         elif roles[role]["complete"]:
             yield mark("PASSED")
+        elif roles[role]["running"]:
+            yield mark("RUNNING")
         elif roles[role]["interrupted"]:
             yield mark("FAILED")
         else:
             yield text("·", "warning")
 
 
+def review_grid(out, rows, sections):
+    """Fit the actual values before Rich starts folding revision IDs and stages."""
+    names = [name.title() for name in ROLES]
+    headers = ["Project", "Author", "MR", "HEAD", "Status", "Stage", *names,
+               "Open", "Tries", "Failed", "Age", "In state", "Runtime", "Last error"]
+
+    def width():
+        return len(headers) - 1 + sum(
+            max(len(h), *(v.cell_len if isinstance(v, Text) else len(str(v)) for v in column))
+            for h, column in zip(headers, zip(*rows))
+        )
+
+    def omit(name):
+        index = headers.index(name)
+        headers.pop(index)
+        for row in rows:
+            row.pop(index)
+
+    if width() > out.width:
+        headers[-5:] = ["Fail", "Age", "Phase", "Live", "Error"]
+        headers[6:-7] = [name[:3] for name in names]
+    author_width = max(len("Author"), *(row[1].cell_len for row in rows))
+    if out.width < 120 or width() - author_width + len("Author") > out.width:
+        headers[6:-7] = ["Checks"]
+        for row in rows:
+            row[6:-7] = [Text().join(row[6:-7])]
+    if out.width < 100:
+        headers[-6] = "Try"
+        for name in ("Author", "Age", "Live"):
+            omit(name)
+    elif (extra := width() - out.width) > 0:
+        limit = max(len("Author"), author_width - extra)
+        for row in rows:
+            row[1].truncate(limit, overflow="ellipsis")
+    if width() > out.width:
+        omit("Phase")
+    out.print(grid(headers, rows, right=range(headers.index("Open"), len(headers) - 1),
+                   width=out.width, sections=sections))
+    if "Checks" in headers:
+        out.print(text("Checks  " + " · ".join(names), "muted"))
+
+
 def reviews(out, result):
     now, groups = result["observed_at"], result["projects"]
-    out.print(text(review_counts(groups), "heading"))
+    out.print(review_counts(groups))
+    opened = sum(row["agent"]["open"] or 0 for g in groups for row in g["merge_requests"])
     if latest := result["last_round"]:
         out.print(text(f"Dispatch #{latest['id']} · {age(latest['created'], now)} ago · "
-                       f"{latest['status']} · review limit {result['limits']['review']}", "muted"))
+                       f"{latest['status']} · Review limit {result['limits']['review']} · "
+                       "Open findings ", "muted"), open_count(opened), sep="")
     rows = []
     sections = set()
     for group in groups:
@@ -364,33 +417,22 @@ def reviews(out, result):
             sections.add(len(rows))
         for row in group["merge_requests"]:
             agent = row["agent"]
-            color = labels(row, now)[1]
-            name = review_label(agent)
+            state = agent["state"]
             reason = agent["last_error"]
             error = text(reason or "—", "" if reason else "muted")
-            tries, failed = agent["attempts"], agent["failed"]
-            failures = text(failed if tries else "—", "blocked" if failed else "")
             ref = web_link(text(row["reference"], "link"), row["web_url"])
+            head = row["version"]["head"][:9] if row["version"] else "—"
             author = text(status.author(row) if row["author"]["id"] != previous else "")
-            if out.width < 110:
-                author.truncate(max(6, out.width - 97), overflow="ellipsis")
-            rows.append((project, author, ref, text(name, color), *role_marks(agent),
-                         agent["open"] if agent["open"] is not None else "—", tries or "—",
-                         failures, age(row["created_at"], now),
-                         age(agent["since"], now), age(agent["started_at"], now), error))
+            rows.append([project, author, ref, text(head, "muted"),
+                         text(title(state), REVIEW_STYLES[state]), stage_label(agent),
+                         *role_marks(agent), open_count(agent["open"]),
+                         agent["attempts"] or text("—", "muted"), failed_count(agent),
+                         age(row["created_at"], now), age(agent["since"], now),
+                         age(agent["started_at"], now), error])
             project = ""
             previous = row["author"]["id"]
     if rows:
-        names = [role.title() for role in ROLES]
-        if out.width < 128:
-            names = [name[:3] for name in names]
-        tail = ("In state", "Runtime", "Last error") if out.width >= 115 else (
-            "Phase", "Active", "Error")
-        start = 4 + len(names)
-        headers = ("Project", "Author", "MR", "Status", *names,
-                   "Open", "Tries", "Failed", "Age", *tail)
-        out.print(grid(headers, rows, right=range(start, start + 6), width=out.width,
-                       sections=sections))
+        review_grid(out, rows, sections)
     elif not groups:
         out.print(text("No monitored projects.", "muted"))
     footer(out, groups)
@@ -447,6 +489,8 @@ def details(out, result):
                         duration = age(issued, done or now) if done or not r["complete"] else "—"
                         if r.get("partial"):
                             state = text("Partial", "partial")
+                        elif r["running"]:
+                            state = text("Running", "running")
                         elif r["interrupted"]:
                             state, duration = text("Interrupted", "blocked"), "—"
                         roles.append((r["role"], state, timestamp(issued), timestamp(done),
