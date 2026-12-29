@@ -266,6 +266,21 @@ def requests(out, data):
     out.print()
 
 
+def retries(out, groups, kind):
+    reasons = {}
+    for group in groups:
+        for row in group["merge_requests"]:
+            job = row[kind]
+            if job["state"] == "pending" and job["last_error"]:
+                projects = reasons.setdefault(job["last_error"], {})
+                projects.setdefault(group["name"], []).append(row["reference"])
+    if reasons:
+        out.print(text("Retries" if kind == "review" else "Autofix retries", "heading"))
+        for reason, projects in reasons.items():
+            refs = " · ".join(f"{name} {' '.join(ids)}" for name, ids in projects.items())
+            out.print(text(f"  {reason}  {refs}", "warning"))
+
+
 def overview(out, groups, now):
     if not groups:
         out.print(text("No registered projects with review support.", "muted"))
@@ -273,12 +288,7 @@ def overview(out, groups, now):
     data = list(request_lines(groups, now))
     if data:
         requests(out, data)
-    for group in groups:
-        for row in group["merge_requests"]:
-            fix = row["autofix"]
-            if fix["last_error"]:
-                out.print(text(f"{group['name']} {row['reference']} · Autofix "
-                               f"#{fix['attempts']} · {fix['last_error']}", "warning"))
+    retries(out, groups, "autofix")
     errors = [f"{g['name']}  {error}" for g in groups for error in g["errors"]]
     empty = [g["name"] for g in groups if not g["merge_requests"] and not g["errors"]]
     drafts = sum(line.row["draft"] for line in data)
@@ -408,8 +418,7 @@ def role_marks(review):
 def review_grid(out, rows, sections):
     """Keep the stage visible when the checks need to share a column."""
     names = [name.title() for name in ROLES]
-    headers = ["Project", "Author", "MR", "Status", "Step", *names,
-               "Open", "Failed/Done", "Age", "Last error"]
+    headers = ["Project", "Author", "MR", "Age", "Status", "Step", *names, "Open", "Failed/Done"]
     checks = slice(headers.index(names[0]), headers.index("Open"))
     status_index = headers.index("Status")
     clock_end = status_width(row[status_index] for row in rows)
@@ -440,13 +449,14 @@ def review_grid(out, rows, sections):
         omit("Age")
     if width() > out.width:
         headers[headers.index("Failed/Done")] = "Fail/Done"
-        headers[-1] = "Error"
     if out.width >= 100 and (extra := width() - out.width) > 0:
         limit = max(len("Author"), author_width - extra)
         for row in rows:
             row[1].truncate(limit, overflow="ellipsis")
-    out.print(grid(headers, rows, right=range(headers.index("Open"), len(headers) - 1),
-                   width=out.width, sections=sections))
+    numeric = [headers.index("Open"), len(headers) - 1]
+    if "Age" in headers:
+        numeric.append(headers.index("Age"))
+    out.print(grid(headers, rows, right=numeric, width=out.width, sections=sections))
     if "Checks" in headers:
         out.print(text("Checks  " + " · ".join(names), "muted"))
 
@@ -473,17 +483,15 @@ def reviews(out, result):
             since = None if review["state"] == "waiting" else review["since"]
             cell = StatusCell(status_label(review), age(since, now) if since is not None else "")
             step = review["waiting_for"] or review["step"]
-            reason = review["last_error"]
-            rows.append([project, author, ref, cell,
+            rows.append([project, author, ref, age(row["created_at"], now), cell,
                          text(title(step), cell.status.style) if step else text("—", "muted"),
                          *role_marks(review), open_count(review["open"]),
-                         review_totals(review["failed"], row["rounds"]),
-                         age(row["created_at"], now),
-                         text(reason or "—", "" if reason else "muted")])
+                         review_totals(review["failed"], row["rounds"])])
             project = ""
             previous = row["author"]["id"]
     if rows:
         review_grid(out, rows, sections)
+        retries(out, groups, "review")
     elif not groups:
         out.print(text("No monitored projects.", "muted"))
     footer(out, groups)
