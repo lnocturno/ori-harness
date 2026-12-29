@@ -11,10 +11,9 @@ from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
-from ori.agents import execution
+from ori.agents import execution, tasks
 from ori.common.git import CheckError, git
 from ori.common.task_tree import require
-from ori.delegate import jobs as delegate
 from ori.journal import database, query
 from ori.journal import store as journal
 from ori.project import sources as projects
@@ -82,7 +81,7 @@ def passes(folder, plan, *, reports=False):
         row["status"] = "pending"
         if not (step / "job.json").exists():
             continue
-        saved = delegate.saved_job(step / "job.json", lock_folder=paths[0])
+        saved = tasks.saved_job(step / "job.json", lock_folder=paths[0])
         if plan.get("repeat_until"):
             row["round"] = len(paths)
             row["previous_reports"] = []
@@ -95,7 +94,7 @@ def passes(folder, plan, *, reports=False):
                     previous["answer"] = report.read_bytes().decode()
                 row["previous_reports"].append(previous)
             saved["history"] = history + saved.get("history", [])
-        job = delegate.report(saved, include_answer=False)
+        job = tasks.report(saved, include_answer=False)
         for key in (
             "status",
             "controller",
@@ -420,7 +419,7 @@ def run_round(repos, target, plan, name, args, stdin):
             settings["edit_root"] = primary
         target.mkdir(mode=0o700, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=target) as tmp:
-            job = delegate.prepare(
+            job = tasks.prepare(
                 Path(tmp), settings, repo, plan["base"], prompt, companion=companion
             )
             if plan.get("round", 1) > 1 and not time_left(plan):
@@ -441,7 +440,7 @@ def run_round(repos, target, plan, name, args, stdin):
             for p in Path(tmp).iterdir():
                 p.rename(target / p.name)
             job.update(id=target.parent.name + "-" + target.name, workspace=str(target / "work"))
-        delegate.save(target, job)
+        tasks.save(target, job)
     validate = None
     if audit:
         validate = partial(validate_checkpoints, target, plan)
@@ -452,7 +451,7 @@ def run_round(repos, target, plan, name, args, stdin):
         )
         validate = partial(triage.validate, target, plan)
     try:
-        return delegate.run(
+        return tasks.run(
             target,
             job,
             args,
@@ -467,7 +466,7 @@ def run_round(repos, target, plan, name, args, stdin):
         elif assess and job["status"] in ("paused", "completed"):
             paused = job["status"] == "paused"
             if paused and job.get("error"):
-                delegate.collect(target, job, paused=True)
+                tasks.collect(target, job, paused=True)
             decisions = selection.decisions(target, plan)
             if decisions:
                 report = selection.path(target) if paused else target / "answer.txt"
