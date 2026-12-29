@@ -37,14 +37,16 @@ def run_commands(group, *, osak, options):
         "plan", help="show the execution plan locally",
     )
     plan.add_argument("--json", action="store_true", help="print the plan as JSON")
-    plan.add_argument("--project", help="registered project instead of a worktree path")
+    plan.add_argument("--project", metavar="NAME",
+                      help="registered primary checkout (defaults to its local HEAD)")
     plan.add_argument("--extended", action="store_true",
                       help="show inputs and job limits" if osak else "show commands and policies")
     if not osak:
         group.add_argument("--kunit-cpus", type=positive, help="vCPUs for the KUnit VM")
         group.add_argument("--kunit-memory-gib", type=positive, help="RAM for the KUnit VM in GiB")
     for parser in (group, plan):
-        parser.add_argument("--repo", type=Path, help="bound worktree (default: current directory)")
+        parser.add_argument("--repo", type=Path, metavar="PATH",
+                            help="worktree including local edits (default: current directory)")
         parser.add_argument("--ref", metavar="REV", help="local revision without worktree edits")
         options(parser)
     run_options(group)
@@ -52,9 +54,11 @@ def run_commands(group, *, osak, options):
                        config=config_path(), project=None, timeout=10800)
 
 
-def source_root(args):
+def source_selection(args):
     if args.project is None:
-        return args.repo or Path.cwd()
+        return args.repo or Path.cwd(), args.ref
+    if args.project == ".":
+        raise ValueError("omit --project to preview the current worktree")
     if not args.project:
         raise ValueError("expected a registered project name")
     if args.repo is not None:
@@ -66,7 +70,7 @@ def source_root(args):
         root = target.checkout()
     except (*inventory.ERRORS, sqlite3.Error) as exc:
         raise ValueError(str(exc)) from exc
-    return root
+    return root, "HEAD" if args.ref is None else args.ref
 
 
 def display_plan(meta):
@@ -163,11 +167,12 @@ def local(args):
     timer = Timeline()
     # Pin and export only objects already present on the workstation.
     os.environ["GIT_NO_LAZY_FETCH"] = "1"
-    top = git(source_root(args), "rev-parse", "--show-toplevel")
+    checkout, args.ref = source_selection(args)
+    top = git(checkout, "rev-parse", "--show-toplevel")
     root = Path(os.fsdecode(top).strip()).resolve()
     revision = input_revision(root, args.ref)
     project = bound_project(root, revision[0])
-    if args.project not in (None, ".", project.name):
+    if args.project not in (None, project.name):
         raise ValueError(f"{root} is bound to {project.name}, expected {args.project}")
     if args.osak:
         project = project.for_osak()
