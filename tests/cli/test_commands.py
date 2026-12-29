@@ -32,6 +32,11 @@ class Commands(unittest.TestCase):
                 with self.assertRaises(CheckError):
                     parse_args(["osak", *mode, "--base", "main"])
 
+    def test_only_config_selects_project_settings(self):
+        for action in (["list"], ["show", "app"], ["config", "--git"]):
+            with self.subTest(action=action), self.assertRaises(CheckError):
+                parse_args(["project", *action])
+
     def test_remote_execution_accepts_only_the_named_host_interface(self):
         for command in (["check"], ["osak"], ["report", "verify", "--head", "abc"]):
             self.assertEqual(parse_args([*command, "--host", "lab"]).host, "lab")

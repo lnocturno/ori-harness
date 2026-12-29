@@ -91,6 +91,25 @@ class HarnessProject(unittest.TestCase):
         self.assertEqual(row["review"], "off")
         self.assertFalse(row["autofix"])
 
+    def test_one_selector_for_configuration_diagnostics_and_skills(self):
+        task = self.task("inspection")
+        all_rows = self.ori("project", "config", "--extended", cwd=self.home)["projects"]
+        self.assertIn("dev", all_rows["ori-harness"]["capabilities"])
+        self.assertIn("Workflows", self.command("ori", "project", "config", "--extended").stdout)
+        for selector, root in ((".", task), ("ori-harness", self.root)):
+            with self.subTest(selector=selector):
+                info = self.ori("project", "config", selector, "--extended", cwd=task)
+                doctor = self.ori("project", "doctor", selector, cwd=task, status=1)
+                skills = self.ori("project", "skills", selector, cwd=task)
+                self.assertEqual(info["repository"], str(root))
+                self.assertIn("bin/ori", info["required_files"])
+                self.assertEqual(doctor["projects"]["ori-harness"]["repository"], str(root))
+                self.assertEqual(skills["project"], info["project"])
+                self.assertIn("ori-dev", [s["name"] for s in skills["skills"]])
+        self.ori("project", "config", "--require", "dev", status=1)
+        for name in ("config", "skills", "doctor"):
+            self.ori("project", name, "absent", cwd=self.home, status=1)
+
     def test_project_help_and_details_distinguish_automation_from_support(self):
         help_text = self.command("ori", "project", cwd=self.home).stdout
         for action in ("config", "skills", "doctor"):

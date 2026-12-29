@@ -91,6 +91,7 @@ class ExternalProject(unittest.TestCase):
         link = Path(own["link"])
         link.unlink()
         local = catalog("sample")
+        self.assertEqual(catalog("."), local)
         self.assertNotIn("ori-mr-publish", local)
         self.assertTrue(local["ori-dev"]["description"])
         self.assertEqual(local["ori-sample"]["state"], "missing")
@@ -113,6 +114,9 @@ class ExternalProject(unittest.TestCase):
         self.assertIn("Unavailable", text)
         self.assertEqual(text.count("Repository"), 1)
         self.assertIn("missing checkout", listed["other"]["error"])
+        more = self.ori("project", "config", "--extended", status=2)["projects"]
+        self.assertEqual(more["other"], listed["other"])
+        self.assertIn("dev", more["sample"]["capabilities"])
         self.assertEqual(self.ori("project", "doctor", "sample")["status"], "PASS")
         other = self.home / "other"
         other.mkdir()
