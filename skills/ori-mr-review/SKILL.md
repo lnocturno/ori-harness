@@ -51,12 +51,13 @@ Return signed drafts individually in copyable blocks with intended locations.
 
 Use the [full series](references/full-review.md) for `full_review` and the
 [new push](references/incremental-review.md) for `incremental_review`.
-For `follow_up`, skip passes. Reassess `recheck_threads`, use saved verdicts
-for other changed threads and finish authorized replies or resolutions.
+For `follow_up`, dispatch only the Threads task if requested. It returns
+verdicts only. Reassess `recheck_threads` and finish authorized replies or resolutions.
 Leave missing threads unverified and closed discussions alone.
 
-On resume, use saved reports even at the same SHA. Check `pending_publications`
-and `publication_due` under the current authority. Before dispatch, reconcile
+Reuse saved reports even at the same SHA. Check `pending_publications` and
+`publication_due` under the current authority, including on a new push.
+Before dispatch, reconcile
 saved decisions and independently verify pending observations, including
 those from unfinished passes. Use `ori mr review journal IID --json` for history.
 Check carried evidence against the current range and discussions. Follow

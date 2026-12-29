@@ -82,15 +82,17 @@ def summarize(state, item, entry, data, reference, approved):
 
 
 def review_stage(action, plan):
-    if action == "follow_up":
-        return "follow_up"
     if plan and "passes" in plan:
         pending = review_plan.next_step(plan)["pending_roles"]
         if not pending:
             return "reconcile"
-        if pending in (["series"], ["threads"]):
-            return pending[0]
-    return "delta" if action == "incremental_review" else "full"
+        if pending == ["threads"]:
+            return "threads"
+        if "series" in review_plan.batch(pending):
+            return "series"
+    if action == "follow_up":
+        return "follow_up"
+    return "series" if action == "incremental_review" else "full"
 
 
 def progress(item, state, row, history, waiting, work):
@@ -123,12 +125,13 @@ def progress(item, state, row, history, waiting, work):
     if checkpoint and agent.get("current", True):
         if agent["action"] == "incremental_review":
             agent["previous_roles"] = mr_journal.full_review_roles(checkpoint)
-        elif (agent["action"] == "follow_up"
+        elif ((agent["action"] == "follow_up" and not passes)
               or agent["state"] in (*review_plan.FINISHED, "syncing")):
             passes = checkpoint["passes"] or {}
             agent["previous_roles"] = checkpoint.get("full_review_roles", [])
     interruptions = passes.get("interruptions", {})
     agent["interruptions"] = interruptions
+    agent["first_rounds"] = passes.get("first_rounds", 0)
     recorded = passes.get("recorded_at", {})
     outcomes = {}
     for attempt in reversed(attempts):
@@ -139,6 +142,7 @@ def progress(item, state, row, history, waiting, work):
         for role, outcome in attempt.get("role_outcomes", {}).items():
             outcomes.setdefault(role, outcome)
     gaps = incomplete_roles(passes) if passes else set()
+    waived = review_plan.waived(dict(plan or {}, passes=passes))
     for role in passes.get("required", ()):
         complete = role in passes["results"]
         running = (not complete and agent["state"] == "running"
@@ -146,7 +150,8 @@ def progress(item, state, row, history, waiting, work):
         interrupted = not (complete or running) and (
             role in interruptions or outcomes.get(role, "idle") != "idle")
         agent["roles"].append(dict(role=role, complete=complete, running=running,
-                                   interrupted=interrupted,
+                                   limit=review_plan.attempt_limit(role, passes),
+                                   interrupted=interrupted, waived=role in waived,
                                    partial=complete and role in gaps,
                                    issued_at=passes.get("issued_at", {}).get(role),
                                    recorded_at=recorded.get(role)))
@@ -166,7 +171,7 @@ def progress(item, state, row, history, waiting, work):
             agent.update(state="running", stage="starting", since=last["created"])
         elif last.get("result") == "interrupted":
             agent.update(state="retry", since=last["ended"])
-            if (interruptions.get("threads") and agent["stage"] == "delta"
+            if (interruptions.get("threads") and agent["stage"] == "series"
                     and "threads" not in passes["results"]):
                 agent["stage"] = "threads"
         elif waiting and agent["since"] is None:

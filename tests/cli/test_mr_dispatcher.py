@@ -559,7 +559,7 @@ class DispatcherTest(unittest.TestCase):
             with self.db:
                 jobs.record_runs(self.db, row["id"], jobs.review_turns([
                     (None, dict(outcome="idle", seconds=4)),
-                    ("/root/delta_1234567890", dict(outcome=outcome, seconds=3)),
+                    ("/root/series_1234567890", dict(outcome=outcome, seconds=3)),
                 ]))
                 jobs.finish(self.db, row, 1, outcome)
                 if outcome == "cyber_policy":
@@ -570,9 +570,9 @@ class DispatcherTest(unittest.TestCase):
             ("app", (self.home, self.project, data), None)
         ])):
             summary = stats.run(args)
-        delta = summary["roles"]["delta"]
-        self.assertEqual((delta["runs"], delta["blocked"], delta["seconds"]), (2, 1, 6))
-        self.assertEqual((delta["first_runs"], delta["first_blocked"]), (1, 1))
+        series = summary["roles"]["series"]
+        self.assertEqual((series["runs"], series["blocked"], series["seconds"]), (2, 1, 6))
+        self.assertEqual((series["first_runs"], series["first_blocked"]), (1, 1))
         self.assertFalse(stats.report(self.journal, self.db, self.lab.scope, 2)["roles"])
         self.assertFalse(stats.report(self.journal, self.db, "another", 1)["roles"])
         self.db.execute("UPDATE tasks SET kind='autofix'")
@@ -730,7 +730,8 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual((retry["task"], retry["number"]), (pending["task"], 2))
         claim = self.review.start(1)
         self.assertEqual(claim["action"], "follow_up")
-        self.assertEqual(claim["recheck_threads"], ["gone"])
+        self.assertEqual(claim["ready_roles"], ["threads"])
+        self.assertEqual(claim["review_plan"]["passes"]["thread_ids"], ["gone"])
 
     def test_release_cannot_acknowledge_work(self):
         ident = self.worker()
@@ -891,7 +892,7 @@ class DispatcherTest(unittest.TestCase):
         with self.codex:
             self.codex.execute("INSERT INTO threads (id,rollout_path) VALUES (?,?)",
                                (child, str(self.home / child)))
-        path = "/root/delta_123"
+        path = "/root/series_123"
         with self.codex:
             self.codex.execute("UPDATE threads SET agent_path=? WHERE id=?", (path, child))
         self.event(child, "task_started")

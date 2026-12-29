@@ -77,8 +77,8 @@ class TwoVersionReview(unittest.TestCase):
 
         self.assertEqual(git("diff", old, head), "")
         previous = dict(version=dict(base=base, head=old), passes=dict(
-            paths=["new.c"], required=["delta"],
-            results={"delta": {"coverage": {"reviewed": ["new.c"]}}},
+            paths=["new.c"], required=["series"],
+            results={"series": {"coverage": {"reviewed": ["new.c"]}}},
         ))
         current = dict(base=advanced, head=head)
         self.assertEqual(mr_passes.incremental_inventory(root, previous, current),
@@ -149,7 +149,7 @@ class TwoVersionReview(unittest.TestCase):
                 snap = monitor("show", "1", "--token", token)
                 plan = monitor("plan-passes", "1", "standard", "--token", token)
                 expected = (
-                    ["code", "tests", "series"] if version == "1" else ["threads", "delta"]
+                    ["code", "tests", "series"] if version == "1" else ["threads", "series"]
                 )
                 self.assertEqual(plan["required"], expected)
                 self.assertEqual(plan["paths"], ["replica.c"])
@@ -181,11 +181,11 @@ class TwoVersionReview(unittest.TestCase):
                     if role == "series":
                         self.assertNotIn("series_brief", step)
                     report = dict(ids=[])
-                    if role in ("series", "delta"):
+                    if role == "series":
                         finding = dict(location="replica.c", cause="wrong units",
                                        trigger="multi-sector read", effect="inflated count",
                                        evidence=["head: adds sectors per request"])
-                        if role == "series":
+                        if version == "1":
                             finding.update(cause="lag ignored", trigger="remote read",
                                            effect="stale copy", evidence=["head: no lag check"])
                         entry = run([*MR_CLI[:-1], "journal", "review", "--assignment-file",
@@ -264,7 +264,7 @@ class TwoVersionReview(unittest.TestCase):
             token = second["token"]
             status = monitor("status")
             row, = status["projects"][0]["merge_requests"]
-            self.assertEqual((row["agent"]["state"], row["agent"]["stage"]), ("running", "delta"))
+            self.assertEqual((row["agent"]["state"], row["agent"]["stage"]), ("running", "series"))
             self.assertNotIn("second", json.dumps(row))
             self.assertNotIn(token, json.dumps(status))
             self.assertEqual(monitor("next", "--worker", "other")["reason"], "no_work")
@@ -275,12 +275,12 @@ class TwoVersionReview(unittest.TestCase):
             self.assertEqual(
                 subprocess.run([*git, "merge-base", "--is-ancestor", old, head]).returncode, 1
             )
-            delta = subprocess.check_output([*git, "diff", old, head], text=True)
+            changes = subprocess.check_output([*git, "diff", old, head], text=True)
             if update == "rebase-amend":
                 old_base = previous["base"]
                 new_base = snap["version"]["base"]
                 self.assertNotEqual(old_base, new_base)
-                self.assertIn("target-only.txt", delta)
+                self.assertIn("target-only.txt", changes)
                 monitor("promote-full", "1", "--token", token)
                 self.assertEqual(monitor("repeat", "1", current_id)["reason"], "in_progress")
                 switched = monitor("repeat", "1", current_id, "--token", token)
@@ -300,8 +300,8 @@ class TwoVersionReview(unittest.TestCase):
                 for base, tip in ((old_base, old), (new_base, head)):
                     paths = subprocess.check_output([*git, "diff", "--name-only", base, tip])
                     self.assertEqual(paths.splitlines(), [b"replica.c"])
-            self.assertIn("+    return r->online && !r->lag;", delta)
-            self.assertIn("+    r->reads_completed += sectors;", delta)
+            self.assertIn("+    return r->online && !r->lag;", changes)
+            self.assertIn("+    r->reads_completed += sectors;", changes)
             self.assertEqual(snap["outstanding_agent_threads"], [stale])
             planned = monitor("plan-passes", "1", "standard", "--token", token)
             self.assertEqual(planned["thread_ids"], [stale])
@@ -330,7 +330,7 @@ class TwoVersionReview(unittest.TestCase):
                              {"retired": [initial["completion_note_id"]]})
             self.assertEqual(monitor("publish-ready", "1", "--token", token), {})
             saved = monitor("decide", "1", "--token", token, payload={
-                "delta-1": dict(status="published", discussion=added["discussion"])})
+                "series-1": dict(status="published", discussion=added["discussion"])})
             self.assertEqual(saved["pending_candidates"], [])
             result = finish(current_id, token)
             saved = monitor("show", "1")["checkpoint"]["passes"]["results"]["threads"]

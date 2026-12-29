@@ -479,7 +479,8 @@ class GitHubReviewTest(unittest.TestCase):
 
         follow = self.monitor.start(1)
         self.assertEqual(follow["action"], "follow_up")
-        self.assertEqual(follow["recheck_threads"], ["t"])
+        self.assertEqual(follow["ready_roles"], ["threads"])
+        self.assertEqual(follow["review_plan"]["passes"]["thread_ids"], ["t"])
         token = follow["token"]
         seen = follow["discussions"][0]["seen_at"]
         with self.assertRaisesRegex(ValueError, "current fixed"):
@@ -489,7 +490,8 @@ class GitHubReviewTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.monitor.update_thread(1, token, "t", seen_at=seen,
                                            verdict={**verdict, **changes})
-        self.monitor.update_thread(1, token, "t", seen_at=seen, verdict=verdict)
+        self.monitor.review_passes(1, token, role="threads", agent="reviewer", findings=[],
+                                   thread_verdicts={"t": dict(verdict, seen_at=seen)})
         self.assertEqual(self.monitor.show(1, token)["pending_resolutions"], ["t"])
         self.monitor.update_thread(1, token, "t")
         self.assertTrue(self.api.resolved)

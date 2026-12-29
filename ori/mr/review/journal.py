@@ -206,6 +206,8 @@ class Assignment:
                     candidate=name, head=plan["version"]["head"],
                     decision=review.get("decisions", {}).get(name, dict(status="pending")))])
             return browse(records, action, selector)
+        if plan["action"] == "follow_up":
+            raise ValueError("a discussion follow-up accepts verdicts only")
         passes.validate_findings([finding])
         saved = report["findings"]
         with self.db:

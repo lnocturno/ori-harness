@@ -14,7 +14,7 @@ from unittest.mock import patch
 from ori.mr.review import journal, publication, tasks
 from ori.mr.review.session import Review
 from tests.cli.test_mr_github import INLINE, MESSAGES, Fixture
-from tests.cli.test_mr_monitor import FakeGitLab, note, ori_monitor, reconcile_threads, version
+from tests.cli.test_mr_monitor import FakeGitLab, note, ori_monitor, version
 from tests.fixture_projects import fixture
 
 OBSERVATION = dict(location="a.c:4", cause="lag ignored", trigger="read", effect="stale data",
@@ -158,7 +158,7 @@ class PartialReview(unittest.TestCase):
         self.assertIn("— LLM Codex · `model-code`", finding["body"])
         self.assertNotIn("model-tests", finding["body"])
         self.assertIn("— LLM Codex · `model-code` · `model-tests`", report["body"])
-        self.assertIn("| Первый проход | ❌ Code · ❌ Tests |", report["body"])
+        self.assertIn("| Первый проход | ❌ Code (1/3) · ❌ Tests (1/3) |", report["body"])
         self.assertIn("| Series | ⏳ Не начата |", report["body"])
         self.assertIn("| Далее | 🔄 Автоповтор · Code, Tests |", report["body"])
         self.assertEqual(report["body"].count("🔄"), 1)
@@ -177,7 +177,7 @@ class PartialReview(unittest.TestCase):
         self.review.interrupt(1, self.token, "series")
         publication.publish_ready(self.review, 1, self.token)
         self.assertIn("| Первый проход | ✅ Code · ✅ Tests |", report["body"])
-        self.assertIn("| Series | ❌ Проверка прервана |", report["body"])
+        self.assertIn("| Series | ❌ Проверка прервана (1/4) |", report["body"])
         self.assertIn("| Далее | 🔄 Автоповтор · Series |", report["body"])
         self.assertEqual(len(self.item["discussions"]), 2)
 
@@ -226,7 +226,8 @@ class PartialReview(unittest.TestCase):
         for role in ("code", "tests", "series"):
             self.review.review_passes(1, self.token, role=role, agent=role, findings=[],
                                       coverage=dict(reviewed=["a.c"]))
-        reconcile_threads(self.review, self.token)
+        self.assertEqual(list(self.issue()), ["threads"])
+        self.record_threads()
         self.complete()
         thread, = self.item["discussions"]
         self.assertFalse(self.review.show(1)["review_needed"])
@@ -489,7 +490,7 @@ class PartialReview(unittest.TestCase):
         self.review.review_passes(1, self.token, scope="standard")
         return self.issue()
 
-    def test_series_has_no_retry_limit_and_standard_code_cannot_be_waived(self):
+    def test_series_can_succeed_on_attempt_six_after_retrying_standard_code(self):
         self.record("tests")
         first = self.review.interrupt(1, self.token, "code")
         self.assertEqual(first["pending_roles"], ["code", "series"])
@@ -498,7 +499,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(self.start()["ready_roles"], ["code"])
         self.issue()
         self.record("code")
-        for _ in range(5):
+        for _ in range(3):
             self.issue()
             self.review.interrupt(1, self.token, "series")
             with self.assertRaisesRegex(ValueError, "missing reviewer results: series"):
@@ -510,19 +511,19 @@ class PartialReview(unittest.TestCase):
         self.record("series")
         self.assertEqual(self.complete()["completeness"], "complete")
 
-    def test_failed_delta_finishes_only_with_threads_and_carries_unreviewed_paths(self):
+    def test_failed_series_finishes_only_with_threads_and_carries_unreviewed_paths(self):
         self.repeat()
         snap = self.review.show(1, self.token)
         root = self.item["discussions"][0]
         tid = root["id"]
-        self.review.interrupt(1, self.token, "delta")
+        self.review.interrupt(1, self.token, "series")
         with self.assertRaisesRegex(ValueError, "missing reviewer results: threads"):
             self.complete()
         verdict = dict(status="fixed", evidence="guard restored", remaining=None,
                        seen_at=snap["discussions"][0]["seen_at"])
         step = self.review.review_passes(1, self.token, role="threads", agent="t", ids=[],
                                          thread_verdicts={tid: verdict})
-        self.assertEqual(step["waived_roles"], ["delta"])
+        self.assertEqual(step["waived_roles"], ["series"])
         self.assertEqual(step["next_action"], "reconcile")
         with self.assertRaisesRegex(ValueError, "resolve fixed threads"):
             self.complete()
@@ -534,7 +535,7 @@ class PartialReview(unittest.TestCase):
         body = self.item["discussions"][-1]["notes"][0]["body"]
         self.assertIn("| Повторное ревью | 🟠 Завершено частично |", body)
         self.assertIn("| Threads | ✅ Все прежние треды ревьюера закрыты |", body)
-        self.assertIn("| Delta | ❌ Проверка прервана |", body)
+        self.assertIn("| Series | ❌ Проверка прервана |", body)
         self.assertNotIn("a.c", body)
         self.item["version"] = version(22, head="third")
         self.start()
@@ -542,24 +543,24 @@ class PartialReview(unittest.TestCase):
             next_plan = self.review.review_passes(1, self.token, scope="standard")
         self.assertEqual(list(next_plan["carried_paths"]), ["a.c"])
 
-    def test_delta_only_review_requires_delta(self):
-        self.assertEqual(list(self.repeat(with_threads=False)), ["delta"])
+    def test_series_only_review_requires_series(self):
+        self.assertEqual(list(self.repeat(with_threads=False)), ["series"])
         with self.assertRaisesRegex(ValueError, "issued reviewer"):
             self.review.interrupt(1, self.token, "threads")
-        self.review.interrupt(1, self.token, "delta")
-        with self.assertRaisesRegex(ValueError, "missing reviewer results: delta"):
+        self.review.interrupt(1, self.token, "series")
+        with self.assertRaisesRegex(ValueError, "missing reviewer results: series"):
             self.complete()
         self.review.release(1, self.token)
-        self.assertEqual(self.start()["ready_roles"], ["delta"])
+        self.assertEqual(self.start()["ready_roles"], ["series"])
 
-    def test_four_threads_failures_leave_open_threads_and_end_automatic_retries(self):
+    def test_three_threads_failures_leave_open_threads_and_end_automatic_retries(self):
         self.repeat()
-        self.record("delta")
-        for attempt in range(1, 5):
+        self.record("series")
+        for attempt in range(1, 4):
             for _ in range(2):
                 step = self.review.interrupt(1, self.token, "threads")
                 self.assertEqual(step["interruptions"], {"threads": attempt})
-            if attempt < 4:
+            if attempt < 3:
                 self.assertEqual(step["next_action"], "stop")
                 with self.assertRaisesRegex(ValueError, "missing reviewer results: threads"):
                     self.complete()
@@ -574,27 +575,36 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(self.item["discussions"][0]["status"], "open")
         self.assertFalse(self.review.start(1)["claimed"])
         body = self.item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("❌ Исправления не подтверждены (4/4)", body)
+        self.assertIn("❌ Исправления не подтверждены (3/3)", body)
         self.item["version"] = version(22, head="third")
         self.start()
         step = self.review.review_passes(1, self.token, scope="standard")
         self.assertEqual(step["interruptions"], {})
-        self.assertCountEqual(step["ready_roles"], ["threads", "delta"])
+        self.assertCountEqual(step["ready_roles"], ["threads", "series"])
 
-    def test_both_interrupted_roles_end_at_four_and_preserve_pending_observations(self):
+    def test_both_interrupted_roles_end_at_six_and_preserve_pending_observations(self):
         access = self.repeat()
-        for attempt in range(4):
+        for attempt in range(6):
             self.review.interrupt(1, self.token, "threads")
-            if attempt == 3:
-                access["delta"].request("add", finding=OBSERVATION)
-            step = self.review.interrupt(1, self.token, "delta")
-            if attempt < 3:
+            if attempt == 5:
+                access["series"].request("add", finding=OBSERVATION)
+            step = self.review.interrupt(1, self.token, "series")
+            if attempt < 5:
                 self.review.release(1, self.token)
-                self.assertCountEqual(self.start()["ready_roles"], ["threads", "delta"])
+                self.assertCountEqual(self.start()["ready_roles"], ["threads", "series"])
                 access = self.issue()
-        self.assertEqual(step["waived_roles"], ["delta", "threads"])
+        self.assertEqual(step["waived_roles"], ["series", "threads"])
         with self.assertRaisesRegex(ValueError, "pending candidate decisions"):
             self.complete()
         decision = dict(status="rejected", reason="caller already checks lag")
-        self.review.decide(1, self.token, {"delta-1": decision})
+        self.review.decide(1, self.token, {"series-1": decision})
         self.assertEqual(self.complete()["completeness"], "partial")
+
+    def record_threads(self):
+        snap = self.review.show(1, self.token)
+        ids = snap["review_plan"]["passes"]["thread_ids"]
+        reports = {d["id"]: dict(status="unchanged", seen_at=d["seen_at"],
+                                 remaining="lag", evidence="lag guard missing")
+                   for d in snap["discussions"] if d["id"] in ids}
+        return self.review.review_passes(1, self.token, role="threads", agent="worker",
+                                         ids=[], thread_verdicts=reports)

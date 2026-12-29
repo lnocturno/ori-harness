@@ -5,6 +5,7 @@ import uuid
 
 import ori.mr.review.history as history
 import ori.mr.review.passes as mr_passes
+import ori.mr.review.plan as mr_plan
 from ori.mr.model import ReviewForge
 from ori.mr.review.messages import signed_finding
 from ori.mr.state import digest
@@ -186,18 +187,76 @@ class ThreadJournal:
             self.observe_thread(item, key, "missing", [])
         return threads
 
+    def new_assignments(self, item, plan):
+        """Assign registered open roots, excluding our own unchanged publication."""
+        published = self.findings.published_discussions(item["iid"], item["version"])
+        initial = self.initial_roots(item["iid"])
+        fresh = published & initial
+        return sorted(d["id"] for d in item["discussions"]
+                      if d["agent_created"] and d["status"] == "open"
+                      and d["id"] not in fresh
+                      and (plan["action"] != "follow_up"
+                           or d["id"] in item["changed_agent_threads"] and d["verdict"] is None))
+
+    @staticmethod
+    def pin_assignments(item, passes):
+        seen = passes.setdefault("thread_seen", {})
+        for d in item["discussions"]:
+            if d["id"] in passes["thread_ids"]:
+                seen[d["id"]] = d["seen_at"]
+
+    def refresh_assignments(self, item, plan):
+        """Spend standalone retries only on snapshots that still have a budget."""
+        passes = plan["passes"]
+        open_ids = set(self.new_assignments(item, plan))
+        seen = passes.get("thread_seen", {})
+        changed = {d["id"] for d in item["discussions"] if d["id"] in open_ids
+                   and d["verdict"] is None and d["seen_at"] != seen.get(d["id"])}
+        if not changed and "threads" in passes["results"]:
+            return
+
+        failures = passes.get("thread_failures", {})
+        targets = set(passes.get("thread_ids", ())) & open_ids
+        if plan["action"] == "follow_up" or not (
+            set(mr_plan.next_step(plan)["pending_roles"]) - {"threads"}
+        ):
+            targets = {tid for tid in targets if failures.get(tid, 0) < mr_plan.THREAD_LIMIT}
+        if not changed:
+            if targets:
+                passes["thread_ids"] = sorted(targets)
+            return
+        if prior := passes["results"].pop("threads", None):
+            for tid, verdict in prior["thread_verdicts"].items():
+                if tid not in changed:
+                    passes.setdefault("rechecked", {})[tid] = verdict["status"]
+            passes.setdefault("in_progress", {})["threads"] = prior
+            targets.clear()
+        if "threads" not in passes["required"]:
+            passes["required"].append("threads")
+        for tid in changed:
+            plan.get("rechecked", {}).pop(tid, None)
+            passes.get("rechecked", {}).pop(tid, None)
+            failures.pop(tid, None)
+        passes["thread_ids"] = sorted(targets | changed)
+        for key in ("interruptions", "issued_at", "recorded_at"):
+            passes.get(key, {}).pop("threads", None)
+        self.pin_assignments(item, passes)
+
+    def initial_roots(self, iid):
+        return {row[0] for row in self.db.execute(
+            "SELECT discussion FROM thread_reviews WHERE scope=? AND iid=? AND initial_root=1",
+            (self.scope, iid),
+        )}
+
     def threads_to_recheck(self, item, plan):
+        passes = plan.get("passes") or {}
+        receipt = passes.get("results", {}).get("threads")
         if plan["action"] == "follow_up":
-            assigned = item["changed_agent_threads"]
+            assigned = set(item["changed_agent_threads"])
         else:
-            passes = plan.get("passes") or {}
-            receipt = passes.get("results", {}).get("threads")
             assigned = set(passes.get("closed_thread_ids", ()))
             published = self.findings.published_discussions(item["iid"], item["version"])
-            initial = {row[0] for row in self.db.execute(
-                "SELECT discussion FROM thread_reviews WHERE scope=? AND iid=? AND initial_root=1",
-                (self.scope, item["iid"]),
-            )}
+            initial = self.initial_roots(item["iid"])
             assigned.update(published - initial)
             if receipt is not None:
                 assigned.update(passes["thread_ids"])
@@ -215,6 +274,11 @@ class ThreadJournal:
                                           (self.scope, item["iid"], key)).fetchone()
                     if row:
                         assigned.update(json.loads(row[0]))
+        if receipt is None:
+            assigned.difference_update(passes.get("thread_ids", ()))
+        for tid, count in passes.get("thread_failures", {}).items():
+            if count >= mr_plan.THREAD_LIMIT and tid not in passes.get("thread_ids", ()):
+                assigned.discard(tid)
         return sorted(d["id"] for d in item["discussions"] if d["id"] in assigned
                       and d["agent_created"] and d["status"] == "open" and d["verdict"] is None)
 

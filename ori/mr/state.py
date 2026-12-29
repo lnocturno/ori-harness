@@ -12,7 +12,7 @@ from pathlib import Path
 from ori.mr.model import digest, older
 from ori.mr.review.passes import completeness
 
-SCHEMA = 6
+SCHEMA = 7
 
 
 def state_file():
@@ -129,11 +129,12 @@ def mr_write(operation):
 
 
 def full_review_roles(checkpoint):
-    """Keep the original full pass names separate from each delta's own receipts."""
+    """Keep the initial file checks separate from the current assignments."""
     if checkpoint["reviewed_from"] is not None:
         return checkpoint.get("full_review_roles", [])
     passes = checkpoint["passes"] or {}
-    return [role for role in passes.get("required", ()) if role in passes["results"]]
+    return [role for role in passes.get("required", ())
+            if role in passes["results"] and role != "threads"]
 
 
 class ReviewJournal:
@@ -179,6 +180,14 @@ class ReviewJournal:
         if reviewed_from is not None and previous:
             data["full_review_roles"] = full_review_roles(previous)
         if kind == "reviewed":
+            # Keep comparing against the last accepted Series, even after several
+            # revisions that finished on Threads alone.
+            data["series_base"] = (passes or {}).get("series_base")
+            series = (passes or {}).get("results", {}).get("series")
+            if series and not series["coverage"].get("skipped"):
+                data["series_base"] = item["version"]
+            if passes and "initial_roles" in passes:
+                data["full_review_roles"] = passes["initial_roles"]
             data["reviewed_at"] = time.time()
         if "order" in item:
             data["order"] = item["order"]
