@@ -6,7 +6,7 @@ from pathlib import Path
 import projects
 from ori.common.cli import command, root
 
-from . import inventory, registry, status
+from . import inventory, registry, skills, status
 
 
 def bind(args):
@@ -28,6 +28,7 @@ def add_commands(group):
     group.epilog = """Examples:
   ori project list              Find a checkout and its automation settings
   ori project show scst         Inspect one registered project
+  ori project skills scst       Find relevant skills and descriptions
   ori project doctor .          Diagnose the current worktree
   ori project doctor --extended Inspect the installation and tools"""
 
@@ -48,6 +49,10 @@ def add_commands(group):
     info.set_defaults(view="ori.project.table.show")
     info.add_argument("name", nargs="?", help="registered project name")
     info.add_argument("--require", help="require a supported project capability")
+
+    catalog = command(actions, "skills", "Browse shared and project skills", skills.catalog)
+    catalog.set_defaults(view="ori.project.table.skills")
+    catalog.add_argument("name", nargs="?", help="filter by registered project")
 
     setup = command(actions, "bind", "Register a checkout and its project", bind)
     setup.add_argument("project", type=projects.project_argument,

@@ -220,3 +220,21 @@ def status(result):
         out.print(grid(("Project", "Branch", "HEAD", "Upstream", "Changed", "Untracked",
                         "Worktrees"), rows, right=(4, 5, 6), width=out.width))
     errors(out, projects)
+
+
+def skills(result):
+    out = console()
+    items = result["skills"]
+    context(out, ("Project", result["project"]), ("Skills", str(len(items))),
+            ("Installed", str(sum(item["state"] == "installed" for item in items))))
+    groups = {}
+    for item in items:
+        name = link(text(item["name"], "link"), Path(item["path"]).as_uri())
+        state = item["state"]
+        badge = text(state, "ready" if state == "installed" else "blocked")
+        groups.setdefault(item["group"], []).append((name, badge, item["description"] or "—"))
+    for name, rows in groups.items():
+        out.print(grid((name, "Installation", "Description"), rows, width=out.width))
+        out.print()
+    for name, detail in result["errors"].items():
+        out.print(text(f"{name}  {detail}", "warning"))
