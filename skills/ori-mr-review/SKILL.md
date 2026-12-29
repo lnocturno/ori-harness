@@ -115,7 +115,9 @@ Keep findings in the journal. Never invent a report for an unfinished role.
 ## Independent triage
 
 Run `ori mr review triage IID --token TOKEN --json` for new evidence, including
-before partial publication. Only on `dispatch` launch `task.dispatch` unchanged
+before partial publication. When triage is first on a repeat, use
+`--input-stdin` to supply the same `instructions` and optional `intent` as for
+`tasks` before dispatch. Only on `dispatch` launch `task.dispatch` unchanged
 as a fresh agent. Keep reviewer identities, models, prior verdicts and your
 recommendations private. On `wait` collect the existing assessor. Record success
 with `ori mr review record-triage IID ATTEMPT AGENT_ID --token TOKEN`.

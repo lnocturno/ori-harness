@@ -46,6 +46,23 @@ If the command fails, report the error to the coordinator and leave the
 pass pending. Never send a private observation to the project journal as
 a fallback.
 
+A separate [review assessor](MR_MONITOR.md#independent-assessment) can read
+the selected observations and record one verdict per assigned ID. Use
+`ori journal --assignment FILE show --remaining --json` for outstanding
+evidence. The full selection also includes read-only observations for
+comparison. Record a verdict as soon as the evidence supports it.
+
+```sh
+ori journal --assignment FILE assess O-3 confirmed --attribution introduced \
+    --reason "The new caller skips validation" --evidence "head:src/read.c:42"
+```
+
+Use `--discussion ID` for a confirmed cause covered by an existing thread.
+For another observation of the same cause use `duplicate --duplicate-of O-3`.
+Use `rejected` for a disproved observation and `pending` for missing evidence.
+Include the reason for every verdict and pinned evidence for each settled one.
+A review confirmation records attribution without assigning a tracking priority.
+
 Use `ori mr review journal IID --json` in the bound repository to inspect
 the evidence and decisions over successive reviews. This history belongs
 to the MR. An approved deferral to the project journal below links back to
