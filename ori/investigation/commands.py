@@ -99,7 +99,7 @@ def assigned(folder, grant, args, body):
     require(args.action != "reopen", "cannot reopen in an assignment")
     if args.action in PAGE_SIZES:
         require(not any((args.all, args.closed, args.assessment, args.run,
-                         args.priority, args.source)), "selection already pinned")
+                         args.priority, args.source, args.mr)), "selection already pinned")
     auditor = role == "auditor"
     if args.action == "assess" or getattr(args, "remaining", False):
         require(role == "assessor" or review_assessor, "only assessors can record decisions")

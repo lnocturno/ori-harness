@@ -248,6 +248,7 @@ class Review(Claims):
             plan = dict(
                 action=action,
                 plan_id=unfinished if unfinished and not again else uuid.uuid4().hex,
+                request_url=item["web_url"].rstrip("/"),
                 reviewed_from=since,
                 version=item["version"],
                 worker=worker or owner.get("worker"),

@@ -1,6 +1,8 @@
 """Exercise the shared review workflow without a platform client."""
 
 import copy
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -16,6 +18,8 @@ from tests.cli.mr_database import journal, submit, transport
 
 class ReviewContractTest(unittest.TestCase):
     def setUp(self):
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, XDG_CONFIG_HOME=home, XDG_STATE_HOME=home))
         self.db = self.enterContext(journal())
         self.forge = Mock(spec=ReviewForge, scope="service/host/repo/account",
                          user_id="account", project="repo", repo=Path("."))
@@ -31,6 +35,7 @@ class ReviewContractTest(unittest.TestCase):
             target_repository="host/repo", target_branch="main",
         )
         self.item = dict(iid=1, draft=False, state="open", version=self.version,
+                         web_url="https://host/repo/requests/1",
                          author=dict(id="author"), discussions=[], ci=None, diff=self.version)
         self.forge.review_snapshot.side_effect = self.snapshot
         self.forge.discussion_snapshot.side_effect = self.snapshot

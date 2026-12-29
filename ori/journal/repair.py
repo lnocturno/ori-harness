@@ -40,8 +40,13 @@ def finding(item):
                              if k in decision}
         observations.append(row)
     if observations:
-        keys = ("id", "project", "priority", "version")
-        return dict({k: item[k] for k in keys}, observations=observations,
+        # A discussion refresh can change the effective decision without
+        # appending to finding_history. Pin all links, including excluded ones.
+        decisions = {o["id"]: o.get("effective_assessment", {}).get("id")
+                     for o in item["observations"]}
+        version = dict(history=item["version"], assessments=decisions)
+        return dict(id=item["id"], project=item["project"], priority=item["priority"],
+                    version=version, observations=observations,
                     path=observations[0]["path"], title=observations[0]["title"])
 
 
