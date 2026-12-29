@@ -228,6 +228,9 @@ def record(review, iid, token, attempt, agent):
         raise ValueError("stale or unknown triage attempt")
     saved = plan["passes"]
     task = plan["assessor"]
+    participants = set(saved.get("assessors", ()))
+    participants.update(r["agent"] for r in saved["results"].values())
+    participants.update(r["agent"] for r in saved.get("carried_candidates", {}).values())
     agent = agent.strip()
     model = issued_model(task, agent)
     try:
@@ -235,7 +238,9 @@ def record(review, iid, token, attempt, agent):
                                       verify=True)
         mismatch = False
     except runs.InvalidChildSelector:
-        raise
+        if agent not in participants:
+            raise
+        mismatch = True
     except runs.ChildUnavailable:
         # Keep the original grant and checkpoints available for a verified retry.
         with review.db:
@@ -245,9 +250,7 @@ def record(review, iid, token, attempt, agent):
         raise
     except ValueError:
         mismatch = True
-    reused = (mismatch or not agent or agent in saved.get("assessors", ())
-              or any(r["agent"] == agent for r in saved["results"].values())
-              or any(r["agent"] == agent for r in saved.get("carried_candidates", {}).values()))
+    reused = mismatch or not agent or agent in participants
     if reused or (model and model != saved["triage_profile"]["model"]):
         # A later release must never import a known ineligible assessor's checkpoints.
         with review.db:

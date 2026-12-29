@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,10 @@ from unittest.mock import patch
 from ori.agents.kimi import session
 from ori.common.git import CheckError
 from ori.investigation import journal as private
-from ori.mr.review import publication, tasks, workspace
+from ori.journal import database, query, repair, store
+from ori.mr.forge import github_threads
+from ori.mr.review import publication, tasks, triage, workspace
+from ori.mr.review.messages import Messages
 from ori.mr.review.session import Review
 from tests.cli.mr_database import assess, journal, submit
 from tests.cli.test_mr_github import INLINE, MESSAGES, Fixture
@@ -85,6 +89,387 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         self.assertFalse((self.home / "other").exists())
         return json.loads(result.stdout)
+
+    def record_triage(self, task):
+        return triage.record(self.review, 1, self.token, task["attempt"],
+                             "/root/" + task["dispatch"]["task_name"])
+
+    def triage(self):
+        return triage.prepare(self.review, 1, self.token, fixture("app"))
+
+    def test_empty_selection_and_independent_prompt(self):
+        with patch("ori.mr.review.triage.planner.issue") as issue:
+            self.assertNotIn("task", self.triage())
+            issue.assert_not_called()
+        self.review.release(1, self.token)
+        self.token = self.review.start(1, 20, again=True)["token"]
+        self.review.review_passes(1, self.token, scope="standard")
+        request = "Verify ordering.\nKeep this wording."
+        batch = tasks.prepare(self.review, 1, self.token, fixture("app"),
+                              dict(instructions=request, intent="My preferred outcome"))
+        task = next(t for t in batch["tasks"] if t["role"] == "code")
+        key = self.cli(task["assignment"], "add", finding=OBSERVATION)["id"]
+        submit(self.review, 1, self.token, role="code", ids=[key], agent="private-reviewer",
+               models=["private-model"], coverage=dict(reviewed=["a.c"]))
+        pos = dict(new_path="a.c", new_line=4, base_sha="a", head_sha="b")
+        self.item["discussions"].append(dict(id="match", status="open",
+                                             notes=[note(1, 2, position=pos)]))
+        task = self.triage()["task"]
+        self.assertEqual(self.triage(), dict(next_action="wait", task=task))
+        self.assertEqual(task["dispatch"]["fork_turns"], "none")
+        self.assertEqual(task["dispatch"]["model"], "gpt-6.3-astra")
+        self.assertEqual(task["dispatch"]["reasoning_effort"], "xhigh")
+        prompt = Path(task["prompt"]).read_text()
+        self.assertIn(json.dumps(request), prompt)
+        context = json.loads(prompt.splitlines()[-1])
+        self.assertEqual(context["discussions"][0]["notes"][0]["position"],
+                         dict(new_path="a.c", new_line=4, base="a", head="b"))
+        self.assertIn("page 1 of --remaining", prompt)
+        self.assertIn(json.dumps(self.item["version"]), prompt)
+        grant = task["assignment"]
+        snapshot = self.cli(grant, "show")
+        self.assertEqual(snapshot["items"][0]["evidence"], OBSERVATION["evidence"])
+        for secret in ("private-reviewer", "private-model", "My preferred outcome", self.token):
+            self.assertNotIn(secret, prompt + json.dumps(snapshot))
+        self.cli(grant, "add", finding=OBSERVATION, expected=1)
+        self.cli(grant, "assess", "O-1", "confirmed", "--reason", "No attribution", expected=1)
+        self.cli(grant, "assess", "O-1", "confirmed", "--reason", "Missing guard",
+                 "--attribution", "introduced", "--evidence", "head:a.c:4")
+        with self.assertRaisesRegex(ValueError, "independent agent"):
+            triage.record(self.review, 1, self.token, task["attempt"], "private-reviewer")
+        self.assertFalse(Path(grant).exists())
+        self.assertEqual(self.triage()["task"]["versions"], ["O-1"])
+
+    def test_github_assessor_sees_original_and_mapped_lines(self):
+        api = Fixture()
+        raw = api.api("pulls/1/comments", payload=dict(
+            path="a.c", line=4, side="RIGHT", body="Check the guard.", commit_id="old",
+        ))
+        raw["line"] = 12
+        thread = dict(id="mapped", status="open", notes=[github_threads.comment(raw)])
+        item = dict(self.item, discussions=[thread])
+        prompt = triage.prompt(self.review, fixture("app"), item, {}, self.home / "grant")
+        context = json.loads(prompt.splitlines()[-1])
+        mapped, = context["discussions"][0]["notes"]
+        self.assertEqual((mapped["position"]["line"], mapped["current_line"]), (4, 12))
+
+    def test_assessor_path_cannot_reuse_a_reviewer_recorded_by_id(self):
+        key = self.request(self.access["code"], "add", finding=OBSERVATION)["id"]
+        self.record("code", key)
+        task = self.triage()["task"]
+        with patch.object(triage.runs, "dispatched_child", return_value="code") as resolve:
+            with self.assertRaisesRegex(ValueError, "independent agent"):
+                triage.record(self.review, 1, self.token, task["attempt"], "/root/code_child")
+        resolve.assert_called_once_with(task["coordinator"], "/root/code_child",
+                                        task["dispatch"]["task_name"], verify=True)
+        self.assertFalse(Path(task["assignment"]).exists())
+
+    def test_unavailable_child_lookup_cannot_authorize_an_unmatched_assessor(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        with patch.object(triage.threads, "current_thread", return_value="parent"):
+            task = self.triage()["task"]
+        self.cli(task["assignment"], "assess", "O-1", "rejected",
+                 "--reason", "guard present", "--evidence", "head:a.c:1")
+        with patch.object(triage.runs.state, "reader", side_effect=sqlite3.Error):
+            with self.assertRaisesRegex(ValueError, "independent agent"):
+                triage.record(self.review, 1, self.token, task["attempt"], "/root/code_other")
+        self.assertFalse(Path(task["assignment"]).exists())
+        self.assertEqual(self.triage()["task"]["versions"], ["O-1"])
+
+    def test_retry_after_child_lookup_failure_keeps_the_same_assessment(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        with patch.object(triage.threads, "current_thread", return_value="parent"):
+            task = self.triage()["task"]
+        selector = "abb24245-f2ff-4246-829b-e27a955fa7d9"
+        self.cli(task["assignment"], "assess", "O-1", "rejected",
+                 "--reason", "guard present", "--evidence", "head:a.c:1")
+        with patch.object(triage.runs.state, "reader", side_effect=sqlite3.Error):
+            with self.assertRaisesRegex(ValueError, "issued child"):
+                triage.record(self.review, 1, self.token, task["attempt"], selector[:10])
+            with self.assertRaisesRegex(CheckError, "cannot verify"):
+                triage.record(self.review, 1, self.token, task["attempt"], selector)
+        self.assertTrue(Path(task["assignment"]).exists())
+        self.assertEqual(self.triage()["task"]["attempt"], task["attempt"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM assessments").fetchone()[0], 0)
+        with patch.object(triage.runs, "dispatched_child", return_value=selector):
+            triage.record(self.review, 1, self.token, task["attempt"], selector)
+        self.assertFalse(Path(task["assignment"]).exists())
+        self.assertEqual(self.db.execute("SELECT count(*) FROM assessments").fetchone()[0], 1)
+
+    def test_malformed_assessor_selectors_cannot_bypass_an_unavailable_lookup(self):
+        with patch.object(triage.runs.state, "reader", side_effect=sqlite3.Error):
+            for value in ("assessor", "abcde123-1234", "triage_123"):
+                with self.assertRaises(ValueError):
+                    triage.runs.dispatched_child("parent", value, "triage_123", verify=True)
+            path = "/root/triage_123"
+            self.assertEqual(triage.runs.dispatched_child("parent", path, "triage_123",
+                                                         verify=True), path)
+
+    def test_record_uses_model_from_the_issuing_coordinator(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        with patch.object(triage.threads, "current_thread", return_value="parent"):
+            task = self.triage()["task"]
+        self.cli(task["assignment"], "assess", "O-1", "rejected",
+                 "--reason", "guard present", "--evidence", "head:a.c:1")
+        selector = "abb24245-f2ff-4246-829b-e27a955fa7d9"
+
+        def turn(owner, agent):
+            if (owner, agent) == ("parent", selector):
+                return "completed", "other"
+
+        with (
+            patch.object(triage.threads, "current_thread", return_value=None),
+            patch.object(triage.runs, "dispatched_child", return_value=selector),
+            patch.object(triage.runs, "reviewer_turn", side_effect=turn),
+            self.assertRaisesRegex(ValueError, "independent agent"),
+        ):
+            triage.record(self.review, 1, self.token, task["attempt"], selector)
+        self.assertEqual(self.triage()["task"]["versions"], ["O-1"])
+
+    def test_release_preserves_a_reroute_seen_before_identity_lookup_failed(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        task = self.triage()["task"]
+        self.cli(task["assignment"], "assess", "O-1", "rejected",
+                 "--reason", "guard present", "--evidence", "head:a.c:1")
+        selector = "abb24245-f2ff-4246-829b-e27a955fa7d9"
+        with (
+            patch.object(triage.runs, "reviewer_turn", return_value=("completed", "other")),
+            patch.object(triage.runs, "dispatched_child", side_effect=triage.runs.ChildUnavailable),
+            self.assertRaises(triage.runs.ChildUnavailable),
+        ):
+            triage.record(self.review, 1, self.token, task["attempt"], selector)
+        with (patch.object(triage.runs, "reviewer_turn", return_value=None),
+              patch.object(triage.runs, "dispatched_child", return_value=selector)):
+            self.review.release(1, self.token)
+        self.start()
+        self.assertEqual(self.triage()["task"]["versions"], ["O-1"])
+
+    def test_release_skips_checkpoints_from_a_rerouted_assessor(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        task = self.triage()["task"]
+        self.cli(task["assignment"], "assess", "O-1", "rejected",
+                 "--reason", "guard present", "--evidence", "head:a.c:1")
+        path = "/root/" + task["dispatch"]["task_name"]
+        with patch.object(triage.runs, "reviewer_turn", side_effect=lambda _, name:
+                          ("completed", "other") if name == path else None):
+            self.review.release(1, self.token)
+        self.assertFalse(Path(task["assignment"]).exists())
+        self.start()
+        self.assertEqual(self.triage()["task"]["versions"], ["O-1"])
+
+    def test_missing_assessor_directory_does_not_block_reassignment(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        task = self.triage()["task"]
+        shutil.rmtree(Path(task["assignment"]).parent)
+        self.review.interrupt(1, self.token, task["attempt"])
+        first = task["assignment"]
+        task = self.triage()["task"]
+        shutil.rmtree(Path(task["assignment"]).parent)
+        result = self.review.release(1, self.token)
+        self.assertIn("triage", result["checkpoint_errors"])
+        warnings = self.start()["review_plan"]["recovery_warnings"]
+        self.assertEqual([w["assignment"] for w in warnings], [first, task["assignment"]])
+        for path in (first, task["assignment"]):
+            diagnostic = Path(path).parent.parent / (Path(path).stem + ".errors.json")
+            self.assertTrue(diagnostic.exists())
+        self.assertEqual(self.triage()["task"]["versions"], ["O-1"])
+
+    def test_duplicate_chain_leaves_the_last_observation_editable(self):
+        for cause in ("one", "two", "three"):
+            self.request(self.access["code"], "add", finding=dict(OBSERVATION, cause=cause))
+        task = self.triage()["task"]
+        grant = task["assignment"]
+        args = ("--reason", "same path", "--evidence", "head:a.c:4")
+        self.cli(grant, "assess", "O-1", "confirmed", "--attribution", "introduced", *args)
+        self.cli(grant, "assess", "O-2", "duplicate", "--duplicate-of", "O-1", *args)
+        self.cli(grant, "assess", "O-3", "duplicate", "--duplicate-of", "O-2", *args, expected=1)
+        remaining, = self.cli(grant, "list", "--remaining")["items"]
+        self.assertEqual(remaining["id"], "O-3")
+        self.cli(grant, "assess", "O-3", "duplicate", "--duplicate-of", "O-1", *args)
+        self.record_triage(task)
+
+    def test_project_and_review_can_choose_different_duplicate_primaries(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        assess(self.review, self.token)
+        self.request(self.access["code"], "add", finding=dict(OBSERVATION, cause="second"))
+        task = self.triage()["task"]
+        with self.db:
+            store.assess(self.db, "O-1", "duplicate", "updated evidence", duplicate_of="O-2")
+        self.cli(task["assignment"], "assess", "O-2", "duplicate", "--duplicate-of", "O-1",
+                 "--reason", "same path", "--evidence", "head:a.c:4")
+        result = self.record_triage(task)
+        self.assertEqual(result["assessments"]["O-2"]["duplicate_of"], "O-1")
+        self.assertNotIn("task", self.triage())
+        self.assertTrue(store.duplicate_cycle(self.db, 2, 1))
+        self.assertFalse(store.duplicate_cycle(self.db, 1, 2))
+
+    def test_rejection_on_a_new_head_keeps_the_registered_branch_repair(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        assess(self.review, self.token)
+        with patch.object(database, "path", return_value=self.home / "journal"):
+            with database.connect("app", write=True) as db:
+                store.assess(db, "O-1", "confirmed", "Verified on main", priority="high")
+        self.review.release(1, self.token)
+        self.item["version"] = version(21, head="fixed-only-on-pr")
+        self.start()
+        self.review.review_passes(1, self.token, scope="standard")
+        outcome = assess(self.review, self.token, {"O-1": dict(verdict="rejected")})
+        self.assertEqual(outcome["assessments"]["O-1"]["verdict"], "rejected")
+        with patch("ori.journal.database.path", return_value=self.home / "journal"):
+            item, = query.select(["a.c"], project="app", repair=True)
+        evidence, = repair.finding(item)["observations"]
+        self.assertEqual(evidence["assessment"]["reason"], "Verified on main")
+
+    def test_duplicate_reference_and_primary_reversal_after_push(self):
+        for cause in ("one", "two"):
+            self.request(self.access["code"], "add", finding=dict(OBSERVATION, cause=cause))
+        assess(self.review, self.token, {"O-2": dict(verdict="duplicate", duplicate_of="O-1")})
+        self.request(self.access["code"], "add", finding=dict(OBSERVATION, cause="three"))
+        task = self.triage()["task"]
+        args = ("--reason", "same path", "--evidence", "head:a.c:4")
+        self.cli(task["assignment"], "assess", "O-3", "duplicate", "--duplicate-of", "O-2",
+                 *args, expected=1)
+        self.cli(task["assignment"], "assess", "O-3", "rejected", *args)
+        self.record_triage(task)
+        self.item["version"] = version(21, head="next")
+        self.review.release(1, self.token)
+        self.start()
+        self.review.review_passes(1, self.token, scope="standard")
+        result = assess(self.review, self.token,
+                        {"O-1": dict(verdict="duplicate", duplicate_of="O-2")})
+        self.assertEqual(result["assessments"]["O-1"]["duplicate_of"], "O-2")
+        self.assertEqual(result["assessments"]["O-2"]["verdict"], "confirmed")
+        self.item["version"] = version(22, head="later")
+        self.review.release(1, self.token)
+        self.start()
+        self.review.review_passes(1, self.token, scope="standard")
+        grant = self.triage()["task"]["assignment"]
+        self.cli(grant, "assess", "O-1", "confirmed", "--attribution", "introduced", *args)
+        self.cli(grant, "assess", "O-2", "duplicate", "--duplicate-of", "O-1", *args)
+        self.review.release(1, self.token)
+        saved = self.review.state.current_claim(1)[1]["passes"]
+        self.assertEqual(saved["assessments"]["O-2"]["duplicate_of"], "O-1")
+
+    def test_interrupted_assessor_recovers_only_unfinished_observations(self):
+        for cause in ("one", "two", "three"):
+            self.request(self.access["code"], "add", finding=dict(OBSERVATION, cause=cause))
+        task = self.triage()["task"]
+        grant = task["assignment"]
+        self.cli(grant, "assess", "O-1", "rejected", "--reason", "guard present",
+                 "--evidence", "head:a.c:1")
+        self.cli(grant, "assess", "O-2", "confirmed", "--reason", "same path",
+                 "--attribution", "introduced", "--evidence", "head:a.c:4",
+                 "--discussion", "mistyped", expected=1)
+        with self.assertRaisesRegex(ValueError, "remaining"):
+            self.record_triage(task)
+        self.review.interrupt(1, self.token, task["attempt"])
+        self.assertFalse(Path(grant).exists())
+        retry = self.triage()["task"]
+        self.assertEqual(retry["versions"], ["O-2", "O-3"])
+        grant = retry["assignment"]
+        self.assertNotIn("guard present", json.dumps(self.cli(grant, "show")))
+        self.cli(grant, "assess", "O-1", "pending", "--reason", "reference", expected=1)
+        self.cli(grant, "assess", "O-2", "confirmed", "--reason", "reachable",
+                 "--attribution", "introduced", "--evidence", "head:a.c:3")
+        self.review.release(1, self.token)
+        self.start()
+        last = self.triage()["task"]
+        self.assertEqual(last["versions"], ["O-3"])
+        with self.assertRaisesRegex(ValueError, "stale"):
+            triage.record(self.review, 1, self.token, retry["attempt"], "expired")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM assessments").fetchone()[0], 2)
+
+    def test_assessment_is_required_and_public_policy_cannot_relabel_a_defect(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        snap = self.review.show(1, self.token)
+
+        def confirm(payload):
+            publication.confirm(self.review, 1, self.token, snap["discussion_at"], "O-1",
+                                "Allowed", payload)
+
+        with self.assertRaisesRegex(ValueError, "independent confirmation"):
+            confirm(DRAFT)
+        assess(self.review, self.token, {"O-1": dict(verdict="pending")})
+        with self.assertRaisesRegex(ValueError, "independent confirmation"):
+            confirm(DRAFT)
+        assess(self.review, self.token, {"O-1": dict(attribution="preexisting")})
+        self.review.messages = Messages("en", allowed_attributions=["introduced", "worsened"])
+        with self.assertRaisesRegex(ValueError, "attribution conflicts"):
+            confirm(dict(finding=dict(DRAFT["finding"], attribution="introduced")))
+        with self.assertRaisesRegex(ValueError, "public attribution"):
+            confirm(DRAFT)
+        self.review.decide(1, self.token, {"O-1": dict(status="private", reason="Out of scope")})
+        entry = self.review.journal(1)["entries"]["O-1"]["history"][0]
+        self.assertEqual(entry["assessment"]["verdict"], "confirmed")
+        self.assertEqual(entry["assessment"]["attribution"], "preexisting")
+        self.assertEqual(entry["decision"]["status"], "private")
+        self.assertEqual(self.item["discussions"], [])
+
+    def test_uncertain_publication_retry_obeys_current_policy(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        assess(self.review, self.token, {"O-1": dict(attribution="preexisting")})
+        self.confirm()
+        with patch.object(self.api, "create_thread", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                publication.publish_ready(self.review, 1, self.token)
+        marker = self.review.show(1, self.token)["pending_publications"][0]["marker"]
+        self.review.messages = Messages("en", allowed_attributions=["introduced", "worsened"])
+        with self.assertRaisesRegex(ValueError, "public attribution"):
+            publication.publish_ready(self.review, 1, self.token, retry=marker)
+        self.review.messages = Messages("en")
+        with self.assertRaisesRegex(ValueError, "language changed"):
+            publication.publish_ready(self.review, 1, self.token, retry=marker)
+        self.assertEqual(self.item["discussions"], [])
+
+    def test_changed_reference_requeues_its_dependents_and_keeps_other_decisions(self):
+        thread = dict(id="human", status="open", notes=[note(1, 2)])
+        self.item["discussions"].append(thread)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        args = ("--reason", "same path", "--evidence", "head:a.c:4")
+        task = self.triage()["task"]
+        self.cli(task["assignment"], "assess", "O-1", "confirmed", "--discussion", "human",
+                 "--attribution", "introduced", *args)
+        self.record_triage(task)
+        for cause in ("another", "unrelated"):
+            self.request(self.access["code"], "add", finding=dict(OBSERVATION, cause=cause))
+        task = self.triage()["task"]
+        self.cli(task["assignment"], "assess", "O-2", "duplicate", "--duplicate-of", "O-1", *args)
+        self.cli(task["assignment"], "assess", "O-3", "rejected", *args)
+        thread["notes"].append(note(2, 2))
+        result = self.record_triage(task)
+        self.assertEqual(list(result["assessments"]), ["O-3"])
+        self.assertEqual(self.triage()["task"]["versions"], ["O-1", "O-2"])
+
+    def test_triage_can_pin_the_repeat_brief_before_issuing_reviewers(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        self.review.release(1, self.token)
+        self.token = self.review.start(1, 20, again=True)["token"]
+        self.review.review_passes(1, self.token, scope="standard")
+        inputs = dict(instructions="Repeat the ownership analysis.")
+        task = triage.prepare(self.review, 1, self.token, fixture("app"), inputs)["task"]
+        self.assertIn(inputs["instructions"], Path(task["prompt"]).read_text())
+        self.cli(task["assignment"], "assess", "O-1", "rejected", "--reason", "unrelated",
+                 "--evidence", "head:a.c:1")
+        self.record_triage(task)
+        batch = tasks.prepare(self.review, 1, self.token, fixture("app"), inputs)
+        self.assertEqual(batch["next_action"], "dispatch")
+
+    def test_discussion_changes_during_triage_reopen_only_the_affected_group(self):
+        thread = dict(id="human", status="open", notes=[note(1, 2)])
+        self.item["discussions"].append(thread)
+        for cause in ("one", "two", "three"):
+            self.request(self.access["code"], "add", finding=dict(OBSERVATION, cause=cause))
+        task = self.triage()["task"]
+        grant = task["assignment"]
+        args = ("--reason", "same path", "--evidence", "head:a.c:4")
+        self.cli(grant, "assess", "O-1", "confirmed", "--discussion", "human",
+                 "--attribution", "introduced", *args)
+        self.cli(grant, "assess", "O-2", "duplicate", "--duplicate-of", "O-1", *args)
+        self.cli(grant, "assess", "O-3", "rejected", *args)
+        thread["notes"].append(note(2, 2))
+        result = self.record_triage(task)
+        self.assertEqual(list(result["assessments"]), ["O-3"])
+        self.assertEqual(self.triage()["task"]["versions"], ["O-1", "O-2"])
 
     def test_cli_writes_only_to_the_assigned_journal(self):
         code = self.files["code"]
@@ -350,6 +735,11 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(len(self.item["discussions"]), 1)
         history = self.review.journal(1)["entries"]["O-1"]["history"]
         self.assertEqual([r["decision"]["status"] for r in history], ["confirmed", "pending"])
+        self.assertNotIn("assessment", history[1])
+        task = self.triage()["task"]
+        self.assertEqual(task["versions"], ["O-1"])
+        source, = self.cli(task["assignment"], "show")["items"]
+        self.assertEqual(source["version"], version(20))
 
     def test_new_reviewer_model_does_not_change_finding_identity(self):
         self.request(self.access["code"], "add", finding=OBSERVATION)
@@ -538,6 +928,13 @@ class PartialReview(unittest.TestCase):
         with patch("ori.mr.review.anchors.unique_line", return_value=1):
             publication.confirm(review, 1, token, snap["discussion_at"], "O-1",
                                 "Verified", INLINE)
+            with patch("ori.mr.review.anchors.unique_line", return_value=None):
+                with self.assertRaisesRegex(ValueError, "placement changed"):
+                    publication.publish_ready(review, 1, token)
+            self.assertFalse(api.writes)
+            self.assertEqual(api.comments, [])
+            self.assertEqual(api.issues, [])
+            self.assertFalse(review.show(1, token)["pending_publications"])
             api.lose_response = True
             with self.assertRaises(TimeoutError):
                 publication.publish_ready(review, 1, token)
