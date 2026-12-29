@@ -10,6 +10,8 @@ from ori.agents.codex import state as codex
 from ori.mr import inventory
 from ori.mr import state as journal
 from ori.mr.forge import bind
+from ori.mr.review.candidates import candidates
+from ori.mr.review.plan import role_of
 from ori.mr.review.session import Claims, Review, StaleReview
 from ori.mr.review.tasks import ROLES
 from ori.project import registry
@@ -164,7 +166,7 @@ def reconcile_review(row, job, info, ended_roles):
     if passes := plan.get("passes"):
         info["progress"] = dict(
             completed=list(passes["results"]), required=len(passes["required"]),
-            candidates=len(passes.get("ids", {})), ready=bool(passes.get("ready")),
+            candidates=sum(1 for _ in candidates(passes)), ready=bool(passes.get("ready")),
             published=sum(d["status"] == "published"
                           for d in passes.get("decisions", {}).values()),
             note_due=bool(passes.get("note_due")),
@@ -182,7 +184,7 @@ def finish(db, row, turn, terminal, *, turns=()):
     info = store.attempt(row)
     reason = interruption(row["reason"], terminal)
     if row["started"] and job.kind == "review":
-        ended_roles = {t["role"] for t in turns if t["role"] in ROLES}
+        ended_roles = {t["role"] for t in turns if role_of(t["role"]) in ROLES}
         receipt = reconcile_review(row, job, info, ended_roles)
         if receipt:
             info["review"] = receipt
@@ -214,7 +216,7 @@ def review_turns(results):
         else:
             parent, _, name = path.rpartition("/")
             name = name.partition("_")[0]
-            role = name if parent == "/root" and name in ROLES else "other"
+            role = name if parent == "/root" and role_of(name) in ROLES else "other"
         turns.append(dict(role=role, **result))
     return turns
 

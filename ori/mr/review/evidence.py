@@ -9,9 +9,9 @@ def observe(plan, role, models=None):
     task = plan.get("issued", {}).get(role)
     if not task:
         return
-    name = task["dispatch"]["task_name"]
+    name = task.get("dispatch", {}).get("task_name")
     turn = None
-    if not models:
+    if name and not models:
         turn = runs.reviewer_turn(plan.get("coordinator"), "/root/" + name)
         if turn and turn[1]:
             try:
@@ -20,9 +20,11 @@ def observe(plan, role, models=None):
                 # A non-public runtime label must not block a journal write.
                 models = []
     attempts = plan["passes"].setdefault("attempts", {})
-    attempt = attempts.setdefault(name, dict(role=role, models=[], entries=[]))
+    attempt = attempts.setdefault(task["attempt"], dict(role=role, models=[], entries=[]))
+    passes = plan["passes"]
+    report = passes["results"].get(role) or passes.get("in_progress", {}).get(role)
     attempt["entries"] = [
-        plan["passes"]["ids"][f"{role}-{index + 1}"]
+        report["ids"][index]
         for index in plan.get("receipts", {}).get(role, {}).values()
     ]
     if models:
@@ -41,9 +43,8 @@ def entry_models(identity, attempts, report):
 def finding_models(passes, key):
     if carried := passes.get("carried_candidates", {}).get(key):
         return carried["models"]
-    role = key.partition("-")[0]
-    return entry_models(passes["ids"][key], passes.get("attempts", {}).values(),
-                        passes["results"].get(role, {}))
+    report = next((r for r in passes["results"].values() if key in r["ids"]), {})
+    return entry_models(key, passes.get("attempts", {}).values(), report)
 
 
 def progress(plan, pending):

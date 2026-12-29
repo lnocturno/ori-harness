@@ -8,7 +8,7 @@ from rich.text import Text
 
 from ori.agents import chats
 from ori.mr import status
-from ori.mr.review.plan import attempt_limit
+from ori.mr.review.plan import attempt_limit, role_of
 from ori.mr.review.tasks import ROLES
 from ori.ui.console import clean, console, link, text
 from ori.ui.status import STATES, mark
@@ -385,7 +385,7 @@ def role_mark(check, count):
             label.append(text(count, "muted"))
         return label
     limit = check.get("limit") or attempt_limit(check["role"], {})
-    if check["role"] == "threads" and count >= limit:
+    if role_of(check["role"]) == "threads" and count >= limit:
         if check["running"]:
             return text(f"↻{count}", "running")
         if not check.get("waived"):
@@ -406,10 +406,12 @@ def role_mark(check, count):
 
 
 def role_marks(review):
-    roles = {r["role"]: r for r in review["roles"] if review.get("current", True)}
     for role in ROLES:
-        if role in roles:
-            yield role_mark(roles[role], review.get("interruptions", {}).get(role, 0))
+        slots = [r for r in review["roles"] if role_of(r["role"]) == role]
+        if slots and review.get("current", True):
+            check = max(slots, key=lambda r: (r.get("running", False), not r["complete"],
+                                              r.get("interrupted", False), r.get("partial", False)))
+            yield role_mark(check, review.get("interruptions", {}).get(check["role"], 0))
         else:
             yield text("✓" if role in review.get("previous_roles", ()) else "—", "muted")
 

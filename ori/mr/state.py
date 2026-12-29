@@ -11,7 +11,8 @@ from pathlib import Path
 from ori.common.git import CheckError
 from ori.journal import database
 from ori.mr.model import LINEAGE, digest, older
-from ori.mr.review.passes import completeness
+from ori.mr.review.passes import completeness, coverage_for
+from ori.mr.review.plan import role_of
 from ori.storage import paths
 
 
@@ -61,8 +62,8 @@ def full_review_roles(checkpoint):
     if checkpoint["reviewed_from"] is not None:
         return checkpoint.get("full_review_roles", [])
     passes = checkpoint["passes"] or {}
-    return [role for role in passes.get("required", ())
-            if role in passes["results"] and role != "threads"]
+    return list(dict.fromkeys(role_of(slot) for slot in passes.get("required", ())
+                              if slot in passes["results"] and role_of(slot) != "threads"))
 
 
 class ReviewJournal:
@@ -145,8 +146,10 @@ class ReviewJournal:
             # Keep comparing against the last accepted Series, even after several
             # revisions that finished on Threads alone.
             data["series_base"] = (passes or {}).get("series_base")
-            series = (passes or {}).get("results", {}).get("series")
-            if series and not series["coverage"].get("skipped"):
+            series = coverage_for(passes, role="series")
+            if (series and not series["unreviewed"]
+                    and all(s in passes["results"] for s in passes["required"]
+                            if role_of(s) == "series")):
                 data["series_base"] = item["version"]
             if passes and "initial_roles" in passes:
                 data["full_review_roles"] = passes["initial_roles"]

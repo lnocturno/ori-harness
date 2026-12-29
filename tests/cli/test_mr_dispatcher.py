@@ -18,6 +18,7 @@ from ori.mr.dispatcher import author, jobs, plan, queue, report, store, tick
 from ori.mr.review import stats, tasks
 from ori.mr.review.session import Review
 from ori.project.registry import LocalProject, Registry
+from tests.cli.mr_database import submit
 from tests.cli.test_mr_github import MESSAGES
 from tests.cli.test_mr_monitor import (
     FakeGitLab,
@@ -406,8 +407,8 @@ class DispatcherTest(unittest.TestCase):
         later = starting["review"]["since"] + 90
         with patch("ori.mr.review.session.time.time", return_value=later):
             for role, files in (("tests", []), ("code", ["f"])):
-                self.review.review_passes(1, token, role=role, agent=role, ids=[],
-                                          coverage={"reviewed": files})
+                submit(self.review, 1, token, role=role, agent=role, ids=[],
+                       coverage={"reviewed": files})
         active, = self.status(reviews=True)
         self.assertEqual(active["review"]["step"], "series")
         self.assertEqual(active["review"]["since"], starting["review"]["since"])
@@ -748,8 +749,8 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(summary["roles"]["kernel"]["input_tokens"], 1200)
         self.assertNotIn(THREAD, json.dumps(summary))
         token = self.review.start(1)["token"]
-        self.review.review_passes(1, token, role="kernel", agent="fresh", findings=[],
-                                  coverage={"reviewed": ["f"]})
+        submit(self.review, 1, token, role="kernel", agent="fresh", findings=[],
+               coverage={"reviewed": ["f"]})
         row, = self.status(reviews=True)
         kernel = next(r for r in row["review"]["roles"] if r["role"] == "kernel")
         self.assertTrue(kernel["complete"])
@@ -763,8 +764,8 @@ class DispatcherTest(unittest.TestCase):
             self.review.review_passes(1, token, scope="kernel")
         tasks.prepare(self.review, 1, token, self.project, {})
         for role, files in (("tests", []), ("code", ["f"])):
-            self.review.review_passes(1, token, role=role, agent=role, ids=[],
-                                      coverage={"reviewed": files})
+            submit(self.review, 1, token, role=role, agent=role, ids=[],
+                   coverage={"reviewed": files})
         turns = jobs.review_turns([
             (None, dict(outcome="turn_aborted")),
             ("/root/kernel_1234567890", dict(outcome="cyber_policy")),
@@ -781,8 +782,8 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(resumed["ready_roles"], ["series"])
         token = resumed["token"]
         tasks.prepare(self.review, 1, token, self.project, {})
-        self.review.review_passes(1, token, role="series", agent="s", ids=[],
-                                  coverage=dict(reviewed=["f"]))
+        submit(self.review, 1, token, role="series", agent="s", ids=[],
+               coverage=dict(reviewed=["f"]))
         result = self.review.complete(1, 20, token, resumed["threads_at"])
         self.assertEqual(result["completeness"], "partial")
         note_body = self.lab.items[1]["discussions"][-1]["notes"][0]["body"]
@@ -1083,7 +1084,7 @@ class DispatcherTest(unittest.TestCase):
             self.review.review_passes(1, token, scope="standard")
         for role, coverage in (("code", dict(reviewed=[], skipped={"f": "not read"})),
                                ("tests", dict(reviewed=[])), ("series", dict(reviewed=["f"]))):
-            self.review.review_passes(1, token, role=role, agent=role, findings=[],
+            submit(self.review, 1, token, role=role, agent=role, findings=[],
                                       coverage=coverage)
         finding = dict(priority="high", attribution="introduced", body="finding")
         publish(self.review, token, {"finding": finding})
@@ -1434,8 +1435,8 @@ class DispatcherTest(unittest.TestCase):
             resumed = jobs.start(self.db, self.launch(other))
         self.assertTrue(resumed["claimed"])
         self.assertEqual(resumed["review_plan"]["action"], "full_review")
-        reviewer = self.review.state.current_claim(1)[1]["reviewer"]
-        self.assertEqual((reviewer["model"], reviewer["reasoning_effort"]), ("replacement", "high"))
+        reviewer = self.review.state.current_claim(1)[1]["profile"]
+        self.assertEqual((reviewer["model"], reviewer["effort"]), ("replacement", "high"))
 
     def incompatible_manual_review(self):
         self.lab.add(1)
@@ -1476,7 +1477,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual([job["iid"] for job in result["launch"]], [2])
         self.assertEqual([job["iid"] for job in result["pending"]], [1])
         plan = self.review.state.current_claim(1)[1]
-        self.assertEqual(plan["reviewer"]["reasoning_effort"], "persistent")
+        self.assertEqual(plan["profile"]["effort"], "persistent")
 
     def test_start_timeout_keeps_the_review_profile_without_a_claim(self):
         ident = self.worker()

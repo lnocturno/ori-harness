@@ -71,10 +71,7 @@ def candidates(name, entry, project, data, state, *, ledger=None, errors=None):
             saved = state.current_claim(iid)[1]
             # A manual replacement before its first task has no settings
             # yet. It must not inherit the previous attempt's profile.
-            profile = {}
-            if reviewer := saved.get("reviewer"):
-                profile = dict(executor="native", model=reviewer["model"],
-                               effort=reviewer["reasoning_effort"])
+            profile = saved.get("profile", {})
         key = digest([scope, iid, version, follow_up, checkpoint])
         retry = (missing_reason(row["missing_agent_threads"])
                  if row["reason"] == "missing_threads" else None)

@@ -44,6 +44,14 @@ def native_task(root, prompt, folder, settings, submit):
     )
 
 
+class MissingResponse(CheckError):
+    """The executor supplied a verified receipt but no usable answer."""
+
+    def __init__(self, folder, usage):
+        super().__init__(f"missing task response in {folder}")
+        self.usage = usage
+
+
 def invoke(root, prompt, folder, settings):
     """Retain private logs outside the source tree, including interrupted requests."""
     model, effort = settings["model"], settings["effort"]
@@ -94,7 +102,7 @@ def invoke(root, prompt, folder, settings):
     usage_tmp.write_text(json.dumps(usage, indent=2))
     usage_tmp.replace(folder / "usage.json")
     if not isinstance(answer, str) or not answer.strip():
-        raise CheckError(f"missing task response in {folder}")
+        raise MissingResponse(folder, usage)
     return answer, usage
 
 

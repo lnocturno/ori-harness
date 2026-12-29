@@ -8,6 +8,7 @@ from contextlib import closing, contextmanager
 from ori.agents.codex import runs, threads
 from ori.mr.dispatcher import author, jobs, store
 from ori.mr.model import LINEAGE
+from ori.mr.review.plan import role_of
 from ori.mr.review.tasks import ROLES
 
 
@@ -81,7 +82,7 @@ def review_outcome(row, receipt, report):
                 reason = "missing_receipt" if row["started"] else "not_started"
         elif row["started"] and (live := runs.running_children(row["thread"])):
             # A coordinator can report an interruption before its reviewers finish.
-            roles = [t["role"] for t in jobs.review_turns(live) if t["role"] in ROLES]
+            roles = [t["role"] for t in jobs.review_turns(live) if role_of(t["role"]) in ROLES]
             return dict(result="running", reason=reason, ended=None, running_roles=roles)
     if not reason:
         result = "completed" if row["ended"] else ("running" if row["started"] else "starting")
@@ -90,7 +91,7 @@ def review_outcome(row, receipt, report):
     ended = max((turn.get("ended", 0) for turn in turns), default=0) or report.get("reported")
     if reason == "launch_timeout":
         ended = row["created"] + jobs.START_TIMEOUT
-    outcomes = {t["role"]: t["outcome"] for t in turns if t["role"] in ROLES}
+    outcomes = {t["role"]: t["outcome"] for t in turns if role_of(t["role"]) in ROLES}
     detail = report.get("detail")
     if reason not in jobs.REASONS:
         reason, detail = "interrupted", reason
