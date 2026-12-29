@@ -256,7 +256,8 @@ def requests(out, data):
         if chat:
             link(cell, chat.url)
         title = text(row["title"])
-        checks = check_label(row.get("ci")) if row["version"] else mark("UNKNOWN")
+        checks = (check_label(row.get("ci")) if row["version"] and not row.get("published_head")
+                  else mark("UNKNOWN"))
         if merge := row.get("synthetic_ci"):
             checks.append(" ")
             checks.append(check_label(merge, merge=True))
@@ -531,7 +532,11 @@ def details(out, result):
             out.print(text(f"Created  {timestamp(created)} · Age {age(created, now)}"))
             if version := row["version"]:
                 out.print(text(f"{version['source_branch']} → {version['target_branch']}"))
-                out.print(text(f"HEAD  {version['head']}"))
+                if published := row.get("published_head"):
+                    out.print(text(f"Published HEAD  {published}"))
+                    out.print(text(f"Observed HEAD  {version['head']}"))
+                else:
+                    out.print(text(f"HEAD  {version['head']}"))
                 out.print(text(f"Base  {version['base']}"))
             agent = row["agent"]
             out.print(text("Review  "), agent_cell(agent, now).render(),
