@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 from ori.common.task_tree import require
 from ori.storage import paths
 
-VERSION = 3
+VERSION = 4
 SCHEMA = """
 CREATE TABLE owner (project TEXT PRIMARY KEY);
 CREATE TABLE runs (
@@ -97,16 +97,12 @@ CREATE TABLE finding_stats (
     attribution TEXT, test INTEGER, prepared INTEGER DEFAULT (unixepoch()),
     roles TEXT, carried TEXT, verdict TEXT
 ) WITHOUT ROWID;
-CREATE TABLE review_entries (
-    id INTEGER PRIMARY KEY, scope TEXT NOT NULL, iid INTEGER NOT NULL,
-    sample INTEGER NOT NULL, role TEXT NOT NULL, worker TEXT, agent TEXT,
-    finding TEXT NOT NULL, created INTEGER DEFAULT (unixepoch())
-);
-CREATE INDEX by_request ON review_entries(scope,iid);
 CREATE TABLE review_decisions (
-    entry INTEGER, sample INTEGER, name TEXT, decision TEXT, marker TEXT UNIQUE,
-    PRIMARY KEY (entry,sample), UNIQUE(sample,name)
+    observation INTEGER NOT NULL REFERENCES observations,
+    sample INTEGER NOT NULL REFERENCES review_samples, decision TEXT, marker TEXT UNIQUE,
+    PRIMARY KEY (observation,sample)
 );
+CREATE INDEX by_sample ON review_decisions(sample);
 CREATE TABLE finding_publications (
     scope TEXT, iid INTEGER, revision TEXT, identity TEXT, payload TEXT, marker TEXT,
     discussion TEXT, root_note, discarded INTEGER DEFAULT 0,

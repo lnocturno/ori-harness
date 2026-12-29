@@ -62,9 +62,9 @@ def confirm(review, iid, token, inspected, candidate, reason, payload):
                            models=models, diff=list(diff_identity(refs)),
                            payload=payload, pinned=pinned)
     with review.db:
-        journal.save(review.db, review.scope, iid, plan)
+        journal.save(review.db, plan)
         review.state.save_plan(iid, token, plan)
-    return dict(confirmed=candidate, id=passes["ids"][candidate])
+    return dict(confirmed=candidate, id=candidate)
 
 
 def record_receipt(review, item, plan, receipt):
@@ -82,7 +82,7 @@ def record_receipt(review, item, plan, receipt):
             "UPDATE followups SET note_id=NULL WHERE scope=? AND iid=? AND revision=?",
             (review.scope, item["iid"], digest(plan["version"])),
         )
-    journal.sample(review, item["iid"], plan)
+    history.sample(review, item["iid"], plan)
 
 
 @mr_write
@@ -128,7 +128,7 @@ def publish_ready(review, iid, token, retry=None):
     with review.db:
         # Posting renews the claim and can collect a peer's new checkpoints.
         _, plan = review.state.current_claim(iid)
-        journal.sample(review, iid, plan)
+        history.sample(review, iid, plan)
         del plan["passes"]["note_due"]
         review.state.save_plan(iid, token, plan)
     return dict(status_note=note)
@@ -173,7 +173,7 @@ def deliver(review, iid, token, inspected, payload, *, ready=None):
             history.labels(review.db, plan["passes"]["sample"], marker, payload["finding"])
         if ready:
             plan["passes"]["ready"]["marker"] = marker
-            journal.save(review.db, review.scope, iid, plan)
+            journal.save(review.db, plan)
             review.state.save_plan(iid, token, plan)
         receipt = review.findings.receipt(iid, marker)
         if receipt:
@@ -206,6 +206,6 @@ def discard(review, iid, token, marker):
         passes = plan.get("passes", {})
         if passes.get("ready", {}).get("marker") == marker:
             del passes["ready"]
-            journal.save(review.db, review.scope, iid, plan)
+            journal.save(review.db, plan)
             review.state.save_plan(iid, token, plan)
         return {"discarded": True}

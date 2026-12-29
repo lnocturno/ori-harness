@@ -139,6 +139,28 @@ def turn_evidence(path):
         return phase, routed or model
 
 
+def dispatched_child(owner, agent, task_name):
+    """Match either selector to the issued direct child when local evidence exists."""
+    if not owner or not agent:
+        return agent
+    path = "/root/" + task_name
+    try:
+        with state.reader() as db:
+            rows = db.execute("""
+                SELECT t.id,t.agent_path FROM thread_spawn_edges e
+                JOIN threads t ON t.id=e.child_thread_id WHERE e.parent_thread_id=?
+                AND (t.id=? OR t.agent_path=? OR t.agent_path=?)
+            """, (owner, agent, agent, path)).fetchall()
+    except (OSError, sqlite3.Error, ValueError):
+        return agent
+    if not rows:
+        return agent
+    matches = [(key, name) for key, name in rows if agent in (key, name)]
+    if len(matches) != 1 or matches[0][1] != path:
+        raise ValueError("reviewer does not match the issued task")
+    return matches[0][0]
+
+
 def reviewer_turn(owner, agent):
     """Require one exact child under the coordinator that issued the assignment."""
     if not owner:

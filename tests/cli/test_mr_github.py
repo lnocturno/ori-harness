@@ -12,7 +12,7 @@ from ori.mr.forge.github import GitHub
 from ori.mr.forge.github_threads import REPLIES, RESOLVE, THREADS
 from ori.mr.review import publication
 from ori.mr.review.session import Review
-from tests.cli.mr_database import journal
+from tests.cli.mr_database import journal, submit
 from tests.fixture_projects import fixture
 
 MESSAGES = review_messages(fixture("driver"))
@@ -226,8 +226,8 @@ class GitHubReviewTest(unittest.TestCase):
         self.version = claim["version"]["id"]
         plan = self.monitor.review_passes(1, self.token, scope="standard")
         for role in plan["required"]:
-            self.monitor.review_passes(1, self.token, role=role, agent=role, models=[model],
-                                       findings=[], coverage={"reviewed": ["new.c"]})
+            submit(self.monitor, 1, self.token, role=role, agent=role, models=[model],
+                   findings=[], coverage={"reviewed": ["new.c"]})
         self.at = self.monitor.show(1, self.token)["discussion_at"]
 
     def publish(self, payload=INLINE):
@@ -516,7 +516,7 @@ class GitHubReviewTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.monitor.update_thread(1, token, "t", seen_at=seen,
                                            verdict={**verdict, **changes})
-        self.monitor.review_passes(1, token, role="threads", agent="reviewer", findings=[],
+        submit(self.monitor, 1, token, role="threads", agent="reviewer", findings=[],
                                    thread_verdicts={"t": dict(verdict, seen_at=seen)})
         self.assertEqual(self.monitor.show(1, token)["pending_resolutions"], ["t"])
         self.monitor.update_thread(1, token, "t")

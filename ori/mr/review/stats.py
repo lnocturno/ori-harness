@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 
 from ori.common.git import CheckError
 from ori.mr import activity, inventory, state
+from ori.mr.review.plan import role_of
 from ori.storage import paths
 
 
@@ -30,7 +31,7 @@ def attempts(db, project, scope, iid, roles):
     """, params):
         totals["measured"] += 1
         for turn in json.loads(data):
-            role = turn["role"]
+            role = role_of(turn["role"])
             stats = roles[role]
             blocked = turn["outcome"] == "cyber_policy"
             stats["runs"] += 1
@@ -64,10 +65,10 @@ def report(journals, ledger, scope=None, iid=None, *, project=None):
         ):
             reviews["plans"] += 1
             reviews["finished"] += finished is not None
-            for role, counts in json.loads(reports).items():
+            for counts in json.loads(reports).values():
                 if "candidates" not in counts:
-                    continue  # Attempt metadata alone does not establish a report.
-                stats = roles[role]
+                    continue
+                stats = roles[counts["role"]]
                 stats["reports"] += 1
                 for field in ("candidates", "rejected", "duplicate", "reviewed", "skipped"):
                     stats[field] += counts.get(field, 0)
@@ -85,7 +86,7 @@ def report(journals, ledger, scope=None, iid=None, *, project=None):
                 continue
             overlap[group] += 1
             for role in group.split(","):
-                stats = roles[role]
+                stats = roles[role_of(role)]
                 stats["published"] += 1
                 stats["blockers"] += blocker
                 if group == role and (not carried or carried == role):

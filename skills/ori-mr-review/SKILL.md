@@ -69,7 +69,8 @@ Follow the CLI's `next_action` after each operation that returns it.
   Use `empty` for a verified empty comparison. Use `kernel` only for full
   reviews affecting Linux kernel production behavior, including shared
   module code, with `kernel_review=true`. Otherwise use `standard`.
-  Apply the same rule to drafts.
+  Apply the same rule to drafts. Add `--extra-reviewer ROLE=MODEL` only
+  on explicit request. Each additional reviewer has its own slot.
 - `dispatch` — prepare the [reviewer brief](#shared-reviewer-brief).
 - `wait` — collect outstanding reports. Never relaunch running roles.
 - `reconcile` — [finish](#publish-and-finish), including with `waived_roles`.
@@ -83,11 +84,16 @@ Use `--input-stdin` for a JSON object with the following inputs as needed.
 - Preserve applicable user instructions verbatim in `instructions`. Keep
   harness directions and publication authority with the coordinator.
   Summarize author intent separately in `intent`. Reuse saved inputs on
-  resume unless updated. Supply current inputs for a new revision.
+  resume. Keep the original instructions across pushes and refresh author
+  intent for the new revision.
 - Override path classification with the complete `tests` list and put mixed
   paths in `shared`. Issued assignments are fixed.
 
-Only on `dispatch`, launch every returned `dispatch` unchanged in parallel.
+Only on `dispatch`, launch each returned native `dispatch` unchanged in parallel.
+Use the task's `attempt` for ATTEMPT. For a requested Kimi reviewer run
+`ori mr review tasks IID --run ATTEMPT --token TOKEN` alongside the native
+tasks. It submits its own report. Track each slot separately, even within
+one role.
 If tasks return `note_due`, refresh the existing report with authorized
 [`publish-ready`](references/publication.md) after launching the batch.
 Reviewers use local Git and [ori journal --assignment FILE](../../doc/JOURNAL.md#review-assignments)
@@ -100,8 +106,8 @@ Include the guide, role, repository, pinned range, branches, title,
 URL, paths, known causes, thread IDs and expected report. Keep user
 instructions separate from author intent.
 
-For each claimed result pipe the report to
-`ori mr review record-pass IID ROLE AGENT_ID --token TOKEN`.
+For each native result on a claim pipe the report to
+`ori mr review record-pass IID ATTEMPT AGENT_ID --token TOKEN`.
 Include `ids` with this attempt's private `C-` receipts ([] if none), plus
 `thread_verdicts` for Threads or `coverage` for other roles. The CLI checks
 the IDs, paths and [model evidence](references/publication.md#reviewer-models).
@@ -111,7 +117,7 @@ Keep findings in the journal. Never invent a report for an unfinished role.
 
 Respect any restriction on further work. Never retrieve blocked output.
 For drafts report the interruption and stop. For a claim collect permitted
-outstanding results. Run `ori mr review interrupt IID ROLE --token TOKEN`
+outstanding results. Run `ori mr review interrupt IID ATTEMPT --token TOKEN`
 once per issued reviewer that ended without a usable report. Exclude
 launch failures, pending responses and coordinator failures. Follow `next_action`.
 

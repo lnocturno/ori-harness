@@ -8,7 +8,8 @@ from ori.common.git import CheckError
 
 
 def response(log, home, model, effort):
-    answer = session = None
+    answer = ""
+    session = None
     with log.open() as stream:
         for line in stream:
             event = json.loads(line)
@@ -16,8 +17,8 @@ def response(log, home, model, effort):
                 answer = event["content"]
             if event.get("type") == "session.resume_hint":
                 session = event.get("session_id")
-    if not answer or not re.fullmatch(r"session_[a-zA-Z0-9_-]+", session or ""):
-        raise CheckError(f"missing Kimi response or session in {log}")
+    if not re.fullmatch(r"session_[a-zA-Z0-9_-]+", session or ""):
+        raise CheckError(f"missing Kimi session in {log}")
     wires = list((home / "sessions").glob(f"*/{session}/agents/main/wire.jsonl"))
     if len(wires) != 1:
         raise CheckError(f"missing or ambiguous Kimi usage evidence for {session}")

@@ -3,26 +3,39 @@
 import json
 from collections import Counter, defaultdict
 
+from . import candidates, journal
 
-def record(db, scope, iid, passes, *, complete=False):
-    decisions = defaultdict(Counter)
-    for key, decision in passes.get("decisions", {}).items():
-        if key not in passes.get("carried_candidates", {}):
-            decisions[key.partition("-")[0]][decision["status"]] += 1
+
+def sample(review, iid, plan, *, complete=False):
+    """Update a single plan across releases. A new review gets a new sample."""
+    db = review.db
+    passes = plan["passes"]
+    if "sample" not in passes:
+        v = plan["version"]
+        passes["sample"] = db.execute("""
+            INSERT INTO review_samples(scope,iid,version,base,head,action,kind,planned,files)
+            VALUES (?,?,?,?,?,?,?,?,?)
+        """, (review.scope, iid, v["id"], v["base"], v["head"], plan["action"],
+              passes["scope"], passes.get("planned_at"), len(passes["paths"]))).lastrowid
+
+    journal.save(db, plan)
     reports = {}
+    decisions = passes.get("decisions", {})
     for role, result in passes["results"].items():
+        counts = Counter(decisions[key]["status"] for key in result["ids"] if key in decisions)
         coverage = result.get("coverage", {})
-        reports[role] = dict(candidates=len(result["findings"]), models=result.get("models", []),
+        reports[role] = dict(role=result["role"], candidates=len(result["ids"]),
+                             models=result.get("models", []),
                              issued=passes.get("issued_at", {}).get(role),
                              recorded=passes.get("recorded_at", {}).get(role),
                              reviewed=len(coverage.get("reviewed", ())),
-                             skipped=len(coverage.get("skipped", ())), **decisions[role])
+                             skipped=len(coverage.get("skipped", ())), **counts)
     for attempt in passes.get("attempts", {}).values():
         report = reports.setdefault(attempt["role"], {})
         report.setdefault("attempts", []).append(dict(models=attempt["models"],
                                                       entries=attempt["entries"]))
     if complete:
-        attribute(db, scope, iid, passes)
+        attribute(db, review.scope, iid, passes)
     db.execute("""
         UPDATE review_samples SET reports=?, finished=CASE WHEN ? THEN unixepoch() END
         WHERE id=? AND finished IS NULL
@@ -43,9 +56,12 @@ def attribute(db, scope, iid, passes):
     decisions = passes.get("decisions", {})
     published = {d["discussion"] for d in decisions.values() if d["status"] == "published"}
     current, carried = defaultdict(set), defaultdict(set)
-    for key, decision in decisions.items():
+    for key, report, _ in candidates.candidates(passes):
+        if key not in decisions:
+            continue
+        decision = decisions[key]
         previous = passes.get("carried_candidates", {}).get(key)
-        role = (previous["source"] if previous else key).partition("-")[0]
+        role = report["role"]
         primary = decisions[decision["candidate"]] if "candidate" in decision else decision
         tid = primary.get("discussion")
         if tid in published:

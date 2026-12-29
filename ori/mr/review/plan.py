@@ -10,6 +10,7 @@ THREAD_LIMIT = 3
 
 
 def attempt_limit(role, review):
+    role = role_of(role)
     if role == "threads":
         return THREAD_LIMIT
     if role == "series":
@@ -19,28 +20,32 @@ def attempt_limit(role, review):
 
 def charge_first(plan, role):
     """Charge a parallel batch once, on its first report or confirmed interruption."""
-    if role in FIRST and not plan.get("first_counted"):
+    if role_of(role) in FIRST and not plan.get("first_counted"):
         review = plan["passes"]
         review["first_rounds"] = review.get("first_rounds", 0) + 1
         plan["first_counted"] = True
 
 
+def first_slots(roles):
+    return {s for s in roles if role_of(s) in FIRST}
+
+
 def first_ready(review):
-    results = review["results"]
+    results = {role_of(s) for s in review["results"]}
     production = {"code", "kernel"}.intersection(review["required"])
     return "tests" in results and (not production or bool(production.intersection(results)))
 
 
 def exhausted(review, role):
-    count = (review.get("first_rounds", 0) if role in FIRST
+    count = (review.get("first_rounds", 0) if role_of(role) in FIRST
              else review.get("interruptions", {}).get(role, 0))
     return role not in review["results"] and count >= attempt_limit(role, review)
 
 
 def batch(roles):
     """Threads shares either file round and never delays the transition to Series."""
-    if FIRST.intersection(roles):
-        return [r for r in roles if r != "series"]
+    if first_slots(roles):
+        return [r for r in roles if role_of(r) != "series"]
     return list(roles)
 
 
@@ -49,6 +54,11 @@ def outcome(*, partial, opened):
     if partial:
         return "partial"
     return "findings" if opened else "clean"
+
+
+def role_of(slot):
+    """Planner slot names are the role followed by an optional replica number."""
+    return slot.rstrip("0123456789")
 
 
 def can_review_incrementally(last, item):
@@ -163,7 +173,8 @@ def interrupt(plan, role):
         charge_first(plan, role)
         counts = review.setdefault("interruptions", {})
         counts[role] = counts.get(role, 0) + 1
-        if role == "threads":
+        if role_of(role) == "threads" and not plan.get("threads_counted"):
+            plan["threads_counted"] = True
             failures = review.setdefault("thread_failures", {})
             for tid in review["thread_ids"]:
                 failures[tid] = failures.get(tid, 0) + 1
@@ -178,23 +189,25 @@ def waived(plan):
     running = set(plan.get("issued", ())) - set(plan.get("stopped", ()))
     stopped = review.get("interruptions", {}).keys() - running
     skipped = set()
-    first = missing & FIRST
+    first = first_slots(missing)
     if first and not first & running:
         if review.get("first_rounds", 0) >= FIRST_LIMIT:
             skipped.update(first)
         elif first_ready(review):
-            skipped.update(first & stopped)
+            # A requested replica retains its own first-round retry budget.
+            skipped.update(first & stopped & FIRST)
 
-    if "series" in missing - running:
+    threads = {s for s in missing if role_of(s) == "threads"}
+    for slot in missing - running - first - threads:
         # Only a previously reviewed series may defer a failed update to the next push.
-        if exhausted(review, "series") or (
-            "series" in stopped and review.get("series_base") and "threads" in review["results"]
+        if exhausted(review, slot) or (
+            slot in stopped and review.get("series_base") and not threads
+            and "threads" in review["results"]
         ):
-            skipped.add("series")
+            skipped.add(slot)
 
-    if ("threads" in missing - running and missing - skipped == {"threads"}
-            and exhausted(review, "threads")):
-        skipped.add("threads")
+    if missing - skipped == threads:
+        skipped.update(s for s in threads - running if exhausted(review, s))
     return skipped
 
 

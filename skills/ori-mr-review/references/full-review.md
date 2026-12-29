@@ -65,8 +65,8 @@ Only for drafts outside the journal, run the
 including `kernel` when assigned. For a Markdown-only plan, `required` is
 `["tests","series"]`. Put each first-round report under its role.
 The output includes each candidate's location, cause, trigger and effect.
-An ID such as `tests-2` refers to the second finding in that role's saved
-report. Identical summaries share a row and retain every source ID. Provide
+Supply `ids` in the same order as `findings`. For drafts assign unique local
+IDs such as `D-1`. Identical summaries share a row and retain every source ID. Provide
 `findings: []` when the reviewer found no defects.
 
 Report any remaining paths and reasons with the result. For drafts, combine

@@ -219,25 +219,32 @@ class ThreadJournal:
         seen = passes.get("thread_seen", {})
         changed = {d["id"] for d in item["discussions"] if d["id"] in open_ids
                    and d["verdict"] is None and d["seen_at"] != seen.get(d["id"])}
-        if not changed and "threads" in passes["results"]:
+        slots = {s for s in passes["required"] if mr_plan.role_of(s) == "threads"}
+        if not changed and slots and slots <= passes["results"].keys():
             return
 
         failures = passes.get("thread_failures", {})
         targets = set(passes.get("thread_ids", ())) & open_ids
         if plan["action"] == "follow_up" or not (
-            set(mr_plan.next_step(plan)["pending_roles"]) - {"threads"}
+            set(mr_plan.next_step(plan)["pending_roles"]) - slots
         ):
             targets = {tid for tid in targets if failures.get(tid, 0) < mr_plan.THREAD_LIMIT}
-        if not changed:
-            if targets:
-                passes["thread_ids"] = sorted(targets)
+        if not changed and (not targets or targets == set(passes["thread_ids"])):
             return
-        if prior := passes["results"].pop("threads", None):
-            for tid, verdict in prior["thread_verdicts"].items():
+        # A different discussion snapshot needs new immutable assignments for all replicas.
+        passes["thread_batch"] = passes.get("thread_batch", 1) + 1
+        if verdicts := mr_passes.thread_verdicts(passes):
+            for tid, verdict in verdicts.items():
                 if tid not in changed:
                     passes.setdefault("rechecked", {})[tid] = verdict["status"]
-            passes.setdefault("in_progress", {})["threads"] = prior
             targets.clear()
+        for slot in slots:
+            if prior := passes["results"].pop(slot, None):
+                passes.setdefault("in_progress", {})[slot] = prior
+            for key in ("issued_at", "recorded_at"):
+                passes.get(key, {}).pop(slot, None)
+            if changed:
+                passes.get("interruptions", {}).pop(slot, None)
         if "threads" not in passes["required"]:
             passes["required"].append("threads")
         for tid in changed:
@@ -245,8 +252,6 @@ class ThreadJournal:
             passes.get("rechecked", {}).pop(tid, None)
             failures.pop(tid, None)
         passes["thread_ids"] = sorted(targets | changed)
-        for key in ("interruptions", "issued_at", "recorded_at"):
-            passes.get(key, {}).pop("threads", None)
         self.pin_assignments(item, passes)
 
     def initial_roots(self, iid):
@@ -257,7 +262,7 @@ class ThreadJournal:
 
     def threads_to_recheck(self, item, plan):
         passes = plan.get("passes") or {}
-        receipt = passes.get("results", {}).get("threads")
+        receipt = passes and mr_passes.thread_verdicts(passes)
         if plan["action"] == "follow_up":
             assigned = set(item["changed_agent_threads"])
         else:
@@ -265,9 +270,9 @@ class ThreadJournal:
             published = self.findings.published_discussions(item["iid"], item["version"])
             initial = self.initial_roots(item["iid"])
             assigned.update(published - initial)
-            if receipt is not None:
+            if receipt:
                 assigned.update(passes["thread_ids"])
-            if passes and ("threads" not in passes["required"] or receipt is not None):
+            if passes and ("threads" not in passes["required"] or receipt):
                 # A lost publication response can leave a prior version's thread
                 # unregistered until after the threads assignment is frozen.
                 assigned.update(d["id"] for d in item["discussions"] if d["id"] not in published)
@@ -281,7 +286,7 @@ class ThreadJournal:
                                           (self.scope, item["iid"], key)).fetchone()
                     if row:
                         assigned.update(json.loads(row[0]))
-        if receipt is None:
+        if not receipt:
             assigned.difference_update(passes.get("thread_ids", ()))
         for tid, count in passes.get("thread_failures", {}).items():
             if count >= mr_plan.THREAD_LIMIT and tid not in passes.get("thread_ids", ()):

@@ -161,6 +161,8 @@ def expand(db, items, observations):
         obs = {k: v for k, v in dict(row).items()
                if k not in ("checkpoint", "provenance", "finding", "origin") and v is not None}
         obs.update(json.loads(row["provenance"]), id=f"O-{row['id']}", assessments=[])
+        if row["source"] == "review":
+            obs["evidence"] = json.loads(row["evidence"])
         if observations:
             selected[row["id"]].update(obs)
         else:
