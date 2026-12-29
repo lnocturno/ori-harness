@@ -3,8 +3,6 @@
 
 import argparse
 import importlib.util
-import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -74,101 +72,6 @@ def worktree_root(path):
     return Path(result.stdout.rstrip("\n"))
 
 
-def revisions():
-    """Identify the checkout serving the links and both pinned dependencies."""
-    values = {}
-    for key, ref in (("harness", "HEAD"), ("osa_k", "HEAD:vendor/osa-k"),
-                     ("review_prompts", "HEAD:vendor/review-prompts")):
-        cmd = ["git", "--no-lazy-fetch", "-C", ROOT, "rev-parse", "--verify", ref]
-        result = subprocess.run(cmd, text=True, capture_output=True)
-        values[key] = result.stdout.strip() if not result.returncode else None
-    return values
-
-
-LINK_CAPABILITIES = {
-    "ori-series-finish": "check", "ori-series-osak": "check",
-    "ori-dev": "dev",
-    "ori-series": "series",
-    "ori-mr-autofix": "publish",
-    "ori-mr-dispatcher": "review",
-    "ori-mr-publish": "publish",
-    "ori-mr-review": "review",
-}
-
-
-def local_requirements(root, project, bindir):
-    """Diagnose each local dependency once, where its owner is known."""
-    common, details = [], []
-    issues = {name: [] for name in project.capabilities}
-    review = "review" in issues
-    review_notes = issues.get("review", [])
-    if projects.binding(root) is None:
-        command = shlex.join(["ori", "project", "bind", str(project.directory or project.name),
-                              str(root)])
-        common.append(f"missing harness.project. Run {command}")
-    for capability in projects.GUIDED_CAPABILITIES:
-        if capability in issues:
-            try:
-                project.guide(capability)
-            except ValueError as exc:
-                issues[capability].append(str(exc))
-
-    def check_path(name, expected, notes):
-        command = shutil.which(name)
-        if not command or Path(command).resolve() != expected.resolve():
-            notes.append(f"{name} resolves to {command or 'nothing'}; put {bindir} first on PATH")
-
-    links = personal_links(Path.home(), bindir)
-    links.extend(project_links(Path.home(), project))
-    for source, target in links:
-        capability = LINK_CAPABILITIES.get(target.name)
-        if capability and capability not in issues:
-            continue
-        notes = issues.get(capability, common)
-        if not target.is_symlink() or target.resolve() != source or not source_available(source):
-            notes.append(f"{target}: run setup from {ROOT}")
-        elif target.parent == bindir:
-            check_path(target.name, source, notes)
-
-    for source, target in codex.personal_roles(ROOT) if review else ():
-        if not source.is_file():
-            review_notes.append(f"missing installation source: {source}")
-        elif (
-            target.is_symlink()
-            or not target.is_file()
-            or target.read_bytes() != role_copy(source.read_bytes())
-        ):
-            review_notes.append(f"{target}: run setup from {ROOT} to install the current role file")
-
-    dependencies = ("git", "python3", *project.prerequisites.tools)
-    for name in dict.fromkeys(dependencies):
-        if not shutil.which(name):
-            common.append(f"{name}: missing from PATH")
-    if (
-        shutil.which("python3")
-        and subprocess.run(
-            ["python3", "-I", "-B", "-c", "import sys; sys.exit(sys.version_info < (3, 11))"]
-        ).returncode
-    ):
-        common.append("python3 on PATH must be version 3.11 or later")
-    if shutil.which("git") and subprocess.run(
-        ["git", "--no-lazy-fetch", "-C", str(root), "rev-parse", "--git-dir"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ).returncode:
-        common.append("git must support --no-lazy-fetch (Git 2.45+ or an equivalent backport)")
-
-    project.prerequisites.check(root, common)
-    if project.lint:
-        project.lint.check(root, issues["lint"], details)
-    if (review and project.kernel_review
-            and not (ROOT / "vendor/review-prompts/kernel/review-core.md").is_file()):
-        review_notes.append(
-            "kernel references missing; run git submodule update --init vendor/review-prompts"
-        )
-    return common, issues, details
-
-
 def print_setup(report):
     name = report["project"]
     print(f"Worktree: {report['repository']}")
@@ -179,11 +82,11 @@ def print_setup(report):
     print("Branch prefix:", report["branch_prefix"] or "unset (use --branch-prefix when binding)")
     for detail in report["details"]:
         print(detail)
-    for name, result in report["readiness"].items():
-        print(f"{name}: {result['status']}")
-    for problem in report["errors"]:
-        print(f"  {problem}")
-    return int(report["status"] != "PASS")
+    for name, state in report["readiness"].items():
+        print(f"{name}: {state}")
+    for issue in report["issues"]:
+        print(f"  {issue['detail']}")
+    return int(report["status"] != "READY")
 
 
 def main():
@@ -220,8 +123,9 @@ def main():
             return
         if args.command == "check-setup":
             from ori.project.readiness import diagnose
+            from ori.project.workstation import Workstation
 
-            return print_setup(diagnose(root, project, bindir))
+            return print_setup(diagnose(root, project, Workstation(bindir)))
         links = list(project_links(home, project))
         install_personal(home, bindir)
         install_links(links)

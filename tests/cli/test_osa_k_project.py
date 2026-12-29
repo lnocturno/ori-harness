@@ -157,14 +157,14 @@ class OsaKProject(unittest.TestCase):
         self.assertTrue(self.task.exists())
 
     def test_driver_checkout_selects_local_workflows_and_standalone_audit(self):
-        setup = self.ori("project", "doctor", status=2)
+        setup = self.ori("project", "doctor", "osa-k", status=1)["projects"]["osa-k"]
         self.assertEqual(setup["capabilities"],
                          ["check", "dev", "series", "lint", "merge", "review", "publish"])
         self.assertEqual(setup["branch_prefix"], "alice")
         self.assertNotIn("project_dir", setup)
         self.assertEqual(self.git("config", "--local", "harness.project"), "osa-k")
         self.assertNotIn("harness.projectdir", self.git("config", "--local", "--list"))
-        report = self.ori("project", "doctor", "--all", status=2)
+        report = self.ori("project", "doctor", status=1)
         self.assertEqual(report["projects"], {"osa-k": setup})
         self.assertEqual(setup["base_branch"], "main")
         for name in ("dev", "series", "publish"):
@@ -178,7 +178,7 @@ class OsaKProject(unittest.TestCase):
         self.assertEqual(Path(review["guide"]), self.harness / "projects/osa-k/review.md")
         self.assertEqual(review["review_language"], "en")
         self.assertEqual(review["report_language"], "en")
-        self.assertNotIn("kernel references", str(setup["readiness"]["review"]["errors"]))
+        self.assertNotIn("kernel references", str(setup["issues"]))
         self.ori("project", "show", "--require", "check")
         registry = json.loads(self.command("ori", "audit", "projects", cwd=self.home))
         self.assertEqual(registry["osa-k"], dict(path=str(self.root), ref="main"))
@@ -189,8 +189,8 @@ class OsaKProject(unittest.TestCase):
         self.assertEqual(plan["base"], self.base)
         self.assertEqual(plan["context"], {})
         (self.task / "osa-k").chmod(0o644)
-        error = self.ori("project", "doctor", cwd=self.task, status=2)
-        self.assertIn("executable", str(error["errors"]))
+        error = self.ori("project", "doctor", ".", cwd=self.task, status=1)["projects"]["osa-k"]
+        self.assertIn("non-executable", str(error["issues"]))
         (self.task / "osa-k").unlink()
         self.ori("project", "show", cwd=self.task, status=2)
 

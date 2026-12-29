@@ -347,10 +347,11 @@ executables = ["run"]
         self.git("init", "-q", other)
         (other / "README.md").touch()
         self.ori("project", "bind", external, cwd=other)
-        errors = self.ori("project", "doctor", cwd=other, status="BLOCKED")["errors"]
-        self.assertTrue(any(str(other / "run") in message for message in errors))
+        row = self.ori("project", "doctor", ".", cwd=other, status="FAIL")["projects"]["sample"]
+        self.assertTrue(any(str(other / "run") in i["detail"] for i in row["issues"]))
         (other / "run").touch(mode=0o755)
-        self.assertEqual(self.ori("project", "doctor", cwd=other)["project_dir"], str(external))
+        row = self.ori("project", "doctor", ".", cwd=other)["projects"]["sample"]
+        self.assertEqual(row["project_dir"], str(external))
 
     def test_setup_adds_app_to_a_standalone_journal_only_once(self):
         def audit(*args):
@@ -611,22 +612,27 @@ executables = ["run"]
         skill.unlink()
         report = self.cli("check-setup")
         self.assertEqual(report.returncode, 1, report.stdout + report.stderr)
-        self.assertIn("dev: PASS", report.stdout)
+        self.assertIn("dev: READY", report.stdout)
         self.assertIn("check: BLOCKED", report.stdout)
         self.assertIn("Branch prefix: alice", report.stdout)
-        machine = self.ori("project", "doctor", cwd=self.worktree, status="BLOCKED")
+
+        def doctor():
+            result = self.ori("project", "doctor", ".", cwd=self.worktree, status="FAIL")
+            return result["projects"]["app"]
+
+        machine = doctor()
         self.assertEqual(machine["branch_prefix"], "alice")
-        self.assertEqual(machine["readiness"]["dev"]["errors"], [])
-        self.assertIn(str(skill), str(machine["readiness"]["check"]["errors"]))
+        self.assertEqual(machine["readiness"]["dev"], "READY")
+        self.assertTrue(any(str(skill) in i["detail"] and "check" in i["affected"]
+                            for i in machine["issues"]))
         self.cli("setup").check_returncode()
 
         for name in ("ori-mr-publish", "ori-mr-autofix"):
             with self.subTest(missing=name):
                 skill = self.home / ".agents/skills" / name
                 skill.unlink()
-                machine = self.ori("project", "doctor", cwd=self.worktree, status="BLOCKED")
-                self.assertIn(str(skill), str(machine["readiness"]["publish"]["errors"]))
-                self.assertNotIn(str(skill), str(machine["readiness"]["review"]["errors"]))
+                issue = next(i for i in doctor()["issues"] if str(skill) in i["detail"])
+                self.assertEqual(issue["affected"], ["publish"])
                 self.cli("setup").check_returncode()
 
         shadow = self.home / "shadow"
@@ -649,5 +655,4 @@ executables = ["run"]
         self.assertFalse((self.home / "codex/agents/ori_personal_reviewer.toml").exists())
 
         (self.worktree / "scripts/format/run_format.sh").unlink()
-        blocked = self.ori("project", "doctor", "--repository", self.worktree, status="BLOCKED")
-        self.assertTrue(any("run_format.sh" in error for error in blocked["errors"]))
+        self.assertTrue(any("run_format.sh" in i["detail"] for i in doctor()["issues"]))

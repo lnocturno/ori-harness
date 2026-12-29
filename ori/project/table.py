@@ -1,42 +1,100 @@
-"""Present project capabilities separately from host checks."""
+"""Present local checkout state and readiness independently of SSH hosts."""
 
 from ori.ui.console import console, context, text
-from ori.ui.status import outcome
-from ori.ui.table import grid
+from ori.ui.status import mark, outcome, ratio
+from ori.ui.table import Row, comparison, grid
+
+CAPABILITIES = ("dev", "series", "lint", "check", "merge", "review", "publish")
 
 
-def display(result):
-    out = console()
-    if "projects" in result:
-        context(out, ("Projects", str(len(result["projects"]))), ("", outcome(result["status"])))
-        for label, revision in result["checkout"].items():
-            out.print(text(f"{label}  {revision or 'unknown'}", "muted"))
-        rows = [(name, outcome(row["status"]), row.get("repository", "—"))
-                for name, row in result["projects"].items()]
-        if rows:
-            out.print(grid(("Project", "Status", "Repository"), rows, width=out.width))
-        problems = {}
-        for name, row in result["projects"].items():
-            for error in row["errors"]:
-                problems.setdefault(error, []).append(name)
-        for error, names in problems.items():
-            label = "All projects" if len(names) == len(rows) else ", ".join(names)
-            out.print(text(f"{label}  {error}", "warning"), soft_wrap=True)
+def overview(out, projects):
+    rows = []
+    counts = {key: [] for key in CAPABILITIES}
+    for name, row in projects.items():
+        cells = []
+        for key in CAPABILITIES:
+            state = row["readiness"].get(key)
+            if state:
+                counts[key].append(state)
+                cells.append(mark(state))
+            elif "capabilities" not in row:
+                cells.append(mark("UNKNOWN"))
+            else:
+                cells.append(text("—", "muted"))
+        label = f"{name} (audit)" if row.get("audit_only") else name
+        rows.append(Row(label, cells, mark(row["status"])))
+    totals = [ratio(values.count("READY"), len(values)) if values else text("—", "muted")
+              for values in counts.values()]
+    rows.append(Row("Ready", totals, section=True))
+    comparison(out, "Project", [key.title() for key in CAPABILITIES], rows, summary="Status")
+
+
+def focused(out, row):
+    out.print(text(row["repository"], "label"))
+    if row.get("audit_only"):
+        out.print(text("Audit only", "muted"))
+    cells = [(key.title(), mark(state, full=True)) for key, state in row["readiness"].items()]
+    if cells:
+        out.print(grid(("Capability", "Status"), cells, width=out.width))
+
+
+def problems(out, projects):
+    groups = {}
+    for name, row in projects.items():
+        for issue in row["issues"]:
+            key = (issue["stage"], issue["state"], issue["detail"])
+            groups.setdefault(key, {})[name] = issue["affected"]
+    if not groups:
         return
+    out.print()
+    rows = []
+    for (stage, state, detail), impacts in groups.items():
+        scope = "All" if len(impacts) == len(projects) > 1 else ", ".join(impacts)
+        affected = set().union(*impacts.values())
+        label = ", ".join(key for key in CAPABILITIES if key in affected) or stage
+        rows.append((scope, "All" if stage == "local" else label, mark(state),
+                     text(detail, "warning")))
+    out.print(grid(("Projects", "Affected", "", "Problem"), rows, width=out.width))
 
-    context(out, ("Project", result["project"]), ("Base", result["base_branch"]),
-            ("Forge", result["forge"]), ("", outcome(result["status"])))
-    out.print(text(result["repository"], "label"))
-    if "project_dir" in result:
-        out.print(text(result["project_dir"], "muted"))
-    prefix = result["branch_prefix"] or "unset (use --branch-prefix when binding)"
-    out.print(text(f"Branch prefix  {prefix}"))
-    for detail in result["details"]:
-        out.print(text(detail))
-    entries = [(name, outcome(item["status"])) for name, item in result["readiness"].items()]
-    out.print(grid(("Capability", "Status"), entries, width=out.width))
-    for error in result["errors"]:
-        out.print(text(error, "warning"))
+
+def extended(out, result):
+    out.print()
+    out.print(text("Installation", "heading"))
+    out.print(text(result["bin_dir"]))
+    for label, revision in result["checkout"].items():
+        out.print(text(f"{label}  {revision or 'unknown'}", "muted"))
+    tools = [(name, item.get("version", ""), item["path"] or "missing")
+             for name, item in sorted(result["tools"].items())]
+    if tools:
+        out.print(grid(("Tool", "Version", "Path"), tools, width=out.width))
+    for name, row in result["projects"].items():
+        out.print()
+        out.print(text(f"{name}  {row['repository']}", "label"))
+        if row.get("project_dir"):
+            out.print(text(row["project_dir"], "muted"))
+        if row.get("revision"):
+            out.print(text(f"{row['ref']}  {row['revision']}", "muted"))
+        for detail in row.get("details", ()):
+            out.print(text(detail))
+
+
+def doctor(result):
+    out = console()
+    if "errors" in result:
+        for error in result["errors"]:
+            out.print(text(error, "blocked"))
+        return
+    projects = result["projects"]
+    title = (("Project", next(iter(projects))) if result["focused"]
+             else ("Projects", str(len(projects))))
+    context(out, title, ("", outcome(result["status"])))
+    if result["focused"]:
+        focused(out, next(iter(projects.values())))
+    elif projects:
+        overview(out, projects)
+    problems(out, projects)
+    if "checkout" in result:
+        extended(out, result)
 
 
 def tracking(row):
