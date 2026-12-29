@@ -486,7 +486,7 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
         output = result.get()
-        self.assertRegex(output, r"!1\s+12d\s+Series\s+—\s+2\s+3m\s+20m")
+        self.assertRegex(output, r"!1\s+12d\s+Series(\s+—){6}\s+2\s+3m\s+20m")
         self.assertIn(reason[:29] + "…", output)
         self.assertEqual(row["agent"]["last_error"], reason)
 
