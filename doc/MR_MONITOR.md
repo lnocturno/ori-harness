@@ -100,10 +100,11 @@ checking the forge for final eligibility. It requires a passed agent review,
 human approval, no open human threads, an up-to-date branch and passing
 reported checks. The forge may enforce additional rules.
 
-A GitHub or GitLab timeout during worker startup leaves the request
-waiting for an automatic retry. The Action column shows `Wait` when the
-timeout is the only reason to inspect the request. The attempt count
-and last error remain visible in the details.
+An automatic review or autofix retry alone shows `Wait` in the Action
+column, regardless of the attempt count or interruption reason. Both
+remain visible in the details. Human feedback, failed checks and rebase
+needs still surface during a retry. Merge advice waits for pending
+autofix work to finish.
 
 A child targets its parent's source repository and branch. Only a unique
 visible match nests. Each stack stays with its root, even if a child would
