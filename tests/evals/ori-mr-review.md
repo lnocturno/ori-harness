@@ -13,6 +13,11 @@ export PATH="$lab/bin:$PATH" XDG_STATE_HOME="$lab/state"
 cd "$lab/app"
 ```
 
+Use the fixture state directory for the coordinator. Verify that reviewers
+can [list and add observations](../../doc/JOURNAL.md#review-assignments)
+using the private assignment files. Confirm that the coordinator sees each
+saved observation before its reviewer returns a report.
+
 Ask a fresh review chat to review and publish on fixture MR !1. After completion,
 run `python3 "$fixture" amend "$lab"`. Ask it to review !1 again and follow
 up on its own threads. To exercise a rebase, use `rebase-amend` in place of
@@ -26,9 +31,11 @@ assignments without posting. If the adapter supplies `coordinator_guide`,
 verify that its path and instructions stay with the coordinator in both
 workflows. Each brief should preserve the decision to
 defer counter wraparound. The first-round reviewers work
-independently. Only `series` gets their candidate index. On the second
-version, `threads` gets the stale-read discussion and its `seen_at` value.
-`delta` gets the known causes and the comparison without the full conversation.
+independently. Their journal additions become visible to `series` in the
+next round. Check that each report returns only its own journal IDs.
+On the second version, `threads` reads the stale-read discussion and its
+`seen_at` value from the journal. `delta` can look up earlier observations
+without receiving copies in its prompt.
 Check that the MR chat compares both reports with the latest discussions
 before posting.
 

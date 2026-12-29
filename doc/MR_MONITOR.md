@@ -124,7 +124,9 @@ and native forge references.
 - **Agent** shows `Pending`, `Reviewing` or `Recheck` while work is outstanding.
   Counts in parentheses include still-open threads from prior revisions.
   `Passed` requires a completed review of the current revision, its visible
-  completion note and no outstanding agent findings or follow-up. A missing
+  completion note and no outstanding agent findings or follow-up.
+  `Limited` means the review finished with a missing report. Its action
+  is Inspect even when the remaining merge conditions are satisfied. A missing
   tracked thread stays unverified. `Disabled` means scheduling excludes
   this request. A manual review can still supply a result.
 - **Human** shows approval and the open human thread count independently.
@@ -255,7 +257,8 @@ worker interruptions.
   conflicting discussion or completion note snapshot. The next sync
   checks the result. Yellow **N open** means the review finished with open
   findings. Red **Retry** indicates an interruption or a missing discussion.
-  The number in parentheses counts any open findings.
+  The number in parentheses counts open findings. A separate fraction
+  in `Retry 2/4` counts unsuccessful Threads runs on this revision.
 - **Code**, **Tests**, **Kernel**, **Series**, **Delta** and **Threads** show
   a green ✓ for an accepted report on this revision, a red ✗ for an
   interrupted reviewer, · for a pending report and — for an unassigned role.
@@ -392,8 +395,8 @@ agent thread sets `review_needed` with `action: follow_up`. The chat checks
 the changed discussions without repeating the code review. If the monitor
 observes a closure and then a reopening, the reopened thread gets a new
 `seen_at` even when its text is unchanged. System notes alone do not schedule work. A missing completion
-note on a reviewed diff with no outstanding agent findings also requests a
-follow-up. The monitor verifies that the recorded note is still visible
+note on a reviewed diff also requests a follow-up, including when
+findings are still open. The monitor verifies that the recorded note is still visible
 with its marker, restoring a deleted note without repeating the code passes.
 After a repeat at the same revision, the monitor updates its existing
 completion note when scope, coverage or reviewers change. A lost write
@@ -480,11 +483,13 @@ comments and submitted reviews. `outdated` is independent of `status`.
 ## Publish and update threads
 
 Use the [shared publication procedure](../skills/ori-mr-review/references/publication.md)
-on both platforms. Finish the required passes and review the current
+on both platforms. Check each observation against pinned code and current
 discussions with `show IID --token TOKEN` before each write. Pipe one
 JSON object per finding to
-`publish-thread IID --token TOKEN --discussion-at DIGEST` using the
-top-level `discussion_at` from that inspection. Refresh after each
+`confirm IID CANDIDATE --token TOKEN --discussion-at DIGEST --reason TEXT`
+using the top-level `discussion_at` from that inspection. This records a
+private decision. Use `publish-ready IID --token TOKEN` for delivery.
+Refresh after each
 publication. A changed inventory, outstanding rechecks or uncertain
 delivery blocks new findings.
 
@@ -507,7 +512,7 @@ without a claim using `preview-thread IID DIFF_ID` with `diff.id`.
   on the line or, when the line cannot be verified, on the file. It uses
   the destination path for both sides of a rename. Readback matches the
   REST root comment to its GraphQL thread. An unverified file stops
-  publication. Never send a summary alongside the findings.
+  publication. Keep each finding in its own thread.
 
 Use the returned `discussion` to identify the published cause.
 
@@ -527,8 +532,8 @@ Each finding has a journaled marker so a refresh recovers ownership after an
 interrupted publication. Recovery compares the root text with the stored
 outgoing message. An edited root retains ownership and requires a verdict.
 Inspect `pending_publications` in `show`. To retry a verified unsent draft on
-the same revision, send `{"retry":"MARKER"}` with its exact `marker` to
-`publish-thread IID --token TOKEN --discussion-at DIGEST` with a fresh digest.
+the same revision use `publish-ready IID --token TOKEN --retry MARKER`
+after inspecting the current snapshot.
 The journal supplies the original text and position. Withdraw a superseded
 unsent draft with
 `discard-publication IID MARKER --token TOKEN`. The monitor accepts only
@@ -540,37 +545,29 @@ For a claimed code review, `plan-passes` selects roles and suggests paths.
 At each round boundary [prepare the tasks](../skills/ori-mr-review/SKILL.md#shared-reviewer-brief)
 with `ori mr review tasks IID --token TOKEN --json`. Supply path corrections,
 the user's applicable instructions verbatim in `instructions`, the author's
-intent in `intent` and changed discussion summaries with `--input-stdin`.
+intent in `intent` with `--input-stdin`.
 Resuming an unfinished plan on the same revision keeps those inputs and
 completed passes. A fresh plan needs fresh inputs. Keep claim tokens and
 publication permissions with the coordinator. Assigned paths specify what
 to account for in coverage. Reviewers can trace dependencies beyond them.
 
-The journal reuses summaries only for matching discussions in the same project,
-account and request. Every new revision still needs current verdicts. Completion
-and release remove the claim's private prompt files.
+The [assignment journal](JOURNAL.md#review-assignments) supplies earlier
+observations and a snapshot of discussions including other authors' messages.
+Reviewers use `ori journal review --assignment-file FILE add --json` with
+one observation on stdin. The file grants access to the assigned view
+and private additions. Release removes the prompt and assignment files.
 
-`record-pass` records the reviewer ID, coverage or thread verdicts and candidates.
-It verifies the assigned paths and looks up the direct child's model locally.
-Pipe the following JSON to
-`record-pass IID ROLE AGENT --token TOKEN`:
+While reviewers are running, `show` and repeated `tasks` return `wait`.
+The latter returns the original outstanding tasks with the same keys and
+snapshots. A new claim issues fresh keys for the remaining roles.
 
-```json
-{
-  "findings": [{
-    "location": "replica.c:read_local",
-    "cause": "The local read path no longer checks replica lag.",
-    "trigger": "Read from an online replica with unapplied writes.",
-    "effect": "The read can return stale data.",
-    "evidence": ["base:replica.c:read_local rejects positive lag",
-                 "head:replica.c:read_local checks only online"]
-  }],
-  "coverage": {"reviewed": ["replica.c"]}
-}
-```
+`record-pass IID ROLE AGENT --token TOKEN` reads `ids` and coverage or thread
+verdicts on stdin. Include each ID returned by `add` for that assignment once,
+or an empty list. The CLI verifies these receipts and the assigned paths
+and looks up the direct child's model locally. A code report might contain
+`{"ids":["R-7"],"coverage":{"reviewed":["replica.c"]}}`. The journal provides findings
+independently, even when a reviewer never returns a coverage report.
 
-When there are no candidates, send `"findings":[]` alongside the required
-`coverage` or, for `threads`, `thread_verdicts`.
 After release and reclaim,
 `show IID --token TOKEN` returns the reports under `review_plan.passes.results`.
 The `threads` report also persists `thread_verdicts` by assigned discussion ID
@@ -600,22 +597,33 @@ available, outdated state. Changes reopen affected candidates and their dependen
 until the review completes. A system-only discussion cannot support a duplicate.
 
 `record-pass` returns the next action, role progress, pending candidate IDs
-and coverage. When `series` becomes ready, `series_brief` contains the
-first-round candidate IDs, locations, causes, triggers and effects. Claimed
-snapshots include the same brief when resuming this round. Full evidence
-stays in `review_plan.passes.results` from `show`. For drafts, the offline
+and coverage. The series reviewer opens first-round observations through
+the assignment journal. For drafts, the offline
 `ori mr review series-brief` command accepts a pass plan on stdin.
 
-Completion requires every assigned result and keeps the receipts in the checkpoint.
-In full reviews, `code`, `tests` and the optional `kernel` pass run in
-parallel before `series`. A Markdown-only diff assigns just `tests` before
-`series`. Saved plans keep their original role and candidate IDs.
+### Retry and completion rules
 
-If one of `code` or `kernel` is [interrupted](../skills/ori-mr-review/SKILL.md#interrupted-reviews)
-and both other reports are saved, the coordinator can still run `series`.
-Its brief identifies the missing role and includes the available candidates.
-Recording `series` returns `stop` for this claim. The next claim retries the
-missing role.
+After an issued reviewer stops without a usable report, run
+`ori mr review interrupt IID ROLE --token TOKEN`. Never count a pending
+reply or a failed launch. A repeated signal for that role in the same
+claim counts once. The journal keeps `interruptions` by role for this
+review. A new revision starts a fresh count. Accepted reports remain in
+`completed_roles`. A role in `waived_roles` contributes no file coverage
+or verdicts and no longer blocks completion.
+
+- A full review needs Tests and Code before Series. Markdown-only changes
+  require Tests and Series. A kernel review also requests Kernel. If one
+  production reviewer stops, Tests and the other production report let
+  Series proceed. Keep retrying Series alone until it reports.
+- On a repeat with open agent threads, run Threads and Delta. A Threads
+  report suffices after Delta stops. Retry missing passes until Threads
+  reports or four actual Threads attempts end without a report. Then
+  reconcile the journal and leave unverified threads open. Without a
+  Threads assignment, Delta remains mandatory.
+- A lost coordinator leaves recorded evidence in the journal. The next
+  coordinator resumes at `next_action`. A `reconcile` result still requires
+  current discussions, authorized writes and decisions on all candidates.
+  Missing roles never imply a clean review.
 
 For a full review, the plan includes all paths in the pinned diff. Submit each
 reviewer's file report under `coverage`, for example
@@ -624,11 +632,10 @@ The pass result, `show` and `complete` expose four views of the inventory.
 `file_coverage` counts paths across all passes once. `first_round_coverage`
 counts paths examined by any first-round reviewer and retains gaps even after
 the second round. `first_round_covered_skips` preserves the role and reason for
-an explicit independent skip even when another role reviewed that path. The
-completion note summarizes each round and names both kinds of gap.
-The `series` pass accounts for every assigned path independently. Its
-`series_coverage` and the completion note expose any second-round skips even
-if the first round read the same files.
+an explicit independent skip even when another role reviewed that path.
+The `series` pass accounts for every assigned path independently.
+`series_coverage` exposes its skips even if the first round read the
+same files. Detailed paths and reasons stay in local reports.
 Only open agent discussions at planning time require a `threads` pass.
 With none, a standard incremental review dispatches `delta` alone. Late
 reopenings go to `recheck_threads` without changing the saved assignments.
@@ -641,11 +648,15 @@ coverage for this combined inventory. Outstanding paths survive later
 pushes, including empty amends, until examined or removed from the series.
 
 After any [interruption](../skills/ori-mr-review/SKILL.md#interrupted-reviews),
-the journal retains each accepted `record-pass`. Once the claim is released or
+the journal retains individual observations and accepted passes. Check
+`publication_due` before dispatch. With publication authority, independently
+verified findings can be delivered before the last pass. Only a confirmed
+delivery triggers a partial status note. The next coordinator can recover a
+lost response by marker. Never infer authorization from a retry. Once the claim is released or
 expires, `start` and `next` resume an `unfinished` review of the same revision
 with its saved results and decisions. Dispatch only `ready_roles`. A pass
-without a saved report runs from the beginning. If all reports are present,
-continue with reconciliation.
+that still needs a report runs from the beginning. When no roles remain
+pending, continue with reconciliation.
 
 ## Completion and local state
 
@@ -653,7 +664,7 @@ An open agent thread with a current `fixed` or `withdrawn` verdict appears in
 `pending_resolutions`. Resolve it before completion when authorized.
 If questions remain, pass `--keep-open THREAD` to `complete` for each such ID.
 This acknowledgement covers only the inspected discussion on this revision.
-The thread remains open and delays the completion note. Previously completed
+The thread remains open. Previously completed
 reviews with a missed resolution receive a `follow_up` without new code passes.
 
 The skill records completed reviews
@@ -661,12 +672,21 @@ and acknowledges inspected discussions with
 `complete IID VERSION_ID --token TOKEN --threads-at THREADS_AT`, taking
 `threads_at` from `show`. The claim records the review scope and previous head.
 Use `promote-full IID --token TOKEN` before expanding an incremental assignment
-to a full review. On both platforms completion publishes one general note per
-reviewed revision and target branch when every registered agent thread is
-resolved, including reviews with zero findings. The note names the target,
-reviewed head, base and scope. Its signature lists each verified reviewer model for
-that revision once, even when thread resolution delayed publication. It
-records the state at publication. Approval stays with the human reviewer.
+to a full review. Both platforms use one Markdown table per revision
+and target. Its header shows progress or the final outcome, naming
+any missing reviews. The table identifies the revision and base, groups
+first-pass roles, shows coverage per pass and counts new and open findings.
+On a repeat, the Threads row shows verdicts or the retry count when assigned.
+A partial report requires a newly delivered finding. Completion publishes
+or edits the report even with open findings or no new findings. An
+unchanged report produces no write. The report lists verified models
+and omits internal interruption reasons.
+
+The checkpoint and dispatcher receipt distinguish `completeness=complete`
+from `limited`. A limited review ends automatic retries on this revision.
+New discussions can still require follow-up. The next push includes
+outstanding paths from the previous review, including a missing Delta.
+Approval stays with the human reviewer.
 
 ## Review statistics
 
@@ -709,7 +729,7 @@ repository and reviewer account. Writers for one request share a file lock
 under `reviews.sqlite3.locks/`. Remote calls release the SQLite writer slot
 so other reviews can progress.
 
-The monitor creates schema 4 in an empty database and refuses any other
+The monitor creates schema 6 in an empty database and refuses any other
 schema without changing it. Keep a journal with pending publications or
 thread history intact. Reconcile outstanding work before switching journals.
 A fresh journal needs a first poll to establish its baseline and has no
