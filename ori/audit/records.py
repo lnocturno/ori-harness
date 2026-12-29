@@ -1,18 +1,31 @@
 """Import audit checkpoints and retain one completion receipt per pass."""
 
 import json
-import time
 
 from ori.common.task_tree import require
+from ori.investigation.runner import Assignment, Run
 from ori.journal import database, query
 from ori.journal import store as journal
 
 
+def assignment(plan, slot, batch):
+    run = Run(plan["repository"], plan["id"], plan["kind"], plan["request"],
+              plan["started"], plan.get("deadline"))
+    settings = plan["assignments"][slot]
+    return Assignment(
+        run, slot, batch, settings["role"], plan["base"], plan["context"], plan["scope"],
+        settings["executor"], settings["model"], settings["effort"], settings["timeout"],
+    )
+
+
 def audit_brief(project, run):
     with database.connect(project) as db:
-        row = db.execute("SELECT brief FROM audit_briefs WHERE run=?", (run,)).fetchone()
+        row = db.execute(
+            """SELECT request,scope FROM runs r JOIN assignments a ON a.run=r.id
+               WHERE r.id=? AND kind='audit' LIMIT 1""", (run,),
+        ).fetchone()
         require(row is not None, f"missing original audit brief for {run}")
-        return json.loads(row["brief"])
+        return dict(request=row["request"], scope=json.loads(row["scope"]))
 
 
 def selection(items, *, repair=False):
@@ -43,11 +56,6 @@ def selection(items, *, repair=False):
 
 
 def import_observations(db, plan, assignment, actor, data):
-    brief = dict(request=plan["request"], scope=plan["scope"])
-    db.execute(
-        "INSERT INTO audit_briefs VALUES (?, ?) ON CONFLICT(run) DO NOTHING",
-        (plan["id"], json.dumps(brief, ensure_ascii=False)),
-    )
     known = set(plan.get("known_ids", ()))
     known.update(item["id"] for item in plan.get("earlier_findings", ()))
     for item in data:
@@ -92,7 +100,10 @@ def import_decision(db, plan, assignment, actor, item):
         if current != plan["finding_versions"][key]:
             return
     if plan["versions"][key] == version:
-        journal.assess(db, key, item["assessment"], item["reason"], assessor=actor,
+        require(db.execute("SELECT 1 FROM attempts WHERE assignment=? AND id=?",
+                           (assignment, item["attempt"])).fetchone(), "unknown triage attempt")
+        journal.assess(db, key, item["assessment"], item["reason"],
+                       assessor=dict(actor, attempt=item["attempt"]),
                        priority=item.get("priority"), assignment=assignment,
                        evidence=item.get("evidence"), attribution=item.get("attribution"),
                        duplicate_of=item.get("duplicate_of"))
@@ -116,46 +127,45 @@ def close(db, plan, assignment, actor, closures, current):
     return status
 
 
-def record(plan, batch, name, report, data, *, finished=None, current=True, partial=False):
-    """Import once under the same writer lock that protects version comparisons."""
-    model = plan["models"][name]
+def record(plan, batch, slot, data, *, current=True, partial=False):
+    """Import evidence and mark its assignment in one writer transaction."""
+    task = assignment(plan, slot, batch)
     kind = plan["kind"]
-    with database.connect(plan["repository"], write=True, create=kind == "audit") as db:
-        actor = dict(role=kind, executor=name, model=model["model"], effort=model["effort"],
-                     base=plan["base"], run=plan["id"], batch=batch)
-        if plan.get("context"):
-            actor["context"] = plan["context"]
-        params = (plan["id"], batch, name)
-        row = db.execute(
-            """INSERT INTO audit_passes(run,batch,executor,kind,complete,finished,report)
-               VALUES (?,?,?,?,?,?,?) ON CONFLICT(run,batch,executor)
-               DO UPDATE SET complete=excluded.complete, finished=excluded.finished,
-                             report=excluded.report
-               WHERE NOT audit_passes.complete RETURNING id""",
-            (*params, kind, not partial, finished or time.time(), str(report)),
+    with database.connect(task.run.project, write=True) as db:
+        saved = db.execute(
+            "SELECT status,imported FROM assignments WHERE id=?", (task.id,)
         ).fetchone()
-        if row is None:
+        require(saved and (partial or saved["status"] == "completed"),
+                "missing assignment result")
+        if saved["imported"]:
             if kind == "fix":
                 done = db.execute(
-                    """SELECT finding FROM finding_history h
-                       JOIN audit_passes p ON p.id=h.assignment
-                       WHERE run=? AND batch=? AND executor=? AND action='close'""", params,
+                    "SELECT finding FROM finding_history WHERE assignment=? AND action='close'",
+                    (task.id,),
                 )
                 closed = {f"F-{n[0]}" for n in done}
                 return {k: "close" if k in closed else "skipped" for k in data}
             return
+        if not partial:
+            db.execute("UPDATE assignments SET imported=1 WHERE id=?", (task.id,))
+        attempt = db.execute(
+            "SELECT id FROM attempts WHERE assignment=? ORDER BY number DESC LIMIT 1", (task.id,)
+        ).fetchone()
+        actor = dict(role=task.role, executor=task.executor, model=task.model, effort=task.effort,
+                     base=task.base, run=task.run.id, batch=batch, context=task.context,
+                     attempt=attempt["id"])
         if kind == "fix":
-            return close(db, plan, row[0], actor, data, current)
+            return close(db, plan, task.id, actor, data, current)
         if kind == "triage":
-            import_decisions(db, plan, row[0], actor, data)
+            import_decisions(db, plan, task.id, actor, data)
         else:
-            import_observations(db, plan, row[0], actor, data)
+            import_observations(db, plan, task.id, actor, data)
 
 
 def assessed(plan, reports):
     with database.connect(plan["repository"]) as db:
         row = db.execute(
-            "SELECT id FROM audit_passes WHERE kind='triage' AND run=? AND batch=? AND complete",
+            "SELECT id FROM assignments WHERE run=? AND batch=? AND imported",
             (plan["id"], plan["group"]),
         ).fetchone()
         if not row:
@@ -191,8 +201,8 @@ def recorded_rounds(project, run):
         if db is None:
             return {}
         return dict(db.execute(
-            """SELECT executor, max(batch) FROM audit_passes
-               WHERE run=? AND kind='audit' AND complete GROUP BY executor""", (run,),
+            """SELECT slot, max(batch) FROM assignments
+               WHERE run=? AND imported GROUP BY slot""", (run,),
         ))
 
 
@@ -200,8 +210,8 @@ def earlier_observations(project, run, name, number):
     with database.connect(project) as db:
         rows = db.execute(
             """SELECT o.id, o.path, o.title FROM observations o
-               JOIN audit_passes p ON p.id=o.assignment
-               WHERE p.run=? AND p.executor=? AND p.batch<? ORDER BY o.id""",
+               JOIN assignments p ON p.id=o.assignment
+               WHERE p.run=? AND p.slot=? AND p.batch<? ORDER BY o.id""",
             (run, name, number),
         )
         return [query.index_entry(dict(row, id=f"O-{row['id']}")) for row in rows]
@@ -212,8 +222,8 @@ def results(project, run):
         if db is None:
             return []
         rows = db.execute(
-            """SELECT o.id, p.executor, p.batch FROM observations o
-               JOIN audit_passes p ON o.assignment=p.id
-               WHERE p.run=? ORDER BY p.batch, p.executor, o.id""", (run,),
+            """SELECT o.id, p.id assignment, p.executor, p.model, p.batch FROM observations o
+               JOIN assignments p ON o.assignment=p.id
+               WHERE p.run=? ORDER BY p.batch, p.slot, o.id""", (run,),
         )
-        return [dict(id=f"O-{n}", executor=name, batch=batch) for n, name, batch in rows]
+        return [dict(row, id=f"O-{row['id']}") for row in rows]

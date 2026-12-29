@@ -6,20 +6,32 @@ from contextlib import closing, contextmanager
 from ori.common.task_tree import require
 from ori.storage import paths
 
-VERSION = 1
+VERSION = 2
 SCHEMA = """
 CREATE TABLE owner (project TEXT PRIMARY KEY);
-CREATE TABLE audit_briefs (run TEXT PRIMARY KEY, brief TEXT NOT NULL);
-CREATE TABLE audit_passes (
-    id INTEGER PRIMARY KEY, run TEXT NOT NULL, batch INTEGER NOT NULL, executor TEXT NOT NULL,
-    kind TEXT NOT NULL, complete INTEGER NOT NULL, finished REAL NOT NULL, report TEXT NOT NULL,
-    UNIQUE(run, batch, executor)
+CREATE TABLE runs (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, request TEXT NOT NULL, started REAL NOT NULL,
+    deadline REAL
+);
+CREATE TABLE assignments (
+    id TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES runs, slot TEXT NOT NULL,
+    batch INTEGER NOT NULL, role TEXT NOT NULL, base TEXT NOT NULL,
+    context TEXT NOT NULL, scope TEXT NOT NULL,
+    executor TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, timeout INTEGER,
+    status TEXT NOT NULL, report TEXT, imported INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(run, batch, slot)
+);
+CREATE TABLE attempts (
+    id TEXT PRIMARY KEY, assignment TEXT NOT NULL REFERENCES assignments,
+    number INTEGER NOT NULL, status TEXT NOT NULL, started REAL NOT NULL,
+    elapsed_seconds REAL, execution_seconds REAL, usage TEXT, response TEXT, error TEXT,
+    UNIQUE(assignment, number)
 );
 CREATE TABLE observations (
     id INTEGER PRIMARY KEY, source TEXT NOT NULL, base TEXT NOT NULL, created REAL NOT NULL,
     path TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
     cause TEXT, trigger TEXT, effect TEXT, evidence TEXT,
-    provenance TEXT NOT NULL, assignment INTEGER REFERENCES audit_passes, checkpoint TEXT,
+    provenance TEXT NOT NULL, assignment TEXT REFERENCES assignments, checkpoint TEXT,
     UNIQUE(assignment, checkpoint)
 );
 CREATE INDEX by_location ON observations(path, trim(title, char(9,10,13,32)));
@@ -42,7 +54,7 @@ CREATE TABLE assessments (
     id INTEGER PRIMARY KEY, observation INTEGER NOT NULL REFERENCES observations,
     verdict TEXT NOT NULL CHECK(verdict IN ('confirmed','rejected','duplicate','pending')),
     reason TEXT NOT NULL, evidence TEXT, attribution TEXT, assessor TEXT NOT NULL,
-    created REAL NOT NULL, assignment INTEGER REFERENCES audit_passes,
+    created REAL NOT NULL, assignment TEXT REFERENCES assignments,
     priority TEXT CHECK(priority IN ('high','normal','low')),
     duplicate_of INTEGER REFERENCES observations,
     CHECK(priority IS NULL OR verdict='confirmed'),
@@ -55,7 +67,7 @@ CREATE TABLE finding_history (
     id INTEGER PRIMARY KEY, finding INTEGER NOT NULL REFERENCES findings,
     action TEXT NOT NULL CHECK(action IN ('create','link','assess','close','reopen')),
     assessment INTEGER UNIQUE REFERENCES assessments, reason TEXT NOT NULL,
-    actor TEXT NOT NULL, created REAL NOT NULL, assignment INTEGER REFERENCES audit_passes
+    actor TEXT NOT NULL, created REAL NOT NULL, assignment TEXT REFERENCES assignments
 );
 CREATE INDEX by_issue ON finding_history(finding, id);
 """

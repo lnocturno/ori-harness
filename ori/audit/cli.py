@@ -79,11 +79,11 @@ def commands(parser, kind):
         sub.add_argument(
             "--executor",
             help=" or ".join(execution.EXECUTORS) + (
-                " (comma-separated for parallel work)" if kind == "audit" else ""
+                " (one per assignment, e.g. native,native)" if kind == "audit" else ""
             ),
         )
-        sub.add_argument("--model", action="append", default=[], metavar="[EXECUTOR=]MODEL")
-        sub.add_argument("--effort", action="append", default=[], metavar="[EXECUTOR=]LEVEL")
+        sub.add_argument("--model", action="append", default=[], metavar="[A-N=]MODEL")
+        sub.add_argument("--effort", action="append", default=[], metavar="[A-N=]LEVEL")
         sub.add_argument(
             "--timeout",
             type=int,
@@ -100,33 +100,44 @@ def commands(parser, kind):
         resume.add_argument("--branch", help="choose a free name after a delivery conflict")
     submit = actions.add_parser("submit")
     submit.add_argument("id")
+    submit.add_argument("--assignment", required=True)
     execution.submission(submit)
     return actions
 
 
-def models(args):
+def assignments(args):
     names = args.executor.split(",")
     require(
-        set(names) <= set(execution.EXECUTORS) and len(set(names)) == len(names),
-        f"select each executor at most once from {', '.join(execution.EXECUTORS)}",
+        set(names) <= set(execution.EXECUTORS),
+        f"select executors from {', '.join(execution.EXECUTORS)}",
     )
     require(args.kind == "audit" or len(names) == 1, "select one executor for repairs or triage")
     settings = {
-        n: argparse.Namespace(executor=n, model=None, effort=None, timeout=args.timeout,
-                              preferences=args.preferences)
-        for n in names
+        f"A-{i}": argparse.Namespace(executor=name, model=None, effort=None,
+                                   timeout=args.timeout, preferences=args.preferences)
+        for i, name in enumerate(names, 1)
     }
     for key in ("model", "effort"):
         for value in getattr(args, key):
             name, sep, option = value.partition("=")
             if not sep and len(names) == 1:
-                name, option = names[0], value
+                name, option = "A-1", value
             require(
                 name in settings and option.strip() and getattr(settings[name], key) is None,
-                f"specify --{key} EXECUTOR=VALUE once per executor",
+                f"specify --{key} A-N=VALUE once per assignment",
             )
             setattr(settings[name], key, option)
-    return {n: execution.settings(v, resolve=args.action == "run") for n, v in settings.items()}
+    role = {"audit": "auditor", "triage": "assessor", "fix": "repair"}[args.kind]
+    resolved = {
+        slot: dict(role=role, **execution.settings(v, resolve=args.action == "run"))
+        for slot, v in settings.items()
+    }
+    efforts = {}
+    for config in resolved.values():
+        if config["executor"] == "kimi":
+            effort = efforts.setdefault(config["model"], config["effort"])
+            require(effort == config["effort"], "Kimi slots sharing a model need the same effort")
+    return resolved
 
 
 def needs_project(args):
@@ -139,7 +150,7 @@ def needs_project(args):
 
 def preview(plan):
     """Keep assignment data out of the coordinator's default preview."""
-    keys = ("kind", "models", "repository", "base", "ref", "context", "origin")
+    keys = ("kind", "assignments", "repository", "base", "ref", "context", "origin")
     if plan["kind"] == "audit":
         keys += ("scope", "time", "triage", "blind")
         return {k: plan[k] for k in keys if k in plan} | {"known_count": len(plan["known"])}
@@ -221,7 +232,7 @@ def dispatch(repo, args, stdin):
                 passes={},
                 context_only=plan["context_only"],
             )
-        plan.update(models=models(args))
+        plan.update(assignments=assignments(args))
         if args.action == "plan":
             if args.full:
                 return {k: v for k, v in plan.items() if k != "request"}
@@ -233,8 +244,9 @@ def dispatch(repo, args, stdin):
         identity = uuid.uuid4().hex[:12]
         if args.kind == "fix":
             repair.branches(repos, plan, identity, args.branch)
+        plan.update(id=identity, started=time.time())
         if plan.get("time"):
-            plan["deadline"] = time.time() + plan["time"]
+            plan["deadline"] = plan["started"] + plan["time"]
             # Reserve the last minute (less for short runs) for writing up.
             plan["repeat_until"] = plan["deadline"] - min(60, plan["time"] / 10)
         # A later registration change must never redirect a pending repair.
@@ -250,11 +262,11 @@ def dispatch(repo, args, stdin):
             if known:
                 runner.save(folder / "known.json", known)
         else:
-            executor = next(iter(plan["models"]))
+            slot = next(iter(plan["assignments"]))
             for name, part in plan.get("plans", {"": plan}).items():
                 target = workspace.directory(part["repository"], args.kind, identity)
-                selection.create(target / name / executor, part.pop("known"))
-        runner.save(folder / "run.json", dict(plan, id=identity))
+                selection.create(target / name / slot, part.pop("known"))
+        runner.save(folder / "run.json", plan)
     else:
         require(re.fullmatch(r"[a-f0-9]{12}", args.id), "invalid run ID")
         folder = workspace.locate(args.id)

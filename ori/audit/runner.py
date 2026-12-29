@@ -7,14 +7,16 @@ import sys
 import tempfile
 import time
 from argparse import Namespace
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
-from ori.agents import execution, tasks
+from ori.agents import tasks
 from ori.common.git import CheckError, git
 from ori.common.task_tree import require
 from ori.investigation import workspace
+from ori.investigation.runner import replay
 from ori.journal import database, query
 from ori.journal import store as journal
 from ori.project import sources as projects
@@ -58,7 +60,7 @@ def round_dir(folder, name, number):
 
 
 def rounds(folder, plan, name):
-    """The first job keeps its original location. Each executor advances independently."""
+    """Each slot advances through its own timed rounds."""
     paths = [folder / name]
     if plan.get("repeat_until"):
         path = round_dir(folder, name, 2)
@@ -74,10 +76,12 @@ def time_left(plan):
 
 def passes(folder, plan, *, reports=False):
     rows = {}
-    for name, config in plan["models"].items():
+    for name, config in plan["assignments"].items():
         paths = rounds(folder, plan, name)
         step = paths[-1]
-        row = {k: config[k] for k in ("executor", "model", "effort")}
+        row = {k: config[k] for k in ("role", "executor", "model", "effort")}
+        batch = plan.get("group", len(paths))
+        row["assignment"] = records.assignment(plan, name, batch).id
         rows[name] = row
         row["status"] = "pending"
         if not (step / "job.json").exists():
@@ -134,7 +138,8 @@ def parts(plan):
             dict(
                 child,
                 id=plan["id"],
-                models=plan["models"],
+                assignments=plan["assignments"],
+                started=plan["started"],
                 projects=plan["projects"],
                 request=plan["request"],
             ),
@@ -187,6 +192,7 @@ def validate_plan(plan):
     require(
         plan.get("kind") in {"audit", "triage", "fix"}
         and plan.get("projects") and "request" in plan
+        and plan.get("assignments") and "started" in plan
         and ("repository" in plan or "plans" in plan)
         and (plan["kind"] != "audit" or "triage" in plan),
         "invalid audit plan",
@@ -345,10 +351,7 @@ def persist(target, plan, name, job):
     data, _ = observations(target, plan)
     partial = job["status"] != "completed"
     if not partial or data:
-        report = target / "observations" if partial else report_path(target)
-        records.record(
-            plan, plan.get("round", 1), name, report, data, partial=partial
-        )
+        records.record(plan, plan.get("round", 1), name, data, partial=partial)
     if not partial:
         shutil.rmtree(target / "work", ignore_errors=True)
 
@@ -362,6 +365,13 @@ def step(repos, folder, plan, name, args, stdin):
     # Hold the same lock across the transition, including the next native handoff.
     with lock(folder / name):
         paths = rounds(folder, plan, name)
+        if args.action == "submit":
+            for batch, prior in enumerate(paths[:-1], 1):
+                if records.assignment(plan, name, batch).id == args.assignment:
+                    saved = read(prior / "job.json")
+                    require(saved["status"] == "completed" and saved["id"] == args.assignment,
+                            "stale assignment")
+                    return replay(saved, args, stdin)
         while True:
             target = paths[-1]
             current = plan
@@ -385,22 +395,15 @@ def run_round(repos, target, plan, name, args, stdin):
     audit = plan["kind"] == "audit"
     assess = plan["kind"] == "triage"
     primary = plan["repository"]
+    batch = plan.get("group", plan.get("round", 1))
+    task = records.assignment(plan, name, batch)
     repo = projects.repository(repos, primary)
-    retry_context = ""
     if (target / "job.json").exists():
         job = read(target / "job.json")
-        if args.action == "resume" and job["status"] in ("running", "paused"):
-            if audit:
-                persist(target, plan, name, job)
-            elif assess:
-                retry_context = "Continue only unfinished items from ori journal list --remaining."
-            else:
-                prior, _ = observations(target, plan, include_prior=True)
-                retry_context = repair.retry_context(prior)
     else:
         require(args.action != "submit", "unknown assignment")
         settings = dict(
-            plan["models"][name],
+            plan["assignments"][name],
             read_only=audit or assess,
             observations=True,
             journal_project=primary,
@@ -444,43 +447,42 @@ def run_round(repos, target, plan, name, args, stdin):
                 shutil.rmtree(target / "work")
             for p in Path(tmp).iterdir():
                 p.rename(target / p.name)
-            job.update(id=target.parent.name + "-" + target.name, workspace=str(target / "work"))
+            job.update(id=task.id, workspace=str(target / "work"))
         tasks.save(target, job)
+
+    def retry(saved):
+        if audit:
+            persist(target, plan, name, saved)
+            return ""
+        if assess:
+            return "Continue only unfinished items from ori journal list --remaining."
+        prior, _ = observations(target, plan, include_prior=True)
+        return repair.retry_context(prior)
+
+    def collect(saved):
+        if audit:
+            persist(target, plan, name, saved)
+        elif assess:
+            paused = saved["status"] == "paused"
+            if paused and saved.get("error"):
+                tasks.collect(target, saved, paused=True)
+            decisions = selection.decisions(target, plan)
+            if decisions:
+                records.record(plan, plan["group"], name, decisions, partial=paused)
+            if not paused:
+                shutil.rmtree(target / "work", ignore_errors=True)
+
     validate = None
     if audit:
         validate = partial(validate_checkpoints, target, plan)
     elif assess:
-        require(
-            selection.supports_assessment(target),
-            "missing or outdated triage selection, start a new assessment of the original audit",
-        )
+        require(selection.path(target).is_file(), "missing triage selection")
         validate = partial(triage.validate, target, plan)
-    try:
-        return tasks.run(
-            target,
-            job,
-            args,
-            stdin,
-            submit=[*COMMANDS[plan["kind"]], "submit", plan["id"]],
-            retry_context=retry_context,
-            validate_report=validate,
-        )
-    finally:
-        if audit and job["status"] in ("paused", "completed"):
-            persist(target, plan, name, job)
-        elif assess and job["status"] in ("paused", "completed"):
-            paused = job["status"] == "paused"
-            if paused and job.get("error"):
-                tasks.collect(target, job, paused=True)
-            decisions = selection.decisions(target, plan)
-            if decisions:
-                report = selection.path(target) if paused else target / "answer.txt"
-                records.record(
-                    plan, plan["group"], name, report, decisions,
-                    partial=paused,
-                )
-            if not paused:
-                shutil.rmtree(target / "work", ignore_errors=True)
+    return task.advance(
+        target, job, args, stdin,
+        submit=[*COMMANDS[plan["kind"]], "submit", plan["id"]],
+        retry=retry, collect=collect, validate_report=validate,
+    )
 
 
 def finish_fix(repo, folder, plan, name, args):
@@ -503,7 +505,7 @@ def finish_fix(repo, folder, plan, name, args):
     closures, errors = observations(target, plan)
     if errors:
         result["checkpoint_errors"] = errors
-    result["findings"] = []
+    current = True
     if closures:
         project = plan["repository"]
         current = (
@@ -513,15 +515,11 @@ def finish_fix(repo, folder, plan, name, args):
             ).stdout.strip()
             == plan["base"]
         )
-        actions = records.record(
-            plan,
-            plan.get("group", 1),
-            name,
-            target / "answer.txt",
-            closures,
-            current=current,
-        )
-        result["findings"] = [dict(id=k, action=v, executor=name) for k, v in actions.items()]
+    actions = records.record(plan, plan.get("group", 1), name, closures, current=current)
+    result["findings"] = [
+        dict(id=k, action=v, executor=plan["assignments"][name]["executor"])
+        for k, v in actions.items()
+    ]
     if replay:
         series.recheck(repo, work, plan, result)
     save(receipt, result)
@@ -540,7 +538,13 @@ def advance(folder, args, stdin):
     with lock(folder):
         for name, child in parts(plan):
             target = group_folder(name, child)
-            if status(target, plan=child, brief=True)["status"] == "completed":
+            state = status(target, plan=child, brief=True)
+            if state["status"] == "completed":
+                if args.action == "submit" and any(
+                    row["assignment"] == args.assignment for row in state["passes"].values()
+                ):
+                    advance_one(repos, target, child, args, stdin)
+                    return status(folder, brief=True)
                 continue
             result = advance_one(repos, target, child, args, stdin)
             if result["status"] != "completed":
@@ -557,30 +561,45 @@ def advance(folder, args, stdin):
 
 
 def advance_one(repos, folder, plan, args, stdin):
-    if args.action == "submit":
-        name = next(
-            (
-                name
-                for name, row in passes(folder, plan).items()
-                if row.get("task", {}).get("attempt") == args.attempt
-            ),
-            None,
-        )
-        require(name, "stale or unknown native assignment")
-        names = [name]
-    else:
-        project = plan["repository"]
-        print(f"audit {plan['id']} ({project})", file=sys.stderr, flush=True)
-        # Hand off native work before starting the foreground CLI.
-        names = [name for name in execution.EXECUTORS if name in plan["models"]]
-        require(len(names) == len(plan["models"]), "unknown audit executor")
-    for name in names:
+    def dispatch(name):
         job = step(repos, folder, plan, name, args, stdin)
-        if plan["kind"] == "fix":
-            if job["status"] == "completed":
-                repo = projects.repository(repos, plan["repository"])
-                with lock(folder, wait=True):
-                    finish_fix(repo, folder, plan, name, args)
-        elif job["status"] == "waiting" and len(plan["models"]) > 1:
+        if plan["kind"] == "fix" and job["status"] == "completed":
+            repo = projects.repository(repos, plan["repository"])
+            with lock(folder, wait=True):
+                finish_fix(repo, folder, plan, name, args)
+        elif job["status"] == "waiting" and len(plan["assignments"]) > 1:
             print(json.dumps(dict(id=plan["id"], task=job["task"])), file=sys.stderr, flush=True)
+
+    if args.action == "submit":
+        slot = next((name for name, config in plan["assignments"].items()
+                     if config["executor"] == "native"
+                     and args.assignment.startswith(f"{plan['id']}:{name}:")), None)
+        require(slot, "stale or unknown native assignment")
+        dispatch(slot)
+    else:
+        print(f"audit {plan['id']} ({plan['repository']})", file=sys.stderr, flush=True)
+        # Issue every native handoff before waiting for any foreground CLI.
+        errors = []
+
+        def advance_slot(slot):
+            try:
+                dispatch(slot)
+            except Exception as exc:
+                if len(plan["assignments"]) == 1:
+                    raise
+                return f"{slot}: {exc}"
+
+        commands = []
+        for slot, config in plan["assignments"].items():
+            if config["executor"] == "native":
+                errors.append(advance_slot(slot))
+            else:
+                commands.append(slot)
+        if len(commands) == 1:
+            errors.append(advance_slot(commands[0]))
+        elif commands:
+            # Each timed slot needs a worker for its entire series of rounds.
+            with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+                errors.extend(pool.map(advance_slot, commands))
+        require(not any(errors), "\n".join(filter(None, errors)))
     return status(folder, plan=plan)

@@ -68,7 +68,7 @@ def summaries(observations, selectors, run, origin, search, *, repair=False):
     if run or origin:
         terms = []
         if run:
-            terms.append("assignment IN (SELECT id FROM audit_passes WHERE run=?)")
+            terms.append("assignment IN (SELECT id FROM assignments WHERE run=?)")
             params.append(run)
         if origin:
             terms.append("source=?")
@@ -150,11 +150,11 @@ def expand(db, items, observations):
     key = "o.id" if observations else "l.finding"
     by_obs = {}
     for row in db.execute(
-        f"""SELECT o.*, l.finding, f.origin, p.run, p.batch, p.report, p.complete,
+        f"""SELECT o.*, l.finding, f.origin, p.run, p.batch, p.report, p.imported AS complete,
                    d.mr, d.thread, d.head
             FROM observations o LEFT JOIN links l ON l.observation=o.id
             LEFT JOIN findings f ON f.id=l.finding
-            LEFT JOIN audit_passes p ON p.id=o.assignment
+            LEFT JOIN assignments p ON p.id=o.assignment
             LEFT JOIN discussions d ON d.observation=o.id
             WHERE {key} IN (SELECT value FROM json_each(?)) ORDER BY o.id""", (ids,),
     ):
@@ -217,7 +217,7 @@ def select(selectors, *, project=None, closed=False, titles_only=False, assessme
         with database.connect(name) as db:
             if db is not None and run:
                 if not db.execute(
-                    "SELECT 1 FROM audit_passes WHERE run=? AND kind='audit'", (run,)
+                    "SELECT 1 FROM runs WHERE id=? AND kind='audit'", (run,)
                 ).fetchone():
                     continue
                 found_run = True

@@ -137,7 +137,7 @@ def dispatch(folder, args):
         else:
             rows = [(args.id, args.assessment, args.priority, args.reason,
                      args.duplicate_of, args.attribution, args.evidence)]
-        return selection.assess(folder, rows)
+        return selection.assess(folder, rows, job["history"][-1]["id"])
     if args.action in PAGE_SIZES:
         return read_assignment(folder, args, auditor, settings)
     if args.action == "close":

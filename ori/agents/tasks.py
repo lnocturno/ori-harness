@@ -209,7 +209,15 @@ def begin(folder, job):
         require(history, "missing job attempt history")
         if job["status"] == "running":
             # We hold the job lock. A prior CLI writer exited without a receipt.
-            history[-1]["status"] = "interrupted"
+            previous = history[-1]
+            previous["status"] = "interrupted"
+            saved = folder / previous["id"]
+            usage = saved / "executor/usage.json"
+            if usage.is_file():
+                previous["usage"] = json.loads(usage.read_bytes())
+            response = saved / "response.txt"
+            if response.is_file():
+                previous["response"] = str(response)
     for field in (
         "error",
         "answer",
@@ -231,7 +239,8 @@ def begin(folder, job):
     return prompt, folder / attempt / "executor"
 
 
-def run(folder, job, args, stdin, *, submit, validate_report=None, retry_context=""):
+def run(folder, job, args, stdin, *, submit, validate_report=None, retry_context="",
+        on_start=None):
     series = job["settings"].get("git_series")
     submitting = args.action == "submit"
     if submitting:
@@ -248,6 +257,8 @@ def run(folder, job, args, stdin, *, submit, validate_report=None, retry_context
     else:
         previous_error = job.get("error")
         prompt, log = begin(folder, job)
+        if on_start:
+            on_start(job)
         if (series or validate_report) and previous_error:
             prompt += "\nPrevious attempt failed. Address this diagnostic:\n" + previous_error[:500]
         if retry_context:
@@ -272,7 +283,8 @@ def run(folder, job, args, stdin, *, submit, validate_report=None, retry_context
             job["changes"] = collect(folder, job, paused)
         if validate_report and not paused:
             validate_report(answer)
-        return finish(folder, job, "paused" if paused else "completed", usage, answer=answer)
     except (Exception, KeyboardInterrupt) as exc:
         finish(folder, job, "paused", usage, error=str(exc) or "interrupted")
         raise
+    # A receipt write failure must leave the last durable attempt replayable.
+    return finish(folder, job, "paused" if paused else "completed", usage, answer=answer)

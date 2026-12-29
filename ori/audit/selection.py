@@ -22,7 +22,7 @@ def create(folder, items):
             """CREATE TABLE items (
                 id TEXT PRIMARY KEY, path TEXT NOT NULL, data TEXT NOT NULL,
                 saved INTEGER UNIQUE,
-                assessment TEXT, reason TEXT, priority TEXT,
+                assessment TEXT, reason TEXT, priority TEXT, attempt TEXT,
                 duplicate_of TEXT REFERENCES items(id), attribution TEXT, evidence TEXT
             )"""
         )
@@ -42,13 +42,6 @@ def create(folder, items):
 
 def connect(folder, mode="ro"):
     return closing(sqlite3.connect(path(folder).as_uri() + "?mode=" + mode, uri=True))
-
-
-def supports_assessment(folder):
-    if not path(folder).is_file():
-        return False
-    with connect(folder) as db:
-        return any(row[1] == "priority" for row in db.execute("PRAGMA table_info(items)"))
 
 
 def page(folder, selectors, remaining, offset, size):
@@ -81,7 +74,7 @@ def page(folder, selectors, remaining, offset, size):
         return len(items), result
 
 
-def assess(folder, rows):
+def assess(folder, rows, attempt):
     require(rows, "expected assessment decisions")
     with connect(folder, "rw") as db, db:
         for identity, action, priority, reason, other, attribution, evidence in rows:
@@ -93,9 +86,9 @@ def assess(folder, rows):
             changed = db.execute(
                 """UPDATE items SET saved=(SELECT coalesce(max(saved),0)+1 FROM items),
                           assessment=?, priority=?, reason=?,
-                          duplicate_of=?, attribution=?, evidence=?
+                          duplicate_of=?, attribution=?, evidence=?, attempt=?
                    WHERE id=? AND assessment IS NULL""",
-                (action, priority, reason, other, attribution, evidence, identity),
+                (action, priority, reason, other, attribution, evidence, attempt, identity),
             )
             require(changed.rowcount, f"{identity} outside selection or already assessed")
     return dict(saved=len(rows))
@@ -105,16 +98,17 @@ def decisions(folder, plan):
     """Only import valid decisions for the IDs pinned by the controller."""
     with connect(folder) as db:
         rows = db.execute(
-            """SELECT id,assessment,priority,reason,duplicate_of,attribution,evidence
+            """SELECT id,assessment,priority,reason,duplicate_of,attribution,evidence,attempt
                FROM items WHERE assessment IS NOT NULL ORDER BY saved"""
         )
         result = []
-        for key, action, priority, reason, other, attribution, evidence in rows:
+        for key, action, priority, reason, other, attribution, evidence, attempt in rows:
             require(not other or other in plan["versions"], "invalid duplicate reference")
             require(key in plan["versions"], "invalid assessment checkpoint")
             journal.validate_decision(action, priority, reason, other, triage=True)
             result.append(dict(id=key, assessment=action, priority=priority, reason=reason,
-                               duplicate_of=other, attribution=attribution, evidence=evidence))
+                               duplicate_of=other, attribution=attribution, evidence=evidence,
+                               attempt=attempt))
         return result
 
 
