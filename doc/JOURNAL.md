@@ -21,7 +21,7 @@ issues a new file for each attempt. Keep the path private.
 ```sh
 ori journal --assignment "$FILE" list --json
 ori journal --assignment "$FILE" search "stale reads" --json
-ori journal --assignment "$FILE" show R-7 --json
+ori journal --assignment "$FILE" show O-7 --json
 ori journal --assignment "$FILE" show T-42 --json
 ori journal --assignment "$FILE" add --json < finding.json
 ```
@@ -29,7 +29,10 @@ ori journal --assignment "$FILE" add --json < finding.json
 Supply one JSON object with single-line `location`, `cause`, `trigger`, `effect`
 and a nonempty `evidence` array of pinned references. Save each supported
 observation immediately and include each returned `C-` receipt once in the
-report. The coordinator assigns a durable `R-` ID when importing it.
+report. The coordinator imports each observation into the project journal
+with a durable `O-` ID. Use the same ID in decisions across revisions.
+Review and publication decisions remain local to each review. An observation
+alone does not create an open finding.
 A reviewer sees the assigned snapshot and its own additions. Parallel
 observations become visible in the next round. The CLI cannot publish or
 decide findings through this interface. Completing a pass, stopping the
@@ -71,6 +74,7 @@ The caller is responsible for confirming the behavior on that revision.
 | --- | --- | --- |
 | `manual` | Direct entry | Confirmed |
 | `mr` | Explicitly deferred MR or PR finding | Confirmed |
+| `review` | Observation collected from a review assignment | Pending |
 | `audit` | Observation collected by the [audit controller](AUDIT.md#findings) | Pending independent assessment |
 
 Direct entries default to `normal`. Choose `--priority high|normal|low` and
