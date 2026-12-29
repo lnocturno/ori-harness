@@ -101,3 +101,9 @@ thread or a new revision can launch work immediately.
 Review selection respects monitor filters. Author work follows the
 [stack rules](AGENT_WORKFLOW.md#fix-stacks-autonomously). Reserve the whole
 stack for one author. Live review and publication guards still apply.
+
+Schedule rebases and confirmed CI failures first. While such a stack waits
+for an autofix slot or its next retry, defer new reviews of the entire
+stack. Active reviews keep their claims. Independent reviews can use free
+slots. Once the autofix completes, identical inputs allow review to proceed
+even if the worker verified that no changes were needed.

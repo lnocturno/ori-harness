@@ -15,7 +15,7 @@ selected project.
 | Task | Command or guide | Effect |
 | --- | --- | --- |
 | View your open work | [`ori mr status`](#view-personal-status) | See your open requests, feedback and autofixes. |
-| Find author work during review | [`ori mr fix stacks`](AGENT_WORKFLOW.md#fix-stacks-autonomously) | Refresh the inventory and group author work without taking review claims. |
+| Find author work | [`ori mr fix stacks`](AGENT_WORKFLOW.md#fix-stacks-autonomously) | Refresh the inventory and group author work without taking review claims. |
 | Inspect one request | `ori mr review show 123` | Read the remote state and reconcile local observations. |
 | Inspect monitored projects | `ori mr review status` | See queue status without taking work. |
 | Compare reviewer contributions | `ori mr review stats` | Count attempts, interruptions and findings from local history. |
@@ -94,17 +94,18 @@ Desktop requires a terminal that supports
 [`codex://` links](https://learn.chatgpt.com/docs/app/commands#deep-links).
 
 Within a project the Action column puts human feedback and work to
-inspect first. Check failures, branches needing a rebase and merge candidates
-follow, then ongoing fixes, waiting requests and drafts. Merge suggests
+inspect first. Merge candidates, ongoing fixes, waiting requests and drafts
+follow. Merge suggests
 checking the forge for final eligibility. It requires a passed agent review,
 human approval, no open human threads, an up-to-date branch and passing
 reported checks. The forge may enforce additional rules.
 
 An automatic review or autofix retry alone shows `Wait` in the Action
 column, regardless of the attempt count or interruption reason. Both
-remain visible in the details. Human feedback, failed checks and rebase
-needs still surface during a retry. Merge advice waits for pending
-autofix work to finish.
+remain visible in the details. Failed checks and outdated branches appear
+in CI and Rebase. On their own they show `Wait` in Action until autofix
+starts, then `Fixing`. Human feedback still takes precedence. Merge advice
+waits for pending autofix work to finish.
 
 A child targets its parent's source repository and branch. Only a unique
 visible match nests. Each stack stays with its root, even if a child would
@@ -119,7 +120,7 @@ and native forge references.
 - **Rebase** shows `↑ Yes` whenever the merge base differs from the tip of
   this request's target branch, even for a clean merge. A child compares
   against its direct parent. A dash means the branch includes the target
-  tip and `?` means the comparison is unavailable. These signals affect the author action independently of review.
+  tip and `?` means the comparison is unavailable.
 - **Agent** shows `Pending`, `Reviewing` or `Recheck` while work is outstanding.
   Counts in parentheses include still-open threads from prior revisions.
   `Passed` requires a completed review of the current revision, its visible
