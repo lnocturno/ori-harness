@@ -536,28 +536,51 @@ class Delegate(unittest.TestCase):
         self.assertNotIn("private task", str(error.exception))
 
     def test_kimi_deadline_and_checkpoint_mount_in_a_multi_repository_workspace(self):
-        root = self.root / "work"
+        root = self.root / "assignment" / "work"
+        main, linked = self.root / "main", self.root / "linked"
+        git(self.root, "init", "-q", str(main))
+        git(main, "-c", "user.name=Test", "-c", "user.email=t@example.org",
+            "commit", "--allow-empty", "-qm", "base")
+        reference = self.root / "reference"
+        git(self.root, "clone", "-q", "--bare", str(main), str(reference))
+        alternate = reference / "objects"
+        (main / ".git/objects/info/alternates").write_text(f"{alternate}\n")
+        git(main, "worktree", "add", "--detach", str(linked))
+        git_dir = git(linked, "rev-parse", "--absolute-git-dir").stdout.strip()
+        run = subprocess.run
+
+        def timeout(command, **kwargs):
+            if command[0] == "git":
+                return run(command, **kwargs)
+            raise subprocess.TimeoutExpired("kimi", 94)
+
         settings = dict(
             executor="kimi",
             model="kimi-code/k3.1-pro",
             effort="high",
             timeout=None,
             deadline=1234,
+            review_repository=str(linked),
             read_only=True,
             observations=True,
         )
         with (
             patch("time.time", return_value=1200),
             patch.object(
-                subprocess, "run", side_effect=subprocess.TimeoutExpired("kimi", 94)
+                subprocess, "run", side_effect=timeout
             ) as invoke,
             self.assertRaisesRegex(CheckError, "timed out"),
         ):
-            delegate.execution.invoke(root, "x" * 65000, self.root / "executor", settings)
+            delegate.execution.invoke(root, "x" * 65000, root.parent / "executor", settings)
         self.assertEqual(invoke.call_args.kwargs["timeout"], 94)
         command = invoke.call_args.args[0]
         self.assertNotIn(str(root / ".git"), command)
         self.assertIn("/tmp/ori-task.txt", command)
+        for source in (str(linked), str(main / ".git"), git_dir, str(alternate),
+                       str(root.parent)):
+            index = command.index(source)
+            self.assertEqual(command[index - 1:index + 2], ["--ro-bind", source, source])
+            self.assertLess(command.index("/tmp"), index)
         path = str(root.parent / "observations")
         self.assertEqual(command[command.index(path) - 1], "--bind")
 
