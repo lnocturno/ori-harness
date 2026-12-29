@@ -40,7 +40,7 @@ def native_task(root, prompt, folder, settings, submit):
         attempt=attempt,
         workspace=str(root),
         prompt=str(path),
-        dispatch=dict(task_name=f"delegate_{attempt}", **codex.agent_options(settings)),
+        dispatch=dict(task_name=f"ori_{attempt}", **codex.agent_options(settings)),
         submit=[*submit, "--attempt", attempt, "--model", model, "--effort", effort],
     )
 

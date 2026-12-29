@@ -11,6 +11,7 @@ from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
+from ori.agents import tasks
 from ori.cli import parse_args
 from ori.common.git import CheckError, git
 from ori.delegate import jobs as delegate
@@ -51,7 +52,7 @@ class Delegate(unittest.TestCase):
     def assert_dispatch(self, task, model, effort):
         self.assertEqual(
             task["dispatch"],
-            dict(task_name="delegate_" + task["attempt"], fork_turns="none",
+            dict(task_name="ori_" + task["attempt"], fork_turns="none",
                  model=model, reasoning_effort=effort),
         )
 
@@ -685,7 +686,7 @@ class Delegate(unittest.TestCase):
             (root / "new").write_text("discarded")
             return "first", {}
 
-        real_finish = delegate.finish
+        real_finish = tasks.finish
 
         def interrupt(folder, job, status, usage, **kwargs):
             result = real_finish(folder, job, status, usage, **kwargs)
@@ -695,7 +696,7 @@ class Delegate(unittest.TestCase):
 
         with (
             patch.object(delegate.execution, "invoke", side_effect=edit),
-            patch.object(delegate, "finish", side_effect=interrupt),
+            patch.object(tasks, "finish", side_effect=interrupt),
             self.assertRaisesRegex(CheckError, "after collection"),
         ):
             self.call("run", "--mode", "edit", "--no-repo")

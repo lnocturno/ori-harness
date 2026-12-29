@@ -167,7 +167,7 @@ class Audit(unittest.TestCase):
         kind = state["kind"]
         command = ["ori", "audit"] if kind == "audit" else ["ori", "audit", kind]
         self.assertEqual(task["submit"][:len(command) + 2], [*command, "submit", state["id"]])
-        self.assertEqual(task["dispatch"]["task_name"], "delegate_" + task["attempt"])
+        self.assertEqual(task["dispatch"]["task_name"], "ori_" + task["attempt"])
         self.assertEqual(task["dispatch"]["fork_turns"], "none")
         return self.call(
             *task["submit"][len(command):], "--agent", "agent-1", *extra, text=answer, kind=kind
@@ -742,7 +742,7 @@ class Audit(unittest.TestCase):
 
     def test_timed_audit_stops_if_checkout_consumes_remaining_budget(self):
         job = self.call("run", *TASK, "--time", "90s", *NATIVE)
-        prepare = runner.delegate.prepare
+        prepare = runner.tasks.prepare
 
         def slow_checkout(*args, **kwargs):
             result = prepare(*args, **kwargs)
@@ -751,7 +751,7 @@ class Audit(unittest.TestCase):
 
         with (
             patch("time.time", return_value=job["deadline"] - 15) as clock,
-            patch.object(runner.delegate, "prepare", side_effect=slow_checkout) as checkout,
+            patch.object(runner.tasks, "prepare", side_effect=slow_checkout) as checkout,
             patch.object(execution, "invoke", side_effect=AssertionError),
         ):
             done = self.submit(job, "Completed")
@@ -1150,7 +1150,7 @@ class Audit(unittest.TestCase):
         self.git("commit", "-qm", "empty fixture")
         self.git("rm", "-q", path)
         self.git("commit", "-qm", "remove empty fixture")
-        with patch.object(runner.delegate, "prepare") as prepare:
+        with patch.object(runner.tasks, "prepare") as prepare:
             with self.assertRaisesRegex(ValueError, "history includes private files"):
                 self.call("run", "--project", "driver", *TASK, *NATIVE)
             prepare.assert_not_called()
@@ -1406,7 +1406,7 @@ class Audit(unittest.TestCase):
         self.assertEqual(calls, ["app", "harness"])
 
     def test_pre_dispatch_interruption_does_not_block_resume(self):
-        with patch("ori.delegate.jobs.save", side_effect=OSError("interrupted")):
+        with patch("ori.agents.tasks.save", side_effect=OSError("interrupted")):
             with self.assertRaisesRegex(OSError, "interrupted"):
                 self.call("run", *TASK, *NATIVE)
         (job,) = self.call("status")["runs"]
@@ -1803,11 +1803,11 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.call("status", first["id"]), first)
         folder = Path(first["folder"]) / "native"
         started = json.loads((folder / "job.json").read_text())["history"][-1]["started"]
-        with patch("ori.delegate.jobs.time.time", return_value=started + 6):
+        with patch("ori.agents.tasks.time.time", return_value=started + 6):
             self.submit(first, "partial", "--paused", key, "4.5")
         resumed = self.call("resume", first["id"])
         started = json.loads((folder / "job.json").read_text())["history"][-1]["started"]
-        with patch("ori.delegate.jobs.time.time", return_value=started + 4):
+        with patch("ori.agents.tasks.time.time", return_value=started + 4):
             self.submit(resumed, "Assessment", key, "2")
         row = self.call("status", first["id"])["passes"]["native"]
         self.assertEqual(row["elapsed_seconds"], 10)
