@@ -40,7 +40,14 @@ def normalize(path):
     return str(value)
 
 
-def plan(repos, args, request, checkout):
+def plan(repos, args, request, checkout, config):
+    assessor = None
+    if args.triage != "none":
+        options = argparse.Namespace(executor=args.triage, model=None, effort=None,
+                                     timeout=args.timeout)
+        execution.configure(options, "triage", config=config)
+        settings = execution.settings(options, resolve=args.action == "run")
+        assessor = dict(role="assessor", **settings)
     scope = list(dict.fromkeys(normalize(p) for p in args.paths)) or ["."]
     return dict(
         kind="audit",
@@ -50,7 +57,7 @@ def plan(repos, args, request, checkout):
         request=request,
         known=[] if args.blind else query.index(args.project),
         blind=args.blind,
-        triage=args.triage,
+        triage=assessor,
     )
 
 

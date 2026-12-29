@@ -30,9 +30,8 @@ in a private checkout. Local edits stay out. Review
 
 Audit, independent assessment and repair each start in a fresh context
 using the [native defaults](CONFIGURATION.md#executors). You can select
-Kimi separately for each workflow. The chat follows `next_triage` once
-after all rounds
-unless you request `--triage none`. Starting a repair always requires
+Kimi separately for each workflow. The audit starts assessment once all rounds
+finish unless you request `--triage none`. Starting a repair always requires
 another request.
 
 ## Preview and run from a shell
@@ -53,8 +52,8 @@ run the following from the registered checkout.
 ori audit run --executor kimi --prompt - < question.txt
 ```
 
-The CLI returns the assessment handoff to the caller. A native run needs
-an active coordinator to dispatch and submit each waiting assignment.
+Add `--triage kimi` for unattended assessment too. A native assignment
+needs an active coordinator to dispatch the task and submit its answer.
 To compare two models on the same question, use `--executor native,native`
 with `--model A-2=MODEL_ID`. The first slot keeps the native default.
 Kimi slots using the same model alias share one effort setting.
@@ -90,7 +89,8 @@ stopped before importing it. If a submission loses its acknowledgement,
 repeat the exact command and response for the current attempt. A conflicting
 response or an attempt superseded by a retry is rejected.
 
-Triage and repair each have their own run ID, `status` and `resume`.
+Automatic assessment shares the audit ID. Standalone assessment and repair
+each have their own run ID, `status` and `resume`.
 
 ## Audit a standalone Git project
 
@@ -145,17 +145,20 @@ project, source, run and assessment filters.
 
 ## Independent assessment
 
-Each new audit observation starts `pending`. On completion the chat follows
-`next_triage` once for the new observations of that run. Use `--triage kimi` to request Kimi
-or `--triage none` to defer. A shell invocation only returns the handoff.
-After an unattended run ask [`$ori-audit-triage`](../skills/ori-audit-triage/SKILL.md)
-to assess the audit ID. The shell example uses a configured Kimi executor.
-Set `AUDIT_ID` to the source audit and `TRIAGE_ID` to the returned assessment ID.
+After the last audit report is saved, the controller selects observations
+from this run without a decision. An empty selection ends the audit immediately.
+Otherwise one fresh assessor takes the next slot in `passes`. Inspect `triage`
+for its slot, progress and outcome. The audit remains open until the assessor
+finishes. Use `ori audit resume ID` to recover either stage.
+
+Use `--triage none` to defer assessment. For a separate request use
+[`$ori-journal-triage`](../skills/ori-journal-triage/SKILL.md).
+Set `AUDIT_ID` to the source audit and `TRIAGE_ID` to the new assessment ID.
 
 ```sh
-ori audit triage plan --run "$AUDIT_ID"
-ori audit triage run --run "$AUDIT_ID" --executor kimi
-ori audit triage status "$TRIAGE_ID" --reports
+ori journal triage plan --run "$AUDIT_ID"
+ori journal triage run --run "$AUDIT_ID" --executor kimi
+ori journal triage status "$TRIAGE_ID" --reports
 ```
 
 A fresh assessor checks the selected claims against the original question,

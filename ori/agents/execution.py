@@ -11,15 +11,14 @@ from ori.common.git import CheckError
 from ori.common.task_tree import require
 
 
-def configure(args, kind):
+def configure(args, kind, *, config=None):
     """Resolve workstation preferences once, before creating a job or plan."""
-    config = profiles.load()
+    if config is None:
+        config = profiles.load()
     selected = config[kind]
     args.preferences = {"native": config["default"], selected["executor"]: selected}
     if args.executor is None:
         args.executor = selected["executor"]
-    if kind == "audit" and args.triage is None:
-        args.triage = config["triage"]["executor"]
 
 
 def write_prompt(folder, prompt):

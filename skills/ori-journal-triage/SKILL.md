@@ -1,17 +1,18 @@
 ---
-name: ori-audit-triage
+name: ori-journal-triage
 description: Coordinate independent assessment of ORI audit observations after a run or by project, path or ID.
 ---
 
 # Assess audit observations
 
-Follow a finished audit's `next_triage` once, or run
-`ori audit triage run --run AUDIT_ID` for a requested audit.
-Keep the selection within that run.
+Use `ori journal triage run --run AUDIT_ID` for deferred observations.
+For other selections use the current project, `--project NAME`, paths
+or IDs. Use `--all` only on explicit request. Preview with `plan`.
+Only observations without decisions are selected. For a requested second
+opinion use `--reassess O-ID ...`, including for a prior `pending` verdict.
 
-For a separate request select the current project, `--project NAME`, paths
-or IDs. Use `--all` only on explicit request. Use `--reassess O-ID ...` only
-for a requested second opinion. Preview with `plan`.
+If assessment is already part of a running audit, use its `ori audit status ID`
+and `ori audit resume ID` when requested.
 
 Follow the [model and handoff protocol](../ori-audit/handoff.md).
 Use one fresh agent per project and source audit, even with the same model.

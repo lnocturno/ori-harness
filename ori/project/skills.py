@@ -37,7 +37,7 @@ def applicable(name, project):
 def group(name):
     if name.startswith("ori-mr-"):
         return "Merge requests"
-    if name.startswith("ori-audit"):
+    if name.startswith("ori-audit") or name == "ori-journal-triage":
         return "Audit"
     return "Delegation" if name == "ori-delegate" else "Development"
 

@@ -215,6 +215,16 @@ def assessed(plan, reports):
         return result
 
 
+def verify_completed(task, job):
+    with database.connect(task.run.project) as db:
+        history = db.execute(
+            "SELECT id,status FROM attempts WHERE assignment=? ORDER BY number", (task.id,)
+        ).fetchall()
+    require(job["status"] == "completed" and history and history[-1]["status"] == "completed"
+            and [(r["id"], r.get("status")) for r in job["history"]]
+            == [(r["id"], r["status"]) for r in history], "cannot replace a finished attempt")
+
+
 def recorded_rounds(project, run):
     with database.connect(project) as db:
         if db is None:
