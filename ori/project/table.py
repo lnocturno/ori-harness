@@ -143,7 +143,7 @@ def automation(row):
             fix if row.get("supports_autofix") or fix == "on" else "—")
 
 
-def show(row):
+def show(row, selector=None):
     out = console()
     title = row["project"]
     if row.get("audit_only"):
@@ -166,11 +166,25 @@ def show(row):
         return
     section(out, "Development", [
         ("Base branch", row["base_branch"]), ("Branch prefix", row["branch_prefix"]),
-        ("Workflows", ", ".join(row["capabilities"])), ("Lint", ", ".join(row.get("lint", []))),
+        ("Workflows", ", ".join(row["capabilities"])),
         ("Report language", row["report_language"]),
         ("Review language", row.get("review_language")),
         ("Project skills", ", ".join(row.get("skills", []))),
     ])
+    checks = {"Lint": row.get("lint", [])}
+    for step in row.get("checks", []):
+        if step["executor"] == "lint":
+            continue
+        key = "Checkpatch" if step["executor"] == "checkpatch" else step["component"].title()
+        checks.setdefault(key, []).append(step["name"])
+    if row.get("osak"):
+        checks["OSA-K"] = ["Available separately"]
+    if any(checks.values()):
+        fields = [(key, ", ".join(names)) for key, names in checks.items()]
+        if row.get("checks"):
+            target = f" --project {selector}" if selector else ""
+            fields.append(("Plan", f"ori check plan{target} --ref HEAD --extended"))
+        section(out, "Checks", fields)
     if "registered" in row:
         review, fix = automation(row)
         if review != "—" or fix != "—":

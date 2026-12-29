@@ -1,6 +1,7 @@
 """Resolve a registered primary checkout or the caller's own worktree."""
 
 import subprocess
+from functools import partial
 from pathlib import Path
 
 import projects
@@ -116,9 +117,14 @@ def show(args):
         entry = None if args.require else matching(root, project.name)
     info = projects.info(root, project, args.require)
     if not args.require:
+        if not args.json:
+            args.display = partial(args.display, selector=args.name)
         info.update(registered=bool(entry), origin=origin(root), **adapter(project))
         info["lint"] = project.lint.names if project.lint else []
         info["skills"] = list(project.prerequisites.skills)
+        if "check" in project.capabilities:
+            info["checks"] = project.checks.plan(project.name).resolve(None).describe()
+            info["osak"] = project.supports_osak
         if "review" in project.capabilities:
             info["review_language"] = project.review_language
         if entry:
