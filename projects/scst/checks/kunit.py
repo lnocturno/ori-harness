@@ -128,6 +128,8 @@ def verify(location, manifest, status, *, fields, work=None, examples=None):
 
 POLICY = kunit.KUnit(
     build, command, verify, probe=probe,
+    build_template="make -j{jobs} kunit-build KUNIT_LABEL=ALL",
+    guest_template="make kunit-run KUNIT_LABEL=ALL",
     boot_args=("--user", "root", "-a", "kunit.enable=1", "-a", "kunit.autorun=0",
                "-a", "oops=panic", "-a", "panic=1"),
     guest_artifacts=("dmesg.log", "*/commands.log", "*/kernel.log", "*/messages.log",

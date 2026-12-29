@@ -23,6 +23,7 @@ required_files = ["bin/ori", "doc/AGENT_HARNESS.md"]
 executables = ["bin/ori"]
 
 [check.commands.python]
+description = "Run the harness test suite"
 argv = ["make", "test"]
 tools = ["uv", "perl", "diff"]
 

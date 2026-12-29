@@ -30,5 +30,6 @@ scst = "scripts/policy"
 
 [check.commands.userspace]
 component = "build"
+description = "Build userspace tools"
 argv = ["sh", "-ec", "make -C scst/src ../include/scst_itf_ver.h && make -C iscsi-scst progs && make usr"]
 env = { WERROR = "y" }

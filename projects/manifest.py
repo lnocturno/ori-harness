@@ -47,9 +47,13 @@ def check_commands(commands):
     for name, spec in commands.items():
         if not re.fullmatch("[a-z][a-z0-9_-]*", name) or name in RESERVED_CHECKS:
             raise ValueError(f"invalid or reserved check name: {name}")
-        keys = {"argv", "tools", "component", "env", "max_jobs"}
+        keys = {"argv", "description", "tools", "component", "env", "max_jobs"}
         if not isinstance(spec, dict) or spec.keys() - keys:
             raise ValueError(f"{name}: invalid check command options")
+        if "description" in spec:
+            label = spec["description"]
+            if not isinstance(label, str) or not label.strip() or not label.isprintable():
+                raise ValueError(f"{name}: expected a single-line command description")
         argv = spec.get("argv")
         if not isinstance(argv, list) or not argv or not all(
             isinstance(arg, str) and arg.strip() and "\0" not in arg for arg in argv
