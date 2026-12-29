@@ -23,8 +23,8 @@ def directory(project, kind, run):
     return folder
 
 
-def plans(identity="*"):
-    for project in paths.projects():
+def plans(identity="*", *, on_error=None):
+    for project in paths.projects(on_error=on_error):
         root = project / "runs"
         if root.is_symlink() or not root.is_dir():
             continue
@@ -36,6 +36,6 @@ def plans(identity="*"):
 
 
 def locate(identity):
-    matches = list(plans(identity))
+    matches = list(plans(identity, on_error=lambda path, error: None))
     require(len(matches) == 1, "unknown or ambiguous run")
     return matches[0].parent

@@ -1,40 +1,70 @@
-"""Local storage inventory with links to the measured locations."""
+"""Show project totals, with a vertical breakdown for paths and narrow screens."""
 
-from ori.ui.console import console, context, path, text
-from ori.ui.table import grid, grouped
+from ori.storage.cli import CATEGORIES
+from ori.ui.console import console, path, text
+from ori.ui.table import grid
+
+HEADERS = ("Project", "Journal", "Runs", "Check", "OSA-K", "Cache", "Total")
 
 
 def size(value):
     if value is None:
         return "?"
-    for unit in ("B", "KiB", "MiB", "GiB"):
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if value < 1024:
-            return f"{value:.1f} {unit}" if unit != "B" else f"{value} B"
+            return f"{round(value, 1):g} {unit}"
         value /= 1024
-    return f"{value:.1f} TiB"
+    return f"{value:.1f} PiB"
+
+
+def compact(out, result):
+    rows = []
+    for item in result["projects"]:
+        cells = [size(item[k]) if item[k] != 0 else "—" for k in CATEGORIES]
+        rows.append((item["project"], *cells, size(item["bytes"])))
+    sections = [len(rows)] if rows else []
+    if "shared" in result:
+        rows.append(("Shared", *([""] * len(CATEGORIES)), size(result["shared"]["bytes"])))
+    rows.append(("Total", *([""] * len(CATEGORIES)), size(result["bytes"])))
+    widths = [max(map(len, column)) for column in zip(HEADERS, *rows)]
+    if sum(widths) + len(widths) - 1 > out.width:
+        return False
+    out.print(grid(HEADERS, rows, right=range(1, len(HEADERS)), sections=sections, width=out.width))
+    return True
+
+
+def breakdown(out, items, total):
+    rows, sections = [], []
+    for item in items:
+        if rows:
+            sections.append(len(rows))
+        rows.append((item.get("project", "Shared"), size(item["bytes"])))
+        if "paths" in item:
+            for entry in item["paths"]:
+                rows.append((text("  ") + path(entry["path"]), size(entry["bytes"])))
+        elif "project" in item:
+            for key, label in zip(CATEGORIES, HEADERS[1:]):
+                if item[key] != 0:
+                    rows.append((text(f"  {label}"), size(item[key])))
+    if rows:
+        sections.append(len(rows))
+    rows.append(("Total", size(total)))
+    out.print(grid(("Project", "Disk"), rows, right=(1,), width=out.width, sections=sections))
 
 
 def display(result):
     out = console()
-    context(out, ("Local disk usage", size(result["bytes"])), ("Project", result["project"]))
-    groups = {}
-    for item in result["stores"]:
-        groups.setdefault(item["group"], []).append(
-            (item["name"], size(item["bytes"]), path(item["path"])))
-    if groups:
-        out.print(grouped(("Store", "Disk", "Location"), groups, width=out.width))
-        out.print()
-    rows = []
-    for item in result["reports"]:
-        day = item["latest"]
-        rows.append((item["project"], "Check" if item["scope"] == "check" else "OSA-K",
-                     item["runs"], item["repair_packs"], size(item["bytes"]),
-                     f"{day[:4]}-{day[4:6]}-{day[6:]}", path(item["path"])))
-    if rows:
-        headers = ("Project", "Reports", "Runs", "With packs", "Disk", "Latest", "Location")
-        out.print(grid(headers, rows, right=(2, 3, 4), width=out.width))
-        out.print(text("Default report locations · ori host stats --runs", "muted"))
-    else:
-        out.print(text("No runs in default report locations.", "muted"))
+    items = list(result["projects"])
+    if "shared" in result:
+        items.append(result["shared"])
+    if (not result["projects"] and result["bytes"] == 0
+            and not result.get("shared", {}).get("paths")):
+        scope = f" for {result['project']}" if result["project"] else ""
+        out.print(text("No local storage" + scope, "muted"))
+        return
+    if (items and "paths" in items[0]) or not compact(out, result):
+        breakdown(out, items, result["bytes"])
+    if result["errors"]:
+        out.print(text("Incomplete disk usage", "warning"))
     for error in result["errors"]:
         out.print(text(error, "warning"))

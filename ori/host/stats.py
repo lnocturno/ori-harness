@@ -250,7 +250,14 @@ def stats(args):
     hosts = defaultdict(list)
     selected = set()
     count = skipped = 0
-    for path in folders():
+    discovery_errors = []
+
+    def unreadable(path, error):
+        nonlocal skipped
+        skipped += 1
+        discovery_errors.append(f"{path}: {error}")
+
+    for path in folders(on_error=unreadable):
         try:
             record = telemetry.read(path)
             started = number(record["started_at"])
@@ -277,8 +284,10 @@ def stats(args):
     if args.runs:
         runs.sort(key=lambda row: row["finished_at"], reverse=True)
         return dict(status="INCOMPLETE" if skipped else "PASS", since=since, until=now,
-                    project=args.project, count=len(runs), skipped=skipped, runs=runs)
+                    project=args.project, count=len(runs), skipped=skipped, runs=runs,
+                    discovery_errors=discovery_errors)
     results = [host_stats(k, hosts[k]) for k in sorted(selected)]
     incomplete = skipped or any(r["damaged_samples"] for r in results)
     return dict(status="INCOMPLETE" if incomplete else "PASS", since=since, until=now,
-                project=args.project, count=count, skipped=skipped, hosts=results)
+                project=args.project, count=count, skipped=skipped, hosts=results,
+                discovery_errors=discovery_errors)

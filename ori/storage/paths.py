@@ -2,6 +2,7 @@
 
 import os
 import re
+import stat
 from pathlib import Path
 
 PROJECT = re.compile(r"[a-z][a-z0-9-]*")
@@ -27,16 +28,30 @@ def inventory(name):
     return project(name, cached=True) / "inventory.sqlite3"
 
 
-def projects(name=None, *, cached=False):
-    """Include offline and unbound projects without following directory links."""
+def directory(path):
+    """Skip missing directories and links, but surface unreadable storage."""
+    try:
+        return stat.S_ISDIR(path.lstat().st_mode)
+    except FileNotFoundError:
+        return False
+
+
+def projects(name=None, *, cached=False, on_error=None):
+    """Skip links. Propagate discovery failures unless the caller handles them."""
     base = cache() if cached else state()
     root = base / "projects"
-    if cached and base.parent.is_symlink():
+    if cached and not directory(base.parent):
         return
-    if base.is_symlink() or root.is_symlink() or not root.is_dir():
+    if not directory(base) or not directory(root):
         return
-    for folder in sorted(root.iterdir()):
-        if name is not None and name != folder.name:
+    folders = [project(name, cached=cached)] if name is not None else sorted(root.iterdir())
+    for folder in folders:
+        try:
+            present = PROJECT.fullmatch(folder.name) and directory(folder)
+        except OSError as error:
+            if on_error is None:
+                raise
+            on_error(folder, error)
             continue
-        if PROJECT.fullmatch(folder.name) and not folder.is_symlink() and folder.is_dir():
+        if present:
             yield folder

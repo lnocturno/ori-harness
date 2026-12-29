@@ -1,18 +1,33 @@
 """Discover completed local telemetry for both the monitor and offline statistics."""
 
+import stat
 from functools import lru_cache
 from heapq import nlargest
 
 from ori.check import telemetry
-from ori.check.history import report_runs
+from ori.check.history import report_root, report_runs
+from ori.storage import paths
 
 
-def folders():
-    for osak in (False, True):
-        for _, run in report_runs(osak):
-            path = run / telemetry.FILENAME
-            if path.is_file() and not path.is_symlink():
-                yield path
+def folders(*, on_error=lambda path, error: None):
+    """Keep live hosts visible and let offline reports count discovery errors."""
+    try:
+        projects = list(paths.projects(on_error=on_error))
+    except OSError as error:
+        on_error(paths.state() / "projects", error)
+        return
+    for directory in projects:
+        for osak in (False, True):
+            root = report_root(directory.name, osak)
+            for run in report_runs(root, on_error=on_error):
+                path = run / telemetry.FILENAME
+                try:
+                    if stat.S_ISREG(path.lstat().st_mode):
+                        yield path
+                except FileNotFoundError:
+                    continue
+                except OSError as error:
+                    on_error(path, error)
 
 
 def summary(data, path):
