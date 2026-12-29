@@ -64,6 +64,30 @@ class ExternalProject(unittest.TestCase):
     def ori(self, *args, **kwargs):
         return json.loads(self.command("ori", *args, "--json", **kwargs).stdout)
 
+    def test_status_counts_git_paths_and_compares_local_refs_without_fetching(self):
+        self.command(sys.executable, self.install, "setup", "--project", self.directory)
+        self.git("branch", "upstream")
+        self.git("branch", "--set-upstream-to=upstream")
+        self.git("worktree", "add", "-q", "--detach", self.home / "task")
+        (self.repo / "old").write_text("rename me\n")
+        self.git("add", "old")
+        self.git("commit", "-qm", "ahead")
+        self.git("mv", "old", "new")
+        (self.repo / "README.md").write_text("Changed\n")
+        (self.repo / "untracked\n# branch.head wrong").touch()
+        index = (self.repo / ".git/index").read_bytes()
+        row = self.ori("project", "status", cwd=self.home)["projects"]["sample"]
+        self.assertEqual(row["branch"], "trunk")
+        self.assertEqual(row["head"], self.git("rev-parse", "HEAD"))
+        self.assertEqual((row["upstream"], row["ahead"], row["behind"]), ("upstream", 1, 0))
+        self.assertEqual((row["changed"], row["untracked"], row["worktrees"]), (2, 1, 2))
+        self.assertFalse(row["autofix"])
+        self.assertEqual((self.repo / ".git/index").read_bytes(), index)
+        self.git("switch", "--detach", "-q")
+        row = self.ori("project", "status")["projects"]["sample"]
+        self.assertIsNone(row["branch"])
+        self.assertIsNone(row["ahead"])
+
     def test_inventory_lists_only_registered_clones_and_reports_missing_ones(self):
         self.command(sys.executable, self.install, "setup")
         self.assertEqual(self.ori("project", "doctor")["projects"], {})
@@ -96,6 +120,7 @@ class ExternalProject(unittest.TestCase):
         self.git("clone", "-q", str(self.repo), str(second))
         self.ori("project", "unbind", "sample", second, status=2)
         self.ori("project", "bind", self.directory, second)
+        self.assertFalse(self.ori("project", "show", cwd=second)["registered"])
         self.assertFalse(self.ori("project", "unbind", "sample", second)["unregistered"])
         row = self.ori("project", "doctor")["projects"]["sample"]
         self.assertEqual(row["repository"], str(self.repo))

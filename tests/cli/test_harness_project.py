@@ -67,6 +67,30 @@ class HarnessProject(unittest.TestCase):
             "--base", self.base, "--head", head, status=status,
         )
 
+    def test_monitor_policy_is_clone_specific_and_independent_of_autofix(self):
+        config = self.home / "config/ori-harness/config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('[monitor]\ninclude_own = true\nreview_existing = true\n'
+                          '[projects.ori-harness]\nrepository = "~/ori-harness"\n'
+                          'monitor = true\nreview_existing = false\n')
+        task = self.task("topic")
+        here = self.ori("project", "show", cwd=task)
+        named = self.ori("project", "show", "ori-harness", cwd=self.home)
+        self.assertEqual(here["repository"], str(task))
+        self.assertEqual(named["repository"], str(self.root))
+        row = self.ori("project", "status", cwd=task)["projects"]["ori-harness"]
+        for item in (here, named, row):
+            self.assertTrue(item["monitor"] and item["include_own"] and item["autofix"])
+            self.assertFalse(item["review_existing"])
+            self.assertEqual(item["ref"], "main")
+        self.assertIn("all", self.command("ori", "project", "status").stdout.split())
+        config.write_text(config.read_text().replace("~/ori-harness", "~/topic"))
+        self.assertTrue(self.ori("project", "show")["monitor"])
+        config.unlink()
+        row = self.ori("project", "status")["projects"]["ori-harness"]
+        self.assertFalse(row["monitor"])
+        self.assertTrue(row["autofix"])
+
     def test_installed_ori_reports_the_same_project_in_text_and_json(self):
         text = self.command("ori", "project", "show", "--require", "dev").stdout
         data = self.ori("project", "show", "--require", "dev")
@@ -103,6 +127,9 @@ class HarnessProject(unittest.TestCase):
         self.ori("project", "unbind", "ori-harness")
         row = self.ori("project", "doctor")["projects"]["sample"]
         self.assertTrue(row["audit_only"])
+        self.assertTrue(self.ori("project", "show", "sample")["audit_only"])
+        self.ori("project", "show", "sample", "--require", "dev", status=2)
+        self.assertTrue(self.ori("project", "status")["projects"]["sample"]["audit_only"])
         self.assertEqual(row["capabilities"], [])
         self.assertEqual(row["revision"], self.git("rev-parse", "HEAD", cwd=repo))
         self.ori("project", "doctor", ".", cwd=repo, status=2)
