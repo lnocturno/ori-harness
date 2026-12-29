@@ -93,7 +93,7 @@ start audits from any registered project.
 | [`$ori-mr-dispatcher`](doc/MR_DISPATCHER.md) | One scheduled round of review and autofix chats in Codex Desktop |
 | [`$ori-mr-autofix`](doc/AGENT_WORKFLOW.md#fix-stacks-autonomously) | Prepare fixes and rebases during review and publish authorized updates from parent to child |
 | [`$ori-delegate`](doc/AGENT_WORKFLOW.md#delegate-a-task) | An answer or patch from a separate agent or CLI |
-| [`$ori-audit`, `$ori-audit-triage`, `$ori-audit-fix`](doc/AUDIT.md) | Recorded findings, independent decisions and optional local fixes |
+| [`$ori-audit`, `$ori-journal-triage`, `$ori-audit-fix`](doc/AUDIT.md) | Recorded findings, independent decisions and optional local fixes |
 
 **Preview before writing.** Ask for `$ori-mr-publish alice/topic text only`
 to draft a title and body. Use `$ori-mr-review #123 drafts only` for a

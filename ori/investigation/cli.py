@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from ori.agents import execution
+from ori.agents import execution, profiles
 from ori.audit import investigation, repair
 from ori.common.git import CheckBlocked, CheckError, main_checkout
 from ori.common.task_tree import require
@@ -82,7 +82,7 @@ def commands(parser, kind):
     return actions
 
 
-def assignments(args):
+def assignments(args, assessor=None):
     names = args.executor.split(",")
     require(
         set(names) <= set(execution.EXECUTORS),
@@ -110,8 +110,8 @@ def assignments(args):
         for slot, v in settings.items()
     }
     efforts = {}
-    for config in resolved.values():
-        if config["executor"] == "kimi":
+    for config in (*resolved.values(), assessor):
+        if config and config["executor"] == "kimi":
             effort = efforts.setdefault(config["model"], config["effort"])
             require(effort == config["effort"], "Kimi slots sharing a model need the same effort")
     return resolved
@@ -170,13 +170,20 @@ def recent_runs(kind, page):
 
 
 def dispatch(repo, args, stdin):
+    require(getattr(args, "journal_assignment", None) is None,
+            "a private journal cannot coordinate a run")
+    if args.kind != "audit":
+        from ori.journal.cli import require_coordinator
+
+        require_coordinator(repo)
     if args.action == "status":
         if not args.id:
             require(not args.reports, "specify a run ID for reports")
             return recent_runs(args.kind, 1 if args.page is None else args.page)
         require(args.page is None, "--page is for listing runs")
     if args.action in ("plan", "run"):
-        execution.configure(args, args.kind)
+        config = profiles.load()
+        execution.configure(args, args.kind, config=config)
         repos = projects.registry()
         if args.kind == "audit":
             repo = checkout_selection.checkout(args, cwd=repo)
@@ -199,7 +206,7 @@ def dispatch(repo, args, stdin):
         else:
             # Resume from this clone even if the selected worktree is later removed.
             repos[args.project]["path"] = str(main_checkout(repo))
-            plan = investigation.plan(repos, args, request, repo)
+            plan = investigation.plan(repos, args, request, repo, config)
         if args.kind != "audit" and not (plan.get("known") or plan.get("plans")):
             return dict(
                 status="completed",
@@ -209,7 +216,7 @@ def dispatch(repo, args, stdin):
                 passes={},
                 context_only=plan["context_only"],
             )
-        plan["assignments"] = assignments(args)
+        plan["assignments"] = assignments(args, plan.get("triage"))
         if args.action == "plan":
             if args.full:
                 return {k: v for k, v in plan.items() if k != "request"}
@@ -243,9 +250,9 @@ def dispatch(repo, args, stdin):
         require(re.fullmatch(r"[a-f0-9]{12}", args.id), "invalid run ID")
         folder = workspace.locate(args.id)
         plan = workflow.read(folder / "run.json")
+        require(args.kind == plan.get("kind"), "use the original audit, triage or fix command")
         if args.action == "status":
             return workflow.status(folder, reports=args.reports, plan=plan)
-        require(args.kind == plan.get("kind"), "use the original audit, triage or fix command")
         if args.action == "resume" and getattr(args, "branch", None):
             require(workflow.status(folder)["status"] == "undelivered", "no undelivered series")
     return workflow.advance(folder, args, stdin)

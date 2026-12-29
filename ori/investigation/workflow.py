@@ -7,7 +7,7 @@ import sys
 import tempfile
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import partial
 from pathlib import Path
 
@@ -25,7 +25,7 @@ from .runner import replay
 
 COMMANDS = {
     "audit": ["ori", "audit"],
-    "triage": ["ori", "audit", "triage"],
+    "triage": ["ori", "journal", "triage"],
     "fix": ["ori", "audit", "fix"],
 }
 
@@ -41,11 +41,12 @@ def save(path, data):
 
 
 @contextmanager
-def lock(folder, *, wait=False):
+def lock(folder, *, wait=False, shared=False):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (folder / "lock").open("a") as out:
         try:
-            fcntl.flock(out, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+            mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+            fcntl.flock(out, mode if wait else mode | fcntl.LOCK_NB)
         except BlockingIOError:
             raise CheckError(f"already running: {folder}") from None
         yield
@@ -266,9 +267,19 @@ def audit_status(folder, plan, info, brief, reports):
             records.record(current, batch, name, data, partial=True, workspace=target)
     if reports:
         info["observations"] = records.results(plan["repository"], folder.name)
-    if not brief:
+    assess = info["status"] == "completed" and plan["triage"] is not None
+    stage = triage.audit_stage(folder, plan) if assess else None
+    if stage:
+        slot = triage.audit_slot(plan)
+        row = passes(folder, stage, reports=reports)[slot]
+        rows[slot] = row
+        detail = triage.summary(folder / slot, stage, row["status"], reports)
+        info["triage"] = dict(slot=slot, status=row["status"]) | detail
+        info["status"] = info["triage"]["status"]
+    if not brief or (assess and not stage):
         items = query.select([], project=plan["repository"], assessment="all",
                              run=plan["id"], titles_only=True, require_run=False)
+    if not brief:
         counts = dict.fromkeys(journal.ASSESSMENTS, 0)
         for item in items:
             counts[item["assessment"]] += 1
@@ -281,23 +292,25 @@ def audit_status(folder, plan, info, brief, reports):
                 key: [item["id"] for item in items if item["assessment"] == key]
                 for key in journal.ASSESSMENTS
             }
-        reviewer = plan["triage"]
-        if (
-            info["status"] == "completed"
-            and reviewer != "none"
-            and any(
-                item["assessment"] == "pending" and not item.get("assessment_reason")
-                for item in items
-            )
-        ):
-            info["next_triage"] = [
-                *COMMANDS["triage"],
-                "run",
-                "--run",
-                plan["id"],
-                "--executor",
-                reviewer,
-            ]
+    if assess and not stage:
+        # A manual verdict can hide the last pending observation while a
+        # controller is publishing its already selected batch under this lock.
+        pending = any(not item["version"] for item in items)
+        if not pending:
+            try:
+                with lock(folder, shared=True), ExitStack() as locks:
+                    # An auditor may have passed its deadline check before
+                    # publishing the next job, even with no visible findings.
+                    for name in rows:
+                        locks.enter_context(lock(folder / name, shared=True))
+                    pending = (folder / triage.audit_slot(plan)).exists() or any(
+                        len(rounds(folder, plan, name)) != row.get("round", 1)
+                        for name, row in rows.items()
+                    )
+            except CheckError:
+                pending = True
+        if pending:
+            info.update(status="pending", triage={"status": "pending"})
     return info
 
 
@@ -520,10 +533,49 @@ def finish_fix(repo, folder, plan, name, args):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def advance_audit(folder, plan, args, stdin):
+    """Only the controller that freezes a new selection starts its first attempt."""
+    repos = plan["projects"]
+    slot = triage.audit_slot(plan)
+    stage = triage.audit_stage(folder, plan)
+    if stage and (args.action != "submit"
+                  or args.assignment == records.assignment(stage, slot, 1).id):
+        # A restored auditor workspace must still match the completed
+        # assignment that supplied the frozen assessment.
+        completed = records.recorded_rounds(plan["repository"], plan["id"])
+        for name in plan["assignments"]:
+            paths = rounds(folder, plan, name)
+            require(completed.get(name) == len(paths), "missing completed audit round")
+            task = records.assignment(plan, name, len(paths))
+            job = read(paths[-1] / "job.json")
+            task.verify_workspace(paths[-1], job)
+            records.verify_completed(task, job)
+        step(repos, folder, stage, slot, args, stdin)
+        return status(folder, plan=plan)
+
+    state = advance_one(repos, folder, plan, args, stdin)
+    if "triage" not in state or slot in state["passes"]:
+        return state
+    # A timed slot can still be installing its next round while the
+    # previous receipt looks complete. Recheck after all transitions.
+    with lock(folder, wait=True), ExitStack() as locks:
+        for name in plan["assignments"]:
+            locks.enter_context(lock(folder / name, wait=True))
+        current = status(folder, plan=plan, brief=True)
+        start = (current.get("triage", {}).get("status") == "pending"
+                 and slot not in current["passes"] and triage.freeze(folder, plan))
+    if start:
+        stage = triage.audit_stage(folder, plan)
+        step(repos, folder, stage, slot, Namespace(action="run"), stdin)
+    return status(folder, plan=plan)
+
+
 def advance(folder, args, stdin):
     plan = read(folder / "run.json")
     validate_plan(plan)
     repos = plan["projects"]
+    if plan["kind"] == "audit" and plan["triage"] is not None:
+        return advance_audit(folder, plan, args, stdin)
     if "plans" not in plan:
         return advance_one(repos, folder, plan, args, stdin)
     # Each group owns its own progress, workspace and result branch. One parent

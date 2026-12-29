@@ -81,6 +81,7 @@ class ExternalProject(unittest.TestCase):
         self.assertEqual((own["group"], own["description"]), ("sample", "Inspect a sample"))
         self.assertEqual((own["state"], own["path"]), ("installed", str(guide)))
         self.assertIn("ori-mr-publish", all_skills)
+        self.assertEqual(all_skills["ori-journal-triage"]["group"], "Audit")
         view = self.command("ori", "project", "skills").stdout
         self.assertIn("Inspect a sample", view)
         self.assertEqual(view.count("Description"), 1)

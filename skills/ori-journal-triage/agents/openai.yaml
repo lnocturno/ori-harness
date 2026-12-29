@@ -1,7 +1,7 @@
 interface:
-  display_name: "ori-audit-triage"
+  display_name: "ori-journal-triage"
   short_description: "Assess pending ORI audit findings for repair"
-  default_prompt: "$ori-audit-triage"
+  default_prompt: "$ori-journal-triage"
 
 policy:
   allow_implicit_invocation: true

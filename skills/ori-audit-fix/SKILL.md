@@ -12,7 +12,7 @@ to include all three levels.
 Narrow by paths, `--project NAME`, `--run AUDIT_ID` or qualified IDs like `sample:F-42`.
 Use `--all` only for an explicit cross-project request. Preview with `plan`.
 Include accepted findings from any source. Explain ineligible findings.
-Keep [audit assessment](../ori-audit-triage/SKILL.md) and direct decisions
+Keep [audit assessment](../ori-journal-triage/SKILL.md) and direct decisions
 with `ori journal assess` separate from repairs.
 
 Follow the [model and handoff protocol](../ori-audit/handoff.md).

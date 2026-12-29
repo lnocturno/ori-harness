@@ -37,8 +37,13 @@ def filters(parser):
 
 
 def add_commands(group):
-    group.add_argument("--assignment", type=Path, help="use the assigned private journal")
+    from ori.investigation import cli, triage
+
+    group.add_argument("--assignment", dest="journal_assignment", type=Path,
+                       help="use the assigned private journal")
     actions = group.add_subparsers(dest="action", required=True)
+
+    cli.commands(actions.add_parser("triage", help=triage.__doc__), "triage")
 
     def action(name, help_text):
         parser = command(actions, name, help_text, run_journal)
@@ -195,7 +200,7 @@ def print_payload(result):
 
 
 def run_journal(args):
-    if args.assignment is not None:
+    if args.journal_assignment is not None:
         from ori.investigation import commands
 
         args.display = print_payload

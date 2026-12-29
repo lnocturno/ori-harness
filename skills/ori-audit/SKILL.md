@@ -16,10 +16,11 @@ selects a revision with `--ref REF`. Use `plan` to preview, `--blind` to hide kn
 and `--time 1h` for a requested hour. Keep following timed rounds under the
 same ID and deadline. See the [workflow](../../doc/AUDIT.md).
 
-After all executors finish, follow the final `next_triage` command once
-using [ori-audit-triage](../ori-audit-triage/SKILL.md). Honor `--triage native`,
-`--triage kimi` or `--triage none` if requested. Never initiate assessment between rounds,
-on interruption, on a status query or without the handoff.
+After all rounds the CLI starts one independent assessor for new observations
+that lack decisions. Follow its waiting task in `passes` under the same audit ID.
+Use a fresh agent even when the model matches the auditor. Honor `--triage native`,
+`--triage kimi` or `--triage none` if requested. Use
+[ori-journal-triage](../ori-journal-triage/SKILL.md) for a separate assessment request.
 
 Summarize what was examined, limits, round count and counts by decision and priority.
 Link the reports. For incomplete work give the run ID, pending count and

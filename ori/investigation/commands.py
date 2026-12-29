@@ -86,8 +86,8 @@ def dispatch(args):
     # A slow producer must not hold up the coordinator's final drain.
     needs_input = args.action == "add" or (args.action == "assess" and args.id == "-")
     body = sys.stdin.read() if needs_input else None
-    with private.access(args.assignment) as grant:
-        return assigned(args.assignment.parent, grant, args, body)
+    with private.access(args.journal_assignment) as grant:
+        return assigned(args.journal_assignment.parent, grant, args, body)
 
 
 def assigned(folder, grant, args, body):
