@@ -85,19 +85,25 @@ def summarize(state, item, entry, data, reference, approved):
 def progress(item, state, agent, attempts, waiting):
     """Report the claim, even when it was taken manually or the dispatcher is between rounds."""
     assignment = item.get("assignment")
+    checkpoint = item.get("checkpoint")
     last = attempts[-1] if attempts else {}
     agent.update(attempts=len(attempts), last_error=activity.failure(attempts),
-                 started_at=None, roles=[], action=item.get("action"))
+                 started_at=None, roles=[], previous_roles=[], action=item.get("action"))
+    passes = {}
     if assignment:
         plan = state.current_claim(item["iid"])[1]
         passes = plan.get("passes", {})
         agent.update(action=assignment["action"], started_at=assignment["started_at"],
                      current=assignment["current"], version=assignment["version"],
                      next_action=assignment["next_action"], expires_at=item["claim_expires_at"])
-    elif agent["state"] in ("passed", "findings", "syncing", "retry"):
-        passes = item["checkpoint"].get("passes") or {}
-    else:
-        passes = {}
+    if checkpoint and agent.get("current", True):
+        if agent["action"] == "incremental_review":
+            agent["previous_roles"] = mr_journal.full_review_roles(checkpoint)
+        elif agent["action"] == "follow_up" or agent["state"] in (
+            "passed", "findings", "syncing", "retry"
+        ):
+            passes = checkpoint["passes"] or {}
+            agent["previous_roles"] = checkpoint.get("full_review_roles", [])
     recorded = passes.get("recorded_at", {})
     for role in passes.get("required", ()):
         agent["roles"].append(dict(role=role, complete=role in passes["results"],
