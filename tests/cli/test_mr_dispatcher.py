@@ -250,6 +250,36 @@ class DispatcherTest(unittest.TestCase):
         review, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual((review["kind"], review["iid"]), ("review", 1))
 
+    def test_published_revision_waits_for_review_before_the_next_poll(self):
+        item = self.lab.add(1, author=dict(id=1), target_tip="new")
+        with self.journal:
+            self.review.state.save(item, "reviewed")
+        item["version"] = version(21, target="main")
+        register_thread(self.review, 1, "finding", 41)
+        item["discussions"].append(dict(id="finding", status="open", notes=[note(41, 1)]))
+        ident = self.launch()
+        with patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
+            jobs.start(self.db, ident)
+        self.event(THREAD, "task_started")
+        with self.db:
+            author.record(self.db, ident, 1, "published", "updated")
+        item["version"] = version(22, base="new", head="updated", target="main")
+
+        before = store.path().read_bytes()
+        row, = self.status()
+        self.assertEqual((row["agent"]["stage"], row["autofix"]["state"], row["next"]),
+                         ("autofix", "published", "await_fix"))
+        self.event(THREAD, "task_complete")
+        row, = self.status(iid=1)
+        review, = self.status(reviews=True)
+        for agent in (row["agent"], review["agent"]):
+            self.assertEqual((agent["state"], agent["stage"]), ("queued", "full"))
+        self.assertEqual((row["autofix"]["state"], row["next"]), ("wait_review", "await_review"))
+        self.assertEqual(row["history"][0]["sha"], "updated")
+        self.assertEqual(store.path().read_bytes(), before)
+        launch, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual((launch["kind"], launch["head"]), ("review", "updated"))
+
     def test_new_feedback_on_the_same_revision_reopens_author_work_before_poll(self):
         self.entry = LocalProject(self.home, autofix=True)
         item = self.lab.add(1, author=dict(id=1), target_tip="a")
