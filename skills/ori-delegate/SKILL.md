@@ -32,14 +32,8 @@ requested edits. Submodule edits need a task rooted in that repository.
 
 ## Select a model
 
-Leave executor, model and effort options unset unless requested. The CLI
-reads `delegate` from `$XDG_CONFIG_HOME/ori-harness/execution.toml`
-(default `~/.config/ori-harness/execution.toml`). A clean installation uses
-`native` with the calling model. Pass the current turn's verified model
-and effort as `ORI_CALLER_MODEL` and `ORI_CALLER_EFFORT` when available.
-Prefer an explicit runtime reroute over the thread default. With no model
-the CLI looks up the current Codex thread locally. If lookup fails, report
-the blocker and ask for an explicit model.
+Use the CLI's [execution profile](../../doc/CONFIGURATION.md#executors).
+Pass executor, model or effort overrides only when explicitly requested.
 Never guess a model or switch executors on failure. For a trusted CLI pass
 all three options. On `waiting`, follow [native dispatch](references/native.md).
 

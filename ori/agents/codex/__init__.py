@@ -24,19 +24,6 @@ def personal_roles(root):
         yield root / role, home / role
 
 
-def native_settings(model, effort, *, resolve):
-    """Look up the active thread only when a new native job needs its model."""
-    if resolve and not model and (thread_id := os.environ.get("CODEX_THREAD_ID")):
-        from .state import caller
-
-        model, caller_effort = caller(thread_id)
-        if effort is None:
-            effort = caller_effort
-    return model, "xhigh" if effort is None else effort
-
-
-def native_dispatch(attempt, model, effort):
-    """Prepare spawn_agent arguments for a fresh child with the pinned settings."""
-    return dict(
-        task_name=f"delegate_{attempt}", fork_turns="none", model=model, reasoning_effort=effort
-    )
+def agent_options(profile):
+    """Start an independent child with the assignment's selected model."""
+    return dict(fork_turns="none", model=profile["model"], reasoning_effort=profile["effort"])

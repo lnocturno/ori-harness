@@ -3,18 +3,9 @@
 These steps are for the coordinator. Agents in assigned workspaces follow
 their task directly.
 
-For new runs, including `next_triage`, pass verified caller settings when
-available as `ORI_CALLER_MODEL` and `ORI_CALLER_EFFORT`. Use the current turn's
-runtime metadata. With the Desktop tool, read `thread.model` and
-`thread.reasoningEffort` with `read_thread` for `$CODEX_THREAD_ID` and
-`includeTurns: false`. Prefer an explicit runtime reroute. Without a
-model, the CLI reads the current local Codex thread's metadata. If it cannot
-resolve a model, report the blocker and ask for an explicit model. Never guess.
-
-Leave options unset unless the user or a handoff specifies them. The CLI
-reads `audit`, `triage` and `fix` from `$XDG_CONFIG_HOME/ori-harness/execution.toml`
-(default `~/.config/ori-harness/execution.toml`). Each defaults to `native`
-with the calling model. An audit can use both executors with
+Use the CLI's [execution profiles](../../doc/CONFIGURATION.md#executors).
+Leave options unset unless the user or a handoff specifies them.
+An audit can use both executors with
 `--executor native,kimi`. Qualify overrides such as `--model native=ID`
 when using both. Choose one executor for triage or repair.
 

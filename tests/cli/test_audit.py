@@ -68,12 +68,9 @@ class Audit(unittest.TestCase):
             patch.dict(os.environ, XDG_STATE_HOME=str(self.home), XDG_CONFIG_HOME=str(self.home),
                        KIMI_CODE_HOME=str(self.home))
         )
-        os.environ.pop("CODEX_THREAD_ID", None)
-        os.environ.pop("ORI_CALLER_MODEL", None)
-        os.environ.pop("ORI_CALLER_EFFORT", None)
         self.config = self.home / "ori-harness/execution.toml"
         self.config.parent.mkdir()
-        self.config.write_text('audit = "kimi"\nfix = "kimi"\n')
+        self.config.write_text('[audit]\nexecutor = "kimi"\n[fix]\nexecutor = "kimi"\n')
         (self.home / "config.toml").write_text(
             '[models."kimi-code/k3.1-pro"]\nprovider="managed:kimi-code"\n'
             'model="k3.1-pro"\ndefault_effort="high"\n'
@@ -203,58 +200,35 @@ class Audit(unittest.TestCase):
             )
         return "Assessment complete."
 
-    def test_clean_install_uses_the_caller_for_each_new_stage(self):
+    def test_clean_install_plans_and_dispatches_astra_for_all_stages(self):
         self.config.unlink()
         (self.home / "config.toml").unlink()
         plan = self.call("plan", *TASK)
-        self.assertIsNone(plan["models"]["native"]["model"])
+        native = plan["models"]["native"]
+        self.assertEqual((native["model"], native["effort"]), ("gpt-6.3-astra", "xhigh"))
         self.assertEqual(plan["triage"], "native")
-        with patch.dict(os.environ, ORI_CALLER_MODEL="author", ORI_CALLER_EFFORT="medium"):
-            job = self.call("run", *TASK)
-            launch = job["passes"]["native"]["task"]["dispatch"]
-            self.assertEqual(
-                (launch["model"], launch["reasoning_effort"]), ("author", "medium")
-            )
-            audit = self.audit_reply(job, [issue(TEST)])
-        with patch.dict(os.environ, ORI_CALLER_MODEL="reviewer", ORI_CALLER_EFFORT="high"):
-            review = self.call(*audit["next_triage"][3:], kind="triage")
-            self.assertEqual(review["passes"]["native"]["model"], "reviewer")
-            self.submit(review, self.decisions(review, "accepted"))
-        with patch.dict(os.environ, ORI_CALLER_MODEL="editor", ORI_CALLER_EFFORT="low"):
-            fix = self.fix()
-            launch = fix["passes"]["native"]["task"]["dispatch"]
-            self.assertEqual(
-                (launch["model"], launch["reasoning_effort"]), ("editor", "low")
-            )
-
-    def test_cli_uses_current_thread_only_when_starting_a_native_assignment(self):
-        self.config.unlink()
-        with patch.dict(os.environ, CODEX_THREAD_ID="active"), patch(
-            "ori.agents.codex.state.caller", return_value=("chat-cli", "medium")
-        ) as caller:
-            self.assertIsNone(self.call("plan", *TASK)["models"]["native"]["model"])
-            caller.assert_not_called()
-            job = self.call("run", *TASK)
-            launch = job["passes"]["native"]["task"]["dispatch"]
-            self.assertEqual(
-                (launch["model"], launch["reasoning_effort"]), ("chat-cli", "medium")
-            )
-            self.audit_reply(job, [])
-            self.call("status", job["id"])
-            caller.assert_called_once_with("active")
+        job = self.call("run", *TASK)
+        audit = self.audit_reply(job, [issue(TEST)])
+        review = self.call(*audit["next_triage"][3:], kind="triage")
+        self.submit(review, self.decisions(review, "accepted"))
+        for stage in (job, review, self.fix()):
+            launch = stage["passes"]["native"]["task"]["dispatch"]
+            self.assertEqual((launch["model"], launch["reasoning_effort"]),
+                             (native["model"], native["effort"]))
 
     def test_mixed_execution_keeps_each_providers_settings(self):
         self.config.write_text(
-            'triage = "kimi"\n[kimi]\nmodel = "kimi-code/k3.1-pro"\neffort = "high"\n'
+            '[default]\nmodel = "shared"\neffort = "medium"\n'
+            '[triage]\nexecutor = "kimi"\n[audit]\nexecutor = "kimi"\n'
+            'model = "kimi-code/k3.1-pro"\neffort = "high"\n'
         )
-        with patch.dict(os.environ, ORI_CALLER_MODEL="chat", ORI_CALLER_EFFORT="medium"):
-            plan = self.call("plan", *TASK, "--executor", "kimi,native")
-            self.assertEqual(plan["triage"], "kimi")
-            native, kimi = (plan["models"][key] for key in ("native", "kimi"))
-            self.assertEqual((native["model"], native["effort"]), ("chat", "medium"))
-            self.assertEqual((kimi["model"], kimi["effort"]), ("kimi-code/k3.1-pro", "high"))
-            job = self.call("run", *TASK, "--triage", "native")
-        self.config.write_text('audit = "kimi"\ntriage = "kimi"\n')
+        plan = self.call("plan", *TASK, "--executor", "kimi,native")
+        self.assertEqual(plan["triage"], "kimi")
+        native, kimi = (plan["models"][key] for key in ("native", "kimi"))
+        self.assertEqual((native["model"], native["effort"]), ("shared", "medium"))
+        self.assertEqual((kimi["model"], kimi["effort"]), ("kimi-code/k3.1-pro", "high"))
+        job = self.call("run", *TASK, "--executor", "native", "--triage", "native")
+        self.config.write_text('[triage]\nexecutor = "kimi"\n')
         self.assertEqual(self.call("resume", job["id"])["passes"], job["passes"])
         result = self.audit_reply(job, [issue(TEST)])
         self.assertEqual(result["next_triage"][-1], "native")
