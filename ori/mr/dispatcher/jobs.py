@@ -1,5 +1,6 @@
 """Transactional dispatch, worker ownership and recovery across dispatcher turns."""
 
+import json
 import sqlite3
 import subprocess
 import time
@@ -11,6 +12,7 @@ from ori.mr import inventory
 from ori.mr import state as journal
 from ori.mr.forge import bind
 from ori.mr.review.session import Claims, Review, StaleReview
+from ori.mr.review.tasks import ROLES
 from ori.project import registry
 
 from . import author, store
@@ -171,6 +173,20 @@ def finish(db, row, turn, terminal):
     return dict(info, state=state, reason=reason)
 
 
+def record_runs(db, ident, results):
+    """Keep actual terminal outcomes even when the worker receipt takes precedence."""
+    turns = []
+    for path, result in results:
+        if path is None:
+            role = "coordinator"
+        else:
+            name = path.removeprefix("/root/").partition("_")[0]
+            role = name if name in ROLES else "other"
+        turns.append(dict(role=role, **result))
+    db.execute("INSERT INTO review_runs VALUES (?, ?)",
+               (ident, json.dumps(turns, separators=(",", ":"))))
+
+
 def reconcile(db, local, turn):
     finished, archive, errors = [], [], []
     for row in db.execute("SELECT * FROM attempts WHERE archived=0 ORDER BY id").fetchall():
@@ -195,8 +211,12 @@ def reconcile(db, local, turn):
         if not archived and not pinned and name == task(row).title and cwd == row["cwd"]:
             archive.append(dict(thread=thread, title=name))
         if not row["ended"]:
+            outcome, results = terminal
             try:
-                finished.append(finish(db, row, turn, terminal))
+                finished.append(finish(db, row, turn, outcome))
             except inventory.ERRORS as exc:
                 errors.append(f"{task(row).title}: {exc}")
+            else:
+                if task(row).kind == "review":
+                    record_runs(db, row["id"], results)
     return dict(finished=finished, archive=archive, errors=errors)

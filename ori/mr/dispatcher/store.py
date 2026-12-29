@@ -37,6 +37,9 @@ def ledger():
             );
             CREATE UNIQUE INDEX IF NOT EXISTS running ON attempts(task) WHERE ended IS NULL;
             CREATE INDEX IF NOT EXISTS cleanup ON attempts(archived,id);
+            CREATE TABLE IF NOT EXISTS review_runs (
+                attempt INTEGER PRIMARY KEY, turns TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS author_work (
                 job INTEGER, iid INTEGER, pin TEXT NOT NULL, result TEXT, sha TEXT, reason TEXT,
                 PRIMARY KEY(job, iid)

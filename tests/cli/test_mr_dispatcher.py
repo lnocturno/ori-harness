@@ -50,7 +50,8 @@ class DispatcherTest(unittest.TestCase):
         self.codex = self.enterContext(closing(sqlite3.connect(self.home / "state_1.sqlite")))
         self.codex.executescript("""
             CREATE TABLE threads (id, cwd, name, created_at, thread_source, agent_role,
-                                  archived DEFAULT 0, is_pinned DEFAULT 0, rollout_path);
+                                  archived DEFAULT 0, is_pinned DEFAULT 0,
+                                  rollout_path, agent_path);
             CREATE TABLE thread_spawn_edges (parent_thread_id, child_thread_id);
         """)
 

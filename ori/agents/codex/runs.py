@@ -10,7 +10,8 @@ from . import state, threads
 def last_turn(path):
     start = end = None
     blocked = False
-    events = (b'"task_started"', b'"task_complete"', b'"turn_aborted"')
+    tokens = {}
+    events = (b'"task_started"', b'"task_complete"', b'"turn_aborted"', b'"token_count"')
     try:
         with Path(path).open("rb") as stream:
             for line in stream:
@@ -24,11 +25,16 @@ def last_turn(path):
                 msg = event["payload"]
                 if msg["type"] == "task_started":
                     start, end = msg, None
+                elif msg["type"] == "token_count":
+                    info = msg.get("info")
+                    if isinstance(info, dict) and isinstance(info.get("total_token_usage"), dict):
+                        tokens = info["total_token_usage"]
                 elif msg["type"] in ("task_complete", "turn_aborted"):
                     if not start or msg["turn_id"] != start["turn_id"]:
                         return None
                     if msg["completed_at"] < start["started_at"]:
                         return None
+                    elapsed = msg["completed_at"] - start["started_at"]
                     blocked |= (msg.get("error") or {}).get("codex_error_info") == "cyber_policy"
                     if msg.get("error"):
                         end = "systemError"
@@ -36,7 +42,10 @@ def last_turn(path):
                         end = "turn_aborted" if msg["type"] == "turn_aborted" else "idle"
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         return None
-    return "cyber_policy" if blocked and end else end
+    if end:
+        fields = ("input_tokens", "cached_input_tokens", "output_tokens")
+        return dict(outcome="cyber_policy" if blocked else end, seconds=elapsed,
+                    **{k: tokens[k] for k in fields if type(tokens.get(k)) is int})
 
 
 def terminal(db, thread):
@@ -46,14 +55,19 @@ def terminal(db, thread):
             SELECT ? UNION SELECT e.child_thread_id FROM thread_spawn_edges e
             JOIN tree ON e.parent_thread_id = tree.id
         )
-        SELECT tree.id, threads.rollout_path FROM tree LEFT JOIN threads USING(id)
+        SELECT tree.id, threads.rollout_path, threads.agent_path
+        FROM tree LEFT JOIN threads USING(id)
     """, (thread,))
-    results = {tid: last_turn(path) for tid, path in rows}
-    if not all(results.values()):
-        return None
-    if "cyber_policy" in results.values():
-        return "cyber_policy"
-    return next((value for value in results.values() if value != "idle"), "idle")
+    results = []
+    for tid, path, agent_path in rows:
+        result = last_turn(path)
+        if not result:
+            return None
+        results.append((None if tid == thread else agent_path or "", result))
+    outcomes = [result["outcome"] for _, result in results]
+    outcome = ("cyber_policy" if "cyber_policy" in outcomes else
+               next((value for value in outcomes if value != "idle"), "idle"))
+    return outcome, results
 
 
 def turn_model(path, *, completed):
