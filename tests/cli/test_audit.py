@@ -40,7 +40,9 @@ COMMAND = Path(__file__).resolve().parents[2] / "bin/ori"
 def record_findings(workspace, *items):
     """Stand in for an auditor saving observations separately from the report."""
     for i, item in enumerate(items):
-        runner.save(workspace.parent / "observations" / f"{i:04d}.json", item)
+        attempt = runner.read(workspace.parent / "job.json")["history"][-1]["id"]
+        runner.save(workspace.parent / "observations" / f"{i:04d}.json",
+                    dict(item, attempt=attempt))
 
 
 def issue(path, title="Simplify setup"):
@@ -1244,7 +1246,7 @@ class Audit(unittest.TestCase):
     def test_listing_completed_audits_does_not_need_old_manifests(self):
         a = self.call("run", *TASK, *NATIVE)
         step = Path(a["folder"]) / "A-1"
-        runner.save(step / "observations/one.json", issue(TEST))
+        record_findings(step / "work", issue(TEST))
         done = self.submit(a, "Assessment")
         (step / "before.json").unlink()
         (saved,) = self.call("status")["runs"]
@@ -1433,9 +1435,11 @@ class Audit(unittest.TestCase):
             capture_output=True,
             input=text,
         )
-        self.assertEqual(result.returncode, 0 if ok else 1, (result.stderr, result.stdout))
+        inactive = not ok and args[0] == "--assignment"
+        self.assertEqual(result.returncode, 0 if ok else 2 if inactive else 1,
+                         (result.stderr, result.stdout))
         data = json.loads(result.stdout)
-        self.assertEqual(data.pop("status"), "PASS" if ok else "FAIL")
+        self.assertEqual(data.pop("status"), "PASS" if ok else "BLOCKED" if inactive else "FAIL")
         return data if ok else "\n".join(data["errors"])
 
     def test_direct_findings_feed_repairs_and_skip_audit_assessment(self):
@@ -1540,19 +1544,24 @@ class Audit(unittest.TestCase):
     def test_interruption_preserves_findings_and_skips_malformed_checkpoints(self):
         a = self.call("run", *TASK, "app/parser", *NATIVE)
         saved = Path(a["folder"]) / "A-1/observations"
-        (saved / "one.json").write_text(json.dumps(issue(TEST)))
+        record_findings(saved.parent / "work", issue(TEST))
         (saved / "broken.json").write_text("{")
-        (saved / "bad.json").write_text(json.dumps(issue("../outside")))
-        runner.save(saved / "evidence.json", dict(issue(SECOND), evidence=[]))
+        attempt = runner.read(saved.parent / "job.json")["history"][-1]["id"]
+        runner.save(saved / "bad.json", dict(issue("../outside"), attempt=attempt))
+        runner.save(saved / "evidence.json", dict(issue(SECOND), evidence=[], attempt=attempt))
         pause = self.submit(a, "partial", "--paused")
-        self.assertEqual(len(pause["passes"]["A-1"]["checkpoint_errors"]), 3)
+        errors = pause["passes"]["A-1"]["checkpoint_errors"]
+        self.assertEqual(len(errors), 3)
+        self.assertIn("expected a tracked finding path", str(errors))
+        self.assertIn("expected text for evidence", str(errors))
         self.assertFalse(self.discoveries()[0]["complete"])
         resume = self.call("resume", a["id"])
         with self.assertRaisesRegex(CheckError, "invalid checkpoints"):
             self.submit(resume, "Done")
         (saved / "broken.json").unlink()
         (saved / "evidence.json").unlink()
-        (saved / "bad.json").write_text(json.dumps(issue(SECOND)))
+        attempt = runner.read(saved.parent / "job.json")["history"][-1]["id"]
+        runner.save(saved / "bad.json", dict(issue(SECOND), attempt=attempt))
         self.submit(self.call("resume", a["id"]), "Done")
         items = self.discoveries()
         self.assertEqual(len(items), 2)
@@ -1620,7 +1629,7 @@ class Audit(unittest.TestCase):
     def test_kimi_failure_preserves_a_checkpoint_without_a_final_answer(self):
         def fail(root, prompt, folder, settings):
             self.assertTrue(settings["observations"])
-            (root.parent / "observations/a.json").write_text(json.dumps(issue(SOURCE)))
+            record_findings(root, issue(SOURCE))
             raise CheckError("timeout")
 
         with patch.object(execution, "invoke", side_effect=fail):
@@ -1682,7 +1691,8 @@ class Audit(unittest.TestCase):
         job = self.call("run", *TASK, TEST, *NATIVE)
         update = dict(id="O-1", evidence="another path")
         path = Path(job["folder"]) / "A-1/observations/old.json"
-        runner.save(path, update)
+        attempt = runner.read(path.parent.parent / "job.json")["history"][-1]["id"]
+        runner.save(path, dict(update, attempt=attempt))
         with self.assertRaisesRegex(CheckError, "only new observations"):
             self.submit(job, "Assessment")
         path.unlink()
@@ -2545,6 +2555,81 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         self.assertEqual(done["passes"]["A-1"]["attempts"], 1)
         self.assertEqual(len(self.discoveries()), 1)
 
+    def test_managed_repair_requires_explicit_assignment(self):
+        self.accepted(TEST)
+        job = self.fix(*NATIVE)
+        work = Path(job["passes"]["A-1"]["task"]["workspace"])
+        other = self.home / "delegate"
+        (other / "work").mkdir(parents=True)
+        (other / "job.json").write_text("{}")
+        for cwd in (work / "app", other / "work", work):
+            if cwd == work:
+                (work.parent / "observations").rename(work.parent / "saved")
+            result = subprocess.run([COMMAND, "journal", "close", "app:F-1", "--reason", "Done",
+                                     "--json"], cwd=cwd, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("--assignment", result.stdout)
+            self.assertEqual(self.findings()[0]["status"], "open")
+
+    def test_status_rejects_another_slots_workspace_and_stale_attempt(self):
+        job = self.call("run", *TASK, "--executor", "native,native")
+        folder = Path(job["folder"])
+        first = folder / "A-1"
+        record_findings(first / "work", issue(TEST))
+        path = first / "job.json"
+        own = runner.read(path)
+        runner.save(path, runner.read(folder / "A-2/job.json"))
+        with self.assertRaisesRegex(CheckError, "pinned assignment"):
+            self.call("status", job["id"])
+        self.assertFalse(self.discoveries())
+        for key in ("stale", None, ""):
+            own["history"][-1]["id"] = key
+            runner.save(path, own)
+            with self.assertRaisesRegex(CheckError, "stale assignment"):
+                self.call("status", job["id"])
+            self.assertFalse(self.discoveries())
+
+    def test_observations_cannot_move_between_slots(self):
+        job = self.call("run", *TASK, "--executor", "native,native")
+        folder = Path(job["folder"])
+        record_findings(folder / "A-2/work", issue(TEST))
+        name = "observations/0000.json"
+        (folder / "A-1" / name).write_bytes((folder / "A-2" / name).read_bytes())
+        state = self.call("status", job["id"])
+        self.assertIn("checkpoint_errors", state["passes"]["A-1"])
+        self.assertEqual(len(self.discoveries()), 1)
+
+    def test_status_import_after_resume_uses_the_current_attempt_history(self):
+        job = self.call("run", *TASK, *NATIVE)
+        self.audit_reply(job, [issue(TEST)], "--paused")
+        record = records.record
+
+        def resume_before_import(*args, **kwargs):
+            with patch.object(records, "record", record):
+                self.call("resume", job["id"])
+            return record(*args, **kwargs)
+
+        with patch.object(records, "record", side_effect=resume_before_import) as write:
+            self.call("status", job["id"])
+        write.assert_called_once()
+        self.assertEqual(len(self.discoveries()), 1)
+
+    def test_status_before_retry_sync_accepts_only_the_saved_prefix(self):
+        job = self.call("run", *TASK, *NATIVE)
+        self.audit_reply(job, [issue(TEST)], "--paused")
+        path = Path(job["folder"]) / "A-1/job.json"
+        saved = runner.read(path)
+        saved["history"].append(dict(id="new", started=time.time()))
+        saved["status"] = "running"
+        runner.save(path, saved)
+        state = self.call("status", job["id"])
+        self.assertEqual(state["passes"]["A-1"]["controller"], "missing")
+        self.assertEqual(len(self.discoveries()), 1)
+        saved["history"][0]["id"] = "changed"
+        runner.save(path, saved)
+        with self.assertRaisesRegex(CheckError, "stale assignment"):
+            self.call("status", job["id"])
+
     def test_stale_workspace_cannot_replace_a_completed_assignment(self):
         job = self.call("run", *TASK, *NATIVE)
         path = Path(job["folder"]) / "A-1/job.json"
@@ -2641,7 +2726,54 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         self.assertFalse(self.discoveries())
         with database.connect("app") as db:
             self.assertEqual(db.execute("SELECT status FROM attempts").fetchone()[0], "waiting")
+        resumed = self.call("resume", job["id"])
+        task = resumed["passes"]["A-1"]["task"]
+        self.assertEqual(task, job["passes"]["A-1"]["task"])
+        self.assertEqual(self.journal(Path(task["workspace"]), "list")["total"], 0)
         done = self.submit(job, "Assessment")
         self.assertEqual(done["status"], "completed")
         self.assertEqual(done["passes"]["A-1"]["attempts"], 1)
         self.assertEqual(len(self.discoveries()), 1)
+
+    def test_assignment_reads_a_frozen_view_without_project_state(self):
+        self.seed(TEST)
+        job = self.call("run", *TASK, *NATIVE)
+        task = job["passes"]["A-1"]["task"]
+        work = Path(task["workspace"])
+        grant, = work.parent.glob("*.grant")
+        self.assertIn(str(grant), Path(task["prompt"]).read_text())
+        empty = self.home / "isolated"
+        with patch.dict(os.environ, XDG_STATE_HOME=str(empty)):
+            original, = self.journal(work, "show", "O-1")["items"]
+            self.assertEqual(original["description"], issue(TEST)["description"])
+            self.assertEqual(self.journal(work, "search", "private")["total"], 1)
+            self.journal(work, "add", SECOND, "--title", "New", text="New evidence")
+            self.journal(work, "search", "private", "--all", ok=False)
+            self.journal(work, "assess", "O-1", "rejected", "--reason", "mine", ok=False)
+            self.assertFalse(empty.exists())
+        self.assertEqual(len(self.discoveries()), 1)
+        for _ in range(2):
+            pending = self.call("status", job["id"], "--reports")
+            self.assertEqual(pending["status"], "waiting")
+            self.assertEqual(len(pending["observations"]), 1)
+        self.assertFalse(self.discoveries("O-2")[0]["complete"])
+        self.assertEqual(self.journal(work, "list")["total"], 1)
+        self.submit(job, "Done")
+        self.assertTrue(self.discoveries("O-2")[0]["complete"])
+        self.assertFalse(grant.exists())
+        self.journal(self.repo, "--assignment", grant, "list", ok=False)
+
+    def test_paused_assignment_cannot_write_into_its_retry(self):
+        job = self.call("run", *TASK, *NATIVE)
+        work = Path(job["passes"]["A-1"]["task"]["workspace"])
+        first, = work.parent.glob("*.grant")
+        self.submit(job, "Partial", "--paused")
+        self.assertFalse(first.exists())
+        resumed = self.call("resume", job["id"])
+        second, = work.parent.glob("*.grant")
+        self.assertNotEqual(first, second)
+        self.journal(self.repo, "--assignment", first, "add", TEST,
+                     "--title", "Late", text="stale", ok=False)
+        self.submit(resumed, "Done")
+        self.assertFalse(second.exists())
+        self.assertEqual(self.discoveries(), [])
