@@ -95,6 +95,38 @@ def reserve(db, task, turn):
     return store.attempt(attempt)
 
 
+def dependencies(pending, owners, busy):
+    """Include reservations made this turn, even for work that was eligible at selection."""
+    reviewing = set(busy)
+    fixing = set()
+    for job in owners:
+        (reviewing if job.kind == "review" else fixing).update(job.identities())
+    for work in pending:
+        job = work.job
+        if job.kind == "review":
+            if work.deferred or (job.scope, job.iid) in fixing:
+                yield job.key, job.iid, "autofix"
+            elif job.retry_reason:
+                yield job.key, job.iid, "discussion"
+        else:
+            for iid, *_ in job.targets:
+                if work.deferred or (job.scope, iid) in reviewing:
+                    yield job.key, iid, "review"
+
+
+def record_waits(db, pending, owners, busy, turn, partial):
+    """Keep the first observation of each continuous wait separate from queue priority."""
+    current = set(dependencies(pending, owners, busy))
+    previous = {tuple(row) for row in db.execute("SELECT task_key,iid,dependency FROM waits")}
+    if partial:
+        observed = {work.job.key for work in pending}
+        previous = {key for key in previous if key[0] in observed}
+    db.executemany("DELETE FROM waits WHERE task_key=? AND iid=? AND dependency=?",
+                   previous - current)
+    db.executemany("INSERT INTO waits SELECT ?,?,?,created FROM rounds WHERE id=?",
+                   [(*key, turn) for key in current - previous])
+
+
 def schedule(db, observed, turn):
     reviews, groups, busy, errors = observed
     capacity = limits()
@@ -105,8 +137,10 @@ def schedule(db, observed, turn):
     if not errors:
         db.execute("UPDATE tasks SET visible=0 WHERE state='PENDING' AND queued<=?", (turn,))
     eligible = {}
+    pending = []
     for work in workflow(db, reviews, groups, active=active):
         if work.due:
+            pending.append(work)
             ident = observe(db, work.job, turn)
             if ident and not work.deferred:
                 eligible[ident] = work.job
@@ -115,5 +149,7 @@ def schedule(db, observed, turn):
     ordered.sort(key=lambda pair: not pair[1].before_review)
     selected = plan.select(ordered, busy, active, capacity)
     launch = [reserve(db, ident, turn) for ident in selected]
+    owners = active + [eligible[ident] for ident in selected]
+    record_waits(db, pending, owners, busy, turn, partial=bool(errors))
     return dict(launch=launch, limits=capacity, pending=store.waiting(db),
                 active=[store.attempt(row) for row in running], errors=errors)

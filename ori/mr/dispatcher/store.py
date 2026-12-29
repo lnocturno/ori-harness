@@ -29,6 +29,10 @@ def ledger():
                 queued INTEGER NOT NULL, visible INTEGER DEFAULT 1, tries INTEGER DEFAULT 0,
                 reason TEXT, UNIQUE(scope,kind,iid)
             );
+            CREATE TABLE IF NOT EXISTS waits (
+                task_key TEXT, iid INTEGER, dependency TEXT, since INTEGER NOT NULL,
+                PRIMARY KEY(task_key,iid,dependency)
+            );
             CREATE TABLE IF NOT EXISTS attempts (
                 id INTEGER PRIMARY KEY, task INTEGER NOT NULL, round INTEGER NOT NULL,
                 number INTEGER NOT NULL, spec TEXT NOT NULL, cwd TEXT NOT NULL,
