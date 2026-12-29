@@ -174,6 +174,36 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(detail["history"][0]["sha"], "local")
         self.assertEqual(detail["history"][0]["reason"], "needs approval")
 
+    def test_running_child_follows_its_own_published_parent_across_a_base_change(self):
+        ident = self.autofix()
+        with patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
+            jobs.start(self.db, ident)
+        waiting, = self.status(iid=2)
+        self.assertEqual(waiting["rebase"], dict(state="inherited", ancestor=1))
+        self.assertEqual(waiting["autofix"]["waiting_for"], "!1")
+        with self.db:
+            author.record(self.db, ident, 1, "published", "updated")
+        self.lab.items[1]["version"] = version(22, base="new", head="updated")
+        child = self.lab.items[2]
+        child.update(target_tip="updated", version=dict(child["version"], id=23, base="old"))
+        row, = self.status(iid=2)
+        fix = row["autofix"]
+        parent, = self.status(iid=1)
+        self.assertEqual(row["rebase"]["state"], "direct")
+        self.assertEqual((fix["state"], fix["attempts"], fix["parent"]), ("running", 1, 1))
+        self.assertEqual(fix["since"], parent["autofix"]["since"])
+        self.assertEqual(fix["chat_url"], f"codex://threads/{THREAD}")
+        self.assertEqual(row["history"][0]["version"], 21)
+        self.assertIsNone(row["action"])
+
+        for change in (dict(head="external"), dict(target_branch="another")):
+            with self.subTest(change=change), patch.dict(child["version"], change):
+                row, = self.status(iid=2)
+                self.assertIsNone(row["autofix"]["chat_url"])
+        child["target_tip"] = "external"
+        row, = self.status(iid=2)
+        self.assertIsNone(row["autofix"]["chat_url"])
+
     def test_preview_caps_and_duplicate_polls(self):
         for iid in range(15):
             self.lab.add(iid + 1)

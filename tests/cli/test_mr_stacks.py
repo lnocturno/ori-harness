@@ -109,7 +109,7 @@ class StackTest(unittest.TestCase):
         self.assertFalse(any(r["threads"] for r in stack["requests"]))
 
     def test_rebase_scope_includes_descendants_but_excludes_parent_and_siblings(self):
-        self.add(1, "parent", clean=True)
+        parent = self.add(1, "parent", clean=True)
         self.add(2, "child", "parent", clean=True, base="old-parent")
         self.add(3, "sibling", "parent", clean=True)
         self.add(4, "leaf", "child", clean=True)
@@ -117,6 +117,15 @@ class StackTest(unittest.TestCase):
         stack, = self.discover()["stacks"]
         self.assertEqual([(r["iid"], r["actionable"]) for r in stack["requests"]],
                          [(1, False), (2, True), (4, True), (5, True), (3, False)])
+        self.assertEqual([r["rebase"] for r in stack["requests"]], [
+            dict(state="current"), dict(state="direct"), dict(state="inherited", ancestor=2),
+            dict(state="inherited", ancestor=2), dict(state="current"),
+        ])
+
+        parent["target_tip"] = "new-main"
+        stack, = self.discover()["stacks"]
+        self.assertEqual({r["iid"]: r["rebase"].get("ancestor") for r in stack["requests"]},
+                         {1: None, 2: None, 3: 1, 4: 2, 5: 2})
 
     def test_only_child_behind_keeps_its_parent_across_revisions(self):
         self.add(1, "parent", clean=True)

@@ -571,6 +571,13 @@ class StatusOrderTest(unittest.TestCase):
         row["autofix"].update(state="pending", last_error="forge_error")
         self.assertIsNone(mr_status.action(row))
 
+    def test_inherited_rebase_defers_merge_and_keeps_independent_findings_visible(self):
+        row = dict(self.row(3, "complete", approved=True), ci=None, synthetic_ci=None,
+                   rebase=dict(state="inherited", ancestor=1))
+        self.assertIsNone(mr_status.action(row))
+        row["review"]["open"] = 1
+        self.assertEqual(mr_status.action(row), "fix")
+
     def test_action_distinguishes_manual_work_checks_and_approval(self):
         row = dict(self.row(1, "complete"), ci=None, synthetic_ci=None)
         failed = dict(current=True, state="failed", commit="head", url="ci")
@@ -881,6 +888,18 @@ class StatusOrderTest(unittest.TestCase):
             self.assertEqual("".join(labels(term, url)), f"… {prefix}482 4m")
         row["autofix"].update(state="published")
         self.assertEqual(mr_table.fix_cell(row, 241).render().plain, "✓ Published 4m")
+
+    def test_rebase_names_the_ancestor_while_autofix_waits_for_the_immediate_parent(self):
+        for prefix in ("#", "!"):
+            row = dict(self.row(123458, "complete"), reference=prefix + "123458",
+                       rebase=dict(state="inherited", ancestor=123456))
+            row["autofix"].update(state="waiting", waiting_for=prefix + "123457")
+            for width in (50, 80, 140):
+                output = render([self.group("app", row)], width=width, now=0,
+                                color=False, links=False)
+                self.assertIn(f"↑ {prefix}123456", output)
+                self.assertIn(f"… {prefix}123457", output)
+                self.assertLessEqual(max(map(len, output.splitlines())), width)
 
     def test_ci_links_and_rebase_labels_keep_unknown_and_absent_results_distinct(self):
         url = "https://example.org/pipeline"
