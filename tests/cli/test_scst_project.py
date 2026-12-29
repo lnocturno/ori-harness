@@ -127,6 +127,8 @@ head -1 "$3" >> "$CALLS"
         self.assertEqual(set(SCST.capabilities),
                          {"dev", "lint", "series", "check", "review", "publish"})
         review = self.project("show", "--require", "review")
+        self.assertEqual(Path(review["guide"]), POLICY / "review.md")
+        self.assertEqual(Path(review["coordinator_guide"]), POLICY / "review-coordinator.md")
         self.assertEqual(review["review_language"], "en")
         self.assertEqual(review["forge"], "github")
         self.assertEqual(review["github_repository"], "SCST-project/scst")

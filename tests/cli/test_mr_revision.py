@@ -154,15 +154,34 @@ class TwoVersionReview(unittest.TestCase):
                 self.assertEqual(plan["required"], expected)
                 self.assertEqual(plan["paths"], ["replica.c"])
                 step = plan
+                questions = "Check local and remote reads.\nDefer counter wraparound."
+                intent = f"Update replica reads in revision {version}."
+                inputs = dict(instructions=questions, intent=intent)
                 for role in plan["required"]:
                     if step["ready_roles"]:
-                        tasks = monitor("tasks", "1", "--token", token)
+                        tasks = monitor("tasks", "1", "--token", token, "--input-stdin",
+                                        payload=inputs)
+                        inputs = {}
                         if changed := tasks.get("changed"):
                             summaries = {tid: dict(at=d["at"], summary="stale replica reads")
                                          for tid, d in changed.items()}
                             tasks = monitor("tasks", "1", "--token", token, "--input-stdin",
                                             payload=dict(summaries=summaries))
                         self.assertEqual(tasks["next_action"], "dispatch")
+                        self.assertCountEqual([t["role"] for t in tasks["tasks"]],
+                                              step["ready_roles"])
+                        for task in tasks["tasks"]:
+                            text = Path(task["prompt"]).read_text()
+                            self.assertIn(Path(snap["guide"]).read_text().strip(), text)
+                            user = text.split("## User instructions\n\n")[1]
+                            request, change = user.split("\n\n## Proposed change\n\n")
+                            self.assertEqual(request, questions)
+                            change, evidence = change.split("\n\n## Review evidence\n\n")
+                            self.assertEqual(json.loads(change)["author_intent"], intent)
+                            data = json.loads(evidence.split("\n\n## Expected report")[0])
+                            self.assertNotIn(token, text)
+                            self.assertEqual("candidates" in data, task["role"] == "series")
+                            self.assertEqual("discussions" in data, task["role"] == "threads")
                     if role == "series":
                         self.assertEqual(step["series_brief"],
                                          {"candidates": []})

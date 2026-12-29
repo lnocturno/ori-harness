@@ -165,6 +165,7 @@ required_submodules = []
         first = monitor(app, "start", "1")
         second = monitor(lib_api, "next", "--review-existing")
         self.assertTrue(first["claimed"] and second["claimed"])
+        self.assertNotIn("coordinator_guide", first)
         self.assertNotEqual(first["token"], second["token"])
         guide = str(FIXTURES / "app/review.md")
         self.assertEqual(first["guide"], guide)
