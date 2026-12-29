@@ -2614,6 +2614,22 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         write.assert_called_once()
         self.assertEqual(len(self.discoveries()), 1)
 
+    def test_status_accepts_a_checkpoint_written_during_the_scan(self):
+        job = self.call("run", *TASK, *NATIVE)
+        self.audit_reply(job, [], "--paused")
+        scan = runner.private.checkpoints
+
+        def resume_before_scan(folder, validate):
+            with patch.object(runner.private, "checkpoints", scan):
+                self.call("resume", job["id"])
+                record_findings(folder / "work", issue(TEST))
+            return scan(folder, validate)
+
+        with patch.object(runner.private, "checkpoints", side_effect=resume_before_scan):
+            state = self.call("status", job["id"])
+        self.assertNotIn("checkpoint_errors", state["passes"]["A-1"])
+        self.assertEqual(len(self.discoveries()), 1)
+
     def test_status_before_retry_sync_accepts_only_the_saved_prefix(self):
         job = self.call("run", *TASK, *NATIVE)
         self.audit_reply(job, [issue(TEST)], "--paused")
