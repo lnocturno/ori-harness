@@ -1,12 +1,14 @@
 """Register ori project commands."""
 
 import argparse
+from functools import partial
 from pathlib import Path
 
 import projects
 from ori.common.cli import command, root
+from ori.common.git import CheckError
 
-from . import checkout, inventory, registry, skills
+from . import inventory, registry, skills
 
 
 def bind(args):
@@ -17,9 +19,24 @@ def bind(args):
     return dict(status="PASS", **projects.info(repo, project))
 
 
-def list_projects(args):
-    return dict(inventory.registered(checkout.inspect if args.git else inventory.describe),
-                git=args.git)
+def config(args):
+    if args.require and args.name is None:
+        raise CheckError("ori project config --require needs a project name or .")
+    selected = inventory.targets(args.name)
+    if args.name is None:
+        return inventory.overview(selected, args.extended)
+    target, = selected
+    if not args.json:
+        args.display = partial(args.display, current=args.name == ".")
+    return dict(status="PASS", **inventory.profile(
+        target, capability=args.require, extended=args.extended,
+    ))
+
+
+def selector(parser, detail):
+    parser.add_argument("name", nargs="?", help="registered project or . for this worktree "
+                        "(default: all registered projects)")
+    parser.add_argument("--extended", action="store_true", help=detail)
 
 
 def doctor(args):
@@ -31,9 +48,9 @@ def doctor(args):
 def add_commands(group):
     group.formatter_class = argparse.RawDescriptionHelpFormatter
     group.epilog = """Examples:
-  ori project list              Find a checkout and its automation settings
-  ori project list --git        Compare local Git state without fetching
-  ori project show scst         Inspect one registered project
+  ori project config            Find registered checkouts and automation settings
+  ori project config scst       Inspect the main checkout and its checks
+  ori project config .          Inspect this worktree
   ori project skills scst       Find relevant skills and descriptions
   ori project doctor .          Diagnose the current worktree
   ori project doctor --extended Inspect the installation and tools"""
@@ -44,20 +61,14 @@ def add_commands(group):
 
     group.set_defaults(handler=usage, json=False)
     actions = group.add_subparsers(dest="command")
-    listing = command(actions, "list", "Find registered repositories, adapters and automation",
-                      list_projects)
-    listing.add_argument("--git", action="store_true", help="compare local branches and changes")
-    listing.set_defaults(view="ori.project.table.list_projects")
-    info = command(actions, "show", "Describe the current worktree or a registered project",
-                   inventory.show)
-    info.set_defaults(view="ori.project.table.show")
-    info.add_argument("name", nargs="?", help="registered project name")
-    info.add_argument("--require", help="require a supported project capability")
+    info = command(actions, "config", "Inspect registered projects or one worktree", config)
+    info.set_defaults(view="ori.project.table.config")
+    selector(info, "include workflow details or one checkout's requirements")
+    info.add_argument("--require", help="look up a capability for one project or .")
 
     catalog = command(actions, "skills", "Browse shared and project skills", skills.catalog)
     catalog.set_defaults(view="ori.project.table.skills")
-    catalog.add_argument("--extended", action="store_true", help="show link and source paths")
-    catalog.add_argument("name", nargs="?", help="filter by registered project")
+    selector(catalog, "show link and source paths")
 
     setup = command(actions, "bind", "Register a checkout and its project", bind)
     setup.add_argument("project", type=projects.project_argument,
@@ -72,6 +83,4 @@ def add_commands(group):
 
     inspect = command(actions, "doctor", "Check local installation and project readiness", doctor)
     inspect.set_defaults(view="ori.project.table.doctor", view_errors=True)
-    inspect.add_argument("name", nargs="?", help="registered project name or . for this worktree")
-    inspect.add_argument("--extended", action="store_true",
-                         help="show checkout revisions, local paths and tools")
+    selector(inspect, "show checkout revisions, local paths and tools")

@@ -73,45 +73,45 @@ class HarnessProject(unittest.TestCase):
         config.write_text('[projects.ori-harness]\nrepository = "~/ori-harness"\n'
                           'review = "all"\n')
         task = self.task("topic")
-        here = self.ori("project", "show", cwd=task)
-        named = self.ori("project", "show", "ori-harness", cwd=self.home)
+        here = self.ori("project", "config", ".", cwd=task)
+        named = self.ori("project", "config", "ori-harness", cwd=self.home)
         self.assertEqual(here["repository"], str(task))
         self.assertEqual(named["repository"], str(self.root))
-        row = self.ori("project", "list", cwd=task)["projects"]["ori-harness"]
+        row = self.ori("project", "config", cwd=task)["projects"]["ori-harness"]
         for item in (here, named, row):
             self.assertEqual(item["review"], "all")
             self.assertFalse(item["autofix"])
             self.assertFalse(item["review_existing"])
             self.assertEqual(item["ref"], "main")
-        self.assertIn("all", self.command("ori", "project", "list").stdout.split())
+        self.assertIn("all", self.command("ori", "project", "config").stdout.split())
         config.write_text(config.read_text().replace("~/ori-harness", "~/topic"))
-        self.assertEqual(self.ori("project", "show")["review"], "all")
+        self.assertEqual(self.ori("project", "config", ".")["review"], "all")
         config.unlink()
-        row = self.ori("project", "list")["projects"]["ori-harness"]
+        row = self.ori("project", "config")["projects"]["ori-harness"]
         self.assertEqual(row["review"], "off")
         self.assertFalse(row["autofix"])
 
     def test_project_help_and_details_distinguish_automation_from_support(self):
         help_text = self.command("ori", "project", cwd=self.home).stdout
-        for action in ("list", "--git", "show", "skills", "doctor"):
+        for action in ("config", "skills", "doctor"):
             self.assertIn(action, help_text)
         self.git("remote", "set-url", "origin", "https://u:secret@github.com/org/p.git?q=secret")
-        item = self.ori("project", "show", "ori-harness")
+        item = self.ori("project", "config", "ori-harness")
         self.assertEqual(item["origin"], "github.com/org/p")
         self.assertNotIn("secret", str(item))
         self.assertEqual(item["project_dir"], str(self.root / "projects/ori-harness"))
         self.assertTrue(item["supports_autofix"])
         self.assertFalse(item["autofix"])
         self.assertIn("harness_lint", item["lint"])
-        card = self.command("ori", "project", "show").stdout
+        card = self.command("ori", "project", "config", ".").stdout
         self.assertIn("Automation", card)
         self.assertNotIn("PASS", card)
         self.assertNotIn("secret", card)
-        self.assertIn("~/ori-harness", self.command("ori", "project", "list").stdout)
+        self.assertIn("~/ori-harness", self.command("ori", "project", "config").stdout)
 
     def test_installed_ori_reports_the_same_project_in_text_and_json(self):
-        text = self.command("ori", "project", "show", "--require", "dev").stdout
-        data = self.ori("project", "show", "--require", "dev")
+        text = self.command("ori", "project", "config", ".", "--require", "dev").stdout
+        data = self.ori("project", "config", ".", "--require", "dev")
         self.assertIn("ori-harness  ·  GitHub", text)
         self.assertIn(str(Path(data["guide"]).relative_to(self.home)), text)
         self.assertIn("Branch prefix alice", " ".join(text.split()))
@@ -128,8 +128,9 @@ class HarnessProject(unittest.TestCase):
         self.assertEqual(issue["affected"], ["check", "merge", "publish"])
 
     def test_installed_ori_requires_a_group_and_an_explicit_action(self):
-        for args in (("bind",), ("project", "show", "--req", "dev"),
-                     ("project", "doctor", "--all"), ("project", "show", "--repository", "."),
+        for args in (("bind",), ("project", "config", ".", "--req", "dev"),
+                     ("project", "doctor", "--all"),
+                     ("project", "config", ".", "--repository", "."),
                      ("project", "doctor", "--repository", ".")):
             with self.subTest(args=args):
                 result = self.ori(*args, status=1)
@@ -145,9 +146,9 @@ class HarnessProject(unittest.TestCase):
         self.ori("project", "unbind", "ori-harness")
         row = self.ori("project", "doctor")["projects"]["sample"]
         self.assertTrue(row["audit_only"])
-        self.assertTrue(self.ori("project", "show", "sample")["audit_only"])
-        self.ori("project", "show", "sample", "--require", "dev", status=2)
-        self.assertTrue(self.ori("project", "list")["projects"]["sample"]["audit_only"])
+        self.assertTrue(self.ori("project", "config", "sample")["audit_only"])
+        self.ori("project", "config", "sample", "--require", "dev", status=2)
+        self.assertTrue(self.ori("project", "config")["projects"]["sample"]["audit_only"])
         self.assertEqual(row["capabilities"], [])
         self.assertEqual(row["revision"], self.git("rev-parse", "HEAD", cwd=repo))
         self.ori("project", "doctor", ".", cwd=repo, status=2)
@@ -165,7 +166,7 @@ class HarnessProject(unittest.TestCase):
 
     def test_named_plan_matches_the_project_profile_outside_a_checkout(self):
         args = ("check", "plan", "--project", "ori-harness", "--ref", "HEAD")
-        profile = self.ori("project", "show", "ori-harness", cwd=self.home)
+        profile = self.ori("project", "config", "ori-harness", cwd=self.home)
         plan = self.ori(*args, "--extended", cwd=self.home)
         self.assertEqual(plan["snapshot"], self.base)
         self.assertEqual(plan["plan"], profile["checks"])
@@ -174,9 +175,9 @@ class HarnessProject(unittest.TestCase):
         self.assertIn("uv", plan["tools"])
         self.assertNotIn("commands", self.ori(*args))
         task = self.task("branch")
-        local = self.command("ori", "project", "show", cwd=task)
+        local = self.command("ori", "project", "config", ".", cwd=task)
         self.assertIn("ori check plan --ref HEAD", local.stdout)
-        named = self.command("ori", "project", "show", "ori-harness", cwd=self.home)
+        named = self.command("ori", "project", "config", "ori-harness", cwd=self.home)
         self.assertIn("ori check plan --project ori-harness", named.stdout)
         error = self.command("ori", *args, "--repo", self.root, status=1)
         self.assertIn("either --repo or --project", error.stderr)
@@ -223,8 +224,8 @@ class HarnessProject(unittest.TestCase):
 
     def test_github_review_and_publication_target_the_harness(self):
         task = self.task("topic")
-        review = self.ori("project", "show", "--require", "review", cwd=task)
-        publish = self.ori("project", "show", "--require", "publish", cwd=task)
+        review = self.ori("project", "config", ".", "--require", "review", cwd=task)
+        publish = self.ori("project", "config", ".", "--require", "publish", cwd=task)
         for name, info in (("review", review), ("publish", publish)):
             self.assertEqual(info["forge"], "github")
             self.assertEqual(info["github_repository"], "lnocturno/ori-harness")
@@ -242,14 +243,14 @@ class HarnessProject(unittest.TestCase):
         self.assertEqual(setup["capabilities"],
                          ["dev", "series", "lint", "check", "merge", "review", "publish"])
         for task, capability in ((code, "dev"), (docs, "series")):
-            info = self.ori("project", "show", "--require", capability, cwd=task)
+            info = self.ori("project", "config", ".", "--require", capability, cwd=task)
             self.assertEqual(info["project"], "ori-harness")
             self.assertEqual(info["report_language"], "en")
             self.assertEqual(info["branch_prefix"], "alice")
             self.assertEqual(info["base_branch"], "main")
             self.assertEqual(Path(info["guide"]),
                              self.root / "projects/ori-harness" / f"{capability}.md")
-        self.ori("project", "show", "--require", "check", cwd=docs)
+        self.ori("project", "config", ".", "--require", "check", cwd=docs)
 
         (code / "ori/example.py").write_text("EXAMPLE = True\n")
         for entry in ("harness_lint",):

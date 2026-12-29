@@ -80,16 +80,20 @@ def inspect(project=None):
 def catalog(args):
     shared = list(inspect())
     extra, errors = [], {}
-    for name, entry in sorted(inventory.entries(args.name).items()):
+    selected = args.name
+    for target in inventory.targets(args.name):
         try:
-            _, project = inventory.resolve(name, entry)
+            project = target.project(target.checkout())
             if args.name:
+                selected = project.name if project else target.name
                 shared = [item for item in shared if applicable(item["name"], project)]
             if project:
                 extra.extend(inspect(project))
         except inventory.ERRORS as exc:
-            errors[name] = str(exc)
+            if target.entry is None:
+                raise
+            errors[target.name] = str(exc)
             if args.name:
                 shared = []
-    return dict(status="INCOMPLETE" if errors else "PASS", project=args.name,
+    return dict(status="INCOMPLETE" if errors else "PASS", project=selected,
                 skills=shared + extra, extended=args.extended, errors=errors)

@@ -5,7 +5,7 @@ description: Inspect or refresh the SCST nightly kernel support list and its der
 
 # Refresh the SCST kernel inventory
 
-Run `ori project show --require dev --json` in the requested clone. Require
+Run `ori project config . --require dev --json` in the requested clone. Require
 `project` to be `scst`. Read its `guide`, the selected revision's `AGENTS.md`
 and `CONTRIBUTING.md`. For an inventory or plan, stay read-only and report
 candidates. Change the tree only for an update request.

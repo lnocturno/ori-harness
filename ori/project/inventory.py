@@ -1,7 +1,7 @@
 """Resolve a registered primary checkout or the caller's own worktree."""
 
 import subprocess
-from functools import partial
+from dataclasses import dataclass
 from pathlib import Path
 
 import projects
@@ -15,17 +15,45 @@ from .installation import ROOT
 ERRORS = (CheckBlocked, CheckError, OSError, ValueError, subprocess.SubprocessError)
 
 
-def entries(name=None):
+@dataclass(frozen=True)
+class Target:
+    """A dot selects the caller's worktree even when its clone is registered."""
+
+    name: str
+    entry: registry.LocalProject | None = None
+
+    def checkout(self):
+        if self.entry is None:
+            top = git(Path.cwd(), "rev-parse", "--show-toplevel").stdout.rstrip("\n")
+            return Path(top).resolve()
+        if not (self.entry.repository / ".git").exists():
+            raise ValueError(f"missing checkout at {self.entry.repository}")
+        return self.entry.checkout()
+
+    def project(self, root, capability=None):
+        if self.entry is None:
+            return projects.select(root, capability=capability)
+        bound = projects.binding(root)
+        if bound == self.name:
+            return projects.select(root, capability=capability)
+        if (bound or self.entry.reviews or self.entry.autofix
+                or projects.local_setting(root, "harness.projectDir")
+                or projects.local_setting(root, "harness.branchPrefix")):
+            raise ValueError(f"expected harness.project={self.name} at {root}")
+        if capability:
+            raise ValueError(f"{self.name} is registered for audit only")
+        return None
+
+
+def targets(selector):
+    if selector == ".":
+        return [Target(".")]
     registered = registry.load().projects
-    if not name:
-        return registered
-    if name not in registered:
-        raise CheckError(f"unknown project: {name}")
-    return {name: registered[name]}
-
-
-def current():
-    return Path(git(Path.cwd(), "rev-parse", "--show-toplevel").stdout.rstrip("\n")).resolve()
+    if selector is None:
+        return [Target(name, entry) for name, entry in sorted(registered.items())]
+    if selector not in registered:
+        raise CheckError(f"unknown project: {selector}")
+    return [Target(selector, registered[selector])]
 
 
 def matching(root, name):
@@ -34,34 +62,6 @@ def matching(root, name):
     if not entry or not (entry.repository / ".git").exists():
         return None
     return entry if entry.repository.resolve() in worktrees(root) else None
-
-
-def checkout(entry):
-    if not (entry.repository / ".git").exists():
-        raise ValueError(f"missing checkout at {entry.repository}")
-    paths = worktrees(entry.repository)
-    root = paths[0].resolve()
-    return root, len(paths)
-
-
-def resolve(name, entry, *, capability=None):
-    root, _ = checkout(entry)
-    return root, bound_project(root, name, entry, capability=capability)
-
-
-def bound_project(root, name, entry, *, capability=None):
-    bound = projects.binding(root)
-    if bound == name:
-        project = projects.select(root, capability=capability)
-    elif (bound or entry.reviews or entry.autofix
-          or projects.local_setting(root, "harness.projectDir")
-          or projects.local_setting(root, "harness.branchPrefix")):
-        raise ValueError(f"expected harness.project={name} at {root}")
-    elif capability:
-        raise ValueError(f"{name} is registered for audit only")
-    else:
-        project = None
-    return project
 
 
 def policy(name, entry, project):
@@ -82,23 +82,6 @@ def adapter(project):
                 supports_autofix=supports_autofix(project))
 
 
-def registered(inspect):
-    rows = {}
-    for name, entry in sorted(entries().items()):
-        row = rows[name] = dict(repository=str(entry.repository))
-        try:
-            row.update(inspect(name, entry))
-        except ERRORS as exc:
-            row["error"] = str(exc)
-    incomplete = any("error" in row for row in rows.values())
-    return dict(status="INCOMPLETE" if incomplete else "PASS", projects=rows)
-
-
-def describe(name, entry):
-    root, project = resolve(name, entry)
-    return dict(repository=str(root), **adapter(project), **policy(name, entry, project))
-
-
 def origin(root):
     # Display only a host and project path. Never expose userinfo or query strings.
     try:
@@ -107,30 +90,47 @@ def origin(root):
         return None
 
 
-def show(args):
-    if args.name:
-        entry = entries(args.name)[args.name]
-        root, project = resolve(args.name, entry, capability=args.require)
-        if not project:
-            return dict(status="PASS", project=args.name, repository=str(root),
-                        audit_only=True, capabilities=[], registered=True, origin=origin(root),
-                        **policy(args.name, entry, None))
-    else:
-        root = current()
-        project = projects.select(root, capability=args.require)
-        entry = None if args.require else matching(root, project.name)
-    info = projects.info(root, project, args.require)
-    if not args.require:
-        if not args.json:
-            args.display = partial(args.display, selector=args.name)
-        info.update(registered=bool(entry), origin=origin(root), **adapter(project))
-        info["lint"] = project.lint.names if project.lint else []
-        info["skills"] = list(project.prerequisites.skills)
-        if "check" in project.capabilities:
-            info["checks"] = project.checks.plan(project.name).resolve(None).describe()
-            info["osak"] = project.supports_osak
-        if "review" in project.capabilities:
-            info["review_language"] = project.review_language
-        if entry:
-            info.update(policy(project.name, entry, project))
-    return dict(status="PASS", **info)
+def profile(target, *, capability=None, extended=False):
+    root = target.checkout()
+    project = target.project(root, capability)
+    if project is None:
+        return dict(project=target.name, repository=str(root), capabilities=[], registered=True,
+                    origin=origin(root), **adapter(None), **policy(target.name, target.entry, None))
+    info = projects.info(root, project, capability)
+    if capability and not extended:
+        return info
+    entry = target.entry or matching(root, project.name)
+    info.update(registered=bool(entry), origin=origin(root), **adapter(project))
+    info["lint"] = project.lint.names if project.lint else []
+    info["skills"] = list(project.prerequisites.skills)
+    if "check" in project.capabilities:
+        info["checks"] = project.checks.plan(project.name).resolve(None).describe()
+        info["osak"] = project.supports_osak
+    if "review" in project.capabilities:
+        info["review_language"] = project.review_language
+    if entry:
+        info.update(policy(project.name, entry, project))
+    if extended:
+        info.update(required_files=project.required_files,
+                    required_submodules=project.required_submodules,
+                    executables=project.prerequisites.executables,
+                    tools=project.prerequisites.tools)
+    return info
+
+
+def overview(selected, extended):
+    rows = {}
+    for target in selected:
+        try:
+            if extended:
+                row = profile(target)
+            else:
+                root = target.checkout()
+                project = target.project(root)
+                row = dict(repository=str(root), **adapter(project),
+                           **policy(target.name, target.entry, project))
+        except ERRORS as exc:
+            row = dict(repository=str(target.entry.repository), error=str(exc))
+        rows[target.name] = row
+    incomplete = any("error" in row for row in rows.values())
+    return dict(status="INCOMPLETE" if incomplete else "PASS", projects=rows, extended=extended)

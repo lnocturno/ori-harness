@@ -5,7 +5,7 @@ description: Plan or import a pinned Linux qla2xxx release into SCST's qla2x00t-
 
 # Update the SCST QLogic driver
 
-Run `ori project show --require dev --json` and require `project` to be
+Run `ori project config . --require dev --json` and require `project` to be
 `scst`. Read the returned guide and the selected tree's `AGENTS.md`,
 `qla2x00t-32gbit/AGENTS.md`, `CONTRIBUTING.md` and
 `doc/QLA2XXX-UPSTREAM.md`. Use that revision's `scripts/kernel/qla2xxx.py`

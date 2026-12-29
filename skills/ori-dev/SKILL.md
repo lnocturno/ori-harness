@@ -5,7 +5,7 @@ description: Develop and commit a patch in an isolated worktree of a bound proje
 
 # Develop a patch
 
-Run `ori project show --require dev --json` before editing. Read its guide and
+Run `ori project config . --require dev --json` before editing. Read its guide and
 applicable AGENTS.md files. Follow the [shared principles](../../doc/HARNESS.md).
 Use the returned repository and requested branch or a free branch under
 the configured prefix. For an existing target record its tip and verify it

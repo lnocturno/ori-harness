@@ -142,7 +142,7 @@ class LocalWorkflowTest(unittest.TestCase):
         self.assertTrue((self.bin / "ori").is_symlink())
         self.assertTrue((self.home / ".agents/skills/ori-dev").is_symlink())
         self.assertFalse((self.home / "state/ori-harness/audit").exists())
-        self.ori("project", "show", cwd=self.app, status="BLOCKED")
+        self.ori("project", "config", ".", cwd=self.app, status="BLOCKED")
         self.assertNotEqual(self.installer("setup", "--repo", self.app).returncode, 0)
         self.assertNotIn("harness.project", self.git("-C", self.app, "config", "--local", "-l"))
 
@@ -154,14 +154,14 @@ class LocalWorkflowTest(unittest.TestCase):
                       status="BLOCKED")
         self.git("-C", self.app, "config", "harness.branchPrefix", "bad..value")
         self.ori("project", "bind", self.project, self.worktree, status="BLOCKED")
-        self.ori("project", "show", cwd=self.app, status="BLOCKED")
+        self.ori("project", "config", ".", cwd=self.app, status="BLOCKED")
         self.assertNotIn("harness.project", self.git("-C", self.app, "config", "--local", "-l"))
         configured = self.ori("project", "bind", self.project, self.worktree,
                               "--branch-prefix", "alice")
         self.assertEqual(configured["branch_prefix"], "alice")
         repeated = self.ori("project", "bind", self.project, cwd=self.worktree / "app")
         self.assertEqual(repeated, configured)
-        self.assertEqual(self.ori("project", "show", cwd=self.app)["branch_prefix"], "alice")
+        self.assertEqual(self.ori("project", "config", ".", cwd=self.app)["branch_prefix"], "alice")
         config = self.git("-C", self.app, "config", "--local", "--list")
         self.assertEqual(config.count("harness.project=app"), 1)
         self.assertTrue((self.home / "state/ori-harness/projects.sqlite3").is_file())
@@ -170,28 +170,28 @@ class LocalWorkflowTest(unittest.TestCase):
         self.assertEqual(self.git("-C", self.worktree, "status", "--porcelain"), "")
 
     def test_project_command_requires_binding_and_checks_each_worktree(self):
-        missing = self.ori("project", "show", cwd=self.app, status="BLOCKED")
+        missing = self.ori("project", "config", ".", cwd=self.app, status="BLOCKED")
         self.assertIn("harness.project", missing["errors"][0])
         self.cli("setup", "--branch-prefix", "team").check_returncode()
-        info = self.ori("project", "show", "--require", "dev", cwd=self.worktree / "app")
+        info = self.ori("project", "config", ".", "--require", "dev", cwd=self.worktree / "app")
         self.assertEqual(info["project"], "app")
         self.assertEqual(info["repository"], str(self.worktree))
         self.assertEqual(info["branch_prefix"], "team")
         self.assertEqual(info["base_branch"], "develop")
         self.assertEqual(info["forge"], "gitlab")
         self.assertIn("series", info["capabilities"])
-        self.ori("project", "show", "--require", "merge", cwd=self.app, status="BLOCKED")
+        self.ori("project", "config", ".", "--require", "merge", cwd=self.app, status="BLOCKED")
         self.assertEqual(Path(info["guide"]), self.project / "dev.md")
         for capability in ("series", "publish", "review"):
-            info = self.ori("project", "show", "--require", capability, cwd=self.app)
+            info = self.ori("project", "config", ".", "--require", capability, cwd=self.app)
             guide = self.project / f"{capability}.md"
             self.assertEqual(Path(info["guide"]), guide)
-        self.ori("project", "show", "--require", "unknown", cwd=self.app, status="BLOCKED")
+        self.ori("project", "config", ".", "--require", "unknown", cwd=self.app, status="BLOCKED")
         (self.worktree / "app/Makefile").unlink()
-        self.ori("project", "show", cwd=self.worktree, status="BLOCKED")
-        self.ori("project", "show", "app")
+        self.ori("project", "config", ".", cwd=self.worktree, status="BLOCKED")
+        self.ori("project", "config", "app")
         self.git("-C", self.app, "config", "--add", "harness.project", "app")
-        self.ori("project", "show", cwd=self.app, status="BLOCKED")
+        self.ori("project", "config", ".", cwd=self.app, status="BLOCKED")
 
     def test_project_binding_is_shared_and_check_setup_is_read_only(self):
         def bindings(repo):
@@ -505,21 +505,23 @@ executables = ["run"]
         self.copy_harness()
         self.cli("setup").check_returncode()
         (self.project / "review.md").unlink()
-        info = self.ori("project", "show", "--require", "review", cwd=self.worktree,
+        info = self.ori("project", "config", ".", "--require", "review", cwd=self.worktree,
                         status="BLOCKED")
         self.assertIn("review.md", info["errors"][0])
         self.assertIn("profiles/app/review.md", self.cli("check-setup").stdout)
         (self.project / "publish.md").unlink()
-        result = self.ori("project", "show", "--require", "publish", cwd=self.app, status="BLOCKED")
+        result = self.ori("project", "config", ".", "--require", "publish", cwd=self.app,
+                          status="BLOCKED")
         self.assertIn("publish.md", result["errors"][0])
 
     def test_check_setup_keeps_missing_fixed_resources_in_the_inventory(self):
         self.copy_harness()
         self.cli("setup").check_returncode()
         (self.project / "dev.md").unlink()
-        missing = self.ori("project", "show", "--require", "dev", cwd=self.app, status="BLOCKED")
+        missing = self.ori("project", "config", ".", "--require", "dev", cwd=self.app,
+                           status="BLOCKED")
         self.assertIn("dev.md", missing["errors"][0])
-        self.ori("project", "show", "--require", "series", cwd=self.app)
+        self.ori("project", "config", ".", "--require", "series", cwd=self.app)
         (self.harness / "skills/ori-dev/SKILL.md").unlink()
         (self.harness / "agents/ori_personal_reviewer.toml").unlink()
         report = self.cli("check-setup")

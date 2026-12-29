@@ -21,7 +21,7 @@ write journal entries, post replies or resolve anything.
 
 ## Investigate
 
-1. Run `ori project show --require dev --json`, read the guide and applicable
+1. Run `ori project config . --require dev --json`, read the guide and applicable
    AGENTS.md files. Match the requested project and number to the bound checkout.
    Run `ori mr fix threads IID --json`. Verify `web_url` and pin `version` (both
    repositories and branches, merge base and head) and `target_tip`.
