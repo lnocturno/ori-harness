@@ -11,7 +11,6 @@ import ori.mr.publish as mr_publication
 import ori.mr.queues as mr_queues
 import ori.mr.review.passes as mr_passes
 import ori.mr.review.publication as review_publication
-import ori.mr.review.stats as mr_stats
 import ori.mr.review.tasks as mr_tasks
 import ori.mr.review.triage as mr_triage
 import ori.mr.state as mr_journal
@@ -47,10 +46,6 @@ def add_commands(group):
     monitor = subgroup("monitor", "inspect and coordinate review queues")
     review = subgroup("review", "review a specific merge or pull request")
     review_commands(monitor, review)
-    stats = command(review, "stats", "Summarize local reviewer outcomes and findings", mr_stats.run)
-    stats.add_argument("--project", help="select the account in this project's local inventory")
-    stats.add_argument("iid", nargs="?", type=int, help="one request (requires --project)")
-    stats.set_defaults(view="ori.mr.table.review_stats")
     publication = subgroup("publish", "publish a checked branch or verify a publication")
 
     for parent, description in (

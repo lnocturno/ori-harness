@@ -338,24 +338,6 @@ def display_sync(result):
     out.print(view)
 
 
-def review_stats(result):
-    out = console()
-    dispatch, plans = result["dispatch"], result["reviews"]
-    out.print(text(f"Attempts {dispatch['attempts']} · Blocked {dispatch['blocked']} · "
-                   f"With role data {dispatch['measured']}", "heading"))
-    out.print(text(f"Plans {plans['plans']} · Finished {plans['finished']} · "
-                   f"Published {plans['published']} · Blockers {plans['blockers']} · "
-                   f"Unattributed {plans['unattributed']}"))
-    if result["roles"]:
-        fields = ("runs", "blocked", "errors", "reports", "candidates", "published",
-                  "solo", "solo_blockers", "rejected")
-        rows = [(role, *(counts.get(k, 0) for k in fields))
-                for role, counts in sorted(result["roles"].items())]
-        out.print(grid(("Role", "Runs", "Blocked", "Errors", "Reports", "Candidates",
-                        "Published", "Solo", "Solo blockers", "Rejected"),
-                       rows, right=range(1, len(fields) + 1), width=out.width))
-
-
 def title(value):
     return value.replace("_", " ").capitalize()
 
