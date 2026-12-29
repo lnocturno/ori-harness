@@ -90,10 +90,13 @@ class Terminal(unittest.TestCase):
         row = dict(id="F-1", project="app", source="mr", priority="high",
                    title="[bold] Example", status="open", path="main.py", base="abcdef",
                    description="First\nSecond\033[2J", observations=[], history=[])
+        row["observations"].append(dict(id="O-2", source="manual", base="abcdef",
+                                        description="Step one\nStep two", assessments=[]))
         with redirect_stdout(io.StringIO()) as output:
             journal.display(dict(items=[row], next_page=2))
         value = output.getvalue()
         self.assertIn("[bold] Example", value)
         self.assertIn("First\nSecond [2J", value)
+        self.assertIn("Step one\nStep two", value)
         self.assertIn("Next page  2", value)
         self.assertNotIn("\033", value)

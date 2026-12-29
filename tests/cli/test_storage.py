@@ -100,3 +100,13 @@ class LocalStorage(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main(["storage"]), 0)
         self.assertIn("OSA-K", out.getvalue())
+
+    def test_journal_inventory_includes_only_existing_project_databases(self):
+        for name in ("app", "other"):
+            directory = self.home / "ori/projects" / name
+            directory.mkdir(parents=True)
+            (directory / "journal.sqlite3").write_bytes(b"fixture")
+        self.assertEqual(self.inspect("--project", "unknown")["stores"], [])
+        item, = self.inspect("--project", "app")["stores"]
+        self.assertEqual(Path(item["path"]), self.home / "ori/projects/app/journal.sqlite3")
+        self.assertGreater(item["bytes"], 0)
