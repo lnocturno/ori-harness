@@ -98,28 +98,33 @@ def review_outcome(row, receipt, report):
                 role_outcomes=outcomes)
 
 
-def wait_clocks(db):
+def wait_clocks(db, name):
     """A read-only view can precede the first scheduling turn that records waits."""
     if db is None or not db.execute("SELECT 1 FROM sqlite_master WHERE name='waits'").fetchone():
         return {}
     return {(key, iid, dependency): since for key, iid, dependency, since in db.execute(
-        "SELECT task_key,iid,dependency,since FROM waits")}
+        "SELECT task_key,iid,dependency,since FROM waits WHERE project=?", (name,))}
 
 
 def apply_wait_clock(clocks, work, iid, phase):
+    # The dispatcher sees claims outside the local journal. Trust only
+    # a dependency recorded for this exact task and stack member.
+    if (work and work.due and work.job.kind == "autofix" and phase["state"] == "pending"
+            and (work.job.key, iid, "review") in clocks):
+        phase.update(state="waiting", waiting_for="review", since=None)
     if work and phase["state"] == "waiting" and phase["since"] is None:
         phase["since"] = clocks.get((work.job.key, iid, phase["waiting_for"]))
 
 
-def project(db, journal, kind):
+def project(db, name, journal, kind):
     """Expand stack attempts using each member's pin, including pre-start failures."""
     waiting, history = {}, defaultdict(list)
     if db is None:
         return waiting, history
-    params = journal.scope, kind
+    params = name, journal.scope, kind
     for row in db.execute("""
         SELECT t.spec,r.created FROM tasks t LEFT JOIN rounds r ON r.id=t.queued
-        WHERE t.scope=? AND t.kind=? AND t.visible AND t.state='PENDING'
+        WHERE t.project=? AND t.scope=? AND t.kind=? AND t.visible AND t.state='PENDING'
     """, params):
         job = store.task(row)
         for iid, version, _, _ in targets(job):
@@ -129,14 +134,15 @@ def project(db, journal, kind):
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='attempt_reports'").fetchone():
         reports = {r["attempt"]: dict(r) for r in db.execute("""
             SELECT r.* FROM attempt_reports r JOIN attempts a ON a.id=r.attempt
-            JOIN tasks t ON t.id=a.task WHERE t.scope=? AND t.kind=?
+            JOIN tasks t ON t.id=a.task
+            WHERE t.project=? AND t.scope=? AND t.kind=?
         """, params)}
     counts = Counter()
     for row in db.execute("""
         SELECT a.*,w.iid,w.pin,w.result,w.sha,w.reason AS member_reason,r.turns
         FROM tasks t JOIN attempts a ON t.id=a.task LEFT JOIN author_work w ON a.id=w.job
         LEFT JOIN review_runs r ON r.attempt=a.id
-        WHERE t.scope=? AND t.kind=? ORDER BY a.id
+        WHERE t.project=? AND t.scope=? AND t.kind=? ORDER BY a.id
     """, params):
         job = store.task(row)
         pin = json.loads(row["pin"]) if row["pin"] else None

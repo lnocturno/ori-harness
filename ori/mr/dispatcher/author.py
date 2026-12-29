@@ -35,13 +35,18 @@ def start(db, ident, job, project, api):
         assess_requests(worker.state, data)
         for candidate, group in plan.autofixes(job.project, project, data, db):
             if candidate.key == job.key and candidate.members == tuple(job.members):
-                capture(db, ident, worker, group, items)
-                for member in group:
-                    del member["feedback"]
-                return group
+                pin_stack(worker, group, items)
+                break
+        else:
+            return None
+    # Release the project snapshot before acquiring the global queue writer.
+    capture(db, ident, group)
+    for member in group:
+        del member["feedback"]
+    return group
 
 
-def capture(db, ident, worker, group, items):
+def pin_stack(worker, group, items):
     """Pin every original range from the same reads that validated the assignment."""
     for member in group:
         if not member["actionable"]:
@@ -53,19 +58,22 @@ def capture(db, ident, worker, group, items):
         require(saved.returncode in (0, 1), "could not inspect prepared ref")
         member.update(fix_snapshot=snapshot["fix_snapshot"], prepared_ref=ref,
                       prepared_sha=saved.stdout.strip())
+
+
+def capture(db, ident, group):
     with db:
         db.executemany("INSERT INTO author_work(job,iid,pin) VALUES (?,?,?)",
                        [(ident, row["iid"], json.dumps(row)) for row in group])
 
 
-def current(db, scope, iid):
+def current(db, project, scope, iid):
     row = db.execute("SELECT * FROM attempts WHERE thread=?",
                      (threads.current_thread(),)).fetchone()
     if not row:
         return None
     job = task(row)
-    require(job.kind == "autofix" and job.scope == scope and row["started"]
-            and not row["ended"] and not row["reason"],
+    require(job.kind == "autofix" and job.project == project and job.scope == scope
+            and row["started"] and not row["ended"] and not row["reason"],
             "expected this project's active author assignment")
     work = db.execute("SELECT * FROM author_work WHERE job=? AND iid=?",
                       (row["id"], iid)).fetchone()
@@ -86,21 +94,21 @@ def target(db, ident, pin):
     return pin["target_tip"]
 
 
-def assignment(scope, iid):
+def assignment(project, scope, iid):
     if not threads.current_thread() or not path().exists():
         return None
     with ledger() as db:
-        return current(db, scope, iid)
+        return current(db, project, scope, iid)
 
 
-def advance(work, scope, snapshot):
+def advance(work, project, scope, snapshot):
     """Credit only a verified reply against the previously pinned discussions."""
     ident, pin = work
     require(snapshot["before_reply"] == pin["fix_snapshot"],
             "other discussions changed during author reply")
     with ledger() as db, db:
         db.execute("BEGIN IMMEDIATE")
-        require(current(db, scope, pin["iid"]) == work, "author assignment changed")
+        require(current(db, project, scope, pin["iid"]) == work, "author assignment changed")
         pin["fix_snapshot"] = snapshot["fix_snapshot"]
         for discussion in snapshot["threads"]:
             tid = str(discussion["id"])
@@ -113,7 +121,7 @@ def advance(work, scope, snapshot):
 
 def guard(api, plan, supplied=None):
     """A missing CLI flag must never downgrade a worker to ordinary publication."""
-    work = assignment(api.scope, plan["existing"])
+    work = assignment(plan["local_project"], api.scope, plan["existing"])
     if not work:
         return None
     with ledger() as db:
@@ -138,7 +146,8 @@ def record(db, ident, iid, result, sha=None, reason=None):
 def published(api, plan, work):
     ident, pin = work
     with ledger() as db, db:
-        require(current(db, api.scope, pin["iid"]) == work, "author assignment changed")
+        require(current(db, plan["local_project"], api.scope, pin["iid"]) == work,
+                "author assignment changed")
         record(db, ident, pin["iid"], "published", plan["head"])
     # A concurrent replacement belongs to someone else. Never delete it.
     if pin["prepared_sha"]:
@@ -156,13 +165,14 @@ def result(db, args):
     from ori.mr.fix import Author
 
     project, api = bind.open_forge(selection.checkout(args), "review")
-    work = current(db, api.scope, args.iid)
+    work = current(db, project.name, api.scope, args.iid)
     if args.result in ("prepared", "no_changes"):
+        item = api.discussion_snapshot(args.iid)
         with state.reader(project.name) as source:
-            snapshot = Author(api, source).inspect(args.iid)
+            snapshot = Author(api, source).inspect_snapshot(args.iid, item)
     with db:
         db.execute("BEGIN IMMEDIATE")
-        require(current(db, api.scope, args.iid) == work, "author assignment changed")
+        require(current(db, project.name, api.scope, args.iid) == work, "author assignment changed")
         require(work, "expected a scheduled author")
         ident, pin = work
         require(bool(args.head) == (args.result == "prepared"), "only prepared needs --head")

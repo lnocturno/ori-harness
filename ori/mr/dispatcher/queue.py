@@ -38,8 +38,8 @@ def task_state(db, job):
     if db is not None:
         row = db.execute("""
             SELECT state, json_extract(spec,'$.key') FROM tasks
-            WHERE scope=? AND kind=? AND iid=?
-        """, (job.scope, job.kind, job.iid)).fetchone()
+            WHERE project=? AND scope=? AND kind=? AND iid=?
+        """, (job.project, job.scope, job.kind, job.iid)).fetchone()
         if row and row[1] == job.key:
             # Only the review journal can acknowledge the visible revision and
             # its discussions. A finished worker cannot clear a missing report.
@@ -53,7 +53,7 @@ def workflow(db, reviews, groups, *, active):
     """Plan dependencies without reserving workers or changing the queue."""
     waiting = {(job.scope, job.iid) for job in reviews}
     deferred_reviews = {member for job in active if job.kind == "autofix"
-                        for member in job.identities()}
+                        for member in job.remote_members()}
     for job, group in groups:
         state = task_state(db, job)
         changed = any(r["reason"] == "changed" and (job.scope, r["iid"]) in waiting
@@ -62,7 +62,7 @@ def workflow(db, reviews, groups, *, active):
         # Keep the whole stack free even when a repair is waiting for a slot
         # or cannot retry until the next round.
         if work.due and job.before_review:
-            deferred_reviews.update(job.identities())
+            deferred_reviews.update(job.remote_members())
         yield work
     for job in reviews:
         yield Work(job, task_state(db, job), (job.scope, job.iid) in deferred_reviews)
@@ -71,14 +71,15 @@ def workflow(db, reviews, groups, *, active):
 def observe(db, job, turn):
     spec = json.dumps(asdict(job))
     row = db.execute("""
-        INSERT INTO tasks(scope,kind,iid,spec,state,queued,reason) VALUES (?,?,?,?,'PENDING',?,?)
-        ON CONFLICT(scope,kind,iid) DO UPDATE SET
+        INSERT INTO tasks(project,scope,kind,iid,spec,state,queued,reason)
+        VALUES (?,?,?,?,?,'PENDING',?,?)
+        ON CONFLICT(project,scope,kind,iid) DO UPDATE SET
           visible=1, spec=excluded.spec, state='PENDING',
           reason=coalesce(excluded.reason,reason),
           queued=CASE WHEN state='DONE' THEN excluded.queued ELSE queued END
         WHERE state!='RUNNING'
         RETURNING id
-    """, (job.scope, job.kind, job.iid, spec, turn, job.retry_reason)).fetchone()
+    """, (job.project, job.scope, job.kind, job.iid, spec, turn, job.retry_reason)).fetchone()
     # Each fresh inventory already retries an unchanged missing discussion.
     # Reserve a worker only when the monitor has work beyond that read.
     if row and not job.retry_reason:
@@ -92,9 +93,9 @@ def launch_profile(db, job, profiles):
     # Startup can fail before the first claim. Ignore unstarted launches.
     previous = db.execute("""
         SELECT a.spec FROM attempts a JOIN tasks t ON t.id=a.task
-        WHERE t.scope=? AND t.kind=? AND t.iid=? AND a.started IS NOT NULL
+        WHERE t.project=? AND t.scope=? AND t.kind=? AND t.iid=? AND a.started IS NOT NULL
         ORDER BY a.number DESC LIMIT 1
-    """, (job.scope, job.kind, job.iid)).fetchone()
+    """, (job.project, job.scope, job.kind, job.iid)).fetchone()
     if previous and (prior := store.task(previous)).key == job.key and prior.profile:
         return prior.profile
     return profiles[job.kind]
@@ -112,33 +113,34 @@ def reserve(db, task, turn):
 
 def dependencies(pending, owners, busy):
     """Include reservations made this turn, even for work that was eligible at selection."""
-    reviewing = set(busy)
+    reviewing = {(scope, iid) for _, scope, iid in busy}
     fixing = set()
     for job in owners:
-        (reviewing if job.kind == "review" else fixing).update(job.identities())
+        (reviewing if job.kind == "review" else fixing).update(job.remote_members())
     for work in pending:
         job = work.job
         if job.kind == "review":
             if work.deferred or (job.scope, job.iid) in fixing:
-                yield job.key, job.iid, "autofix"
+                yield job.project, job.key, job.iid, "autofix"
             elif job.retry_reason:
-                yield job.key, job.iid, "discussion"
+                yield job.project, job.key, job.iid, "discussion"
         else:
             for iid, *_ in job.targets:
                 if work.deferred or (job.scope, iid) in reviewing:
-                    yield job.key, iid, "review"
+                    yield job.project, job.key, iid, "review"
 
 
 def record_waits(db, pending, owners, busy, turn, partial):
     """Keep the first observation of each continuous wait separate from queue priority."""
     current = set(dependencies(pending, owners, busy))
-    previous = {tuple(row) for row in db.execute("SELECT task_key,iid,dependency FROM waits")}
+    previous = {tuple(row) for row in db.execute(
+        "SELECT project,task_key,iid,dependency FROM waits")}
     if partial:
-        observed = {work.job.key for work in pending}
-        previous = {key for key in previous if key[0] in observed}
-    db.executemany("DELETE FROM waits WHERE task_key=? AND iid=? AND dependency=?",
+        observed = {(work.job.project, work.job.key) for work in pending}
+        previous = {key for key in previous if key[:2] in observed}
+    db.executemany("DELETE FROM waits WHERE project=? AND task_key=? AND iid=? AND dependency=?",
                    previous - current)
-    db.executemany("INSERT INTO waits SELECT ?,?,?,created FROM rounds WHERE id=?",
+    db.executemany("INSERT INTO waits SELECT ?,?,?,?,created FROM rounds WHERE id=?",
                    [(*key, turn) for key in current - previous])
 
 

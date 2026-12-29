@@ -167,7 +167,8 @@ class FixPublicationTest(PublicationFixture):
         with db:
             queue.reserve(db, queue.observe(db, job, 1), 1)
             db.execute("UPDATE attempts SET thread=?, started=unixepoch()", (thread,))
-        author.capture(db, 1, self.author, [member], {1: self.api.discussion_snapshot(1)})
+        author.pin_stack(self.author, [member], {1: self.api.discussion_snapshot(1)})
+        author.capture(db, 1, [member])
         return db, member
 
     def test_scheduled_submission_cannot_omit_or_replace_the_guard(self):

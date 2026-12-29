@@ -30,6 +30,9 @@ class Task:
     profile: dict | None = None
 
     def identities(self):
+        return {(self.project, self.scope, iid) for iid in self.members}
+
+    def remote_members(self):
         return {(self.scope, iid) for iid in self.members}
 
 
@@ -48,7 +51,7 @@ def candidates(name, entry, project, data, state, *, ledger=None, errors=None):
         if row["draft"] or row.get("error"):
             continue
         if row["claim_expires_at"]:
-            busy.add((scope, iid))
+            busy.add((name, scope, iid))
         own = row["author"]["id"] == data["user_id"]
         if not monitored(entry, own) or not row["review_needed"]:
             continue
@@ -94,15 +97,15 @@ def candidates(name, entry, project, data, state, *, ledger=None, errors=None):
     return reviews, fixes, busy
 
 
-def handled_threads(db, scope, item, feedback):
+def handled_threads(db, name, scope, item, feedback):
     """Credit only confirmed author results on the current branch and output head."""
     if db is None or not feedback:
         return set()
     row = db.execute("""
         SELECT w.pin,w.sha FROM author_work w JOIN attempts a ON a.id=w.job
-        JOIN tasks t ON t.id=a.task WHERE t.scope=? AND w.iid=?
+        JOIN tasks t ON t.id=a.task WHERE t.project=? AND t.scope=? AND w.iid=?
         AND w.result IN ('published','no_changes') ORDER BY w.job DESC LIMIT 1
-    """, (scope, item["iid"])).fetchone()
+    """, (name, scope, item["iid"])).fetchone()
     if not row:
         return set()
     pin, sha = json.loads(row[0]), row[1]
@@ -135,7 +138,7 @@ def autofixes(name, project, data, ledger):
             continue
         feedback[iid] = {d["id"]: [d["conversation"], d["remaining"]]
                          for d in stacks.findings(item)}
-        handled[iid] = handled_threads(ledger, scope, item, feedback[iid])
+        handled[iid] = handled_threads(ledger, name, scope, item, feedback[iid])
     for group in stacks.assignments(data, handled=handled):
         if any(r["reason"] == "target_moved" for r in group):
             continue
@@ -201,15 +204,25 @@ def evaluate(projects, scan_errors, *, ledger=None):
 def select(ordered, busy, active, limits):
     """Reserve a whole tree for one author. Let already running reviews drain."""
     occupied = set(busy)
+    reviewing = {(scope, iid) for _, scope, iid in busy}
+    fixing = set()
     for task in active:
         occupied.update(task.identities())
+        (reviewing if task.kind == "review" else fixing).update(task.remote_members())
     selected = []
     for ident, task in ordered:
-        members = task.identities()
-        if not members.isdisjoint(occupied):
+        remote = task.remote_members()
+        if not remote.isdisjoint(fixing):
+            continue
+        if task.kind == "autofix":
+            # A writer changes the branch in every project sharing this remote.
+            if not remote.isdisjoint(reviewing):
+                continue
+        elif not task.identities().isdisjoint(occupied):
             continue
         if len(active) + len(selected) >= limits["total"]:
             break
         selected.append(ident)
-        occupied.update(members)
+        (reviewing if task.kind == "review" else fixing).update(remote)
+        occupied.update(task.identities())
     return selected
