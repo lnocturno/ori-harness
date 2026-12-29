@@ -106,7 +106,7 @@ Run `ori storage` to locate managed stores and measure allocated disk space.
 It counts SQLite side files and counts hard links once. It skips symbolic
 links. Report totals include interrupted run folders. **With packs** counts
 runs containing recovery packs, whose size is already included. Use
-`ori storage --project NAME` for one project's reports and `--json` for
+`ori storage --project NAME` for one project's reports and MR cache. Use `--json` for
 absolute paths and bytes. The command leaves databases closed. It excludes
 custom output paths, backups and unrelated folders.
 
@@ -114,16 +114,21 @@ Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 
 | Path | Contents |
 | --- | --- |
-| `ori-harness/projects.sqlite3` | Project names, checkout locations and branches |
-| `ori-harness/mr-chats.sqlite3` | One development chat (provider and thread ID) per forge account, repository and request number |
-| `ori-delegate/ID/` | Original request, prompt, attempt records, workspace, answers and possible patch |
-| `ori-harness/journal/journal.sqlite3` | Findings, evidence, decisions, review references, audit questions and receipts |
-| `ori-harness/audit/runs/` | Audit, assessment and repair plans, reports and unfinished workspaces |
-| `ori-mr-monitor/` | `reviews.sqlite3`, locks, assignments and publication receipts |
-| `ori-mr-monitor/queue.sqlite3` | Dispatcher tasks and their outcomes |
-| `ori-mr-monitor/reviews.sqlite3.inventory/cache.sqlite3` | Cached forge observations |
-| `ori-check/PROJECT/SHA/` | Project check reports, logs and possible source packs for recovery |
-| `ori-osak/PROJECT/SHA/` | Analyzer reports and invocation archives |
+| `ori/registry.sqlite3` | Project identities, primary checkouts and branches |
+| `ori/mr-chats.sqlite3` | One development chat (provider and thread ID) per forge account, repository and request number |
+| `ori/delegate/ID/` | Original request, prompt, attempt records, workspace, answers and possible patch |
+| `ori/journal/journal.sqlite3` | Findings, evidence, decisions, review references, audit questions and receipts |
+| `ori/audit/runs/` | Audit, assessment and repair plans, reports and unfinished workspaces |
+| `ori/reviews.sqlite3` | Review plans, checkpoints and publication receipts |
+| `ori/dispatcher.sqlite3` | Dispatcher tasks and their outcomes |
+| `ori/review-tasks/` | Private reviewer assignments |
+| `ori/projects/PROJECT/check/SHA/` | Project check reports, logs and possible source packs for recovery |
+| `ori/projects/PROJECT/osak/SHA/` | Analyzer reports and invocation archives |
+
+The disposable MR inventory lives at
+`$XDG_CACHE_HOME/ori/cache/projects/PROJECT/inventory.sqlite3`. The cache home
+defaults to `~/.cache`. Removing the project cache while ORI is idle forces
+a refresh and leaves reports, discussions and publication receipts intact.
 
 `--output` can put runner reports elsewhere. A failed dirty snapshot's
 `repair-packs/` can reconstruct unpublished edits. Read logs before sharing

@@ -282,11 +282,12 @@ that respond to findings to use `ori mr fix`. Setup installs `$ori-mr-autofix`
 alongside the interactive `$ori-mr-fix`. Use `ori mr publish submit` to
 publish a checked plan.
 
-The MR journal requires schema 7. Before replacing a previous installation,
-drain workers, reconcile pending writes and archive the complete
-`ori-mr-monitor` state directory. Keep that archive private. Begin with a
-fresh journal and queue, then establish a new baseline. Previous discussion
-ownership and receipts are not imported.
+The [storage layout](DATA.md#local-files) starts with empty state.
+Before switching, pause scheduling, drain workers, reconcile pending
+publications and archive the stores listed by the installed `ori storage`.
+Include SQLite side files and keep the archive private. Repeat project
+binding or registration and establish a new review baseline. ORI does
+not import earlier reports, discussion ownership or publication receipts.
 
 For scheduled review and autofix chats, configure the
 [MR dispatcher](MR_DISPATCHER.md#desktop-setup) and invoke

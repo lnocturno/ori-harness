@@ -139,7 +139,7 @@ decisions and closures. Routine journal use needs no assignment or executor.
 
 ## Storage
 
-The first write creates `$XDG_STATE_HOME/ori-harness/journal/journal.sqlite3`
+The first write creates `$XDG_STATE_HOME/ori/journal/journal.sqlite3`
 under the [local state directory](DATA.md#local-files). This is a new schema.
 It does not import an older audit database. Keep journal data private and
 preserve the associated audit runs when moving the workstation state.

@@ -94,8 +94,8 @@ out of the optional detail. A worker cannot declare success or free a slot.
 
 ## Queue and recovery
 
-The dispatcher stores tasks, attempts and rounds in `queue.sqlite3` beside
-the review journal. Drain active workers and reconcile outstanding writes
+The dispatcher stores tasks, attempts and rounds in
+`$XDG_STATE_HOME/ori/dispatcher.sqlite3`. Drain active workers and reconcile outstanding writes
 before switching versions. Keep the queue and review journal together.
 
 A task belongs to one account, repository, role and request or stack root.
