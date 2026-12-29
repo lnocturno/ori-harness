@@ -6,6 +6,7 @@ import uuid
 import ori.mr.review.history as history
 import ori.mr.review.passes as mr_passes
 from ori.mr.model import ReviewForge
+from ori.mr.review.messages import signed_finding
 from ori.mr.state import digest
 
 
@@ -19,6 +20,16 @@ def owns(owned, discussion, user_id):
     root = next(iter(discussion["notes"]), None)
     return bool(root and not root.get("system") and discussion["id"] in owned
                 and owned[discussion["id"]] == root["id"] and root["author"]["id"] == user_id)
+
+
+def agent_finding(thread, user_id):
+    """Count signed roots for reporting without granting authority to edit them."""
+    if thread.get("agent_created"):
+        return True
+    root = next(iter(thread["notes"]), None)
+    if not root or root.get("system") or root["author"]["id"] != user_id:
+        return False
+    return thread["signed"] if "signed" in thread else signed_finding(root["body"])
 
 
 def discussion_evidence(item):
@@ -99,7 +110,12 @@ def summarize_threads(state, item, user_id):
                     threads[key] = previous[key]
                 else:
                     pending_resolutions.append(key)
-    changed = sorted(key for key in threads if threads[key] != previous.get(key))
+        elif (key not in owned and discussion["status"] == "open"
+              and agent_finding(discussion, user_id)):
+            # Only opening or closing this root affects the public outcome.
+            threads[key] = "signed"
+    changed = sorted(key for key in threads.keys() | previous.keys()
+                     if threads.get(key) != previous.get(key))
     outstanding = sorted(key for key, state in threads.items() if state != "resolved")
     item.update(
         threads_at=digest(threads),

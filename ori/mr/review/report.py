@@ -3,7 +3,7 @@
 from html import escape
 
 from ori.mr.review import passes as mr_passes
-from ori.mr.review.plan import THREAD_LIMIT
+from ori.mr.review.plan import THREAD_LIMIT, outcome
 
 
 def link_threads(label, urls):
@@ -22,19 +22,20 @@ class Report:
         self.published = published
         self.threads = threads
         self.opened = {tid: url for tid, url in sorted(threads.items()) if url}
+        self.outcome = outcome(partial=bool(self.gaps), opened=bool(self.opened))
         self.pending = pending
         self.automatic = automatic
 
     def visible(self):
         if self.pending:
             return bool(self.published)
-        return bool(self.gaps) or not self.opened
+        return self.outcome != "findings"
 
     def status(self):
         tr = self.tr
         if self.pending:
             return tr("🟡 Продолжается", "🟡 In progress")
-        if self.gaps:
+        if self.outcome == "partial":
             return tr("🟠 Завершено частично", "🟠 Partially completed")
         return tr("🟢 Завершено", "🟢 Completed")
 
@@ -57,9 +58,16 @@ class Report:
         for role in required:
             if role in ("threads", "delta", "series"):
                 yield role.title(), self.check(role)
+        if not required:
+            if reviewed_from:
+                summary = tr("Изменений с предыдущей ревизии нет",
+                             "No changes since the last revision")
+            else:
+                summary = tr("Изменений для проверки нет", "No changes to review")
+            yield tr("Итог", "Outcome"), summary
         if self.published or self.opened:
             yield tr("Замечания", "Findings"), self.findings()
-        elif not self.gaps and "delta" not in required:
+        elif required and not self.gaps and "delta" not in required:
             yield tr("Итог", "Outcome"), tr("Замечаний нет", "No findings")
         if self.pending or self.gaps:
             yield tr("Далее", "Next"), self.next_action()
@@ -104,13 +112,6 @@ class Report:
 
     def delta(self):
         tr = self.tr
-        published = {
-            row["discussion"] for key, row in self.passes.get("decisions", {}).items()
-            if key.startswith("delta-") and row["status"] == "published"
-        } & self.published
-        if n := len(published):
-            return tr(f"✅ Изменения проверены · опубликовано {n}",
-                      f"✅ Changes reviewed · {n} published")
         if self.published or self.pending:
             return tr("✅ Изменения проверены", "✅ Changes reviewed")
         return tr("✅ Новых замечаний нет", "✅ No new findings")

@@ -54,8 +54,10 @@ def render(data, ru):
         if review := item.get("review"):
             result += (f" · {tr('findings', 'замечаний')} {review['published']}"
                        f" · {tr('resolved', 'закрыто тредов')} {review['resolved']}")
-            if review.get("completeness") == "partial":
-                result += " · " + tr("Partial", "частично")
+            label = {"clean": tr("Clean", "нет открытых замечаний"),
+                     "findings": tr("Findings", "есть открытые замечания"),
+                     "partial": tr("Partial", "частично")}
+            result += " · " + label[review["outcome"]]
             if "total" in review:
                 result += f" · {tr('files', 'файлов')} {review['reviewed']}/{review['total']}"
         completed.append(result)

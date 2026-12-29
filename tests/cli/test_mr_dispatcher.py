@@ -632,7 +632,8 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(entry["state"], "DONE")
         self.assertGreater(entry["review"].pop("completed_at"), 0)
         self.assertEqual(entry["review"], dict(action="full_review", published=0, resolved=0,
-                                               completeness="complete", reviewed=1, total=1))
+                                               completeness="complete", outcome="clean",
+                                               reviewed=1, total=1))
         self.assertFalse(entry["released"])
 
     def test_inventory_older_than_publication_preserves_passes_until_sync(self):
@@ -653,7 +654,7 @@ class DispatcherTest(unittest.TestCase):
         reviews, _, _ = plan.candidates("app", self.entry, self.project, old, self.review.state)
         self.assertFalse(reviews)
         row, = self.status(reviews=True)
-        self.assertEqual(row["agent"]["state"], "complete")
+        self.assertEqual(row["agent"]["state"], "findings")
         self.lab.items[1]["discussions"].clear()
         row, = self.status(reviews=True)
         self.assertEqual(row["agent"]["state"], "retry")

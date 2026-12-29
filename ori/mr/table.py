@@ -35,7 +35,7 @@ def freshness(groups):
 
 STATUS_STYLES = {
     "queued": "waiting", "waiting": "waiting", "running": "active",
-    "retry": "warning", "complete": "ready", "partial": "partial",
+    "retry": "warning", "clean": "ready", "findings": "warning", "partial": "partial",
     "syncing": "muted", "disabled": "muted", "draft": "muted",
     "unknown": "muted", "error": "blocked",
     "starting": "active", "pending": "waiting", "published": "ready",
@@ -47,7 +47,7 @@ def status_label(state, stage, *, linked=False):
     """Keep the state recognizable with or without a worker link."""
     prefix = {"queued": "◷ ", "waiting": "◷ ", "pending": "◷ ",
               "running": "↻ ", "starting": "↻ ", "retry": "↻ ",
-              "complete": "✓ ", "partial": "! ",
+              "clean": "✓ ", "findings": "● ", "partial": "! ",
               "error": "✗ ", "interrupted": "✗ "}.get(state, "")
     if linked and state != "waiting":
         prefix = "↗ "
@@ -78,6 +78,7 @@ class StatusCell(NamedTuple):
     clock: str = ""
     count: str = ""
     url: str | None = None
+    marker: str = "●"
 
     def render(self, width=0, digits=0):
         label = Text.assemble(self.status)
@@ -86,7 +87,7 @@ class StatusCell(NamedTuple):
             label.append(text(" " + self.clock, "muted"))
         if self.count:
             label.pad_right(max(0, width - label.cell_len))
-            label.append(text(f" ● {self.count:>{digits}}", "warning"))
+            label.append(text(f" {self.marker} {self.count:>{digits}}", "warning"))
         return link(label, self.url)
 
 
@@ -101,7 +102,8 @@ def status_width(cells):
 
 def agent_cell(agent, now):
     clock = status_time(agent["state"], agent["since"], now)
-    return StatusCell(review_label(agent), clock, str(agent["open"] or ""))
+    marker = " " if agent["state"] == "findings" else "●"
+    return StatusCell(review_label(agent), clock, str(agent["open"] or ""), marker=marker)
 
 
 def human_label(human):
@@ -301,11 +303,13 @@ def overview(out, groups, now):
     errors = [f"{g['name']}  {error}" for g in groups for error in g["errors"]]
     empty = [g["name"] for g in groups if not g["merge_requests"] and not g["errors"]]
     drafts = sum(line.row["draft"] for line in data)
-    complete = sum(line.row["agent"]["state"] == "complete" for line in data)
+    outcomes = Counter(line.row["agent"]["state"] for line in data)
     opened = sum(line.row["agent"]["open"] or 0 for line in data)
     count = f"{len(data)} shown · incomplete" if errors else f"{len(data)} open"
     draft_count = "1 draft" if drafts == 1 else f"{drafts} drafts"
-    summary = text(f"{count} · {draft_count} · {complete} complete · {opened} open findings")
+    summary = text(f"{count} · {draft_count} · {outcomes['clean']} clean · "
+                   f"{outcomes['findings']} with findings · {outcomes['partial']} partial · "
+                   f"{opened} open findings")
     summary.append(text(freshness(groups), "muted"))
     out.print(summary)
     if empty:

@@ -6,14 +6,14 @@ from ori.mr.model import diff_identity
 from ori.mr.review import candidates, evidence, history, journal, notes
 from ori.mr.review.findings import render_thread
 from ori.mr.state import digest, mr_write
-from ori.mr.threads import discussion_evidence
+from ori.mr.threads import agent_finding, discussion_evidence
 
 
-def thread_links(item):
-    """Use only owned roots. A closed thread has no outstanding link."""
+def thread_links(item, user_id):
+    """Use the same agent findings as the CLI. Closed threads have no link."""
     links = {}
     for thread in item["discussions"]:
-        if not thread["agent_created"]:
+        if not agent_finding(thread, user_id):
             continue
         root = thread["notes"][0]
         url = root.get("url") or f"{item['web_url']}#note_{root['id']}"
@@ -27,7 +27,7 @@ def publish_status(review, reviewed, token, passes, since, *, pending=None, auto
     text = review.messages.review_note(
         version, since, passes=passes, pending=pending, automatic=automatic,
         published=review.findings.published_discussions(iid, version),
-        threads=thread_links(reviewed),
+        threads=thread_links(reviewed, review.api.user_id),
     )
     note_id = notes.reconcile(review, reviewed, token, text)
     if not pending:
