@@ -46,7 +46,7 @@ class DispatcherTest(unittest.TestCase):
         self.enterContext(patch.object(LocalProject, "checkout", return_value=self.home))
         self.enterContext(patch("ori.mr.forge.bind.open_forge",
                                 return_value=(self.project, self.lab)))
-        self.journal = self.enterContext(closing(sqlite3.connect(state.state_file())))
+        self.journal = self.enterContext(state.writer("app"))
         self.review = Review(self.lab, self.journal, MESSAGES)
         with self.journal:
             self.journal.execute("INSERT INTO initialized VALUES (?)", (self.lab.scope,))
@@ -736,7 +736,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(retry["task"], result["finished"][0]["task"])
         self.assertEqual(retry["number"], 2)
         self.assertIsNone(retry["reason"])
-        summary = stats.report(self.journal, self.db)
+        summary = stats.report([self.journal], self.db)
         self.assertEqual(summary["dispatch"],
                          dict(attempts=1, interrupted=1, blocked=1, measured=1))
         self.assertEqual(summary["roles"]["coordinator"]["blocked"], 0)
@@ -824,10 +824,10 @@ class DispatcherTest(unittest.TestCase):
         series = summary["roles"]["series"]
         self.assertEqual((series["runs"], series["blocked"], series["seconds"]), (2, 1, 6))
         self.assertEqual((series["first_runs"], series["first_blocked"]), (1, 1))
-        self.assertFalse(stats.report(self.journal, self.db, self.lab.scope, 2)["roles"])
-        self.assertFalse(stats.report(self.journal, self.db, "another", 1)["roles"])
+        self.assertFalse(stats.report([self.journal], self.db, self.lab.scope, 2)["roles"])
+        self.assertFalse(stats.report([self.journal], self.db, "another", 1)["roles"])
         self.db.execute("UPDATE tasks SET kind='autofix'")
-        self.assertEqual(stats.report(self.journal, self.db)["dispatch"]["attempts"], 0)
+        self.assertEqual(stats.report([self.journal], self.db)["dispatch"]["attempts"], 0)
 
     def test_replaced_owner_and_pinned_chat_are_untouched(self):
         ident = self.worker()

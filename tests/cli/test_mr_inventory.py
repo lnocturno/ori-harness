@@ -1,13 +1,11 @@
 """Exercise disposable observations separately from authoritative live actions."""
 
 import json
-import sqlite3
 import subprocess
 import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,6 +15,7 @@ from ori.mr.inventory import MAX_AGE, Inventory, age, fetch
 from ori.mr.monitor import Monitor
 from ori.mr.review.session import Review
 from ori.mr.threads import completion_marker
+from tests.cli.mr_database import journal
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture, page
 from tests.cli.test_mr_monitor import FakeGitLab, note, version
 from tests.cli.test_mr_snapshot import GitLabFixture
@@ -112,7 +111,7 @@ class InventoryTest(unittest.TestCase):
         self.client.assert_called_once()
 
     def test_claim_checks_the_live_revision_and_reuses_only_recent_lists(self):
-        with closing(sqlite3.connect(":memory:")) as db:
+        with journal() as db:
             monitor = Monitor(Review(self.api, db, MESSAGES))
             monitor.scan(summary=True)
             self.cache.load(everyone=True)

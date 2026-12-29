@@ -33,8 +33,7 @@ class BoundMRTest(unittest.TestCase):
 
     def monitor(self, *args, repo=None, status="PASS"):
         group = "monitor" if args[0] in {"scan", "next", "release"} else "review"
-        argv = ["mr", group, *args, "--repo", str(repo or self.checkout),
-                "--database", str(self.root / "shared.db"), "--json"]
+        argv = ["mr", group, *args, "--repo", str(repo or self.checkout), "--json"]
         with patch.object(sys, "stdout", io.StringIO()) as out:
             code = ori_cli.main(argv)
         result = json.loads(out.getvalue())
@@ -45,7 +44,7 @@ class BoundMRTest(unittest.TestCase):
     def test_commands_require_a_bound_worktree_before_any_remote_access(self):
         def rejected(reason):
             self.assertIn(reason, self.monitor("next", status="FAIL")["errors"][0])
-            self.assertFalse((self.root / "shared.db").exists())
+            self.assertFalse((self.root / "state/ori/projects/app/journal.sqlite3").exists())
             for args in (
                 ["prepare"],
                 ["submit", "--plan", "plan", "--title", "MR",
@@ -120,7 +119,7 @@ required_submodules = []
         with patch.object(projects.Project, "guide", side_effect=ValueError("invalid guide")):
             for args in (["next"], ["start", "1"], ["repeat", "1", "2"]):
                 self.assertIn("invalid guide", self.monitor(*args, status="FAIL")["errors"][0])
-                self.assertFalse((self.root / "shared.db").exists())
+                self.assertFalse((self.root / "state/ori/projects/app/journal.sqlite3").exists())
 
     def test_resume_rechecks_kernel_review_policy(self):
         bind_fixture(self.root, "app")
@@ -206,7 +205,7 @@ required_submodules = []
                                return_value={"target": target}) as prepare):
                 self.assertEqual(ori_cli.main(argv), 0, out.getvalue())
             self.adapter.assert_called_with(self.root, inventory=False)
-            prepare.assert_called_once_with(self.adapter.return_value, None, target, None)
+            prepare.assert_called_once_with(self.adapter.return_value, "app", None, target, None)
             plan = json.loads(out.getvalue())
             self.assertEqual(plan["target"], target)
             self.assertEqual(Path(plan["guide"]), Path(__file__).resolve().parents[2]

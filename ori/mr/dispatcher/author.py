@@ -30,7 +30,7 @@ def start(db, ident, job, project, api):
         items[iid] = item
     data = dict(scope=api.scope, user_id=api.user_id,
                 requests=[compact(item) for item in items.values()])
-    with state.reader() as source:
+    with state.reader(project.name) as source:
         worker = Author(api, source)
         assess_requests(worker.state, data)
         for candidate, group in plan.autofixes(job.project, project, data, db):
@@ -158,7 +158,7 @@ def result(db, args):
     project, api = bind.open_forge(selection.checkout(args), "review")
     work = current(db, api.scope, args.iid)
     if args.result in ("prepared", "no_changes"):
-        with state.reader() as source:
+        with state.reader(project.name) as source:
             snapshot = Author(api, source).inspect(args.iid)
     with db:
         db.execute("BEGIN IMMEDIATE")

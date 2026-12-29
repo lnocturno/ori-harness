@@ -1,22 +1,23 @@
 """Exercise the shared review workflow without a platform client."""
 
 import copy
-import sqlite3
 import unittest
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import ori.mr.review.plan as mr_plan
+from ori.common.git import CheckError
+from ori.journal import database
 from ori.mr.model import ReviewForge, ReviewMessages, Revision
 from ori.mr.review import publication
 from ori.mr.review.session import Review
 from ori.mr.threads import completion_marker
+from tests.cli.mr_database import journal
 
 
 class ReviewContractTest(unittest.TestCase):
     def setUp(self):
-        self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        self.db = self.enterContext(journal())
         self.forge = Mock(spec=ReviewForge, scope="service/host/repo/account",
                          user_id="account", project="repo", repo=Path("."))
         self.forge.placement.return_value = (None, None)
@@ -146,7 +147,7 @@ class ReviewContractTest(unittest.TestCase):
         with self.db:
             self.db.execute("PRAGMA user_version=1")
             self.db.execute("INSERT INTO initialized VALUES ('saved')")
-        with self.assertRaisesRegex(ValueError, "unsupported MR journal version 1"):
-            Review(self.forge, self.db, self.messages)
+        with self.assertRaisesRegex(CheckError, "unsupported journal schema 1"):
+            database.ensure(self.db, "app", create=True)
         self.assertEqual(self.db.execute("PRAGMA user_version").fetchone(), (1,))
         self.assertEqual(self.db.execute("SELECT scope FROM initialized").fetchall(), [("saved",)])

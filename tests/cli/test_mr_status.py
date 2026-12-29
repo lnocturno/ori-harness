@@ -17,6 +17,7 @@ import ori.mr.status as mr_status
 import ori.mr.table as mr_table
 from ori import cli as ori_cli
 from ori.agents.chats import ChatRef
+from ori.journal import database
 from ori.mr import chats, stacks
 from ori.mr.forge.gitlab import GitLab
 from ori.mr.inventory import fetch, observation_times
@@ -28,6 +29,7 @@ from ori.mr.threads import completion_marker
 from ori.project import registry as project_registry
 from ori.project.registry import LocalProject
 from ori.ui.console import console
+from tests.cli.mr_database import journal
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab
 from tests.cli.test_mr_snapshot import GitLabFixture
@@ -76,7 +78,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.api = GitLabFixture()
         self.item = self.api.discussion_snapshot(1)
         self.version = self.item["version"]
-        self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        self.db = self.enterContext(journal())
         self.monitor = Review(self.api, self.db, MESSAGES)
         self.key = self.api.scope, 1, digest(self.version)
 
@@ -196,14 +198,14 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertIsNone(self.summary()["review"]["state"])
 
     def test_reader_refuses_writes_and_does_not_create_locks(self):
-        path = mr_journal.state_file()
-        path.parent.mkdir()
+        path = database.path("app")
+        path.parent.mkdir(parents=True)
         self.complete()
         self.db.commit()
         with closing(sqlite3.connect(path)) as db:
             self.db.backup(db)
         before = path.read_bytes()
-        with mr_journal.reader() as db:
+        with mr_journal.reader("app") as db:
             monitor = Review(self.api, db, MESSAGES)
             self.assertEqual(monitor.state.reviewed_revisions(1), 1)
             with self.assertRaises(sqlite3.OperationalError):
@@ -247,7 +249,7 @@ class PersonalStatusTest(unittest.TestCase):
         github.pr["user"] = VIEWER
         refreshed = self.invoke("--refresh")
         self.assertTrue(refreshed["projects"][0]["merge_requests"][0]["mine"])
-        self.assertFalse(mr_journal.state_file().exists())
+        self.assertFalse(database.path("driver").exists())
         self.assertFalse(github.writes)
         self.assertEqual(self.invoke("--project", "missing", code=1)["status"], "FAIL")
 
@@ -277,12 +279,12 @@ class PersonalStatusTest(unittest.TestCase):
             return self.invoke()["projects"][0]["merge_requests"][0]
 
         self.assertIsNone(request()["chat_url"])
-        self.assertFalse(chats.database().exists())
-        other = dict(scope=github.scope, provider="example", thread_id="review")
-        chats.remember(dict(other, scope="different account"), 1)
-        chats.remember(other, 2)
+        self.assertFalse(database.path("driver").exists())
+        other = dict(provider="example", thread_id="review")
+        chats.remember("driver", "different account", other, 1)
+        chats.remember("driver", github.scope, other, 2)
         self.assertIsNone(request()["chat_url"])
-        chats.remember(dict(other, thread_id="author"), 1)
+        chats.remember("driver", github.scope, dict(other, thread_id="author"), 1)
         row = request()
         self.assertEqual(row["chat_url"], "example://chat/author")
         self.assertNotIn("chat", row)
@@ -292,8 +294,10 @@ class PersonalStatusTest(unittest.TestCase):
         wide = render(result["projects"], width=140, now=0, color=False, links=True)
         self.assertIn("↗ Patch work", wide)
         provider.names.assert_called_once_with({"author"})
-        chats.database().write_bytes(b"not a database")
-        self.assertIsNone(request()["chat_url"])
+        database.path("driver").write_bytes(b"not a database")
+        failed, = self.invoke(code=2)["projects"]
+        self.assertFalse(failed["merge_requests"])
+        self.assertIn("cannot read project journal", failed["errors"][0])
 
     def test_leaving_draft_reorders_requests_but_keeps_registry_order(self):
         driver = Fixture()

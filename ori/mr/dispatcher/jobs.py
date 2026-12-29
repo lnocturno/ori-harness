@@ -1,10 +1,9 @@
 """Transactional dispatch, worker ownership and recovery across dispatcher turns."""
 
 import json
-import sqlite3
 import subprocess
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 
 from ori.agents.codex import runs, threads
 from ori.agents.codex import state as codex
@@ -74,7 +73,7 @@ def reviewer(job):
     project, api = bind.open_forge(root, "review", expected=job.project)
     if api.scope != job.scope:
         raise ValueError("project or account changed")
-    with closing(sqlite3.connect(journal.state_file(), timeout=30)) as db:
+    with journal.writer(job.project) as db:
         review = Review(api, db, bind.review_messages(project),
                         kernel_review=project.kernel_review, profile=job.profile)
         yield review, root, project, entry
@@ -133,7 +132,7 @@ def acquire(db, ident, thread, job):
 
 
 def review_result(row, job, info):
-    with journal.reader() as db:
+    with journal.reader(job.project) as db:
         state = journal.ReviewJournal(db, job.scope)
         owner = label(row["id"], row["thread"])
         receipt = state.receipt(job.iid, job.version, owner)
@@ -153,7 +152,7 @@ def review_result(row, job, info):
 
 def release(row, job, ended_roles):
     """Only take the original token into the normal per-request release operation."""
-    with journal.reader() as db:
+    with journal.reader(job.project) as db:
         claim = db.execute("""
             SELECT token FROM claims WHERE scope=? AND iid=? AND token IS NOT NULL
             AND expires>unixepoch() AND json_extract(plan,'$.worker')=?
@@ -161,7 +160,7 @@ def release(row, job, ended_roles):
         """, (job.scope, job.iid, label(row["id"], row["thread"]), job.version)).fetchone()
     if not claim:
         return False
-    with closing(sqlite3.connect(journal.state_file(), timeout=5)) as db:
+    with journal.writer(job.project) as db:
         result = Claims(db, job.scope).release(
             job.iid, claim[0], ended_roles=ended_roles, skip_locked=True)
         if result is None:

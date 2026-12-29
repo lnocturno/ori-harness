@@ -3,7 +3,6 @@
 import json
 import sqlite3
 import sys
-from contextlib import closing
 from pathlib import Path
 
 import ori.mr.dispatcher.cli as mr_dispatcher
@@ -98,7 +97,7 @@ def add_commands(group):
 
 
 def review_commands(monitor, review):
-    def add(name, description, *, display=print_payload, journal=True):
+    def add(name, description, *, display=print_payload):
         actions = monitor if name in {"scan", "next", "release"} else review
         parser = command(actions, name, description, run)
         parser.set_defaults(display=display)
@@ -106,15 +105,13 @@ def review_commands(monitor, review):
             scope = selection.arguments(parser)
             if name == "next":
                 scope.add_argument("--all", action="store_true", help="use all monitored projects")
-        if journal:
-            parser.add_argument("--database", type=Path, help="override the shared review journal")
         return parser
 
-    inventory = add("file-coverage", "summarize a local pinned diff offline", journal=False)
+    inventory = add("file-coverage", "summarize a local pinned diff offline")
     inventory.add_argument("base")
     inventory.add_argument("head")
     inventory.add_argument("--reports-stdin", action="store_true", help="read JSON file reports")
-    add("series-brief", "read a pass plan on stdin and print its cause index", journal=False)
+    add("series-brief", "read a pass plan on stdin and print its cause index")
     scan = add("scan", "list opened non-draft MRs and review decisions")
     scan.add_argument("--summary", action="store_true", help="omit discussions from the inventory")
     take = add("next", "claim the first available MR and return its context")
@@ -184,8 +181,8 @@ def review_commands(monitor, review):
         help="acknowledge inspected threads and publish a status note when clear",
     )
     add("format-finding", "render a finding offline in the project language",
-        display=lambda result: print(result["body"]), journal=False)
-    preview = add("preview-thread", "render an anchored draft without posting", journal=False)
+        display=lambda result: print(result["body"]))
+    preview = add("preview-thread", "render an anchored draft without posting")
     preview.add_argument("iid", type=int)
     preview.add_argument("diff_id", help="diff.id from the request snapshot")
     confirm = add("confirm", "verify a candidate and save the exact public draft from stdin")
@@ -233,20 +230,13 @@ def run(args):
     return dict(status="INCOMPLETE" if incomplete else "PASS", **result)
 
 
-def journal(args):
-    path = args.database or mr_journal.state_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return closing(sqlite3.connect(path, timeout=30))
-
-
 def dispatch(args):
     if getattr(args, "all", False):
         registry = project_registry.load()
-        with journal(args) as db:
-            return mr_queues.walk(
-                db, registry, cursor=args.cursor, worker=args.worker,
-                include_own=args.include_own, review_existing=args.review_existing,
-            )
+        return mr_queues.walk(
+            registry, cursor=args.cursor, worker=args.worker,
+            include_own=args.include_own, review_existing=args.review_existing,
+        )
 
     if args.command == "series-brief":
         return mr_passes.series_brief(json.load(sys.stdin))
@@ -273,7 +263,8 @@ def dispatch(args):
             context["reviewer"] = mr_tasks.reviewer_options()
         except (CheckError, OSError, ValueError) as exc:
             context["reviewer_error"] = str(exc)
-    with journal(args) as db:
+    project_registry.verify_owner(project.name, repo)
+    with mr_journal.writer(project.name) as db:
         review = Review(api, db, review_messages(project), kernel_review=project.kernel_review)
         result = review_action(review, project, args)
     if context and (args.command == "show" or result["claimed"]):

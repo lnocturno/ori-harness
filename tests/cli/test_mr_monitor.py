@@ -3,17 +3,17 @@
 import copy
 import fcntl
 import json
-import sqlite3
 import subprocess
 import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import ori.mr.review.passes as mr_passes
+from ori.common.git import CheckError
+from ori.journal import database
 from ori.mr.forge.gitlab import GitLab, discussion_item, note_item
 from ori.mr.forge.origin import project_from_origin
 from ori.mr.inventory import fetch
@@ -24,6 +24,7 @@ from ori.mr.review.session import CLAIM_SECONDS, Review
 from ori.mr.state import digest
 from ori.mr.status import fill
 from ori.project.registry import LocalProject
+from tests.cli.mr_database import journal
 from tests.fixture_projects import fixture
 
 MESSAGES = Messages("ru")
@@ -418,7 +419,7 @@ class InventoryTest(unittest.TestCase):
         self.enterContext(patch("ori.mr.review.passes.changed_files", return_value=[
             ("replica.c", "replica.c"), ("notes.md", "notes.md"),
         ]))
-        self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        self.db = self.enterContext(journal())
         self.api = FakeGitLab()
         self.monitor = ori_monitor(self.api, self.db)
 
@@ -838,8 +839,8 @@ class InventoryTest(unittest.TestCase):
         self.api.add(1, discussions=[thread])
         self.api.add(2)
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "monitor.db"
-        scanner = ori_monitor(self.api, self.enterContext(closing(sqlite3.connect(path))))
-        manual = ori_monitor(self.api, self.enterContext(closing(sqlite3.connect(path, timeout=0))))
+        scanner = ori_monitor(self.api, self.enterContext(journal(path)))
+        manual = ori_monitor(self.api, self.enterContext(journal(path, timeout=0)))
         register_thread(manual, 1, "ours", 1)
         self.monitor = manual
         self.finish()
@@ -863,7 +864,7 @@ class InventoryTest(unittest.TestCase):
     def test_scan_and_show_hold_only_the_mr_lock_during_snapshot(self):
         self.api.add(1)
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "monitor.db"
-        monitor = ori_monitor(self.api, self.enterContext(closing(sqlite3.connect(path))))
+        monitor = ori_monitor(self.api, self.enterContext(journal(path)))
         snapshot = self.api.pin_revision
 
         def check_lock(iid, **kwargs):
@@ -881,8 +882,8 @@ class InventoryTest(unittest.TestCase):
         self.api.add(1)
         self.api.add(2)
         with (tempfile.TemporaryDirectory() as temp,
-              closing(sqlite3.connect(Path(temp) / "monitor.db")) as db,
-              closing(sqlite3.connect(Path(temp) / "monitor.db", timeout=0)) as other):
+              journal(Path(temp) / "monitor.db") as db,
+              journal(Path(temp) / "monitor.db", timeout=0) as other):
             owner = ori_monitor(self.api, db)
             peer = ori_monitor(self.api, other)
             token = owner.claim(1, 20)["token"]
@@ -927,7 +928,7 @@ class InventoryTest(unittest.TestCase):
             path = Path(temp) / "monitor.db"
 
             def start():
-                with closing(sqlite3.connect(path)) as db:
+                with journal(path) as db:
                     monitor = ori_monitor(self.api, db)
                     together.wait(timeout=5)
                     return monitor.claim(1, 20)
@@ -938,7 +939,7 @@ class InventoryTest(unittest.TestCase):
             self.assertTrue(winner["claimed"])
             self.assertEqual(other, {"claimed": False, "reason": "in_progress"})
             token = winner["token"]
-            with closing(sqlite3.connect(path)) as db:
+            with journal(path) as db:
                 monitor = ori_monitor(self.api, db)
                 self.assertEqual(monitor.show(1, token)["reason"], "in_progress")
                 status = monitor.show(1)
@@ -1057,8 +1058,9 @@ class InventoryTest(unittest.TestCase):
         with self.db:
             self.db.execute("PRAGMA user_version = 0")
             self.db.execute("INSERT INTO initialized VALUES ('keep')")
-        with self.assertRaisesRegex(ValueError, "unversioned"):
-            ori_monitor(self.api, self.db)
+        with self.assertRaisesRegex(CheckError, "unsupported journal schema 0"):
+            with self.db:
+                database.ensure(self.db, "app", create=True)
         self.assertEqual(self.db.execute("SELECT scope FROM initialized").fetchall(), [("keep",)])
 
     def test_resuming_keeps_original_assignment_and_candidate_ids(self):
@@ -1087,7 +1089,7 @@ class InventoryTest(unittest.TestCase):
         together = threading.Barrier(3)
 
         def poll(worker):
-            with closing(sqlite3.connect(path)) as db:
+            with journal(path) as db:
                 monitor = ori_monitor(self.api, db)
                 together.wait(timeout=5)
                 return Monitor(monitor).take_next(worker=worker, review_existing=True)
@@ -1098,7 +1100,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(set(owners), {1, 2})
         self.assertEqual([r["reason"] for r in results if not r["claimed"]], ["no_work"])
         self.assertNotEqual(owners[1]["token"], owners[2]["token"])
-        peer = ori_monitor(self.api, self.enterContext(closing(sqlite3.connect(path))))
+        peer = ori_monitor(self.api, self.enterContext(journal(path)))
         for iid, owner in owners.items():
             self.assertEqual(owner["next_action"], "plan_passes")
             self.assertIn("threads_at", owner)
@@ -1119,7 +1121,7 @@ class InventoryTest(unittest.TestCase):
 
     def test_next_does_not_wait_for_a_slow_gitlab_request_on_another_mr(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "queue.db"
-        peer = ori_monitor(self.api, self.enterContext(closing(sqlite3.connect(path))))
+        peer = ori_monitor(self.api, self.enterContext(journal(path)))
         Monitor(peer).scan()
         self.api.add(1)
         self.api.add(2)
@@ -1134,7 +1136,7 @@ class InventoryTest(unittest.TestCase):
             return original(iid)
 
         def take_first():
-            with closing(sqlite3.connect(path)) as db:
+            with journal(path) as db:
                 return Monitor(ori_monitor(self.api, db)).take_next(worker="first")
 
         with (patch.object(self.api, "discussions", side_effect=delayed),
@@ -1307,7 +1309,7 @@ class InventoryTest(unittest.TestCase):
 
     def test_start_returns_one_snapshot_and_only_the_ready_round(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        db = self.enterContext(closing(sqlite3.connect(home / "journal")))
+        db = self.enterContext(journal(home / "journal"))
         self.monitor = ori_monitor(self.api, db)
         item = self.api.add(1)
         with patch.object(self.api, "pin_revision", wraps=self.api.pin_revision) as snapshot:
@@ -1534,7 +1536,7 @@ class InventoryTest(unittest.TestCase):
         fresh.complete(1, 22, token, snap["threads_at"])
         row = Monitor(fresh).scan(summary=True)["merge_requests"][0]
         self.assertNotIn("carried_candidates", row["checkpoint"]["passes"])
-        result = stats.report(self.db, None)
+        result = stats.report([self.db], None)
         self.assertEqual(result["reviews"]["plans"], 2)
         self.assertEqual(result["reviews"]["finished"], 1)
         self.assertEqual(result["roles"]["code"]["candidates"], 3)
@@ -1551,7 +1553,7 @@ class InventoryTest(unittest.TestCase):
                                        coverage={"reviewed": plan["paths"]})
             if role == "code":
                 self.monitor.release(1, token)
-                partial = stats.report(self.db, None)
+                partial = stats.report([self.db], None)
                 self.assertEqual(partial["roles"]["code"]["candidates"], 2)
                 self.assertEqual(partial["reviews"]["finished"], 0)
                 token = self.monitor.start(1)["token"]
@@ -1567,7 +1569,7 @@ class InventoryTest(unittest.TestCase):
             "series-1": dict(status="published", discussion=solo),
         })
         self.monitor.complete(1, 20, token, self.monitor.show(1, token)["threads_at"])
-        result = stats.report(self.db, None)
+        result = stats.report([self.db], None)
         self.assertEqual(result["reviews"], dict(plans=1, finished=1, published=2, blockers=1,
                                                   unattributed=0))
         self.assertEqual(result["overlap"], {"code,kernel": 1, "series": 1})
@@ -1587,7 +1589,7 @@ class InventoryTest(unittest.TestCase):
                                    verdict=dict(status="fixed", evidence="guard", remaining=None))
         self.monitor.update_thread(1, token, shared)
         self.monitor.complete(1, 21, token, self.monitor.show(1, token)["threads_at"])
-        later = stats.report(self.db, None)
+        later = stats.report([self.db], None)
         self.assertEqual(later["reviews"]["finished"], 2)
         self.assertEqual(later["overlap"], result["overlap"])
         self.assertEqual(later["verdicts"], {"fixed": 1, "unchanged": 1})
@@ -2148,7 +2150,7 @@ class InventoryTest(unittest.TestCase):
         for concurrent in (False, True):
             with self.subTest(concurrent=concurrent):
                 api = FakeGitLab()
-                with closing(sqlite3.connect(":memory:")) as db:
+                with journal() as db:
                     monitor = ori_monitor(api, db)
                     thread = {"id": "ours", "status": "open", "notes": [note(1, 1)]}
                     item = api.add(1, discussions=[thread])

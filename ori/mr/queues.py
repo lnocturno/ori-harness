@@ -1,6 +1,6 @@
 """Walk the registered MR queues one claim at a time."""
 
-from ori.mr import inventory
+from ori.mr import inventory, state
 from ori.mr.forge.bind import open_forge, review_messages
 from ori.mr.monitor import Monitor
 from ori.mr.review.session import Review
@@ -29,7 +29,7 @@ def remaining(names, cursor):
     return {key: skipped[key] for key in order[start:] + order[:start]}
 
 
-def walk(db, registry, *, cursor=None, worker=None,
+def walk(registry, *, cursor=None, worker=None,
          include_own=False, review_existing=False):
     """Keep decisions and reservations in each project's existing monitor."""
     enabled = [name for name, entry in registry.projects.items() if entry.reviews]
@@ -42,15 +42,16 @@ def walk(db, registry, *, cursor=None, worker=None,
             root = entry.checkout()
             project, api = open_forge(root, "review", expected=name)
             context.update(project=api.project, repository=str(root))
-            reviewer = Review(api, db, review_messages(project),
-                              kernel_review=project.kernel_review)
-            review = project.review_context()
-            result = Monitor(reviewer).take_next(
-                worker=worker, skip_iids=skipped,
-                cache=inventory.Inventory(root, project),
-                include_own=include_own or entry.include_own,
-                review_existing=review_existing or entry.review_existing,
-            )
+            with state.writer(name) as db:
+                reviewer = Review(api, db, review_messages(project),
+                                  kernel_review=project.kernel_review)
+                review = project.review_context()
+                result = Monitor(reviewer).take_next(
+                    worker=worker, skip_iids=skipped,
+                    cache=inventory.Inventory(root, project),
+                    include_own=include_own or entry.include_own,
+                    review_existing=review_existing or entry.review_existing,
+                )
         except inventory.ERRORS as exc:
             errors.append(dict(context, error=str(exc)))
             visited.append(f"{name}:0")

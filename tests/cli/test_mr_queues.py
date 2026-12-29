@@ -21,7 +21,6 @@ from tests.fixture_projects import bind_fixture, fixture
 class RegisteredQueuesTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.db = self.home / "ori/reviews.sqlite3"
         self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(self.home / "cache"),
                                      XDG_STATE_HOME=str(self.home)))
         self.config = self.home / "ori-harness/config.toml"
@@ -64,8 +63,6 @@ repository = "/missing"
     def cli(self, *args, table=False, status="PASS"):
         group = "monitor" if args[0] in {"scan", "next", "release"} else "review"
         argv = ["mr", group, *args]
-        if args[0] != "status":
-            argv += ["--database", str(self.db)]
         if not table:
             argv.append("--json")
         with (patch.object(sys, "stdout", io.StringIO()) as out,
@@ -90,7 +87,7 @@ repository = "/missing"
         self.assertRegex(table,
                          r"Project\s+Author\s+MR\s+Age\s+Status\s+Open\s+(?:Code|Cod|Checks)")
         self.assertEqual(table.count("!1"), 2)
-        self.assertFalse(self.db.exists())
+        self.assertFalse((self.home / "ori/projects").exists())
 
     def test_review_order_and_group_labels_do_not_depend_on_the_active_claim(self):
         older = "2026-01-02T03:00:00+03:00"
@@ -126,7 +123,7 @@ repository = "/missing"
         self.assertEqual(first["status"], "PASS")
         self.assertEqual(second["status"], "PASS")
         self.assertEqual(self.forge.call_count, 2)
-        self.assertFalse(self.db.exists())
+        self.assertFalse((self.home / "ori/projects").exists())
 
     def test_mixed_queue_honors_driver_opt_in_and_project_policy(self):
         repo = self.home / "fork"

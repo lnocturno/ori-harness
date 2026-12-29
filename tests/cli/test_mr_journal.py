@@ -1,18 +1,18 @@
 """Keep review and publication evidence across journal reopens."""
 
 import json
-import sqlite3
 import time
 import unittest
-from contextlib import closing
 from unittest.mock import Mock
 
+from ori.common.git import CheckError
+from ori.journal import database
 from ori.mr.model import digest
 from ori.mr.monitor import Monitor
 from ori.mr.review.findings import FindingJournal
 from ori.mr.review.session import Review
-from ori.mr.state import SCHEMA, initialize
 from ori.mr.threads import completion_marker, reply_marker
+from tests.cli.mr_database import journal
 from tests.cli.test_mr_github import MESSAGES
 from tests.cli.test_mr_snapshot import GitLabFixture
 
@@ -21,10 +21,9 @@ class JournalTest(unittest.TestCase):
     def setUp(self):
         self.api = GitLabFixture()
         self.scope = self.api.scope
-        self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        self.db = self.enterContext(journal())
         self.current = self.api.review_snapshot(1)["version"]
         self.key = self.scope, 1, digest(self.current)
-        initialize(self.db)
         with self.db:
             self.db.execute("INSERT INTO initialized VALUES (?)", (self.scope,))
             checkpoint = dict(version=self.current, reviewed_from=None, order=1,
@@ -34,7 +33,7 @@ class JournalTest(unittest.TestCase):
 
     def reopen(self):
         monitor = Review(self.api, self.db, MESSAGES)
-        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], SCHEMA)
+        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], database.VERSION)
         return monitor
 
     def test_completed_review_recognizes_the_original_note_after_a_diff_refresh(self):
@@ -94,11 +93,11 @@ class JournalTest(unittest.TestCase):
             issued = {"code": {"role": "code", "prompt": "file", "dispatch": {}}}
             self.db.execute("INSERT INTO claims VALUES (?,1,'token',?,?)",
                             (self.scope, time.time() + 3600, json.dumps(dict(issued=issued))))
-        for version in (7, SCHEMA + 1):
+        for version in (database.VERSION - 1, database.VERSION + 1):
             with self.subTest(version=version):
                 self.db.execute(f"PRAGMA user_version={version}")
                 original = list(self.db.iterdump())
-                with self.assertRaisesRegex(ValueError, "unsupported MR journal version"):
-                    initialize(self.db)
+                with self.assertRaisesRegex(CheckError, "unsupported journal schema"):
+                    database.ensure(self.db, "app", create=True)
                 self.assertEqual(list(self.db.iterdump()), original)
                 self.assertEqual(self.db.execute("PRAGMA user_version").fetchone(), (version,))

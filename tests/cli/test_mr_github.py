@@ -1,10 +1,8 @@
 """Drive the review journal against offline GitHub REST and GraphQL documents."""
 
 import json
-import sqlite3
 import subprocess
 import unittest
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -14,6 +12,7 @@ from ori.mr.forge.github import GitHub
 from ori.mr.forge.github_threads import REPLIES, RESOLVE, THREADS
 from ori.mr.review import publication
 from ori.mr.review.session import Review
+from tests.cli.mr_database import journal
 from tests.fixture_projects import fixture
 
 MESSAGES = review_messages(fixture("driver"))
@@ -215,7 +214,7 @@ class GitHubReadTest(unittest.TestCase):
 class GitHubReviewTest(unittest.TestCase):
     def setUp(self):
         self.api = Fixture()
-        self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        self.db = self.enterContext(journal())
         self.monitor = Review(self.api, self.db, MESSAGES)
         self.enterContext(patch("ori.mr.review.passes.changed_files",
                                 return_value=[("old.c", "new.c")]))
