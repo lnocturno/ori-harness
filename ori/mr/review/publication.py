@@ -134,6 +134,8 @@ def publish_ready(review, iid, token, retry=None):
         return dict(retired=retired) if retired else {}
     phases = evidence.progress(plan, pending)
     with review.db:
+        # Keep the observed models even if the forge loses the acknowledgement.
+        history.sample(review, iid, plan)
         review.state.save_plan(iid, token, plan)
     note = publish_status(review, item, token, passes, plan["reviewed_from"], pending=phases,
                           automatic=plan["scheduled"])
