@@ -1,9 +1,32 @@
-"""Describe the resolved worker assignment without probing a host or running commands."""
+"""Describe local inputs and planned stages without contacting a worker."""
 
 import shlex
 
 from .common import git
 from .plan import Executor
+
+
+def source_branch(root, ref):
+    if ref in (None, "HEAD"):
+        current = git(root, "branch", "--show-current")
+        return current.decode(errors="replace").strip() or None
+    return None
+
+
+def revision(ref, commit):
+    if ref and not commit.startswith(ref):
+        return f"{ref}  {commit[:8]}"
+    return commit[:8]
+
+
+def source_label(ref, branch, head, *, dirty):
+    if ref not in (None, "HEAD"):
+        return "Revision  " + revision(ref, head)
+    name = f"{branch or 'detached'}  {head[:8]}"
+    if ref == "HEAD":
+        return f"HEAD  {name}"
+    state = "includes local changes" if dirty else "clean"
+    return f"Worktree  {name}  ·  {state}"
 
 
 def check_step(project, step, extended):
@@ -51,12 +74,9 @@ def describe(project, source, args, meta, *, root, base):
         fields = (scan_step(inventory, step, args.extended) if inventory
                   else check_step(project, step, args.extended))
         rows.append(dict(name=step["name"], after=step["after"], **fields))
-    branch = None
-    if args.ref in (None, "HEAD"):
-        current = git(root, "branch", "--show-current")
-        branch = current.decode(errors="replace").strip() or None
     result = dict(project=project.name, scope=meta["scope"], plan=rows,
-                  ref=args.ref, branch=branch, head=source.head, snapshot=source.commit)
+                  ref=args.ref, branch=source_branch(root, args.ref),
+                  head=source.head, snapshot=source.commit)
     if inventory:
         if args.extended:
             result.update(osa_k=meta["osa_k"], config=meta["osa_k_config"],
