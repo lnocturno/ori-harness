@@ -155,12 +155,8 @@ def decision(row):
         return "draft"
     if row["human"]["open"]:
         return "feedback"
-    if (fix["state"] in ("prepared", "interrupted") or agent["state"] == "unknown"
-            or agent["state"] == "retry" and agent["attempts"] > 1
-            and agent["last_error"] != "start_timeout"):
+    if fix["state"] in ("prepared", "interrupted") or agent["state"] == "unknown":
         return "inspect"
-    if fix["state"] == "retry":
-        return "wait" if fix["last_error"] == "start_timeout" else "inspect"
     if fix["state"] in ("running", "starting", "wait_parent"):
         return "fixing"
     if stacks.failed_ci(row):
@@ -169,7 +165,8 @@ def decision(row):
         return "rebase"
     if agent["state"] == "findings" and fix["state"] == "no_changes":
         return "inspect"
-    if agent["state"] == "passed" and row["human"]["approved"] and fix["state"] != "pending":
+    if (agent["state"] == "passed" and row["human"]["approved"]
+            and fix["state"] not in ("pending", "retry")):
         ci = row["ci"]
         merge = row["synthetic_ci"]
         if (row["needs_rebase"] is False and (not ci or ci["current"] and ci["state"] == "passed")

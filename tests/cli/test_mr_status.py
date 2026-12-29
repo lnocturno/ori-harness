@@ -444,17 +444,17 @@ class StatusOrderTest(unittest.TestCase):
     def group(self, name, *rows):
         return dict(name=name, errors=[], merge_requests=list(rows))
 
-    def test_only_automatic_forge_timeout_retries_need_no_inspection(self):
+    def test_automatic_retries_need_no_inspection(self):
         row = dict(self.row(1, "retry"), ci=None, synthetic_ci=None, needs_rebase=False)
         row["agent"].update(attempts=3, last_error="start_timeout")
         self.assertEqual(mr_status.decision(row), "wait")
         row["agent"]["last_error"] = "launch_timeout"
-        self.assertEqual(mr_status.decision(row), "inspect")
+        self.assertEqual(mr_status.decision(row), "wait")
         row["agent"]["state"] = "findings"
         row["autofix"].update(state="retry", last_error="start_timeout")
         self.assertEqual(mr_status.decision(row), "wait")
-        row["autofix"]["last_error"] = "missing author result"
-        self.assertEqual(mr_status.decision(row), "inspect")
+        row["autofix"]["last_error"] = "system_error"
+        self.assertEqual(mr_status.decision(row), "wait")
         row["autofix"].update(state="interrupted", last_error="start_timeout")
         self.assertEqual(mr_status.decision(row), "inspect")
         row["human"]["open"] = 1
