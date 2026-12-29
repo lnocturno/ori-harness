@@ -220,8 +220,8 @@ class TwoVersionReview(unittest.TestCase):
                 run([*command, "assess", entry["id"], "confirmed", "--attribution",
                      "introduced", "--reason", "Missing guard", "--evidence",
                      "head:replica.c", "--json"])
-                result = monitor("record-triage", "1", task["attempt"], "assessor",
-                                 "--token", token)
+                agent = "/root/" + task["dispatch"]["task_name"]
+                result = monitor("record-triage", "1", task["attempt"], agent, "--token", token)
                 self.assertEqual(result["next_action"], "reconcile")
                 self.assertEqual(monitor("show", "1", "--token", token)["file_coverage"],
                                  {"total": 1, "reviewed": 1, "unreviewed": {}})

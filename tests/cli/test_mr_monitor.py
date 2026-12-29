@@ -1747,7 +1747,7 @@ class InventoryTest(unittest.TestCase):
         rows = {"O-1": dict(verdict="duplicate", duplicate_of="O-2"),
                 "O-2": dict(verdict="duplicate", duplicate_of="O-1"),
                 "O-3": dict(discussion="human")}
-        with self.assertRaisesRegex(ValueError, "primary"):
+        with self.assertRaisesRegex(CheckError, "confirmed primary"):
             assess(self.monitor, token, rows)
         current = self.monitor.state.current_claim(1)[1]
         self.monitor.interrupt(1, token, current["assessor"]["attempt"])
