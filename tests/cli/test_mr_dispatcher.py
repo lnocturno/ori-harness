@@ -256,7 +256,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(row["autofix"]["state"], "retry")
         self.assertEqual(row["autofix"]["last_error"], "start_timeout")
         self.assertTrue(row["needs_rebase"])
-        self.assertEqual(row["action"], "rebase")
+        self.assertEqual(row["action"], "wait")
         retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual((retry["kind"], retry["number"]), ("autofix", 2))
 
