@@ -85,17 +85,17 @@ See the [package overview](../ori/README.md) for the other groups.
 | [Codex](../ori/agents/codex/), [chat.py](../ori/agents/codex/chat.py), [state.py](../ori/agents/codex/state.py) | Decode delegation requests, format native agent arguments and open the current local state database read-only. |
 | [Chat providers](../ori/agents/chats.py), [Codex threads](../ori/agents/codex/threads.py) | Identify the calling chat and resolve saved references to links and optional names. |
 | [Kimi CLI](../ori/agents/kimi/cli.py), [session.py](../ori/agents/kimi/session.py) | Select the Kimi model, prepare the sandbox and verify the answer and usage from the CLI session. |
-| [audit/cli.py](../ori/audit/cli.py), [investigation.py](../ori/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |
+| [investigation/cli.py](../ori/investigation/cli.py), [audit/cli.py](../ori/audit/cli.py), [investigation.py](../ori/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |
 | [Checkout selection](../ori/project/selection.py) | Resolve a registered name, explicit path or current worktree. Each workflow selects its revision. |
 | [Project inventory](../ori/project/inventory.py) | Select all registrations, one primary checkout or the current worktree for configuration, skills and diagnostics. |
 | [Storage paths](../ori/storage/paths.py), [local storage](../ori/storage/cli.py) | Locate state and cache directories, discover projects on disk and measure [report folders](../ori/check/history.py) without opening the stores. |
 | [Project readiness](../ori/project/readiness.py) and [workstation](../ori/project/workstation.py) | Share local prerequisites with setup, evaluate workflow dependencies and render [diagnostics](../ori/project/table.py). |
 | [project/sources.py](../ori/project/sources.py) | Pin revisions and enforce export exclusions using the [shared registry](../ori/project/registry.py). |
 | [journal/cli.py](../ori/journal/cli.py), [journal/database.py](../ori/journal/database.py), [journal/store.py](../ori/journal/store.py), [journal/query.py](../ori/journal/query.py) | Project schema, observations, assessments, findings and the `ori journal` commands. |
-| [investigation/commands.py](../ori/investigation/commands.py), [journal.py](../ori/investigation/journal.py), [audit/records.py](../ori/audit/records.py) | Assignment-local journal access, independent audit receipts and checkpoints. |
-| [audit/triage.py](../ori/audit/triage.py), [selection.py](../ori/investigation/selection.py) | [Independent assessment](AUDIT.md#independent-assessment), private assignment snapshots and saved decisions. |
+| [investigation/commands.py](../ori/investigation/commands.py), [journal.py](../ori/investigation/journal.py), [investigation/records.py](../ori/investigation/records.py) | Assignment-local journal access, independent audit receipts and checkpoints. |
+| [investigation/triage.py](../ori/investigation/triage.py), [selection.py](../ori/investigation/selection.py) | [Independent assessment](AUDIT.md#independent-assessment), private assignment snapshots and saved decisions. |
 | [audit/repair.py](../ori/audit/repair.py) | Select accepted findings for repair on registered branches. |
-| [audit/runner.py](../ori/audit/runner.py), [series.py](../ori/audit/series.py) | Coordinate independent passes, retain reports and transfer the editor’s Git commits to a new local branch. |
+| [investigation/workflow.py](../ori/investigation/workflow.py), [series.py](../ori/audit/series.py) | Coordinate independent passes, retain reports and transfer the editor’s Git commits to a new local branch. |
 | [common/git.py](../ori/common/git.py) | Shared Git operations. |
 | [project/registry.py](../ori/project/registry.py) | Read the [workstation registry](CONFIGURATION.md#local-project-registry). Share primary checkout resolution with audits. |
 | [harness_lint](../bin/harness_lint) and [harness_lint.py](../ori/harness_lint.py) | [Instruction and link checks](AGENT_WORKFLOW.md#lint-the-harness), including [Codex skill metadata and role checks](../ori/agents/codex/lint.py). |

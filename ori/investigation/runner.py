@@ -46,6 +46,10 @@ class Assignment:
     def id(self):
         return f"{self.run.id}:{self.slot}:{self.batch}"
 
+    @property
+    def deadline(self):
+        return self.run.deadline if self.role == "auditor" else None
+
     def register(self, db):
         self.run.register(db)
         fields = "run,slot,batch,role,base,context,scope,executor,model,effort,timeout"
@@ -100,7 +104,7 @@ class Assignment:
             and all(settings["repositories"].get(k) == v for k, v in snapshots.items())
             and all(settings[k] == getattr(self, k)
                     for k in ("role", "executor", "model", "effort", "timeout"))
-            and settings.get("deadline") == self.run.deadline,
+            and settings.get("deadline") == self.deadline,
             "workspace does not match the pinned assignment",
         )
 

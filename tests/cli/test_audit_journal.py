@@ -7,8 +7,8 @@ import unittest
 from contextlib import closing, nullcontext
 from unittest.mock import patch
 
-from ori.audit import records
 from ori.common.git import CheckError
+from ori.investigation import records
 from ori.journal import database, query, store
 
 
@@ -27,6 +27,9 @@ class Journal(unittest.TestCase):
         self.data = [self.item]
 
     def receipt(self, plan, slot, data, *, partial=False, current=True):
+        roles = {"audit": "auditor", "triage": "assessor", "fix": "repair"}
+        settings = dict(plan["assignments"][slot], role=roles[plan["kind"]])
+        plan = dict(plan, assignments={slot: settings})
         task = records.assignment(plan, slot, 1)
         status = "paused" if partial else "completed"
         key = task.id + "-partial" if partial else task.id

@@ -15,8 +15,9 @@ from unittest.mock import patch
 
 from ori import cli as ori_cli
 from ori.agents import execution
-from ori.audit import cli, records, runner
 from ori.common.git import CheckBlocked, CheckError, git
+from ori.investigation import cli, records
+from ori.investigation import workflow as runner
 from ori.investigation.runner import Assignment
 from ori.journal import cli as journal_cli
 from ori.journal import database
