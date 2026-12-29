@@ -11,6 +11,7 @@ COLORS = {
     "ready": "green",
     "blocked": "bold red",
     "warning": "yellow",
+    "partial": "dark_orange",
     "muted": "dim",
 }
 

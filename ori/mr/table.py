@@ -33,8 +33,6 @@ def freshness(groups):
 
 def review_label(agent):
     state = agent["state"]
-    if state == "findings":
-        return f"{agent['open']} open"
     label = title(state)
     if state == "retry" and (attempts := agent.get("interruptions", {}).get("threads")):
         if any(r["role"] == "threads" and not r["complete"] for r in agent["roles"]):
@@ -42,7 +40,7 @@ def review_label(agent):
     return label
 
 
-def labels(row, now):
+def labels(row, now, *, compact=False):
     agent, human = row["agent"], row["human"]
     state = agent["state"]
     if state == "findings":
@@ -50,9 +48,9 @@ def labels(row, now):
     elif state in activity.ACTIVE:
         label, color = "↻ " + title(state), "running"
     elif state == "retry":
-        label, color = "↻ " + review_label(agent), "blocked"
-    elif state == "limited":
-        label, color = "Limited", "warning"
+        label, color = "↻ " + review_label(agent), "running"
+    elif state == "partial":
+        label, color = "Partial", "partial"
     elif state in ("pending", "recheck"):
         label, color = "◷ " + title(state), ""
     elif state in ("disabled", "draft", "syncing"):
@@ -63,7 +61,7 @@ def labels(row, now):
     if agent["since"] is not None:
         label += " " + elapsed(max(0, now - agent["since"]))
     if agent["open"] and agent["state"] != "findings":
-        label += f" ({agent['open']})"
+        label += f" ● {agent['open']}" if compact else f" · {agent['open']} open"
     feedback = {True: "✓", False: "", None: "?"}[human["approved"]]
     if human["open"]:
         feedback = f"{feedback} ● {human['open']}".strip()
@@ -96,13 +94,13 @@ class Line(NamedTuple):
         return len(self.prefix + str(self.row["iid"]))
 
 
-def request_lines(groups, now):
+def request_lines(groups, now, *, compact=False):
     for group in groups:
         rows = group["merge_requests"]
         project = group["name"]
         for row, prefix in zip(rows, prefixes(rows)):
             yield Line(project, row, prefix, age(row.get("created_at"), now),
-                       fix_label(row["autofix"], now), *labels(row, now))
+                       fix_label(row["autofix"], now), *labels(row, now, compact=compact))
             project = ""
 
 
@@ -233,7 +231,7 @@ def overview(out, groups, now):
     if not groups:
         out.print(text("No registered projects with review support.", "muted"))
         return
-    data = list(request_lines(groups, now))
+    data = list(request_lines(groups, now, compact=out.width < 110))
     if data:
         requests(out, data)
     for group in groups:
@@ -341,6 +339,8 @@ def role_marks(agent):
     for role in ROLES:
         if role not in roles:
             yield text("✓" if role in agent.get("previous_roles", ()) else "—", "muted")
+        elif roles[role].get("partial"):
+            yield text("!", "partial")
         elif roles[role]["complete"]:
             yield mark("PASSED")
         elif roles[role]["interrupted"]:
@@ -364,11 +364,8 @@ def reviews(out, result):
             sections.add(len(rows))
         for row in group["merge_requests"]:
             agent = row["agent"]
-            state = agent["state"]
             color = labels(row, now)[1]
             name = review_label(agent)
-            if state in ("retry", "limited") and agent["open"]:
-                name += f" ({agent['open']})"
             reason = agent["last_error"]
             error = text(reason or "—", "" if reason else "muted")
             tries, failed = agent["attempts"], agent["failed"]
@@ -376,9 +373,10 @@ def reviews(out, result):
             ref = web_link(text(row["reference"], "link"), row["web_url"])
             author = text(status.author(row) if row["author"]["id"] != previous else "")
             if out.width < 110:
-                author.truncate(max(6, out.width - 92), overflow="ellipsis")
+                author.truncate(max(6, out.width - 97), overflow="ellipsis")
             rows.append((project, author, ref, text(name, color), *role_marks(agent),
-                         tries or "—", failures, age(row["created_at"], now),
+                         agent["open"] if agent["open"] is not None else "—", tries or "—",
+                         failures, age(row["created_at"], now),
                          age(agent["since"], now), age(agent["started_at"], now), error))
             project = ""
             previous = row["author"]["id"]
@@ -389,8 +387,9 @@ def reviews(out, result):
         tail = ("In state", "Runtime", "Last error") if out.width >= 115 else (
             "Phase", "Active", "Error")
         start = 4 + len(names)
-        headers = ("Project", "Author", "MR", "Status", *names, "Tries", "Failed", "Age", *tail)
-        out.print(grid(headers, rows, right=range(start, start + 5), width=out.width,
+        headers = ("Project", "Author", "MR", "Status", *names,
+                   "Open", "Tries", "Failed", "Age", *tail)
+        out.print(grid(headers, rows, right=range(start, start + 6), width=out.width,
                        sections=sections))
     elif not groups:
         out.print(text("No monitored projects.", "muted"))
@@ -446,7 +445,9 @@ def details(out, result):
                         issued, done = r["issued_at"], r["recorded_at"]
                         state = "Done" if r["complete"] else ("Issued" if issued else "Pending")
                         duration = age(issued, done or now) if done or not r["complete"] else "—"
-                        if r["interrupted"]:
+                        if r.get("partial"):
+                            state = text("Partial", "partial")
+                        elif r["interrupted"]:
                             state, duration = text("Interrupted", "blocked"), "—"
                         roles.append((r["role"], state, timestamp(issued), timestamp(done),
                                       duration))

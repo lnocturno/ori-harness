@@ -313,9 +313,27 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
     results[role] = entry
 
 
+def unverified_threads(passes):
+    reports = passes["results"].get("threads", {}).get("thread_verdicts", {})
+    verdicts = {tid: row["status"] for tid, row in reports.items()}
+    verdicts.update(passes.get("rechecked", {}))
+    return {tid for tid in passes.get("thread_ids", ())
+            if verdicts.get(tid, "unverified") == "unverified"}
+
+
+def incomplete_roles(passes):
+    """Credit each assigned check independently of other reviewers' coverage."""
+    results = passes["results"]
+    roles = set(passes["required"]) - results.keys()
+    roles.update(role for role, result in results.items()
+                 if result.get("coverage", {}).get("skipped"))
+    if unverified_threads(passes):
+        roles.add("threads")
+    return roles
+
+
 def completeness(passes):
-    """Only call after validating the terminal state. Missing reports never earn coverage."""
-    return "limited" if set(passes["required"]) - passes["results"].keys() else "complete"
+    return "partial" if passes is None or incomplete_roles(passes) else "complete"
 
 
 def reviewer_models(passes):

@@ -140,4 +140,4 @@ On `INCOMPLETE` with `missing_agent_threads`, report the IDs and stop.
 The claim is released and coverage saved. Leave retries to the dispatcher.
 
 Return the revision, links in publication order, existing discussions for
-duplicates, checks and limitations. Name missing roles for `completeness=limited`.
+duplicates, checks and limitations. Explain gaps for `completeness=partial`.

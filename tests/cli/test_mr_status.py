@@ -315,7 +315,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertEqual([app["name"], driver["name"]], ["app", "driver"])
         self.assertIn("expected", app["errors"][0])
         self.assertIn("incomplete page", driver["errors"][0])
-        self.assertEqual(driver["merge_requests"][0]["agent"]["state"], "unknown")
+        self.assertEqual(driver["merge_requests"][0]["agent"]["state"], "error")
         self.assertIsNone(driver["merge_requests"][0]["needs_rebase"])
 
     def test_rebase_tracks_each_direct_target_even_with_passing_checks_and_review(self):
@@ -378,7 +378,7 @@ class PersonalStatusTest(unittest.TestCase):
             project, = cached["projects"]
             self.assertIn("HTTP 503", project["errors"][0])
             self.assertIn("discussions", project["errors"][0])
-            self.assertEqual(project["merge_requests"][0]["agent"]["state"], "unknown")
+            self.assertEqual(project["merge_requests"][0]["agent"]["state"], "error")
             self.assertEqual(project["merge_requests"][0]["created_at"], 1767225600)
             current = self.review("--refresh")
             self.assertEqual(current["status"], "PASS")
@@ -510,7 +510,7 @@ class StatusOrderTest(unittest.TestCase):
         row["human"]["approved"] = None
         self.assertEqual(mr_status.next_step(row), "inspect")
         for agent, step in (("disabled", "manual_review"), ("delta", "reviewing"),
-                            ("findings", "fix"), ("limited", "inspect")):
+                            ("findings", "fix"), ("partial", "inspect")):
             row["agent"]["state"] = agent
             self.assertEqual(mr_status.next_step(row), step)
 
@@ -573,7 +573,7 @@ class StatusOrderTest(unittest.TestCase):
                             open=8, roles=[dict(role=r, complete=False, interrupted=True)
                                            for r in ("threads", "delta")])
         self.assertEqual(mr_table.labels(self.row(2, "findings"), 100)[1], "warning")
-        self.assertEqual(mr_table.labels(row, 100)[1], "blocked")
+        self.assertEqual(mr_table.labels(row, 100)[1], "running")
         marks = list(mr_table.role_marks(row["agent"]))
         self.assertEqual([m.style for m in marks[-2:]], ["blocked", "blocked"])
         out = console()
@@ -582,9 +582,9 @@ class StatusOrderTest(unittest.TestCase):
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
         rendered = " ".join(result.get().split())
-        self.assertIn("MR Status Code Tests Kernel Series Delta Threads Tries Failed Age "
+        self.assertIn("MR Status Code Tests Kernel Series Delta Threads Open Tries Failed Age "
                       "In state Runtime Last error", rendered)
-        self.assertIn("!1 Retry (8) — — — — ✗ ✗ 4 4 — — — cyber_policy", rendered)
+        self.assertIn("!1 Retry — — — — ✗ ✗ 8 4 4 — — — cyber_policy", rendered)
 
     def test_request_age_is_independent_of_phase_and_claim_times(self):
         now = 2000000
@@ -601,7 +601,8 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
         output = result.get()
-        self.assertRegex(output, r"!1\s+Series(\s+—){6}\s+2\s+1\s+12d\s+3m\s+20m\s+cyber_policy")
+        self.assertRegex(output,
+                         r"!1\s+Series(\s+—){6}\s+0\s+2\s+1\s+12d\s+3m\s+20m\s+cyber_policy")
         self.assertEqual(row["agent"]["last_error"], reason)
 
     def test_ci_links_and_rebase_labels_keep_unknown_and_absent_results_distinct(self):
