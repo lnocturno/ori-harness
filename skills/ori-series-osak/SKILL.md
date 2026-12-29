@@ -11,7 +11,8 @@ ambiguous range or unexpected branch movement.
 
 Run `ori osak --reuse` in the bound worktree. Keep the requested host
 and resource limits. Use `--ref SHA` for a pinned commit, tag or branch. Omit it
-to include local changes. Use `ori osak plan` for a preview.
+to include local changes. Preview with `ori osak plan` using the same source
+and analyzer selection.
 
 The default covers every enabled analyzer. For a narrower request, pass
 the exact names together, for example `--only csa,clang-tidy`. Keep that

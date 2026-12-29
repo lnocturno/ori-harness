@@ -129,7 +129,7 @@ argv = ["python3", "-m", "unittest"]
 
 ```sh
 ori project config . --require check
-ori check plan --ref HEAD
+ori check plan
 ```
 
 Expect `lint` and `python` on the same host. Planning works

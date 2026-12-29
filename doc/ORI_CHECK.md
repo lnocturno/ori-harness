@@ -10,7 +10,8 @@ for the exact snapshot they examined.
 
 | Task | Start with |
 | --- | --- |
-| Preview a committed revision locally | `ori check plan --ref HEAD` |
+| Preview the current worktree | `ori check plan` |
+| Preview a registered checkout's local HEAD | `ori check plan --project NAME` |
 | Check a topic without switching branches | `ori check --ref alice/empty-config` |
 | Include current worktree edits | `ori check` |
 | Inspect running checks and scans | [Monitor hosts](#monitor-hosts) |
@@ -61,7 +62,7 @@ contacting a host.
 
 ```sh
 ori project config . --require check
-ori check plan --ref HEAD
+ori check plan
 ```
 
 From any directory, `ori project config NAME` links to the plans supported
@@ -69,8 +70,8 @@ by the registered checkout. For a linked worktree, use `ori project config .`
 inside it. Both previews resolve the selected snapshot locally.
 
 ```sh
-ori check plan --project NAME --ref HEAD --extended
-ori osak plan --project NAME --ref HEAD --extended
+ori check plan --project NAME --extended
+ori osak plan --project NAME --extended
 ```
 
 Read **Requires** as a dependency. Independent stages run in parallel.
@@ -81,13 +82,15 @@ Checkpatch policies, command arguments and KUnit templates. The worker
 resolves runtime values such as `{jobs}`. Inspect actual prerequisites with
 `ori host doctor --project NAME --extended`.
 
-Both plans accept `--project NAME` in place of `--repo PATH`. In `--json`,
+Both plans use the same [source selection](#choose-the-source). In `--json`,
 each entry of `plan` has a stage `name`, display `group`, `action` and
 `after` (the prerequisite name or null). Extended details such as `argv`
 and `lint` belong to the relevant stage. Put options after `plan`.
 Host, resource, report and reuse options apply only to execution.
 
-Once the host is ready, check local prerequisites and run the plan.
+Once the host is ready, check local prerequisites and run the committed
+revision. To preview that exact input from the current worktree, use
+`ori check plan --ref HEAD`.
 
 ```sh
 ori project doctor .
@@ -102,6 +105,25 @@ snapshot with `git rev-parse HEAD`. For a failure, start with the
 [first affected stage](#read-the-result).
 
 ### Choose the source
+
+| Arguments to `ori check plan` or `ori osak plan` | Source |
+| --- | --- |
+| None | Current worktree, including local edits |
+| `--repo PATH` | Worktree at PATH, including local edits |
+| `--project NAME` | Local HEAD of the registered primary checkout, excluding edits |
+| `--ref REV` with any of the above | Commit resolved in the selected checkout, excluding edits |
+
+Choose either a project name or a path. Omit the selector for the current
+worktree. Only previews accept `--project`. A named preview uses the checked
+out commit even if the primary checkout is on a topic branch. It never
+fetches or switches branches.
+
+The **Source** row shows the starting commit and identifies local changes.
+In preview JSON, `ref` is null for a worktree, `HEAD` for the default named
+selection, or the explicit revision. `branch` identifies an attached branch
+for HEAD or worktree selection. Compare `head` with `snapshot` to detect a
+temporary commit. Check plans also identify the resolved `base` and either
+the explicit `base_ref` or the branch used for the automatic merge base.
 
 The controller resolves the revision once, including for local branches you have
 not pushed. With `--reuse`, a cache miss runs the same commit used for the lookup
@@ -426,15 +448,21 @@ code and history unchanged.
 The CLI runs analysis and produces reports without editing the source.
 
 ```sh
-ori osak plan --ref HEAD --extended
-ori osak plan --ref HEAD --only csa,clang-tidy --json
+ori osak plan --extended
+ori osak plan --only csa,clang-tidy --json
+```
+
+For reports pinned to the current commit, use the same explicit `--ref HEAD`
+when previewing and running.
+
+```sh
 ori osak --ref HEAD --host primary --fresh
 ori osak --ref HEAD --only csa,clang-tidy
 ori osak --ref HEAD --only smatch
 ori report verify --require osak --head "$(git rev-parse HEAD)"
 ```
 
-Omit `--ref` to include worktree edits. The default runs all analyzers
+For a worktree run, omit `--ref` to include local edits. The default runs all analyzers
 enabled by the selected snapshot. The adapter sets `check.config_dir`
 when its policy lives outside `scripts/analyzers`. This plan excludes
 project tests, guests and lint. Scans may still cover test sources.
@@ -464,7 +492,7 @@ Project checks and publication use separate evidence.
 
 `ori check` runs the entire project plan and reports scope `check`.
 Each kernel adapter supplies its own guest command and verifies the
-suite inventory in the result. Use `ori check plan --ref HEAD`
+suite inventory in the result. Use `ori check plan`
 to see the jobs before contacting the host. Use `--base REV` for a known
 series boundary. Otherwise the runner takes the unique merge base with
 the configured base branch. All stages use the same snapshot.

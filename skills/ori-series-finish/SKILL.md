@@ -8,7 +8,8 @@ description: Run the full project plan and repair all failures until PASS with z
 Run `ori project config . --require check --json`. For an explicit report-only
 request, run `ori check --reuse` on the requested input and return the
 result without edits, commits or series preparation. Use `--ref REV` for
-a commit or omit it to include worktree edits. Preview with `ori check plan`.
+a commit or omit it to include worktree edits. Preview with `ori check plan`
+using the same source selection.
 For an explicit rerun, replace `--reuse` with `--fresh` from the first check.
 
 For repairs, pin the topic branch, its current tip and the series base.

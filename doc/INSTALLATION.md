@@ -128,7 +128,7 @@ From the checkout serving the installed links, run
 ```sh
 ori project bind ori-harness . --branch-prefix alice
 ori project config . --require dev
-ori check plan --ref HEAD
+ori check plan
 ```
 
 Expect `project` to be `ori-harness`, `base_branch` to be `main` and
@@ -153,7 +153,7 @@ sibling clone at `../osa-k`, run
 ```sh
 ori project bind osa-k ../osa-k --branch-prefix alice
 ori project config osa-k --require dev
-ori check plan --repo ../osa-k --ref HEAD
+ori check plan --project osa-k
 ```
 
 Keep the primary clone on `main`. For `ori check`, install `uvx`, Python 3.14+
