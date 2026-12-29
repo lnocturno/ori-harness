@@ -5,7 +5,6 @@ import json
 import shutil
 import sys
 import tempfile
-import time
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -13,16 +12,16 @@ from functools import partial
 from pathlib import Path
 
 from ori.agents import tasks
+from ori.audit import investigation, repair, series
 from ori.common.git import CheckError, git
 from ori.common.task_tree import require
-from ori.investigation import journal as private
-from ori.investigation import selection, workspace
-from ori.investigation.runner import replay
 from ori.journal import query
 from ori.journal import store as journal
 from ori.project import sources as projects
 
-from . import investigation, records, repair, series, triage
+from . import journal as private
+from . import records, selection, triage, workspace
+from .runner import replay
 
 COMMANDS = {
     "audit": ["ori", "audit"],
@@ -69,10 +68,6 @@ def rounds(folder, plan, name):
             paths.append(path)
             path = round_dir(folder, name, len(paths) + 1)
     return paths
-
-
-def time_left(plan):
-    return "repeat_until" in plan and time.time() < plan["repeat_until"]
 
 
 def passes(folder, plan, *, reports=False):
@@ -213,7 +208,7 @@ def status(folder, *, reports=False, brief=False, plan=None):
                 continue
             if recorded.get(name) != row.get("round", 1):
                 row.update(status="pending", error="resume to journal the saved report")
-            elif time_left(plan):
+            elif investigation.time_left(plan):
                 row.update(status="pending")
     states = {p["status"] for p in rows.values()}
     info = {k: plan[k] for k in ("id", "base", "ref", "scope") if k in plan}
@@ -387,18 +382,18 @@ def step(repos, folder, plan, name, args, stdin):
             result = run_round(repos, target, current, name, args, stdin)
             if result is None:  # Preparation consumed the remaining investigation time.
                 return {"status": "completed"}
-            if result["status"] != "completed" or not time_left(plan):
+            if result["status"] != "completed" or not investigation.time_left(plan):
                 return result
             paths.append(round_dir(folder, name, len(paths) + 1))
             args = Namespace(action="run")
 
 
 def run_round(repos, target, plan, name, args, stdin):
-    audit = plan["kind"] == "audit"
-    assess = plan["kind"] == "triage"
     primary = plan["repository"]
     batch = plan.get("group", plan.get("round", 1))
     task = records.assignment(plan, name, batch)
+    audit = task.role == "auditor"
+    assess = task.role == "assessor"
     repo = projects.repository(repos, primary)
     if (target / "job.json").exists():
         job = read(target / "job.json")
@@ -410,10 +405,10 @@ def run_round(repos, target, plan, name, args, stdin):
             observations=True,
             triage=assess,
             git_series=plan["kind"] == "fix",
-            deadline=plan.get("deadline"),
+            deadline=task.deadline,
         )
-        workflow = {"audit": investigation, "triage": triage, "fix": repair}[plan["kind"]]
-        prompt = workflow.assignment(plan)
+        planner = {"auditor": investigation, "assessor": triage, "repair": repair}[task.role]
+        prompt = planner.assignment(plan)
         companion = None
         context = plan.get("context", {})
         # Triage and resumed rounds can export older snapshots than the registered tip.
@@ -430,7 +425,7 @@ def run_round(repos, target, plan, name, args, stdin):
             job = tasks.prepare(
                 Path(tmp), settings, repo, plan["base"], prompt, companion=companion
             )
-            if plan.get("round", 1) > 1 and not time_left(plan):
+            if plan.get("round", 1) > 1 and not investigation.time_left(plan):
                 return None
             if audit:
                 known = read(target.parent / "known.json") if plan["known_ids"] else []
@@ -578,7 +573,7 @@ def advance_one(repos, folder, plan, args, stdin):
         require(slot, "stale or unknown native assignment")
         dispatch(slot)
     else:
-        print(f"audit {plan['id']} ({plan['repository']})", file=sys.stderr, flush=True)
+        print(f"{plan['kind']} {plan['id']} ({plan['repository']})", file=sys.stderr, flush=True)
         # Issue every native handoff before waiting for any foreground CLI.
         errors = []
 
