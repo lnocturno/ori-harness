@@ -13,12 +13,13 @@ from pathlib import Path
 from ori.agents import execution
 from ori.common.git import CheckBlocked, CheckError, main_checkout
 from ori.common.task_tree import require
+from ori.investigation import workspace
 from ori.journal import store as journal
 from ori.project import registry
 from ori.project import selection as checkout_selection
 from ori.project import sources as projects
 
-from . import investigation, records, repair, runner, selection, triage
+from . import investigation, repair, runner, selection, triage
 
 RUN_PAGE_SIZE = 10
 
@@ -158,11 +159,11 @@ def preview(plan):
     return result
 
 
-def recent_runs(run_dir, kind, page):
+def recent_runs(kind, page):
     require(page > 0, "page numbers start at 1")
     skip = (page - 1) * RUN_PAGE_SIZE
     paths = sorted(
-        run_dir.glob("*/run.json"), key=lambda p: (p.stat().st_mtime_ns, p), reverse=True
+        workspace.plans(), key=lambda p: (p.stat().st_mtime_ns, p), reverse=True
     )
     runs = []
     for path in paths:
@@ -181,11 +182,10 @@ def recent_runs(run_dir, kind, page):
 
 
 def dispatch(repo, args, stdin):
-    run_dir = records.run_root()
     if args.action == "status":
         if not args.id:
             require(not args.reports, "specify a run ID for reports")
-            return recent_runs(run_dir, args.kind, 1 if args.page is None else args.page)
+            return recent_runs(args.kind, 1 if args.page is None else args.page)
         require(args.page is None, "--page is for listing runs")
     if args.action in ("plan", "run"):
         execution.configure(args, args.kind)
@@ -241,9 +241,9 @@ def dispatch(repo, args, stdin):
         parts = plan["plans"].values() if "plans" in plan else [plan]
         names = {name for part in parts for name in (part["repository"], *part["context"])}
         plan["projects"] = {name: repos[name] for name in sorted(names)}
-        folder = run_dir / identity
-        run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        folder.mkdir(mode=0o700)
+        owner = next(iter(parts))["repository"]
+        folder = workspace.directory(owner, args.kind, identity)
+        folder.mkdir(mode=0o700, parents=True)
         if args.kind == "audit":
             known = plan.pop("known")
             plan["known_ids"] = [item["id"] for item in known]
@@ -252,12 +252,12 @@ def dispatch(repo, args, stdin):
         else:
             executor = next(iter(plan["models"]))
             for name, part in plan.get("plans", {"": plan}).items():
-                selection.create(folder / name / executor, part.pop("known"))
+                target = workspace.directory(part["repository"], args.kind, identity)
+                selection.create(target / name / executor, part.pop("known"))
         runner.save(folder / "run.json", dict(plan, id=identity))
     else:
         require(re.fullmatch(r"[a-f0-9]{12}", args.id), "invalid run ID")
-        folder = run_dir / args.id
-        require((folder / "run.json").is_file(), "unknown audit run")
+        folder = workspace.locate(args.id)
         plan = runner.read(folder / "run.json")
         if args.action == "status":
             return runner.status(folder, reports=args.reports)

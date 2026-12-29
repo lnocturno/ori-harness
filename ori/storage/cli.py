@@ -2,7 +2,6 @@
 
 import stat
 
-from ori.audit import records
 from ori.check.history import report_root, report_runs
 from ori.delegate.jobs import job_root
 from ori.journal import database
@@ -24,7 +23,6 @@ def shared_stores():
     yield "Databases", "Reviews", reviews
     yield "Databases", "Dispatcher", dispatcher.path()
     yield "Databases", "MR chats", chats.database()
-    yield "Workspaces", "Audit runs", records.run_root()
     yield "Workspaces", "Delegation", job_root()
     yield "Workspaces", "Review tasks", state.task_root(reviews.parent)
 
@@ -36,6 +34,10 @@ def stores(project):
         file = database.path(folder.name)
         if not file.is_symlink() and file.is_file():
             yield "Databases", f"Journal ({folder.name})", file
+    for folder in paths.projects(project):
+        runs = folder / "runs"
+        if not runs.is_symlink() and runs.is_dir():
+            yield "Workspaces", f"Runs ({folder.name})", runs
     for folder in paths.projects(project, cached=True):
         yield "Cache", f"MR inventory ({folder.name})", paths.inventory(folder.name)
 

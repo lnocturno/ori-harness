@@ -14,6 +14,7 @@ from pathlib import Path
 from ori.agents import execution, tasks
 from ori.common.git import CheckError, git
 from ori.common.task_tree import require
+from ori.investigation import workspace
 from ori.journal import database, query
 from ori.journal import store as journal
 from ori.project import sources as projects
@@ -140,9 +141,13 @@ def parts(plan):
         )
 
 
+def group_folder(name, child):
+    return workspace.directory(child["repository"], child["kind"], child["id"]) / name
+
+
 def combined_status(folder, plan, *, reports, brief):
     groups = {
-        name: status(folder / name, plan=child, reports=reports, brief=brief)
+        name: status(group_folder(name, child), plan=child, reports=reports, brief=brief)
         for name, child in parts(plan)
     }
     active = next((name for name, row in groups.items() if row["status"] != "completed"), None)
@@ -534,7 +539,7 @@ def advance(folder, args, stdin):
     # ID routes native handoffs and pins the selection across interruptions.
     with lock(folder):
         for name, child in parts(plan):
-            target = folder / name
+            target = group_folder(name, child)
             if status(target, plan=child, brief=True)["status"] == "completed":
                 continue
             result = advance_one(repos, target, child, args, stdin)
