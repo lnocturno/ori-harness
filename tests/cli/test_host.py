@@ -197,6 +197,60 @@ class ReportStatistics(HostCommands):
         telemetry.save(path, report, guest)
         return path
 
+    def test_incomplete_discovery_keeps_readable_revisions(self):
+        bad = self.report(200)
+        root = bad.parent.parent
+        target = root / ("b" * 40)
+        target.mkdir()
+        good = self.report(100).rename(target / "20261225-120000-newest")
+        sibling = self.report(150)
+        lstat = Path.lstat
+        iterdir = Path.iterdir
+
+        def failing_first(path):
+            if path == root:
+                return iter((bad.parent, target))
+            if path == bad.parent:
+                return iter((bad, sibling))
+            return iterdir(path)
+
+        self.enterContext(patch.object(Path, "iterdir", failing_first))
+
+        def guarded(path):
+            if path == denied:
+                raise PermissionError(path)
+            return lstat(path)
+
+        for denied in (bad, bad.parent, root, root.parent, root.parent.parent):
+            with self.subTest(path=denied), patch.object(Path, "lstat", guarded):
+                result = self.command("stats", "--runs", code=2)
+                self.assertEqual((result["status"], result["skipped"]), ("INCOMPLETE", 1))
+                expected = [str(good)] if denied in (bad, bad.parent) else []
+                if denied == bad:
+                    expected.append(str(sibling))
+                self.assertEqual([r["report"] for r in result["runs"]], expected)
+                self.assertIn(str(denied), result["discovery_errors"][0])
+                self.assertEqual(history.recent({"two"}), result["runs"])
+
+    def test_unreadable_report_storage_names_the_path_in_both_views(self):
+        projects = self.report(100).parents[3]
+        iterdir = Path.iterdir
+
+        def guarded(path):
+            if path == projects:
+                raise PermissionError("access denied")
+            return iterdir(path)
+
+        for options in ([], ["--runs"]):
+            with (patch.object(Path, "iterdir", guarded), redirect_stdout(io.StringIO()) as out,
+                  patch.dict(os.environ, COLUMNS="160")):
+                self.assertEqual(ori_cli.main(["host", "stats", *options]), 2)
+            message = " ".join(out.getvalue().split())
+            self.assertIn(str(projects), message)
+            self.assertIn("access denied", message)
+            self.assertNotIn("invalid or unsupported", message.lower())
+            self.assertNotIn("No matching", message)
+
     def test_run_history_uses_finish_times_and_links_reports_without_ssh(self):
         failure = self.report(120, scope="osak", state="FAIL", stage="csa")
         self.report(300)
