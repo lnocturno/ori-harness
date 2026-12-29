@@ -3,6 +3,7 @@
 Use one recurring Codex Desktop chat in a local project. Disable competing
 schedules for the same work.
 
+Check [reviewer journal permissions](JOURNAL.md#review-assignments).
 Configure the [local registry](CONFIGURATION.md#local-project-registry) and
 [establish a baseline](MR_MONITOR.md#queue-selection) for monitored clones.
 Preview with `ori mr dispatcher plan --json`. It refreshes the inventory but
@@ -56,6 +57,13 @@ rechecks the account, branch relationships, revisions, target tips, failed
 checks and eligible findings. A changed assignment returns to the queue
 before any edits. The next round discovers new requests and dependencies.
 
+After an interruption the next assigned coordinator checks `publication_due`
+and current permissions before dispatching reviewers. It can deliver an
+unchanged confirmed decision or repair the receipt and status note. The
+scheduler records terminal events for issued reviewers without a saved
+report when recovering the original claim. Never send drafts from
+the queue or read worker transcripts to recreate observations.
+
 The final `ori mr review complete` transaction records a receipt for
 the worker and revision. Releasing a claim leaves a review unfinished.
 Scheduled author work pins all original ranges, the target and the
@@ -98,8 +106,10 @@ start again in that round if a slot is free, even on the same revision.
 The report lists the interrupted attempt and the new launch separately.
 Unfinished autofixes wait until the next round.
 
-The interruption reason does not affect scheduling. There is no failure
-threshold or separate retry timer. Recheck the live revision before starting.
+The interruption reason does not affect scheduling. The
+[review plan](MR_MONITOR.md#retry-and-completion-rules) determines which
+roles remain pending. A limited completion stops retries on the same
+revision. Recheck the live revision before starting.
 Archive confirmation is independent of task completion. Missing
 acknowledgements appear in the report.
 

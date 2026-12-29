@@ -42,6 +42,8 @@ skill by itself grants no permission to push or post comments.
   agent with the selected model and reasoning effort and submit its answer.
   For shell use, configure Kimi for each role you need.
 - **MR and PR review** uses the Codex [read-only reviewer role](../agents/ori_personal_reviewer.toml).
+  Reviewers use read-only Git operations and need write access to the
+  [assignment journal](JOURNAL.md#review-assignments) in the parent sandbox.
   The monitor signs findings, replies and completion notes with `— LLM Codex`.
 - **[Autonomous author fixes](AGENT_WORKFLOW.md#fix-stacks-autonomously)**
   require a client that can start a fresh executor per stack without the
@@ -278,12 +280,17 @@ Use [`ori mr monitor`](MR_MONITOR.md) for queue operations and
 `ori mr review` for individual reviews, including `record-pass`. Update scripts
 that respond to findings to use `ori mr fix`. Setup installs `$ori-mr-autofix`
 alongside the interactive `$ori-mr-fix`. Use `ori mr publish submit` to
-publish a checked plan. Keep the review journal in place.
+publish a checked plan.
+
+The MR journal requires schema 6. Before replacing a previous installation,
+drain workers, reconcile pending writes and archive the complete
+`ori-mr-monitor` state directory. Keep that archive private. Begin with a
+fresh journal and queue, then establish a new baseline. Previous discussion
+ownership and receipts are not imported.
 
 For scheduled review and autofix chats, configure the
 [MR dispatcher](MR_DISPATCHER.md#desktop-setup) and invoke
-`$ori-mr-dispatcher` in the recurring prompt. Preserve the queue, project ID
-and worker permissions. Use `ori mr review status` and `ori mr status` to
+`$ori-mr-dispatcher` in the recurring prompt. Preserve the project ID and worker permissions. Use `ori mr review status` and `ori mr status` to
 check review and author work before resuming the schedule. A review-only chat can follow the
 [polling guide](MR_MONITOR.md#scheduled-monitoring-chat).
 
