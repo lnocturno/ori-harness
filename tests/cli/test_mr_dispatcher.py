@@ -148,7 +148,7 @@ class DispatcherTest(unittest.TestCase):
             author.record(self.db, entry["id"], 2, "prepared", "local", "needs approval")
         detail, = self.status(iid=2)
         self.assertEqual(detail["parent"], 1)
-        self.assertEqual(detail["action"], "inspect")
+        self.assertEqual(detail["next"], "inspect")
         self.assertEqual(detail["history"][0]["sha"], "local")
         self.assertEqual(detail["history"][0]["reason"], "needs approval")
 
@@ -221,7 +221,7 @@ class DispatcherTest(unittest.TestCase):
             self.assertEqual([(r["kind"], r["iid"]) for r in first["launch"]],
                              [("autofix", 1), ("review", 3)])
             row, = self.status(iid=2)
-            self.assertEqual((row["autofix"]["state"], row["action"]), ("pending", "wait"))
+            self.assertEqual((row["autofix"]["state"], row["next"]), ("pending", "await_fix"))
             with self.db:
                 jobs.finish(self.db, store.active(self.db)[0], first["round"] + 1, "launch_timeout")
             second, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
@@ -333,7 +333,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(row["autofix"]["state"], "retry")
         self.assertEqual(row["autofix"]["last_error"], "start_timeout")
         self.assertTrue(row["needs_rebase"])
-        self.assertEqual(row["action"], "wait")
+        self.assertEqual(row["next"], "await_fix")
         retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual((retry["kind"], retry["number"]), ("autofix", 2))
 
@@ -446,7 +446,7 @@ class DispatcherTest(unittest.TestCase):
                          ["kernel"])
         row.update(autofix=dict(state="disabled"), human=dict(approved=True, open=0),
                    needs_rebase=False, ci=None, synthetic_ci=None)
-        self.assertEqual(status.decision(row), "inspect")
+        self.assertEqual(status.next_step(row), "inspect")
         self.assertFalse(self.review.start(1)["claimed"])
 
     def test_coordinator_failure_does_not_fail_reviewers(self):

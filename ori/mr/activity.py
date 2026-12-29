@@ -83,9 +83,8 @@ def project(db, journal, kind):
         WHERE t.scope=? AND t.kind=? AND t.visible AND t.state='PENDING'
     """, params):
         job = store.task(row)
-        for iid, version, _, parent in targets(job):
-            waiting[iid, version] = dict(since=row["created"], parent=parent,
-                                         before_review=job.before_review)
+        for iid, version, _, _ in targets(job):
+            waiting[iid, version] = dict(since=row["created"])
 
     reports = {}
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='attempt_reports'").fetchone():
@@ -125,9 +124,9 @@ def project(db, journal, kind):
                     result = "interrupted"
                 else:
                     result = "running" if row["started"] else "starting"
-                attempt.update(parent=parent, sha=row["sha"], chat_url=threads.url(row["thread"]),
-                               ended=ended, result=result, reason=reason,
-                               detail=report.get("detail"))
+                attempt.update(key=job.key, parent=parent, sha=row["sha"], ended=ended,
+                               chat_url=threads.url(row["thread"]), result=result,
+                               reason=reason, detail=report.get("detail"))
             history[iid].append(attempt)
     return waiting, history
 
@@ -149,12 +148,17 @@ def failure(attempts):
             break
 
 
-def autofix(row, waiting, history):
+def autofix(row, waiting, history, work):
     version = row["version"]
     current_jobs = current(history[row["iid"]], version)
+    # A new stack can share the previous head without sharing its findings.
+    # Keep live workers and unpublished commits visible across input changes.
+    if work:
+        current_jobs = [a for a in current_jobs if a["key"] == work.job.key
+                        or a["result"] in ("running", "starting", "prepared")]
     latest = current_jobs[-1] if current_jobs else {}
     result = latest.get("result")
-    pending = waiting.get((row["iid"], version["id"])) if version else None
+    due = work and work.due
     reason = latest.get("reason")
     parent = latest.get("parent")
     since = latest.get("ended")
@@ -171,14 +175,13 @@ def autofix(row, waiting, history):
             elif previous and previous["ended"]:
                 since = previous["ended"]
     elif result == "interrupted":
-        state = "retry" if pending or not latest["reconciled"] else "interrupted"
-    elif pending and result != "prepared":
-        parent = pending["parent"]
-        state, since = "pending", pending["since"]
+        state = "retry" if due or not latest["reconciled"] else "interrupted"
+    elif due and result != "prepared":
+        queued = waiting.get((row["iid"], version["id"])) if work.state == "PENDING" else None
+        since = queued["since"] if queued else None
+        parent = next(parent for iid, _, _, parent in work.job.targets if iid == row["iid"])
         reason = None
-        if row["agent"]["state"] in ACTIVE or (
-                row["agent"]["reason"] == "changed" and not pending["before_review"]):
-            state = "wait_review"
+        state = "wait_review" if work.deferred or row["agent"]["state"] in ACTIVE else "pending"
     else:
         state = result or "idle"
     return dict(state=state, since=since, reason=reason, parent=parent,
