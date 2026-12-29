@@ -1445,6 +1445,51 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.findings("--run", source["id"]), [])
         self.assertEqual(self.full_plan(fix=True)["targets"], [SECOND])
 
+    def test_empty_run_never_expands_to_unrelated_items(self):
+        self.accepted(TEST)
+        self.seed(SECOND)
+        for kind in ("fix", "triage"):
+            with self.assertRaisesRegex(CheckError, "empty audit run"):
+                self.call("plan", "--run", "", kind=kind)
+
+    def test_linked_priority_follows_save_order(self):
+        self.seed(TEST, SECOND)
+        self.entry("assess", "O-1", "confirmed", "--priority", "normal", "--reason", "Valid")
+        self.entry("assess", "O-2", "confirmed", "--priority", "normal",
+                   "--finding", "F-1", "--reason", "Linked")
+        job = self.triage("--reassess", "O-1", "O-2")
+        work = Path(job["passes"]["native"]["task"]["workspace"])
+        self.journal(work, "assess", "O-2", "confirmed", "--priority", "low", "--reason", "Rare")
+        self.journal(work, "assess", "O-1", "confirmed", "--priority", "high", "--reason", "Often")
+        self.submit(job, "Done")
+        self.assertEqual(self.findings("F-1")[0]["priority"], "high")
+
+    def test_linked_manual_priority_wins_over_staged_reassessment(self):
+        run = self.seed(TEST, SECOND)
+        self.approve(run)
+        selected = self.entry("list", "--all", "--run", run["id"])["items"]
+        self.assertEqual([r["id"] for r in selected], ["app:F-1", "app:F-2"])
+        self.audit_reply(self.call("run", *TASK, *NATIVE), [issue(TEST, "Another trace")])
+        self.entry("assess", "O-3", "confirmed", "--priority", "normal",
+                   "--finding", "F-1", "--reason", "Linked")
+        job = self.triage("--reassess", "O-1")
+        work = Path(job["passes"]["native"]["task"]["workspace"])
+        self.journal(work, "assess", "O-1", "confirmed", "--priority", "low", "--reason", "Rare")
+        self.entry("assess", "O-3", "confirmed", "--priority", "high", "--reason", "Frequent")
+        self.assertEqual(self.submit(job, "Done")["skipped"], 1)
+        self.assertEqual(self.findings("F-1")[0]["priority"], "high")
+
+    def test_assigned_search_uses_the_issuing_store_and_path(self):
+        self.seed(TEST, SECOND)
+        job = self.call("run", *TASK, *NATIVE)
+        work = Path(job["passes"]["native"]["task"]["workspace"])
+        self.empty_registry()
+        row, = self.journal(work, "search", "private", TEST)["items"]
+        self.assertEqual(row["path"], TEST)
+        self.assertEqual(self.journal(work, "show", "O-1")["items"][0]["description"],
+                         issue(TEST)["description"])
+        self.journal(work, "search", "private", "--source", "mr", ok=False)
+
     def test_manual_decision_wins_over_stale_repair_and_assessment(self):
         self.seed(TEST)
         job = self.triage()
@@ -2332,3 +2377,62 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         self.assertTrue(item["assessment_reason"])
         self.assertEqual(item["description"], issue(TEST)["description"])
         self.assertEqual([x["action"] for x in self.findings()[0]["history"]], ["create"])
+
+    def test_confirmation_and_adoption_are_separate_and_repairs_use_current_evidence(self):
+        self.audit_reply(self.call("run", *TASK, *NATIVE), [dict(issue(TEST), evidence="first")])
+        self.entry("assess", "O-1", "confirmed", "--reason", "Present in the change")
+        self.assertEqual(self.findings(), [])
+        self.assertEqual(self.discoveries()[0]["assessment"], "confirmed")
+        self.entry("assess", "O-1", "confirmed", "--priority", "normal", "--reason", "On main")
+        corrected = dict(issue(SECOND, "Corrected title"), description="Corrected steps",
+                         evidence="second")
+        self.audit_reply(self.call("run", *TASK, *NATIVE), [corrected])
+        self.entry("assess", "O-2", "confirmed", "--priority", "normal", "--reason", "Reproduced",
+                   "--finding", "F-1", "--evidence", "Run the reproducer")
+        job = self.fix(SECOND, *NATIVE)
+        work = Path(job["passes"]["native"]["task"]["workspace"])
+        for selectors in ((SECOND,), ("F-1", SECOND)):
+            summary, = self.journal(work, "list", *selectors)["items"]
+            self.assertEqual((summary["id"], summary["path"], summary["title"]),
+                             ("F-1", SECOND, "Corrected title"))
+        for paths in ((SECOND,), (TEST, SECOND), ("F-1", SECOND)):
+            selected, = self.journal(work, "show", *paths)["items"]
+            self.assertEqual(selected["id"], "F-1")
+        self.entry("assess", "O-1", "rejected", "--reason", "First trace was unrelated")
+        self.assertEqual(self.full_plan(TEST, fix=True)["targets"], 0)
+        self.assertEqual(self.full_plan(SECOND, fix=True)["targets"], [SECOND])
+        self.git("rm", TEST)
+        self.git("update-index", "--add", "--cacheinfo", "160000", self.base, TEST)
+        self.git("commit", "-qm", "replace old trace with a submodule")
+        self.assertEqual(self.full_plan(TEST, fix=True)["targets"], 0)
+        self.assertEqual(self.full_plan(SECOND, fix=True)["targets"], [SECOND])
+        selected, = self.full_plan(fix=True)["known"]
+        self.assertEqual(selected["id"], "F-1")
+        self.assertEqual(selected["evidence"], ["second"])
+        self.assertEqual(selected["description"], "Corrected steps")
+        self.assertEqual(selected["observations"][0]["path"], SECOND)
+        self.assertEqual(selected["assessment_reason"], "Reproduced")
+        self.assertEqual(selected["observations"][0]["assessment"]["evidence"],
+                         "Run the reproducer")
+        self.entry("assess", "O-2", "pending", "--reason", "Need a new trace")
+        self.assertEqual(self.full_plan(fix=True)["targets"], 0)
+        self.assertEqual(len(self.findings()[0]["observations"]), 2)
+
+    def test_assessor_can_reference_only_another_assigned_observation(self):
+        self.seed(OTHER)
+        source = self.seed(TEST, SECOND)
+        job = self.triage("--run", source["id"])
+        work = Path(job["passes"]["native"]["task"]["workspace"])
+        args = ("assess", "O-3", "duplicate", "--reason", "Same path", "--duplicate-of")
+        self.journal(work, *args, "O-1", ok=False)
+        self.journal(work, *args, "O-3", ok=False)
+        self.journal(work, *args, "O-2", "--evidence", "Trace", "--attribution", "introduced")
+        result = self.submit(job, self.decisions(job, "confirmed"))
+        self.assertEqual(result["counts"]["duplicate"], 1)
+        self.assertEqual(self.discoveries("O-3")[0]["assessments"][0]["duplicate_of"], "O-2")
+        self.entry("assess", "O-3", "pending", "--reason", "Recheck")
+        report = self.call("status", job["id"], "--reports", kind="triage")
+        saved = report["decisions"]["O-3"]
+        self.assertEqual((saved["duplicate_of"], saved["evidence"], saved["attribution"]),
+                         ("O-2", "Trace", "introduced"))
+        self.assertEqual(len(self.findings()), 1)
