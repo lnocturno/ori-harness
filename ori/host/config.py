@@ -7,9 +7,9 @@ from ori.common.git import CheckError
 
 
 def config(args):
-    data = load_config(args.config)
+    data, hosts = select_hosts(args)
     return dict(status="PASS", config=str(args.config.expanduser()), default_host=data.default_host,
-                kunit=data.kunit, hosts=[asdict(host) for host in data.hosts.values()])
+                kunit=data.kunit, hosts=[asdict(host) for host in hosts])
 
 
 def select_hosts(args):

@@ -11,6 +11,7 @@ from . import config, doctor, live, stats
 def add_commands(group):
     actions = group.add_subparsers(required=True)
     show = command(actions, "config", "Show configured SSH hosts and per-run limits", config.config)
+    show.add_argument("host", nargs="?", help="configured host name")
     show.add_argument("--config", type=Path, default=config_path(), help="host configuration")
     show.set_defaults(view="ori.host.table.display_config")
 
