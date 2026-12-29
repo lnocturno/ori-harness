@@ -28,6 +28,7 @@ class PartialReview(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, XDG_CONFIG_HOME=str(self.home)))
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home)))
         self.api = FakeGitLab()
         self.item = self.api.add(1)
         changes = [("a.c", "a.c")]

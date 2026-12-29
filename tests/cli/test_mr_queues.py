@@ -12,7 +12,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ori import cli as ori_cli
-from ori.common.git import git
+from ori.common.git import CheckError, git
+from ori.journal import database
+from ori.mr import state
+from ori.project import registry
 from tests.cli.test_mr_github import VIEWER, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab
 from tests.fixture_projects import bind_fixture, fixture
@@ -362,6 +365,71 @@ review_existing = false
             idle = self.cli("next", "--all", status="INCOMPLETE")
             self.assertFalse(idle["claimed"])
             self.assertEqual(idle["reason"], "incomplete_scan")
+
+    def test_incomplete_checkpoint_does_not_hide_another_queue(self):
+        with state.writer("app") as db, db:
+            db.execute("INSERT INTO checkpoints VALUES (?, 1, 'reviewed', '{}')",
+                       (self.app.scope,))
+        app, lib = self.cli("status", status="INCOMPLETE")["projects"]
+        self.assertIn("invalid review checkpoint", app["errors"][0])
+        self.assertEqual(lib["merge_requests"][0]["iid"], 1)
+
+    def test_corrupt_claim_does_not_hide_another_queue(self):
+        self.cli("next", "--all")
+        with state.reader("app") as db:
+            plan = state.ReviewJournal(db, self.app.scope).current_claim(1)[1]
+        for broken in ("{", '{"action":"full_review"}', json.dumps(dict(plan, passes={})),
+                       json.dumps(dict(plan, passes={"results": []}))):
+            with state.writer("app") as db, db:
+                db.execute("UPDATE claims SET plan=?", (broken,))
+            app, lib = self.cli("status", status="INCOMPLETE")["projects"]
+            self.assertIn("invalid review claim", app["errors"][0])
+            self.assertEqual(lib["merge_requests"][0]["iid"], 1)
+
+    def test_direct_review_rejects_a_replaced_checkout_before_opening_the_journal(self):
+        repo = self.app.repo
+        git(repo, "remote", "add", "origin", "https://git.example/team/app")
+        registry.register("app", repo, "develop")
+        git(repo, "remote", "set-url", "origin", "https://git.example/another/repo")
+        for args in (("scan", "--project", "app"), ("start", "1", "--repo", str(repo))):
+            result = self.cli(*args, status="FAIL")
+            self.assertIn("another repository", result["errors"][0])
+            self.assertFalse(database.path("app").exists())
+
+    def test_writes_across_projects_share_the_remote_request_lock(self):
+        @state.mr_write
+        def enter(review, iid, action):
+            return action()
+
+        with state.writer("app") as first, state.writer("lib") as second:
+            self.app.state = state.ReviewJournal(first, self.app.scope)
+            self.library.scope = self.app.scope
+            self.library.state = state.ReviewJournal(second, self.library.scope)
+
+            def try_other_project():
+                return enter(self.library, 1, lambda: True, skip_locked=True)
+
+            self.assertIsNone(enter(self.app, 1, try_other_project))
+            self.assertTrue(enter(self.app, 2, try_other_project))
+            self.assertTrue(try_other_project())
+
+    def test_one_unreadable_project_does_not_hide_another_queue(self):
+        self.cli("next", "--all")
+        file = database.path("app")
+        file.write_bytes(b"damaged")
+        result = self.cli("status", status="INCOMPLETE")
+        app, lib = result["projects"]
+        self.assertTrue(app["errors"])
+        self.assertFalse(app["merge_requests"])
+        self.assertEqual(lib["merge_requests"][0]["iid"], 1)
+        claimed = self.cli("next", "--all")
+        self.assertEqual(claimed["project_name"], "lib")
+        self.assertEqual(claimed["errors"][0]["project_name"], "app")
+        self.assertEqual(file.read_bytes(), b"damaged")
+
+    def test_project_selection_cannot_be_overridden_by_a_database_argument(self):
+        with self.assertRaises(CheckError):
+            ori_cli.parse_args(["mr", "monitor", "next", "--all", "--database", "other"])
 
     def test_default_journal_finds_an_existing_claim(self):
         claim = self.cli("next", "--all", "--worker", "owner")
