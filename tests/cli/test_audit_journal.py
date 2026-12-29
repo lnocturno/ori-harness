@@ -18,14 +18,29 @@ class Journal(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=home))
         self.plan = dict(
             id="one", base="a", repository="app", kind="audit", request="Review setup",
-            scope=["file"], models={n: dict(model=n, effort="high") for n in ("kimi", "native")},
+            scope=["file"], context={}, started=1,
+            assignments={f"A-{i}": dict(executor=n, model=n, effort="high", timeout=None,
+                                       role="auditor")
+                         for i, n in enumerate(("native", "kimi"), 1)},
         )
         self.item = dict(path="file", title="Simplify setup", description="See file:9")
         self.data = [self.item]
 
-    def record(self, name="native", **options):
+    def receipt(self, plan, slot, data, *, partial=False, current=True):
+        task = records.assignment(plan, slot, 1)
+        status = "paused" if partial else "completed"
+        key = task.id + "-partial" if partial else task.id
+        history = [dict(id=key, started=1, status=status)]
+        if getattr(self, "partial", None) == task.id and not partial:
+            history.insert(0, dict(id=task.id + "-partial", started=1, status="paused"))
+        if partial:
+            self.partial = task.id
+        task.sync(dict(status=status, history=history))
+        return records.record(plan, 1, slot, data, partial=partial, current=current)
+
+    def record(self, slot="A-1", **options):
         data = [dict(item, checkpoint=str(i)) for i, item in enumerate(self.data)]
-        records.record(self.plan, 1, name, "answer", data, **options)
+        self.receipt(self.plan, slot, data, **options)
 
     def confirm(self, *ids):
         with database.connect("app", write=True) as db:
@@ -34,13 +49,13 @@ class Journal(unittest.TestCase):
 
     def repair(self, versions, *, current=True, run="repair"):
         plan = dict(self.plan, kind="fix", id=run, versions=versions)
-        return records.record(plan, 1, "kimi", "answer", {"F-1": "resolved"}, current=current)
+        return self.receipt(plan, "A-2", {"F-1": "resolved"}, current=current)
 
     def test_keep_independent_evidence(self):
         self.assertFalse(database.path("app").exists())
-        self.record(finished=1)
-        self.record(finished=2)
-        self.record("kimi", finished=3)
+        self.record()
+        self.record()
+        self.record("A-2")
         self.assertEqual(query.select([], project="app"), [])
         self.assertEqual([x["id"] for x in query.index("app")], ["O-1", "O-2"])
         self.confirm("O-1", "O-2")
@@ -51,7 +66,9 @@ class Journal(unittest.TestCase):
     def reassessment(self, rows, partial=False):
         plan = dict(self.plan, kind="triage", id="reassess", group=1,
                     versions=self.versions, finding_versions=self.finding_versions)
-        records.record(plan, 1, "native", "result", rows, partial=partial)
+        attempt = records.assignment(plan, "A-1", 1).id + ("-partial" if partial else "")
+        rows = [dict(row, attempt=attempt) for row in rows]
+        self.receipt(plan, "A-1", rows, partial=partial)
 
     def pin_decisions(self):
         rows = query.select([], project="app", assessment="all")
@@ -111,7 +128,7 @@ class Journal(unittest.TestCase):
         self.item.update(title="  Original\t", description="Example\r\n    code\r\n \n")
         self.record()
         self.data = [dict(self.item, title="Original", description="Example\n    code")]
-        self.record("kimi")
+        self.record("A-2")
         self.confirm("O-1", "O-2")
         found, = query.select([], project="app")
         self.assertEqual(found["title"], self.item["title"])
@@ -151,9 +168,10 @@ class Journal(unittest.TestCase):
         self.record()
         plan = dict(self.plan, id="three", kind="triage", finding_versions={},
                     versions={"O-1": 0, "O-2": 0}, group=1)
-        data = [dict(id=k, assessment="confirmed", priority="normal", reason="verified")
+        data = [dict(id=k, assessment="confirmed", priority="normal", reason="verified",
+                     attempt=records.assignment(plan, "A-1", 1).id)
                 for k in plan["versions"]]
-        records.record(plan, 1, "native", "result", data)
+        self.receipt(plan, "A-1", data)
         counts = records.assessed(plan, False)
         self.assertEqual(counts["priorities"], dict(high=0, normal=2, low=0))
         item, = query.select([], project="app", run="two")
@@ -278,7 +296,7 @@ class Journal(unittest.TestCase):
         self.record()
         self.plan["id"] = "two"
         self.data = [dict(self.item, description="Other wording", evidence="B")]
-        self.record("kimi")
+        self.record("A-2")
         self.confirm("O-2")
         with database.connect("app", write=True) as db:
             store.assess(db, "O-1", "duplicate", "Same call", duplicate_of="O-2")
