@@ -342,8 +342,11 @@ information only. Drafts, forks and other authors' branches are outside
 the assignment.
 
 Each entry in `stacks` includes the bound checkout, account and parent-first
-`requests` with their revisions, target tips, initial `needs_rebase` flags,
-eligible discussion IDs and `failed_ci`. Each failure has a `commit` and
+`requests` with their revisions, target tips, initial
+[rebase states](MR_MONITOR.md#view-personal-status), eligible discussion
+IDs and `failed_ci`. A `direct` rebase affects the request itself.
+An `inherited` rebase names the nearest affected ancestor in `rebase.ancestor`.
+Always follow the immediate parent's confirmed update. Each failure has a `commit` and
 a `url` when available. The `head` entry covers the current source tip.
 The `merge` entry covers a test merge verified against that head and target.
 An empty map means neither has a confirmed failure.
