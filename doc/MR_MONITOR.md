@@ -78,8 +78,9 @@ ellipsis to keep the review columns visible.
 On terminals at least 120 columns wide, Chat adds the current display
 name when there is room for at least 30 columns of Title and 12 of Chat.
 Long names end in an ellipsis. Narrow terminals and requests with an
-unavailable name keep the clickable arrow. When the status columns would
-leave fewer than eight cells for a title, the review fields move below it.
+unavailable name keep the clickable arrow. Narrow tables may omit Chat and
+Autofix when both are empty. If fewer than eight cells remain for a
+title, the review fields move below it.
 
 The first confirmed [publication](AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
 from a supported chat records its provider and thread ID locally. Later
@@ -93,19 +94,32 @@ database only for saved IDs in visible rows. Opening a chat in ChatGPT
 Desktop requires a terminal that supports
 [`codex://` links](https://learn.chatgpt.com/docs/app/commands#deep-links).
 
-Within a project the Action column puts human feedback and work to
-inspect first. Merge candidates, ongoing fixes, waiting requests and drafts
-follow. Merge suggests
-checking the forge for final eligibility. It requires a passed agent review,
-human approval, no open human threads, an up-to-date branch and passing
-reported checks. The forge may enforce additional rules.
+Within a project, **Next** puts work that needs your attention first.
+The detail view shows the same step. JSON exposes it as `next` in lower
+snake case, for example `await_ci`. The review mode remains in `agent.action`.
 
-An automatic review or autofix retry alone shows `Wait` in the Action
-column, regardless of the attempt count or interruption reason. Both
-remain visible in the details. Failed checks and outdated branches appear
-in CI and Rebase. On their own they show `Wait` in Action until autofix
-starts, then `Fixing`. Human feedback still takes precedence. Merge advice
-waits for pending autofix work to finish.
+| Color | Next | Meaning |
+|---|---|---|
+| Yellow | Reply | A human discussion is open. It takes precedence on a ready request. |
+| Yellow | Inspect | Check a prepared fix, an interruption without a retry, incomplete evidence or an unresolved problem after Autofix. |
+| Yellow | Fix, Rebase | A finding, failed check or outdated branch needs manual work. |
+| Yellow | Manual review | Automatic review excludes the request and a review is still needed. |
+| Green | Merge | Check final eligibility on the forge. |
+| Blue | Reviewing, Fixing, Rebasing | A worker is starting or working. Rebasing identifies an author assignment on an outdated branch. |
+| Cyan | Await review, Await fix | The next step depends on a review or an author assignment, including retries. |
+| Cyan | Await CI, Await approval | Wait for current checks or human approval. |
+| Dim | Draft | The request is a draft. |
+
+Status reads the [dispatcher plan](MR_DISPATCHER.md#queue-and-recovery)
+without reserving a worker. Autofix can show `Pending` before the next
+poll. A new eligible discussion on the same commit puts a fix back in
+the plan. The earlier `No changes` remains in the attempt history.
+A changed revision waits for review first unless its stack needs a rebase
+or has failing checks. An active review keeps its slot until it finishes.
+
+Merge advice requires a passed agent review, human approval, no open human
+threads, an up-to-date branch, passing reported checks and no outstanding
+autofix work. The forge may enforce additional rules.
 
 A child targets its parent's source repository and branch. Only a unique
 visible match nests. Each stack stays with its root, even if a child would
@@ -125,8 +139,8 @@ and native forge references.
   Counts in parentheses include still-open threads from prior revisions.
   `Passed` requires a completed review of the current revision, its visible
   completion note and no outstanding agent findings or follow-up.
-  `Limited` means the review finished with a missing report. Its action
-  is Inspect even when the remaining merge conditions are satisfied. A missing
+  `Limited` means the review finished with a missing report. Next
+  shows Inspect even when the remaining merge conditions are satisfied. A missing
   tracked thread stays unverified. `Disabled` means scheduling excludes
   this request. A manual review can still supply a result.
 - **Human** shows approval and the open human thread count independently.
