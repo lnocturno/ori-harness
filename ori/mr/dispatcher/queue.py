@@ -50,10 +50,13 @@ def task_state(db, job):
     return "NEW"
 
 
-def workflow(db, reviews, groups):
+def workflow(db, reviews, groups, *, active=None):
     """Plan dependencies without reserving workers or changing the queue."""
     waiting = {(job.scope, job.iid) for job in reviews}
-    deferred_reviews = set()
+    if active is None:
+        active = [store.task(r) for r in store.active(db)] if db is not None else []
+    deferred_reviews = {member for job in active if job.kind == "autofix"
+                        for member in job.identities()}
     for job, group in groups:
         state = task_state(db, job)
         changed = any(r["reason"] == "changed" and (job.scope, r["iid"]) in waiting
@@ -98,12 +101,13 @@ def schedule(db, observed, turn):
     reviews, groups, busy, errors = observed
     capacity = limits()
     running = store.active(db)
+    active = [store.task(r) for r in running]
     # A partial scan can add work but cannot retire unseen requests. Only
     # candidates positively observed in this round can consume a slot.
     if not errors:
         db.execute("UPDATE tasks SET visible=0 WHERE state='PENDING' AND queued<=?", (turn,))
     eligible = {}
-    for work in workflow(db, reviews, groups):
+    for work in workflow(db, reviews, groups, active=active):
         if work.due:
             ident = observe(db, work.job, turn)
             if ident and not work.deferred:
@@ -111,7 +115,7 @@ def schedule(db, observed, turn):
     ordered = [(row["id"], eligible[row["id"]]) for row in store.pending(db)
                if row["id"] in eligible and row["queued"] <= turn]
     ordered.sort(key=lambda pair: not pair[1].before_review)
-    selected = plan.select(ordered, busy, [store.task(r) for r in running], capacity)
+    selected = plan.select(ordered, busy, active, capacity)
     launch = [reserve(db, ident, turn) for ident in selected]
     return dict(launch=launch, limits=capacity, pending=store.waiting(db),
                 active=[store.attempt(row) for row in running], errors=errors)
