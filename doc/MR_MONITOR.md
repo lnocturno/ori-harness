@@ -154,8 +154,9 @@ and native forge references.
   members receive a status. Publication follows the output SHA when
   the new head appears. A prepared commit still needs attention.
   JSON keeps `autofix.chat_url` separate from the development `chat_url`.
-- Agent and Autofix color the state and stage together. A dim timer
-  shows elapsed time for queued work, startup, running work and retries.
+- Agent and Autofix color the state and stage together. Each column
+  right-aligns its dim timers across projects. Timers show elapsed time
+  for queued work, startup, running work and retries.
   Published shows time since publication. Cyan
   `◷ Waiting Review` and `◷ Waiting Autofix` identify the dependency.
   A child waiting for its parent shows `◷ Waiting #482` on GitHub or
@@ -286,6 +287,11 @@ fail. Open findings counts outstanding agent threads across visible requests.
   Follow up checks discussions or restores a missing report, including
   on a revision with open findings. `Threads 2/4` counts interrupted
   Threads runs on this revision. Series has no such limit.
+  A dim timer at the right edge of Status shows time in the current
+  phase, including time since a Complete or Partial review. For unscheduled
+  requests the clock starts with the first cached observation of the
+  relevant revision or discussion. The timer stays blank for dependency
+  waits and other states with no known start time.
 - **Open** counts outstanding agent threads. Zero is green, positive
   counts are yellow and a dash indicates unavailable data.
 - **Code**, **Tests**, **Kernel**, **Series**, **Delta** and **Threads** show
@@ -314,10 +320,8 @@ fail. Open findings counts outstanding agent threads across visible requests.
   JSON exposes these counts as `agent.failed` and `rounds`. The total
   dispatcher attempt count in `agent.attempts` also spans revisions.
   Colors have no effect on dispatch.
-- **Age** measures time since request creation. **In state** measures
-  time in the current phase. For unscheduled requests the clock starts
-  with the first cached observation of the relevant revision or discussion.
-  A dash means the timestamp is unavailable, including for dependency waits.
+- **Age** measures time since request creation. A dash means the creation
+  time is unavailable.
 - **Last error** shows the interruption code during retries on this revision.
   Request history and JSON include the worker's optional explanation.
 - Supply a project and positive request number for the full HEAD and base,
