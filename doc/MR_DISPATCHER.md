@@ -95,10 +95,17 @@ out of the optional detail. A worker cannot declare success or free a slot.
 ## Queue and recovery
 
 The dispatcher stores tasks, attempts and rounds in
-`$XDG_STATE_HOME/ori/dispatcher.sqlite3`. Drain active workers and reconcile outstanding writes
-before switching versions. Keep the queue and review journal together.
+`$XDG_STATE_HOME/ori/dispatcher.sqlite3`. A task belongs to one local project,
+forge account, repository, role and request or stack root.
 
-A task belongs to one account, repository, role and request or stack root.
+The reviewer saves its completion receipt and removes its claim in one
+[project journal](MR_MONITOR.md#project-journal) transaction. The dispatcher
+checks the project, account, request, revision and worker label when recording
+the outcome in the queue. If a scheduling turn rolls back, the next turn can
+read the same receipt. Releasing a claim alone cannot complete a review.
+
+Drain active workers and reconcile publications before switching versions.
+Archive the queue together with the project journals.
 
 - `PENDING` waits for a slot. Every round refreshes current inputs, including
   at capacity. An incomplete scan keeps unseen work without dispatching it.

@@ -106,7 +106,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/model.py](../ori/mr/model.py) | Defines the shared revision identity, diff coordinates, CI, discussion and publication interfaces. |
 | [ori/mr/snapshot.py](../ori/mr/snapshot.py) | Checks the target ref, diff, discussion inventory and CI evidence for both forges. |
 | [ori/mr/review/messages.py](../ori/mr/review/messages.py) | Renders headers, findings and completion notes in the project's public language. Adds verified model IDs to the [Codex signature](../ori/agents/codex/__init__.py). |
-| [ori/mr/state.py](../ori/mr/state.py) | Owns the versioned SQLite schema, per-MR locks, checkpoints and saved plans. |
+| [ori/mr/state.py](../ori/mr/state.py) | Uses the [project journal schema](../ori/journal/database.py) for checkpoints, plans and receipts. Owns per-request locks. |
 | [Report publication](../ori/mr/review/notes.py) | Places a single current report after discussions and retires verified earlier reports while preserving replies. |
 | [Review reports](../ori/mr/review/report.py) | Determines visibility and separates accepted coverage, current [reviewer evidence](../ori/mr/review/evidence.py), publication receipts and the next action. |
 | [ori/mr/review/plan.py](../ori/mr/review/plan.py) | Selects review actions, shared file rounds and the Threads retry limit, dispatchable roles and final outcomes. |

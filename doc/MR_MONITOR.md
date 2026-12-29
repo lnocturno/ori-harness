@@ -32,8 +32,9 @@ the forge.
 
 Put options after the action. For one bound clone, select a worktree with
 `--repo PATH` or its registered primary checkout with `--project NAME`.
-Use `--all` with `next` for registered queues. Journal actions
-accept `--database PATH` to select a different [journal](#shared-journal).
+Use `--all` with `next` for registered queues. Each queue uses its
+[project journal](#project-journal). To isolate a test installation, set
+`XDG_STATE_HOME` and `XDG_CACHE_HOME` before registering its projects.
 
 `status` displays a table and `format-finding` prints the draft. Other
 actions display structured review data. Add `--json` for compact JSON,
@@ -499,7 +500,7 @@ at a round boundary and never duplicate an in-flight reviewer. A `stop`
 response does not authorize dispatch. Refresh with a claimed `show` before
 the next round and before completion.
 
-With a shared journal, one chat owns an MR at a time. A push or retarget
+One chat owns an MR per project and account at a time. A push or retarget
 immediately invalidates writes for the old revision. The MR stays busy until
 the owner stops its reviewers and releases the claim or the lease expires.
 A finished review does not delay a different revision.
@@ -829,27 +830,38 @@ if that inventory is missing. Closed requests remain in the statistics.
 JSON includes role overlaps, the last recorded discussion verdicts, coverage,
 elapsed seconds and token totals where available. Cached input is part of
 input. Compare `first_blocked` with `first_runs` to count just the first
-observed turn per role, account, request and revision. A closed discussion
-alone does not demonstrate a fix.
+observed turn per role, local project, account, request and revision.
+A closed discussion alone does not demonstrate a fix.
 
 The journal keeps compact plan and publication measurements. The queue keeps
 turn measurements alongside the attempt. Collection starts with new work.
 Reports never scan old chats or copy prompts, patches or finding bodies.
 
-## Shared journal
+## Project journal
 
-All monitoring chats use `$XDG_STATE_HOME/ori/reviews.sqlite3`
-(default `~/.local/state/ori/reviews.sqlite3`). The journal scopes
-claims, plans, checkpoints and publication receipts by forge, host, target
-repository and reviewer account. Writers for one request share a file lock
-under `reviews.sqlite3.locks/`. Remote calls release the SQLite writer slot
-so other reviews can progress.
+Every checkout of a project uses the same [local journal](JOURNAL.md#storage).
+The project name selects the file. The forge, host, target repository ID,
+account and request number identify a review inside it. Monitoring, review,
+author fixes and publication use that same identity. A publication plan
+also pins the local project and account for submission and readback.
 
-The monitor creates schema 8 in an empty database and refuses any other
-schema without changing it. Keep a journal with pending publications or
-thread history intact. Reconcile outstanding work before switching journals.
-A fresh journal needs a first poll to establish its baseline and has no
-receipts for earlier publications.
+Writers for the same request and account share a file lock under
+`$XDG_STATE_HOME/ori/mr-locks/` across local projects.
+Forge operations leave the SQLite writer available to other
+requests and journal users. Private assignments live under `review-tasks/`
+until their evidence has been collected. Personal status reads development
+chat links from the same snapshot as the review. An unreadable project
+appears with an error alongside results from the remaining queues.
+
+Drain active workers, reconcile outstanding publications and archive the
+old state before switching. Start with fresh project journals and a fresh
+dispatcher queue. Establish the baseline before starting the dispatcher.
+For `review = "all"`, run `ori mr monitor scan --project NAME --include-own`.
+For `review = "others"`, run `ori mr monitor scan --project NAME`.
+The first scan initializes the journal. Adding `--include-own` later can
+make existing requests appear new.
+A new journal has no record of earlier posts or chat links.
+A signature alone cannot establish ownership of an old discussion.
 
 ## Scheduled monitoring chat
 
