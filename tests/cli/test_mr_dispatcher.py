@@ -138,6 +138,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual((root["action"], leaf["action"]), (None, None))
         self.assertEqual(leaf["autofix"]["state"], "waiting")
         self.assertEqual(leaf["autofix"]["parent"], 1)
+        self.assertEqual(leaf["autofix"]["since"], store.active(self.db)[0]["created"])
         with self.db:
             author.record(self.db, entry["id"], 1, "published", "updated")
         parent["version"] = version(22, head="updated")
@@ -238,6 +239,56 @@ class DispatcherTest(unittest.TestCase):
             self.assertEqual((second["kind"], second["iid"]), ("autofix", 2))
             self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
 
+    def test_wait_clock_tracks_blocking_rounds_independently_of_queue_age(self):
+        item = self.lab.add(1, author=dict(id=1), target_tip="behind")
+        now = int(time.time())
+        self.db.create_function("unixepoch", 0, lambda: now)
+        with patch.object(queue, "limits", return_value=dict(total=1, review=0, autofix=0)):
+            tick.schedule(self.db, self.candidates())
+            row, = self.status()
+            self.assertEqual(row["review"]["waiting_for"], "autofix")
+            self.assertIsNone(row["review"]["since"])
+            tick.schedule(self.db, self.candidates(), self.codex)
+            first = now
+            now += 60
+            tick.schedule(self.db, ([], ["offline"]), self.codex)
+            tick.schedule(self.db, self.candidates(), self.codex)
+            for reviews in (True, False):
+                row, = self.status(reviews=reviews)
+                self.assertEqual(row["review"]["since"], first)
+
+            item["target_tip"] = "a"
+            tick.schedule(self.db, self.candidates(), self.codex)
+            row, = self.status()
+            self.assertEqual(row["review"]["state"], "pending")
+            item["target_tip"] = "behind"
+            now += 60
+            tick.schedule(self.db, self.candidates(), self.codex)
+            row, = self.status()
+            self.assertEqual(row["review"]["since"], now)
+            item["version"] = version(21, head="next")
+            row, = self.status()
+            self.assertIsNone(row["review"]["since"])
+
+    def test_author_reservation_starts_a_review_wait_in_the_same_round(self):
+        self.entry = LocalProject(self.home, autofix=True)
+        self.lab.add(1, author=dict(id=1), target_tip="a",
+                     discussions=[dict(id="open", status="open", notes=[note(41, 1)])])
+        register_thread(self.review, 1, "open", 41)
+        with patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=0)):
+            tick.schedule(self.db, self.candidates(), self.codex)
+        self.entry = LocalProject(self.home, review="all", autofix=True)
+        result = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual([j["kind"] for j in result["launch"]], ["autofix"])
+        since = self.db.execute("SELECT created FROM rounds WHERE id=?",
+                                (result["round"],)).fetchone()[0]
+        before = store.path().read_bytes()
+        for reviews in (True, False):
+            row, = self.status(reviews=reviews)
+            self.assertEqual(row["review"]["waiting_for"], "autofix")
+            self.assertEqual(row["review"]["since"], since)
+        self.assertEqual(store.path().read_bytes(), before)
+
     def test_completed_autofix_releases_reviews_for_unchanged_inputs(self):
         self.lab.add(1, author=dict(id=1), target_tip="a",
                      ci=dict(commit="b", current=True, state="failed", url="ci"))
@@ -275,6 +326,8 @@ class DispatcherTest(unittest.TestCase):
         self.assertIsNone(review["open"])
         self.assertFalse(review["roles"])
         self.assertEqual(personal["autofix"]["state"], "published")
+        self.assertIsNotNone(review["since"])
+        self.assertEqual(review["since"], personal["autofix"]["since"])
         self.assertIsNone(personal["approval"]["approved"])
         self.assertIsNone(personal["ci"])
         self.assertIsNone(personal["needs_rebase"])
@@ -338,6 +391,9 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(store.path().read_bytes(), before)
         launch, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual((launch["kind"], launch["head"]), ("review", "updated"))
+        row, = self.status()
+        self.assertEqual(row["autofix"]["waiting_for"], "review")
+        self.assertIsNotNone(row["autofix"]["since"])
 
     def test_new_feedback_on_the_same_revision_reopens_author_work_before_poll(self):
         self.entry = LocalProject(self.home, autofix=True)
@@ -709,6 +765,7 @@ class DispatcherTest(unittest.TestCase):
         row, = self.status(reviews=True, data=old)
         agent = row["review"]
         self.assertEqual((agent["state"], agent["attempts"]), ("waiting", 1))
+        self.assertEqual(agent["since"], int(self.review.state.checkpoint(1)["reviewed_at"]))
         self.assertTrue(agent["roles"] and all(r["complete"] for r in agent["roles"]))
         self.assertIsNone(agent["last_error"])
         reviews, _, _ = plan.candidates("app", self.entry, self.project, old, self.review.state)
@@ -803,6 +860,7 @@ class DispatcherTest(unittest.TestCase):
             self.assertEqual(pending["number"], 1)
         row, = self.status(reviews=True, iid=1)
         self.assertEqual(row["review"]["state"], "waiting")
+        self.assertIsNotNone(row["review"]["since"])
         self.assertEqual(row["review"]["last_error"], "missing_thread")
         self.assertEqual(row["history"][0]["detail"], pending["reason"])
         self.assertEqual(row["history"][0]["result"], "interrupted")
