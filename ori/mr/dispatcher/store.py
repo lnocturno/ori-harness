@@ -4,19 +4,23 @@ import json
 import sqlite3
 from contextlib import closing, contextmanager
 
-from ori.mr import state as journal
+from ori.storage import paths
 
 from . import plan
 
 
 def path():
-    return journal.state_file().with_name("queue.sqlite3")
+    return paths.state() / "dispatcher.sqlite3"
 
 
 @contextmanager
-def ledger():
-    path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path(), timeout=15)) as db:
+def ledger(*, preview=False):
+    target = path()
+    if preview and not target.exists():
+        target = ":memory:"
+    elif not preview:
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with closing(sqlite3.connect(target, timeout=15)) as db:
         db.row_factory = sqlite3.Row
         db.executescript("""
             CREATE TABLE IF NOT EXISTS rounds (

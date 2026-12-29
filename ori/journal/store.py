@@ -8,7 +8,7 @@ import time
 from contextlib import contextmanager
 
 from ori.common.task_tree import require
-from ori.project import registry as project_registry
+from ori.storage import paths
 
 DB = "journal.sqlite3"
 SCHEMA_VERSION = 1
@@ -47,7 +47,7 @@ CREATE TRIGGER preserve_finding
 
 
 def directory(state=None):
-    return (state or project_registry.state_file().parent) / "journal"
+    return (state or paths.state()) / "journal"
 
 
 @contextmanager

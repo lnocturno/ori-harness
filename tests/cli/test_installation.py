@@ -141,7 +141,7 @@ class LocalWorkflowTest(unittest.TestCase):
         self.installer("setup", cwd=self.worktree / "app").check_returncode()
         self.assertTrue((self.bin / "ori").is_symlink())
         self.assertTrue((self.home / ".agents/skills/ori-dev").is_symlink())
-        self.assertFalse((self.home / "state/ori-harness/audit").exists())
+        self.assertFalse((self.home / "state/ori/audit").exists())
         self.ori("project", "config", ".", cwd=self.app, status="BLOCKED")
         self.assertNotEqual(self.installer("setup", "--repo", self.app).returncode, 0)
         self.assertNotIn("harness.project", self.git("-C", self.app, "config", "--local", "-l"))
@@ -165,7 +165,7 @@ class LocalWorkflowTest(unittest.TestCase):
         config = self.git("-C", self.app, "config", "--local", "--list")
         self.assertEqual(config.count("harness.project=app"), 1)
         self.assertTrue((self.home / "state/ori-harness/projects.sqlite3").is_file())
-        self.assertFalse((self.home / "state/ori-harness/audit").exists())
+        self.assertFalse((self.home / "state/ori/audit").exists())
         self.assertEqual(role.read_text(), "custom")
         self.assertEqual(self.git("-C", self.worktree, "status", "--porcelain"), "")
 
@@ -339,7 +339,7 @@ executables = ["run"]
         check = run("check-setup")
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         self.assertIn("Project: sample (base main, forge github)", check.stdout)
-        self.assertFalse((self.home / "state/ori-harness/audit").exists())
+        self.assertFalse((self.home / "state/ori/audit").exists())
 
         # Bind the same manifest outside the harness to a second clone.
         external = directory.rename(self.home / "notes")
@@ -441,7 +441,7 @@ executables = ["run"]
         self.assertIn("--repo", invalid["errors"][0])
         self.ori("mr", "monitor", "start", "1", status="FAIL")
         self.ori("mr", "review", "start", "1", "--again", status="FAIL")
-        self.assertFalse((self.home / "state/ori-mr-monitor").exists())
+        self.assertFalse((self.home / "state/ori/reviews.sqlite3").exists())
 
     def test_link_name_cannot_switch_check_modes(self):
         for command, alias, expected, excluded in (

@@ -100,7 +100,7 @@ class Delegate(unittest.TestCase):
                 with self.subTest(parts=parts), self.assertRaises(CheckError):
                     self.call("run", "--chat", "--no-repo", text=json.dumps(parts))
             adapter.assert_not_called()
-        self.assertFalse((self.root / "ori-delegate").exists())
+        self.assertFalse((self.root / "ori/delegate").exists())
 
     def test_chat_compact_native_handoff_and_non_ascii_receipt(self):
         body = "Воспроизведи ровно этот текст.\r\n  a\tb\n"
@@ -311,7 +311,7 @@ class Delegate(unittest.TestCase):
             selected = execute("run", "--executor", "native", "--model", "live", *selector,
                                text="read")
             self.assertEqual(selected["base"], job["base"])
-        self.assertFalse((home / "ori-harness/audit").exists())
+        self.assertFalse((home / "ori/audit").exists())
         binding = git(repo, "config", "--local", "--get", "harness.project", check=False)
         self.assertEqual(binding.returncode, 1)
 
@@ -700,7 +700,7 @@ class Delegate(unittest.TestCase):
         ):
             self.call("run", "--mode", "edit", "--no-repo")
         paused = self.call("status")[0]
-        folder = Path(self.root / "ori-delegate" / paused["id"])
+        folder = Path(self.root / "ori/delegate" / paused["id"])
         self.assertNotIn("patch", self.call("status", paused["id"]))
         self.assertIn("patch", json.loads((folder / "job.json").read_text()))
 
@@ -722,7 +722,7 @@ class Delegate(unittest.TestCase):
         with patch.object(delegate.execution, "invoke", side_effect=edit):
             with self.assertRaisesRegex(CheckError, "quota"):
                 self.call("run", "--mode", "edit", "--no-repo")
-        job = next((self.root / "ori-delegate").iterdir()).name
+        job = next((self.root / "ori/delegate").iterdir()).name
         self.assertEqual(self.call("status", job)["status"], "paused")
         with patch.object(
             delegate.execution, "invoke", return_value=("done", {"tokens": {"output": 9}})
