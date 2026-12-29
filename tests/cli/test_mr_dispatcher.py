@@ -661,6 +661,27 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(row["agent"]["last_error"], "missing_thread")
         self.assertIn(receipt["discussion"], row["agent"]["error_detail"])
 
+    def test_full_coverage_with_open_findings_needs_no_report_or_retry(self):
+        self.entry = LocalProject(self.home, review="all")
+        item = self.lab.add(1, author=dict(id=1), target_tip="a")
+        token = self.review.start(1)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            submit_passes(self.review, token)
+        finding = dict(priority="high", attribution="introduced", body="finding")
+        publish(self.review, token, {"finding": finding})
+        snap = self.review.show(1, token)
+        done = self.review.complete(1, 20, token, snap["threads_at"])
+        self.assertIsNone(done["completion_note_id"])
+        self.assertFalse(plan.evaluate(*self.candidates())[0])
+        self.assertEqual(len(item["discussions"]), 1)
+        for reviews in (True, False):
+            row, = self.status(reviews=reviews)
+            agent = row["agent"]
+            self.assertEqual((agent["state"], agent["stage"], agent["open"]),
+                             ("findings", None, 1))
+            if not reviews:
+                self.assertEqual(row["next"], "fix")
+
     def test_done_worker_cannot_hide_a_missing_partial_report(self):
         self.entry = LocalProject(self.home, review="all")
         item = self.lab.add(1, author=dict(id=1), target_tip="a")

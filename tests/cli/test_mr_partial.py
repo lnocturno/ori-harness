@@ -409,6 +409,84 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(publication.publish_ready(self.review, 1, self.token), {})
         self.assertFalse(self.review.show(1, self.token)["publication_due"])
 
+    def second_report_due(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.confirm()
+        self.publish_batch()
+        old = self.item["discussions"][-1]
+        self.access["tests"].request("add", finding=dict(OBSERVATION, cause="missing test"))
+        self.confirm("tests-1", dict(finding=dict(priority="low", body="Missing test.")))
+        self.assertTrue(publication.publish_ready(self.review, 1, self.token)["note_due"])
+        return old
+
+    def test_relocation_recovers_the_replacement_after_a_lost_response(self):
+        old = self.second_report_due()
+        post = self.api.post_note
+
+        def lose(*args):
+            post(*args)
+            raise TimeoutError
+
+        with patch.object(self.api, "post_note", side_effect=lose), self.assertRaises(TimeoutError):
+            publication.publish_ready(self.review, 1, self.token)
+        discussions = self.item["discussions"]
+        self.assertIn(old, discussions)
+        replacement = discussions[-1]["notes"][0]
+        self.review.release(1, self.token)
+        self.assertTrue(self.start()["publication_due"])
+        with patch.object(self.api, "post_note", side_effect=AssertionError):
+            result = publication.publish_ready(self.review, 1, self.token)
+            self.assertEqual(result["status_note"], replacement["id"])
+            self.assertEqual(publication.publish_ready(self.review, 1, self.token), {})
+        self.assertEqual([d["status"] for d in discussions], ["open", "open", "comment"])
+        self.assertNotIn(old, discussions)
+
+    def test_relocation_keeps_the_old_note_until_readback(self):
+        old = self.second_report_due()
+        with (patch.object(self.api, "post_note", side_effect=lambda i, b: note(300, 1, body=b)),
+              self.assertRaisesRegex(ValueError, "replacement report not visible")):
+            publication.publish_ready(self.review, 1, self.token)
+        self.assertIn(old, self.item["discussions"])
+        self.assertTrue(self.review.show(1, self.token)["publication_due"])
+
+    def test_relocation_preserves_a_reply_that_arrives_during_the_post(self):
+        old = self.second_report_due()
+        post = self.api.post_note
+
+        def reply(*args):
+            old["status"] = "open"
+            old["notes"].append(note(500, 2, body="What changed?"))
+            return post(*args)
+
+        with patch.object(self.api, "post_note", side_effect=reply):
+            result = publication.publish_ready(self.review, 1, self.token)
+        self.assertIn(old, self.item["discussions"])
+        root, response = old["notes"]
+        self.assertIn("⚪ Устарело", root["body"])
+        self.assertNotIn("<!-- ori-mr-review:", root["body"])
+        self.assertEqual(response, note(500, 2, body="What changed?"))
+        self.assertEqual(self.item["discussions"][-1]["notes"][0]["id"], result["status_note"])
+
+    def test_failed_cleanup_retries_only_publication_before_omitting_the_report(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.confirm()
+        self.publish_batch()
+        self.record("code", "R-1")
+        self.record("tests")
+        self.issue()
+        self.record("series")
+        with patch.object(self.api, "delete_note", side_effect=TimeoutError), self.assertRaises(
+            TimeoutError
+        ):
+            self.complete()
+        self.review.release(1, self.token)
+        self.assertEqual(self.review.show(1)["reason"], "completion_pending")
+        self.assertEqual(self.start()["action"], "follow_up")
+        with patch.object(self.api, "post_note", side_effect=AssertionError):
+            self.assertIsNone(self.complete()["completion_note_id"])
+        self.assertFalse(self.review.show(1)["review_needed"])
+        self.assertEqual([d["status"] for d in self.item["discussions"]], ["open"])
+
     def test_lost_note_response_updates_only_the_existing_status(self):
         self.access["code"].request("add", finding=OBSERVATION)
         self.confirm()

@@ -199,6 +199,7 @@ class GitHubReadTest(unittest.TestCase):
 
     def test_uncertain_writes_are_never_replayed(self):
         for path, method, payload in (("issues/1/comments", "POST", {"body": "note"}),
+                                      ("issues/comments/20", "DELETE", {}),
                                       ("pulls/1", "PATCH", {"title": "title"}),
                                       ("graphql", "POST", {"query": RESOLVE})):
             timeout = subprocess.TimeoutExpired("gh", 120)
@@ -376,6 +377,32 @@ class GitHubReviewTest(unittest.TestCase):
         ])
         self.assertEqual(len(self.api.issues), 1)
         self.assertIn("— LLM Codex · `next`", self.api.issues[0]["body"])
+
+    @patch("ori.mr.forge.github.subprocess.run")
+    def test_gh_accepts_an_empty_delete_response(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stdout = ""
+        client = object.__new__(GitHub)
+        client.repo, client.prefix = Path("."), "repos/example/driver"
+        client.delete_note(1, 20)
+        self.assertEqual(run.call_args.args[0], [
+            "gh", "api", "--hostname", "github.com", "repos/example/driver/issues/comments/20",
+            "--method", "DELETE", "--input", "-",
+        ])
+
+    def test_another_discussion_moves_the_report_once(self):
+        self.ready()
+        self.assertEqual(self.finish()["completion_note_id"], 20)
+        human = dict(id=80, node_id="human", user=OTHER, body="Discussion", html_url="issue")
+        self.api.issues.append(human)
+        for _ in range(2):
+            self.ready(repeat=True)
+            self.assertEqual(self.finish()["completion_note_id"], 21)
+        self.assertEqual(self.api.issues[0], human)
+        self.assertEqual([row["id"] for row in self.api.issues], [80, 21])
+        self.assertEqual([path for path, _ in self.api.writes], [
+            "issues/1/comments", "issues/1/comments", "issues/comments/20",
+        ])
 
     def test_clean_status_recovers_after_lost_response(self):
         self.ready()
