@@ -41,7 +41,7 @@ def scopes(project, selectors):
     return {folder.name: selectors for folder in paths.projects()}
 
 
-def summaries(observations, selectors, run, origin, search, *, repair=False):
+def summaries(observations, selectors, run, origin, search, mr=None, *, repair=False):
     if observations:
         sql = """SELECT o.id, o.path, o.title, o.source,
                         coalesce(a.verdict,'pending') assessment, a.reason assessment_reason,
@@ -50,8 +50,8 @@ def summaries(observations, selectors, run, origin, search, *, repair=False):
                             finding_version
                  FROM observations o LEFT JOIN links l ON l.observation=o.id
                  LEFT JOIN findings f ON f.id=l.finding
-                 LEFT JOIN assessments a ON a.id=(
-                     SELECT max(id) FROM assessments WHERE observation=o.id)"""
+                 JOIN observation_state v ON v.id=o.id
+                 LEFT JOIN assessments a ON a.id=v.assessment"""
         key = "o.id"
     else:
         sql = """SELECT f.id, o.path, o.title, o.source, f.priority, f.status,
@@ -65,6 +65,10 @@ def summaries(observations, selectors, run, origin, search, *, repair=False):
             sql += "JOIN observations o ON o.id=f.origin"
         key = "f.id"
     where, params = [], []
+    if mr is not None:
+        where.append("""o.id IN (SELECT d.observation FROM review_decisions d
+                         JOIN review_samples s ON s.id=d.sample WHERE s.iid=?)""")
+        params.append(mr)
     if run or origin:
         terms = []
         if run:
@@ -98,8 +102,8 @@ def summaries(observations, selectors, run, origin, search, *, repair=False):
 
 
 def page(db, name, values, observations, run, origin, search, assessment, priority, closed,
-         bounds, *, repair=False):
-    sql, params = summaries(observations, values, run, origin, search, repair=repair)
+         bounds, mr=None, *, repair=False):
+    sql, params = summaries(observations, values, run, origin, search, mr, repair=repair)
     if search:
         db.create_function("fold", 1, str.casefold)
     filters = []
@@ -144,23 +148,70 @@ def page(db, name, values, observations, run, origin, search, assessment, priori
     return count, rows
 
 
+def measured_model(usage):
+    """The assignment model is a request, never proof of which model ran."""
+    if usage.get("model"):
+        return usage["model"]
+    models = usage.get("models") or []
+    return models[0] if len(models) == 1 else "unknown"
+
+
+def reviews(db, observations):
+    """Project the same revision and receipt history for a reviewer and a journal reader."""
+    rows = db.execute("""
+        SELECT h.observation,h.scope,h.iid,h.sample,h.version,h.base,h.head,h.decision,
+               h.discussion,h.root_note,h.verdict,a.id,a.verdict,a.reason,a.attribution,
+               a.evidence,a.duplicate_of
+        FROM review_history h LEFT JOIN assessments a ON a.id=h.assessment
+        WHERE h.observation IN (SELECT value FROM json_each(?))
+        ORDER BY h.observation,h.sample
+    """, (json.dumps(list(observations)),))
+    for row in rows:
+        number, scope, iid, sample, version, base, head = row[:7]
+        choice, discussion, root, verdict = row[7:11]
+        decision = json.loads(choice) if choice else dict(status="pending")
+        if root is not None:
+            # The receipt may have arrived after the claim was retired.
+            if decision["status"] == "confirmed":
+                decision.update(status="published", discussion=discussion)
+            decision.update(root_note=root, latest_verdict=verdict)
+        entry = dict(scope=scope, iid=iid, sample=sample, version=version,
+                     base=base, head=head, decision=decision)
+        if row[11]:
+            ident, action, reason, attribution, evidence, other = row[11:]
+            entry["assessment"] = dict(id=ident, verdict=action, reason=reason,
+                                       attribution=attribution, evidence=evidence,
+                                       duplicate_of=f"O-{other}" if other else None)
+        yield number, entry
+
+
 def expand(db, items, observations):
     selected = {int(item["id"][2:]): item for item in items}
     ids = json.dumps(list(selected))
     key = "o.id" if observations else "l.finding"
     by_obs = {}
+    effective = {}
     for row in db.execute(
-        f"""SELECT o.*, l.finding, f.origin, p.run, p.batch, p.report, p.imported AS complete,
-                   d.mr, d.thread, d.head
-            FROM observations o LEFT JOIN links l ON l.observation=o.id
+        f"""SELECT o.*, l.finding, f.origin, p.run, p.batch, p.imported AS complete,
+                   CASE WHEN o.source!='review' THEN p.report END report,
+                   p.executor, t.usage, d.mr, d.thread, d.head, v.assessment AS current_id
+            FROM observations o JOIN observation_state v ON v.id=o.id
+            LEFT JOIN links l ON l.observation=o.id
             LEFT JOIN findings f ON f.id=l.finding
             LEFT JOIN assignments p ON p.id=o.assignment
+            LEFT JOIN attempts t ON t.id=json_extract(o.provenance, '$.attempt')
             LEFT JOIN discussions d ON d.observation=o.id
             WHERE {key} IN (SELECT value FROM json_each(?)) ORDER BY o.id""", (ids,),
     ):
-        obs = {k: v for k, v in dict(row).items()
-               if k not in ("checkpoint", "provenance", "finding", "origin") and v is not None}
+        effective[row["id"]] = row["current_id"]
+        hidden = ("checkpoint", "provenance", "finding", "origin", "current_id")
+        obs = {k: v for k, v in dict(row).items() if k not in hidden and v is not None}
         obs.update(json.loads(row["provenance"]), id=f"O-{row['id']}", assessments=[])
+        if row["assignment"]:
+            usage = json.loads(obs.pop("usage", None) or "{}")
+            obs["actual_model"] = measured_model(usage)
+            if usage.get("agent"):
+                obs["agent"] = usage["agent"]
         if row["source"] == "review":
             obs["evidence"] = json.loads(row["evidence"])
         if observations:
@@ -174,7 +225,7 @@ def expand(db, items, observations):
             item["observations"].append(obs)
             if "mr" in obs:
                 item["discussions"].append({k: obs[k] for k in ("mr", "thread", "head", "base")})
-        by_obs[row["id"]] = obs
+        by_obs[row["id"]] = selected[row["id"]] if observations else obs
     for row in db.execute(
         """SELECT * FROM assessments WHERE observation IN (SELECT value FROM json_each(?))
            ORDER BY id""", (json.dumps(list(by_obs)),),
@@ -183,7 +234,12 @@ def expand(db, items, observations):
         decision["assessor"] = json.loads(row["assessor"])
         if row["duplicate_of"]:
             decision["duplicate_of"] = f"O-{row['duplicate_of']}"
-        by_obs[row["observation"]]["assessments"].append(decision)
+        obs = by_obs[row["observation"]]
+        obs["assessments"].append(decision)
+        if row["id"] == effective[row["observation"]]:
+            obs["effective_assessment"] = decision
+    for number, review in reviews(db, by_obs):
+        by_obs[number].setdefault("reviews", []).append(review)
     if observations:
         return
     for row in db.execute(
@@ -203,12 +259,13 @@ def expand(db, items, observations):
 
 def select(selectors, *, project=None, closed=False, titles_only=False, assessment=None,
            priority=None, run=None, window=None, origin=None, search=None, qualify=False,
-           require_run=True, repair=False):
+           require_run=True, mr=None, repair=False):
     require(run is None or store.text(run), "empty audit run ID")
     require(project is None or store.text(project), "empty project name")
     groups = scopes(project, selectors)
     keys = {v[0] for values in groups.values() for v in values if store.ID.fullmatch(v)}
-    observations = assessment is not None or "O" in keys
+    observations = (assessment is not None or "O" in keys or mr is not None
+                    or (origin == "review" and "F" not in keys))
     require(len(keys) <= 1 and not (observations and ("F" in keys or closed)),
             "query observations and findings separately")
     start, size = window or (0, None)
@@ -227,7 +284,7 @@ def select(selectors, *, project=None, closed=False, titles_only=False, assessme
                 require(not keys, f"no matching findings or observations in {name}")
                 continue
             if values:
-                sql, params = summaries(observations, values, run, None, None, repair=repair)
+                sql, params = summaries(observations, values, run, None, None, mr, repair=repair)
                 prefix = "O-" if observations else "F-"
                 known = [(prefix + str(r["id"]), r["path"]) for r in db.execute(sql, params)]
                 for v in values:
@@ -238,14 +295,15 @@ def select(selectors, *, project=None, closed=False, titles_only=False, assessme
                         matched.add(v)
             bounds = (max(0, start - total), size - len(items)) if window else None
             count, rows = page(db, name, values, observations, run, origin, search,
-                               assessment, priority, closed, bounds, repair=repair)
+                               assessment, priority, closed, bounds, mr, repair=repair)
             total += count
             if rows and not titles_only:
                 expand(db, rows, observations)
                 if repair and values:
                     roots = [v.rstrip("/") for v in values if not store.ID.fullmatch(v)]
                     rows = [r for r in rows if r["id"] in values or any(
-                        o["assessments"][-1]["verdict"] == "confirmed" and under(o["path"], roots)
+                        o.get("effective_assessment", {}).get("verdict") == "confirmed"
+                        and under(o["path"], roots)
                         for o in r["observations"])]
             if qualify:
                 for item in rows:

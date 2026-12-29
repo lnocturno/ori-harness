@@ -236,6 +236,7 @@ class Review(Claims):
             now = int(time.time())
             plan = dict(
                 action=action,
+                request_url=item["web_url"].rstrip("/"),
                 reviewed_from=since,
                 version=item["version"],
                 worker=worker or owner.get("worker"),

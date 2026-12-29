@@ -39,6 +39,14 @@ def display(result):
                            decision.get("priority"), decision["reason"],
                            decision.get("attribution"), decision.get("evidence")]
                 out.print(text("  ".join(v for v in details if v)))
+            for review in obs.get("reviews", []):
+                decision = review["decision"]
+                label = f"{review['scope']} #{review['iid']}  {review['base']}..{review['head']}"
+                out.print(text(label, "muted"))
+                fields = [review.get("assessment", {}).get("verdict"), decision["status"],
+                          decision.get("candidate"), decision.get("discussion"),
+                          decision.get("latest_verdict"), decision.get("reason")]
+                out.print(text("  ".join(str(v) for v in fields if v)))
         for event in row.get("history", []):
             if event["action"] in ("close", "reopen"):
                 out.print(text(f"{event['action']}  {event['reason']}"))

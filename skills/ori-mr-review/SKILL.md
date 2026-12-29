@@ -59,7 +59,7 @@ On resume, use saved reports even at the same SHA. Check `pending_publications`
 and `publication_due` under the current authority, including on a new push.
 Before resuming interrupted
 coverage, reconcile receipts and [assess outstanding observations](#independent-triage)
-from unfinished passes. Use `ori mr review journal IID --json` for history.
+from unfinished passes. Use `ori journal show --mr IID --json` for saved history.
 
 Follow the CLI's `next_action` after each operation that returns it.
 

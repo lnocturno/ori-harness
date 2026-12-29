@@ -142,8 +142,6 @@ def review_commands(monitor, review):
     promote = add("promote-full", "expand an incremental review to the full MR")
     promote.add_argument("iid", type=int)
     promote.add_argument("--token", required=True)
-    log = add("journal", "read the private MR finding history")
-    log.add_argument("iid", type=int)
     tasks = add("tasks", "prepare private assignments for the ready reviewer round")
     tasks.add_argument("iid", type=int)
     tasks.add_argument("--token", required=True)
@@ -309,8 +307,6 @@ def review_action(review, project, args):
     if args.command == "plan-passes":
         return review.review_passes(args.iid, args.token, scope=args.scope,
                                     extras=args.extra_reviewer)
-    if args.command == "journal":
-        return review.journal(args.iid)
     if args.command == "tasks":
         if args.run:
             return mr_tasks.run_external(review, args.iid, args.token, args.run)

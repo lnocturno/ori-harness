@@ -95,7 +95,12 @@ def close(db, plan, assignment, actor, closures, current):
             """SELECT max(h.id) FROM finding_history h JOIN findings f ON f.id=h.finding
                WHERE f.id=? AND f.status='open'""", (journal.number(key, "F"),),
         ).fetchone()
-        if row[0] and row[0] == plan.get("versions", {}).get(key):
+        decisions = {f"O-{obs}": decision for obs, decision in db.execute(
+            """SELECT v.id, v.assessment FROM links l JOIN observation_state v
+               ON v.id=l.observation WHERE l.finding=?""", (journal.number(key, "F"),),
+        )}
+        expected = plan.get("versions", {}).get(key)
+        if row[0] and dict(history=row[0], assessments=decisions) == expected:
             journal.transition(db, key, "close", reason, actor=actor, assignment=assignment)
             status[key] = "close"
         else:
