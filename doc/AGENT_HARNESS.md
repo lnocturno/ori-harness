@@ -112,7 +112,8 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/review/plan.py](../ori/mr/review/plan.py) | Selects review actions, shared file rounds and the Threads retry limit, dispatchable slots and final outcomes. |
 | [Review planner](../ori/mr/review/planner.py) | Pins each slot to a role, revision, scope and executor and starts [investigation attempts](../ori/investigation/runner.py). |
 | [ori/mr/status.py](../ori/mr/status.py), [ori/mr/table.py](../ori/mr/table.py) | Show review progress and [dispatcher activity](../ori/mr/activity.py). Both status views use the [dispatcher plan](../ori/mr/dispatcher/plan.py) and [queue](../ori/mr/dispatcher/queue.py) to distinguish activity, dependencies and manual actions. |
-| [Review history](../ori/mr/review/history.py) and [statistics](../ori/mr/review/stats.py) | Retain compact pass and publication evidence and summarize it with dispatcher outcomes for [`ori mr review stats`](MR_MONITOR.md#review-statistics). |
+| [Review history](../ori/mr/review/history.py) | Records review plans, publication labels and discussion verdicts. |
+| [Journal reports](../ori/journal/stats.py) | [Local status and statistics](JOURNAL.md#status-and-statistics) summarize current observations, unique causes and measured attempts. [Dispatcher activity](../ori/mr/activity.py) supplies separate worker totals. |
 | [ori/mr/chats.py](../ori/mr/chats.py) | Record one local development chat per account and request after confirmed publication. |
 | [ori/mr/fix.py](../ori/mr/fix.py) | Inspect agent threads and guard author replies, deferrals and pushes. [ori-mr-fix](../skills/ori-mr-fix/SKILL.md) owns investigation, planning and application for one request. |
 | [ori/mr/stacks.py](../ori/mr/stacks.py) | Select stacks and editable branches for [ori-mr-autofix](../skills/ori-mr-autofix/SKILL.md), which delegates each stack to one executor for author decisions and parent-first publication. |
