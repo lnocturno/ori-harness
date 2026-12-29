@@ -282,7 +282,7 @@ that respond to findings to use `ori mr fix`. Setup installs `$ori-mr-autofix`
 alongside the interactive `$ori-mr-fix`. Use `ori mr publish submit` to
 publish a checked plan.
 
-The MR journal requires schema 6. Before replacing a previous installation,
+The MR journal requires schema 7. Before replacing a previous installation,
 drain workers, reconcile pending writes and archive the complete
 `ori-mr-monitor` state directory. Keep that archive private. Begin with a
 fresh journal and queue, then establish a new baseline. Previous discussion

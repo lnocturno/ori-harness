@@ -237,7 +237,7 @@ $ori-mr-review !123 drafts only
 Use `#` for GitHub and `!` for GitLab, or supply the full URL. Drafts read
 the pinned change and discussions without claiming work or posting feedback.
 For a current ready request, **invoking the skill without `drafts only`
-authorizes posting confirmed findings and a completion note when clear**.
+authorizes posting confirmed findings and maintaining one current report**.
 A general review request defaults to drafts. Replies and resolutions each
 need separate or standing authorization. Approval and merging stay with humans.
 
@@ -263,8 +263,9 @@ scope, evidence and limits in the [effective report language](PROJECTS.md#choose
 The [monitor](MR_MONITOR.md) tracks posted findings and completion per
 revision. Each finding explains the trigger and impact, carries priority
 and likelihood and includes verified reviewer model IDs when available.
-The completion note identifies the reviewed version when all registered
-agent threads are clear.
+A report follows findings published before coverage is complete. It stays
+visible for partial coverage. After full coverage, only the findings remain
+until the last open agent thread closes and a follow-up posts the clean result.
 
 ### Respond to an agent finding
 

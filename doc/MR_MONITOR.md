@@ -141,8 +141,8 @@ and native forge references.
   The table aligns elapsed times and open thread counts across projects.
   A yellow `● 2` means two unresolved agent threads, including any from
   prior revisions. The count disappears when all threads are closed.
-  A complete review can leave findings for the author. Check **Next**
-  for the recommended action. Partial coverage calls for inspection even
+  The Findings label already has a dot, so the count appears on its own.
+  Check **Next** for the recommended action. Partial coverage calls for inspection even
   when all threads are closed. Disabled scheduling still allows manual review.
 - **Human** shows approval and the open human thread count independently.
   An open discussion counts once by its root. Only a root from your
@@ -273,37 +273,42 @@ summary counts each visible request once and omits empty categories.
 The dispatch result describes scheduling. Individual attempts may still
 fail. Open findings counts outstanding agent threads across visible requests.
 
-- **Status** reports progress independently of open findings. Cyan Queued
-  awaits dispatch. Waiting indicates a dependency. Running and Starting
-  are bold blue. Yellow Retry means another attempt is due. Green Complete
-  means the checks finished and the report is confirmed. Orange `! Partial`
-  means the review finished with gaps. Syncing waits for an inventory at least
+- **Status** shows progress and the final outcome. Cyan Queued awaits
+  dispatch. Waiting indicates a dependency. Running and Starting are bold
+  blue. Yellow Retry means another attempt is due. After full coverage,
+  green `✓ Clean` means no open agent findings and yellow `● Findings`
+  means some remain. Orange `! Partial` takes precedence for any gaps.
+  Syncing waits for an inventory at least
   as recent as the local review. Red Error marks an inventory failure.
   The current or next stage shares the state's color, as in
-  `↻ Running Series` or `↻ Retry Delta`. Full and Delta come from the
+  `↻ Running Series` or `↻ Retry Threads`. Full and Series come from the
   review plan. A changed target may require a new full review. Series
   can proceed after a waived check. Autofix means the stack must be free
   before review. Releasing waits for the previous revision's claim.
-  Follow up checks discussions or restores a missing report, including
-  on a revision with open findings. `Threads 2/4` counts interrupted
-  Threads runs on this revision. Series has no such limit.
+  Follow up checks discussions or reconciles a missing report.
   A dim timer at the right edge of Status shows time in the current
-  phase, including time since a Complete or Partial review. For unscheduled
+  phase, including time since a Clean, Findings or Partial review. For unscheduled
   requests the clock starts with the first cached observation of the
   relevant revision or discussion. The timer stays blank for dependency
   waits and other states with no known start time.
 - **Open** counts outstanding agent threads. Zero is green, positive
   counts are yellow and a dash indicates unavailable data.
-- **Code**, **Tests**, **Kernel**, **Series**, **Delta** and **Threads** show
-  a green ✓ for a complete report, an orange ! for gaps, a red ✗ for an
-  interrupted reviewer, a blue ↻ for a confirmed live reviewer, · for a
-  pending report and — for an unassigned role. Narrow tables pack these
-  marks in the order shown below the table. Below 100 columns the table
-  omits author and age. Both JSON views expose `agent.state`,
-  `agent.stage` and the `running` flag on each role.
+- **Code**, **Tests**, **Kernel**, **Series** and **Threads** show
+  a green ✓ for a complete report, an orange ! for gaps, a blue ↻ for a
+  confirmed live reviewer, · for a pending report and — for an unassigned
+  role. The counter shows interruptions in this plan. Yellow `✗2/6`
+  leaves four attempts. Orange `✗5/6` leaves one. Red `✗6/6` has exhausted
+  the limit and red `✗1` indicates an early waiver after one interruption.
+  Series uses its remaining allocation. Threads displays only the count
+  while retrying at or beyond its soft limit, for example `✗4`.
+  A resumed reviewer shows `↻2/6` and a successful one shows `✓2`.
+  Narrow tables pack just the symbols in the order shown below the table.
+  Request details retain the counters. Below 100 columns the table omits
+  author and age. Both JSON views expose `agent.state`, `agent.stage`,
+  `agent.interruptions` and the `running` and `waived` flags on each role.
   Only a terminal event from the assigned reviewer can mark that role
   interrupted. An accepted report takes precedence. A muted ✓ marks a completed pass
-  from the last full review. These marks persist across successive deltas
+  from the last full review. These marks persist across successive pushes
   until the next full review. Request details list previous roles separately
   and JSON exposes them in `agent.previous_roles`. A check mark says nothing
   about whether the pass found problems.
@@ -441,13 +446,11 @@ On a reviewed diff, a reply, edit, resolution or reopening in a registered
 agent thread sets `review_needed` with `action: follow_up`. The chat checks
 the changed discussions without repeating the code review. If the monitor
 observes a closure and then a reopening, the reopened thread gets a new
-`seen_at` even when its text is unchanged. System notes alone do not schedule work. A missing completion
-note on a reviewed diff also requests a follow-up, including when
-findings are still open. The monitor verifies that the recorded note is still visible
-with its marker, restoring a deleted note without repeating the code passes.
-After a repeat at the same revision, the monitor updates its existing
-completion note when scope, coverage or reviewers change. A lost write
-response leaves a pending follow-up that checks the visible text first.
+`seen_at` even when its text is unchanged. System notes alone do not schedule work.
+A missing required report or an interrupted final publication requests a
+follow-up without repeating code passes. The checkpoint records intentional
+omission only after cleanup succeeds. Closing the last agent thread can
+then trigger a clean report.
 Human-owned threads do not schedule work. By default, the user's
 own MRs are visible with reason `own_mr`. To queue them alongside colleagues'
 MRs, set `review = "all"` in the registry or pass `--include-own`. Enable
@@ -539,7 +542,7 @@ private decision. Use `publish-ready IID --token TOKEN` for delivery.
 Refresh after each publication. A changed inventory, outstanding rechecks
 or uncertain delivery blocks new findings. If delivery returns `note_due`,
 finish the batch before calling `publish-ready` with no confirmed finding
-waiting. This writes a single report after the threads.
+waiting. This places the progress report after the published threads.
 
 The `finding` object contains priority, unsigned `body`, optional attribution,
 likelihood and boolean `blocker` and `test` flags. The shared formatter writes
@@ -661,15 +664,26 @@ review. A new revision starts a fresh count. Accepted reports remain in
 `completed_roles`. A role in `waived_roles` contributes no file coverage
 or verdicts and no longer blocks completion.
 
-- A full review needs Tests and Code before Series. Markdown-only changes
-  require Tests and Series. A kernel review also requests Kernel. If one
-  production reviewer stops, Tests and the other production report let
-  Series proceed. Keep retrying Series alone until it reports.
-- On a repeat with open agent threads, run Threads and Delta. A Threads
-  report suffices after Delta stops. Retry missing passes until Threads
-  reports or four actual Threads attempts end without a report. Then
-  reconcile the journal and leave unverified threads open. Without a
-  Threads assignment, Delta remains mandatory.
+- Each revision has six file rounds. Code, Tests and optional Kernel run
+  together for at most three rounds. Each batch costs one round on its
+  first accepted report or confirmed interruption. The journal persists
+  `first_rounds` across claims. Keep accepted results and wait for running
+  reviewers. Start Series after Tests and either Code or Kernel report.
+  Markdown-only changes require Tests alone. After three first rounds,
+  send Series the gaps even if no reviewer reported. One, two or three
+  first rounds leave five, four or three Series attempts respectively.
+  The first Series dispatch costs its own round even within one chat.
+- Threads accompanies either file round when there are open registered
+  discussions to inspect. Replies can also require Threads alone. Never
+  schedule a check just because a new finding was published. Count every
+  interrupted Threads attempt, including parallel ones. Keep retrying with
+  pending file work. Once it ends, stop at three total interruptions.
+  Four joint failures followed by successful file coverage require no
+  extra Threads attempt. Leave unverified discussions open.
+- Retry the initial Series independently of Threads. After an accepted
+  Series, a successful Threads pass can finish an update with a stopped
+  Series and partial coverage. Otherwise updates have six Series rounds.
+  Explicit skips and waived roles leave coverage gaps.
 - A lost coordinator leaves recorded evidence in the journal. The next
   coordinator resumes at `next_action`. A `reconcile` result still requires
   current discussions, authorized writes and decisions on all candidates.
@@ -686,26 +700,24 @@ an explicit independent skip even when another role reviewed that path.
 The `series` pass accounts for every assigned path independently.
 `series_coverage` exposes its skips even if the first round read the
 same files. Detailed paths and reasons stay in local reports.
-Only open agent discussions at planning time require a `threads` pass.
-With none, a standard incremental review dispatches `delta` alone. Late
-reopenings go to `recheck_threads` without changing the saved assignments.
-An incremental plan includes the update's paths and `carried_paths` with
-the previous reasons. A skip in either full-review round carries over even
-when the other round read the file. A carried path still belongs to the
-current MR and requires its full current base-to-head change. One complete
-delta review of that range clears the gap. The delta reviewer reports
-coverage for this combined inventory. Outstanding paths survive later
-pushes, including empty amends, until examined or removed from the series.
+
+The journal tracks the last accepted Series separately from the latest
+completed review. An update compares against that Series even across
+several interrupted pushes. Include `carried_paths` from incomplete checks
+and examine their entire current base-to-head change. A skip from either
+round survives empty amends until examined or removed. If a push arrives
+after the first round but before Series succeeds, review the entire current
+series along with the update. Without a usable first round, plan a new full
+review. With no open discussions, an update needs only Series.
 
 After any [interruption](../skills/ori-mr-review/SKILL.md#interrupted-reviews),
 the journal retains individual observations and accepted passes. Check
 `publication_due` before dispatch. With publication authority, independently
 verified findings can be delivered before the last pass. Only a confirmed
 delivery starts a progress report. The next coordinator can recover a lost
-response by marker and finish the batch before dispatch. Reuse that report
-as new rounds start and results arrive. Never infer authorization from a
-retry. Once the claim is released or
-expires, `start` and `next` resume an `unfinished` review of the same revision
+response by marker and finish the batch before dispatch. Never infer
+authorization from a retry. Once the claim is released or expires,
+`start` and `next` resume an `unfinished` review of the same revision
 with its saved results and decisions. Dispatch only `ready_roles`. A pass
 that still needs a report runs from the beginning. When no roles remain
 pending, continue with reconciliation.
@@ -724,18 +736,34 @@ and acknowledges inspected discussions with
 `complete IID VERSION_ID --token TOKEN --threads-at THREADS_AT`, taking
 `threads_at` from `show`. The claim records the review scope and previous head.
 Use `promote-full IID --token TOKEN` before expanding an incremental assignment
-to a full review. Both platforms use one Markdown table per revision
-and target. Completion updates the same report even with no new findings.
-An unchanged report produces no write. After a push, the next authorized
-`publish-ready` or `complete` can mark an untouched, owned progress report
-as superseded. Reading status never edits the forge.
+to a full review. Each MR or PR has at most one current report.
+
+| Review state | Public report |
+|---|---|
+| In progress, no confirmed publication on this revision | None |
+| In progress, at least one finding published on this revision | 🟡 In progress |
+| Finished with gaps, with or without findings | 🟠 Partially completed |
+| Full coverage, open agent findings | Only the findings remain |
+| Full coverage, no open agent findings | 🟢 Completed |
+
+Only authorized `publish-ready` and `complete` calls maintain the report.
+After a push they retire the old revision's report even if the new one
+needs no table. A new revision or new discussion activity moves the table
+to the end at publication time. The CLI confirms the replacement before
+retiring its predecessor. Otherwise it updates changed text in place and
+skips identical writes. A retry finds a posted replacement by its marker.
+
+The CLI leaves other authors' comments and manual edits untouched.
+It deletes its own obsolete reports without replies. A report with
+replies keeps its discussion under a short ⚪ Superseded heading.
+Reading status and taking a claim never change public comments.
 
 | Report | Meaning |
 |---|---|
-| Header | 🟡 In progress, 🟠 partial, 📝 completed with open findings, 🟢 completed without open findings or ⚪ superseded. |
 | Checks | ✅ Accepted, ⚠️ incomplete coverage, ❌ interrupted, 🔵 observed running at publication or ⏳ waiting. |
 | Threads | Verification and actual closures are independent. Closing a discussion cannot prove a fix. |
-| Delta | Counts only confirmed publications attributed to this revision's Delta. |
+| Series | Describes the check. Publication counts appear only under Findings. |
+| Outcome | An empty comparison identifies whether the entire diff or just the latest update was empty. |
 | Findings | Lists open agent threads once. Shows the publication count for this revision when the two sets differ. |
 | Next | 🔄 identifies retries. Only dispatcher claims announce automatic retries. A terminal gap calls for manual review. |
 
@@ -743,12 +771,15 @@ File counts, private skip reasons and interruption codes stay local. The
 footer lists verified models, including those observed on interrupted
 attempts. An unknown model contributes no ID.
 
-The checkpoint and dispatcher receipt distinguish `completeness=complete`
-from `partial`. Missing reports, explicit file skips and unverified thread
+The checkpoint records coverage as `complete` or `partial`. Completion and
+the dispatcher also report `outcome` as `clean`, `findings` or `partial`.
+Signed roots from the reviewer account count toward the outcome even
+without a local receipt. Only registered roots can be edited or resolved
+by the coordinator. Missing reports, explicit file skips and unverified thread
 checks make the result partial. A completed partial review ends automatic
 retries on this revision.
 New discussions can still require follow-up. The next push includes
-outstanding paths from the previous review, including a missing Delta.
+outstanding paths from the previous review, including a missing Series report.
 Approval stays with the human reviewer.
 
 ## Review statistics
@@ -765,7 +796,7 @@ if that inventory is missing. Closed requests remain in the statistics.
   dispatcher turns, including retries. Errors exclude policy stops.
 - **Reports** and **Candidates** count accepted results, including manual
   reviews and unfinished plans. Resuming a plan reuses its results.
-  A fresh review creates a new plan. Follow-ups only update discussions.
+  A fresh review creates a new plan. Discussion-only checks preserve accepted file evidence.
 - **Published** counts confirmed discussions once overall. At completion each
   contributing role gets credit once per discussion, including duplicates of
   another candidate. **Solo** requires one current role and no other role
@@ -792,7 +823,7 @@ repository and reviewer account. Writers for one request share a file lock
 under `reviews.sqlite3.locks/`. Remote calls release the SQLite writer slot
 so other reviews can progress.
 
-The monitor creates schema 6 in an empty database and refuses any other
+The monitor creates schema 7 in an empty database and refuses any other
 schema without changing it. Keep a journal with pending publications or
 thread history intact. Reconcile outstanding work before switching journals.
 A fresh journal needs a first poll to establish its baseline and has no
