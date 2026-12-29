@@ -682,6 +682,29 @@ class StatusOrderTest(unittest.TestCase):
         self.assertRegex(result.get(), r"Started  .* · 20m")
         self.assertEqual(row["agent"]["last_error"], reason)
 
+    def test_review_clocks_align_inside_status_across_projects(self):
+        complete = self.row(1, "complete", since=1)
+        partial = self.row(2, "partial", since=181)
+        running = self.row(3, "running", since=541)
+        running["agent"]["stage"] = "full"
+        for row in (complete, partial, running):
+            row.update(created_at=None, author=dict(id=1, username="alice"))
+            row["agent"].update(failed=0, last_error=None, roles=[])
+        groups = [self.group("app", complete, partial), self.group("lib", running)]
+        out = console()
+        for width, checks in ((80, "Checks"), (160, "Code")):
+            out.width = width
+            with out.capture() as result:
+                mr_table.reviews(out, dict(observed_at=601, projects=groups, last_round=None))
+            output = result.get()
+            self.assertNotIn("In state", output)
+            header = next(line for line in output.splitlines() if "Status" in line)
+            status = slice(header.index("Status"), header.index(checks))
+            cells = [line[status].rstrip() for line in output.splitlines() if "!" in line]
+            self.assertEqual([" ".join(cell.split()) for cell in cells],
+                             ["✓ Complete 10m", "! Partial 7m", "↻ Running Full 1m"])
+            self.assertEqual(len({len(cell) for cell in cells}), 1)
+
     def test_personal_clocks_and_findings_do_not_depend_on_terminal_width(self):
         for state, label in [("draft", "Draft"), ("disabled", "Disabled"),
                              ("complete", "✓ Complete"), ("partial", "! Partial"),
@@ -719,6 +742,22 @@ class StatusOrderTest(unittest.TestCase):
             self.assertEqual(first.index("●"), third.index("● 12"))
             self.assertIn("◷ Waiting Autofix", third)
             self.assertLessEqual(max(map(len, output.splitlines())), width)
+
+    def test_autofix_clocks_align_across_projects_and_keep_the_worker_link(self):
+        url = "codex://threads/worker"
+        running, published, waiting = [self.row(i, "complete") for i in (1, 2, 3)]
+        running["autofix"].update(state="running", since=181, chat_url=url)
+        published["autofix"].update(state="published", since=1)
+        waiting["autofix"].update(state="wait_review", since=1)
+        groups = [self.group("app", running), self.group("lib", published, waiting)]
+        for width in (110, 180):
+            output = render(groups, width=width, now=601, color=False, links=False)
+            first, second, third = [line for line in output.splitlines() if "Change" in line]
+            self.assertEqual(first.index("7m"), second.index("10m") + 1)
+            self.assertIn("◷ Waiting Review", third)
+            self.assertNotIn("10m", third)
+        rich = render(groups, width=180, now=601, color=True, links=True)
+        self.assertRegex("".join(labels(rich, url)), r"^↗ Running +7m$")
 
     def test_dependency_age_is_not_a_wait_timer(self):
         row = dict(self.row(483, "waiting", since=1), created_at=None,
