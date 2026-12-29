@@ -118,20 +118,21 @@ deleted. A repair starts from the registered branch.
 The [project journal](JOURNAL.md) also accepts direct entries and deferred
 review findings. Audit assignments have a restricted view of that journal.
 
-In the audit workspace, the auditor pipes each description to
-`ori journal add PATH --title 'short heading'`. The path identifies a
-related tracked file. The controller collects these records on completion
-or interruption. It saves the final answer separately as the report.
+For every assignment command use the private file in the prompt as
+`$FILE`. The auditor pipes each description to
+`ori journal --assignment "$FILE" add PATH --title 'short heading'`.
+The path identifies a related tracked file. The controller collects valid
+observations on status, completion, interruption and recovery. It saves
+the final answer separately and lists damaged checkpoints by file name.
 
-For duplicate checks the auditor sees the project's observations at launch except those
-linked to closed findings
-and its own earlier rounds. `--blind` hides the launch snapshot. Other
-executors' new findings and later decisions stay out of this view.
+The auditor sees open observations at launch and the results of its own
+earlier rounds. `--blind` hides the launch snapshot. The snapshot excludes
+other executors' new findings and decisions made after launch.
 
-- `ori journal list PATH` lists titles under a file or directory.
-- `ori journal search TEXT` matches a literal substring of the path, title
-  or description, ignoring case.
-- `ori journal show O-42` returns the original text and any short
+- `ori journal --assignment "$FILE" list PATH` lists titles under a file or directory.
+- `ori journal --assignment "$FILE" search TEXT` matches a literal substring of the path,
+  title or description, ignoring case.
+- `ori journal --assignment "$FILE" show O-42` returns the original text and any short
   rejection reason saved at launch.
 
 Assessors and editors read their assigned findings. Pages default to 20
@@ -172,9 +173,9 @@ One assessor handles each project and source audit, regardless of size.
 It chooses the order and saves decisions individually or in batches.
 
 ```sh
-ori journal show --remaining --limit 8
-ori journal assess O-42 confirmed --priority high --reason 'The default setup fails for new users.'
-ori journal assess - <<'EOF'
+ori journal --assignment "$FILE" show --remaining --limit 8
+ori journal --assignment "$FILE" assess O-42 confirmed --priority high --reason 'The default setup fails for new users.'
+ori journal --assignment "$FILE" assess - <<'EOF'
 O-43 rejected The default configuration already checks this.
 O-44 pending The referenced build configuration is missing.
 O-45 confirmed low The workaround is documented and only affects an optional build.
@@ -215,14 +216,14 @@ ori audit fix run --run "$AUDIT_ID" --executor kimi
 ori audit fix status "$FIX_ID" --reports
 ```
 
-The editor checks `ori journal show` against the current registered base
+The editor checks `ori journal --assignment "$FILE" show` against the current registered base
 in a private checkout. It prepares its own commits. The controller transfers
 them unchanged to a new local branch per project. Checks, review, publication
 and integration are separate. Submodule findings in `context_only` stay open.
 
 **Preparing a fix leaves the finding open.** After integration, run repair
 again. Only an issue already resolved, obsolete or incorrect on the unedited
-base qualifies for `ori journal close F-ID --reason '...'` inside the assignment.
+base qualifies for `ori journal --assignment "$FILE" close F-ID --reason '...'` inside the assignment.
 The successful attempt's closures apply if the base, registration and
 finding still match. Inspect `findings` for actual outcomes.
 

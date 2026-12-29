@@ -121,7 +121,7 @@ Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 | `ori/projects/PROJECT/runs/KIND/ID/` | Audit, assessment and repair plans, reports and unfinished workspaces |
 | `ori/reviews.sqlite3` | Review plans, checkpoints and publication receipts |
 | `ori/dispatcher.sqlite3` | Dispatcher tasks and their outcomes |
-| `ori/review-tasks/` | Private reviewer assignments |
+| `ori/review-tasks/` | Private reviewer snapshots, grants and staged observations |
 | `ori/projects/PROJECT/check/SHA/` | Project check reports, logs and possible source packs for recovery |
 | `ori/projects/PROJECT/osak/SHA/` | Analyzer reports and invocation archives |
 
