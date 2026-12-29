@@ -127,7 +127,8 @@ class TwoVersionReview(unittest.TestCase):
             config.parent.mkdir()
             config.write_text(f'[projects.app]\nrepository = "{root}/app"\nreview = "others"\n')
             env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
-                       XDG_CONFIG_HOME=temp, XDG_STATE_HOME=str(root / "state"))
+                       XDG_CONFIG_HOME=temp, XDG_CACHE_HOME=str(root / "cache"),
+                       XDG_STATE_HOME=str(root / "state"))
 
             def run(args, payload=None):
                 out = subprocess.check_output(

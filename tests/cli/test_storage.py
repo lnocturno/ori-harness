@@ -10,12 +10,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ori import cli
+from ori.project import registry
+from ori.storage import paths
 
 
 class LocalStorage(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(self.home / "cache"),
+                                     XDG_CONFIG_HOME=str(self.home / "config"),
                                      XDG_STATE_HOME=str(self.home)))
 
     def inspect(self, *args):
@@ -34,6 +37,43 @@ class LocalStorage(unittest.TestCase):
         result = self.inspect()
         self.assertEqual(result["bytes"], (db.stat().st_blocks + wal.stat().st_blocks) * 512)
         self.assertIn(str(db), [item["path"] for item in result["stores"]])
+
+    def test_registry_and_dispatcher_preview_leave_no_state(self):
+        self.assertEqual(registry.load().projects, {})
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["mr", "dispatcher", "plan", "--json"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["launch"], [])
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_skip_inventory_below_a_linked_cache_root(self):
+        target = self.home / "other"
+        (target / "cache/projects/app").mkdir(parents=True)
+        (self.home / "cache").mkdir()
+        (self.home / "cache/ori").symlink_to(target)
+        self.assertEqual(list(paths.projects(cached=True)), [])
+
+    def test_coincident_roots_keep_disposable_cache_separate(self):
+        with patch.dict(os.environ, XDG_CACHE_HOME=str(self.home)):
+            inventory = paths.inventory("one").parent
+            self.assertFalse(paths.project("one").is_relative_to(inventory))
+            self.assertFalse(inventory.is_relative_to(paths.project("one")))
+
+    def test_inventory_filter_measures_only_the_selected_cache_and_side_files(self):
+        cache = self.home / "cache/ori/cache/projects"
+        for name in ("one", "two"):
+            folder = cache / name
+            folder.mkdir(parents=True)
+            (folder / "inventory.sqlite3").write_bytes(b"fixture")
+        (cache / "link").symlink_to(cache / "one")
+        db = cache / "one/inventory.sqlite3"
+        wal = db.with_suffix(".sqlite3-wal")
+        wal.write_bytes(b"fixture")
+        self.assertEqual(len([s for s in self.inspect()["stores"] if s["group"] == "Cache"]), 2)
+        result = self.inspect("--project", "one")
+        row, = result["stores"]
+        self.assertEqual(row["path"], str(db))
+        self.assertEqual(result["bytes"], (db.stat().st_blocks + wal.stat().st_blocks) * 512)
+        self.assertFalse((self.home / "ori").exists())
 
     def test_unique_blocks_in_current_run_folders_and_project_filter(self):
         def run(root, name):
