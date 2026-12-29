@@ -170,7 +170,8 @@ class GitHub(ReviewSnapshots):
         )
         if result.returncode:
             raise ValueError(result.stderr.strip() or f"GitHub request failed for {path}")
-        return json.loads(result.stdout)
+        if method != "DELETE":
+            return json.loads(result.stdout)
 
     def pages(self, path, field=None):
         sep = "&" if "?" in path else "?"
@@ -461,6 +462,9 @@ class GitHub(ReviewSnapshots):
     def edit_note(self, iid, note_id, body):
         return public_note(self.api(f"{self.prefix}/issues/comments/{note_id}",
                                     payload={"body": body}, method="PATCH"))
+
+    def delete_note(self, iid, note_id):
+        self.api(f"{self.prefix}/issues/comments/{note_id}", payload={}, method="DELETE")
 
     def reply(self, iid, discussion_id, body):
         return self.threads.reply(iid, discussion_id, body)

@@ -193,6 +193,9 @@ class GitLab(ReviewSnapshots):
         note = self.post(f"{self.mrs}/{iid}/notes/{note_id}", {"body": body}, method="PUT")
         return note_item(note)
 
+    def delete_note(self, iid, note_id):
+        self.post(f"{self.mrs}/{iid}/notes/{note_id}", {}, method="DELETE")
+
     def placement(self, anchor, refs, patches):
         position = locate(anchor, refs, patches, self.repo) if anchor is not None else None
         return position, None if position else anchor
@@ -242,7 +245,8 @@ class GitLab(ReviewSnapshots):
             input=json.dumps(payload).encode(),
             timeout=30,
         )
-        return json.loads(output)
+        if method != "DELETE":
+            return json.loads(output)
 
     def read(self, iid):
         return self.metadata(iid, self.get(f"{self.mrs}/{iid}"))
