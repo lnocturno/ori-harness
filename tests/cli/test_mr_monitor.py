@@ -23,7 +23,7 @@ from ori.mr.review import publication, tasks
 from ori.mr.review.messages import Messages
 from ori.mr.review.session import CLAIM_SECONDS, Review
 from ori.mr.state import digest
-from ori.mr.status import fill
+from ori.mr.status import View, fill
 from ori.project.registry import LocalProject
 from tests.cli.mr_database import assess, journal, submit, transport
 from tests.fixture_projects import fixture
@@ -39,7 +39,7 @@ def queue_view(review):
     group = dict(errors=[])
     entry = LocalProject(Path.cwd(), review="all")
     fill(group, review.state, fetch(review.api, "app", everyone=True), entry, fixture("app"),
-         Mock(reviews=True, iid=1), {})
+         View(reviews=True, iid=1), {})
     return group["merge_requests"][0]["review"]
 
 

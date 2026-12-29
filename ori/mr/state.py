@@ -21,9 +21,9 @@ def writer(project):
 
 
 @contextmanager
-def reader(project):
+def reader(project, *, timeout=30):
     """Read a consistent view without creating a project directory or any locks."""
-    with database.connect(project) as db:
+    with database.connect(project, timeout=timeout) as db:
         if db is not None:
             db.row_factory = None
             yield db
