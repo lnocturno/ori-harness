@@ -130,6 +130,22 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertEqual(row["agent"]["state"], "complete")
         self.assertEqual(row["agent"]["open"], 2)
 
+    def test_queue_clocks_survive_refresh_and_change_with_their_inputs(self):
+        api = FakeGitLab()
+        item = api.add(1)
+        with patch("ori.mr.inventory.time.time", return_value=100):
+            first = fetch(api, everyone=True)
+        item["ci"] = dict(commit="b", current=True, state="failed", url="ci")
+        with patch("ori.mr.inventory.time.time", return_value=200):
+            second = fetch(api, everyone=True, previous=first)
+        self.assertEqual(second["requests"][0]["observed_since"],
+                         dict(revision=100, discussions=100, dependency=200))
+        item["version"] = dict(item["version"], id=21, head="next")
+        with patch("ori.mr.inventory.time.time", return_value=300):
+            third = fetch(api, everyone=True, previous=second)
+        self.assertEqual(third["requests"][0]["observed_since"],
+                         dict(revision=300, discussions=300, dependency=300))
+
     def test_changes_to_registered_discussions_need_follow_up(self):
         self.complete()
         self.db.execute("INSERT INTO agent_threads VALUES (?, 1, '5', 5)", (self.api.scope,))
@@ -529,6 +545,34 @@ class StatusOrderTest(unittest.TestCase):
             self.assertIn(label, plain)
         self.assertNotIn("\033", plain)
 
+    def test_complete_with_open_findings_never_suggests_merge(self):
+        row = dict(self.row(1, "complete", approved=True), ci=None, synthetic_ci=None,
+                   needs_rebase=False)
+        row["agent"]["open"] = 1
+        self.assertEqual(mr_status.next_step(row), "fix")
+        row["agent"]["open"] = 0
+        self.assertEqual(mr_status.next_step(row), "merge")
+
+    def test_review_colors_and_packed_checks_keep_the_thread_limit_separate(self):
+        self.assertEqual([mr_table.open_count(n).style for n in (None, 0, 7)],
+                         ["muted", "ready", "warning"])
+        self.assertEqual([mr_table.failed_count(dict(attempts=9, failed=n)).style
+                          for n in (0, 1, 3, 4)], ["muted", "warning", "warning", "blocked"])
+        row = dict(self.row(1, "retry"), created_at=None, author=dict(id=1, username="alice"))
+        row["agent"].update(stage="threads", started_at=None, attempts=9, failed=5,
+                            last_error="cyber_policy", interruptions={"threads": 2}, roles=[
+            dict(role="threads", complete=False, running=False, interrupted=True),
+            dict(role="delta", complete=True),
+        ])
+        out = console()
+        out.width = 80
+        with out.capture() as result:
+            mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
+                                       last_round=None))
+        self.assertIn("!1 a12345678 Retry Threads 2/4 ————✓✗ 0 9 5", " ".join(result.get().split()))
+        self.assertIn("cyber_policy", result.get())
+        self.assertLessEqual(max(map(len, result.get().splitlines())), 80)
+
     def test_every_review_counts_once_including_syncing_and_unavailable(self):
         states = ["running"] * 5
         states += ["retry"] * 4 + ["complete"] * 7 + ["syncing"]
@@ -695,6 +739,19 @@ class StatusOrderTest(unittest.TestCase):
         for line in lines[:5]:
             self.assertEqual(len(line), len(header))
             self.assertEqual(line.index("Change"), header.index("Title"))
+
+    def test_waiting_stack_keeps_the_stage_and_open_count_in_redirected_output(self):
+        rows = [self.row(1100 + i, "draft") for i in range(5)]
+        for parent, child in zip(rows, rows[1:]):
+            child["parent"] = parent["iid"]
+        row = self.row(482, "waiting", since=1)
+        row["agent"].update(stage="autofix", open=7)
+        row["autofix"].update(state="running", since=2, chat_url="codex://threads/worker")
+        groups = [self.group("ori-projects", *rows), self.group("scst", row)]
+        plain = render(groups, width=110, now=901, color=False, links=False)
+        self.assertIn("◷ Waiting Autofix ● 7", plain)
+        self.assertNotIn("Title / review", plain)
+        self.assertLessEqual(max(map(len, plain.splitlines())), 110)
 
     def test_ci_follows_the_widest_visible_title_even_with_spare_room(self):
         long = dict(self.row(1, "complete"), title="界" * 20, needs_rebase=True)
