@@ -73,7 +73,10 @@ flowchart LR
     S --> M[Local merge]
     S --> F[Publish MR or PR]
     R[Review] --> T[Discuss findings] -->|New push| V[Recheck]
-    A[Audit] --> I[Assess findings] -->|On request| B[Repair branch]
+    A[Audit] --> I[Assess observations] -->|Accept| J[Journal findings]
+    R -->|Defer| J
+    E[Manual entry] --> J
+    J -->|On request| B[Local repair branch]
 ```
 
 Start at the step you need. Publication includes series preparation and
@@ -143,8 +146,8 @@ projects whose adapters support it.
 | Inspect host routes, access, load and run times | [Host monitoring](doc/ORI_CHECK.md#monitor-hosts) |
 | Schedule independent review and author chats | [MR dispatcher](doc/MR_DISPATCHER.md) |
 | Inspect the review queue and claims | [Review monitor](doc/MR_MONITOR.md) |
-| Track project issues and deferred review findings | [Project journal](doc/JOURNAL.md) |
-| Investigate, prioritize and repair findings | [Audit](doc/AUDIT.md) |
+| Track and repair accepted project findings | [Project journal](doc/JOURNAL.md) |
+| Investigate a revision and assess observations | [Audit](doc/AUDIT.md) |
 | Change the harness | [Contributing](CONTRIBUTING.md) · [Repository map](doc/AGENT_HARNESS.md) · [Design principles](doc/HARNESS.md) |
 
 ## License

@@ -19,7 +19,7 @@ picker in the desktop app or the equivalent invocation in
 | Checked rebases, CI fixes and review follow-up | [Fix stacks autonomously](#fix-stacks-autonomously) |
 | An overview of your open MRs and PRs | [View personal status](MR_MONITOR.md#view-personal-status) |
 | A single answer or an unapplied patch | [Delegate a task](#delegate-a-task) |
-| A persistent set of findings and decisions | [Audit, assess and repair](AUDIT.md) |
+| A persistent set of findings and decisions | [Project journal and repairs](JOURNAL.md) |
 
 ## Develop a patch
 
@@ -488,8 +488,9 @@ and null otherwise. Time between attempts is excluded.
 
 Use `ori --help` to list groups and `ori branch --help` to explore a group.
 Use [`ori check` and `ori osak`](ORI_CHECK.md) to start a run. Their
-`plan` actions accept `--json`. [`ori audit`](AUDIT.md) and
-[`ori delegate`](#delegate-a-task) emit JSON directly.
+`plan` actions accept `--json`. [`ori audit`](AUDIT.md),
+`ori journal triage`, [`ori journal fix`](JOURNAL.md#repair-accepted-findings)
+and [`ori delegate`](#delegate-a-task) emit JSON directly.
 
 For the other groups, add `--json` after the action for structured output in
 scripts and agents, for example `ori project config . --require dev --json`.
