@@ -29,7 +29,7 @@ git submodule update --init --checkout --recursive
 python3 install.py setup
 export PATH="$HOME/.local/bin:$PATH"
 ori project bind ori-harness . --branch-prefix alice
-ori project show --require dev
+ori project config . --require dev
 ori check plan --ref HEAD
 ```
 
@@ -39,10 +39,10 @@ should identify `ori-harness` on `main` and list the `lint` and
 account or external adapter.
 
 Use `ori --help` to explore [local commands](doc/AGENT_WORKFLOW.md#local-workflow-commands).
-Run [`ori project list`](doc/CONFIGURATION.md#local-project-registry) for paths
-and automation settings, `ori project list --git` for Git state and `ori project show NAME`
-for the configured checks. Browse `ori project skills` or compare local readiness
-with [`ori project doctor`](doc/INSTALLATION.md#check-the-local-setup).
+Run [`ori project config`](doc/CONFIGURATION.md#local-project-registry) for paths
+and automation settings. Add a name for one primary checkout or `.` for this
+worktree. The same selection works with `ori project skills` and
+[`ori project doctor`](doc/INSTALLATION.md#check-the-local-setup).
 Use [`ori host stats --runs`](doc/ORI_CHECK.md#compare-runs-over-time) for
 check history and [`ori storage`](doc/DATA.md#local-files) for disk usage.
 Each command accepts `--json`.

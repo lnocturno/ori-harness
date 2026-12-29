@@ -83,7 +83,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [Chat providers](../ori/agents/chats.py), [Codex threads](../ori/agents/codex/threads.py) | Identify the calling chat and resolve saved references to links and optional names. |
 | [Kimi CLI](../ori/agents/kimi/cli.py), [session.py](../ori/agents/kimi/session.py) | Select the Kimi model, prepare the sandbox and verify the answer and usage from the CLI session. |
 | [audit/cli.py](../ori/audit/cli.py), [investigation.py](../ori/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |
-| [Project inventory](../ori/project/inventory.py) and [checkout](../ori/project/checkout.py) | Select current or registered checkouts and read local Git state. |
+| [Project inventory](../ori/project/inventory.py) | Select all registrations, one primary checkout or the current worktree for configuration, skills and diagnostics. |
 | [Local storage](../ori/storage/cli.py) | Measure owned state paths and [report folders](../ori/check/history.py) without opening the stores. |
 | [Project readiness](../ori/project/readiness.py) and [workstation](../ori/project/workstation.py) | Share local prerequisites with setup, evaluate workflow dependencies and render [diagnostics](../ori/project/table.py). |
 | [project/sources.py](../ori/project/sources.py) | Pin revisions and enforce export exclusions using the [shared registry](../ori/project/registry.py). |
@@ -236,7 +236,7 @@ description, keeping the title. Expect both text arguments and verify
 that the same request shows the new description and original title.
 
 For a separate review exercise choose different `review.language` and
-`project.report_language` values. Inspect `ori project show --require review`
+`project.report_language` values. Inspect `ori project config . --require review`
 and check that drafts and chat reports follow their respective settings.
 Set a [personal report language](CONFIGURATION.md#personal-report-language)
 and verify that only the chat language changes.
@@ -244,7 +244,7 @@ and verify that only the chat language changes.
 ## Adapting the local workflow
 
 Follow the [adapter guide](PROJECTS.md) to
-add a project. Use `ori project show --require CAPABILITY` to inspect
+add a project. Use `ori project config . --require CAPABILITY` to inspect
 the binding and guide. Confirm planned jobs with `ori check plan --ref HEAD`.
 For a new forge, implement the review and publication interfaces separately
 in [mr/forge/bind.py](../ori/mr/forge/bind.py) and declare support in

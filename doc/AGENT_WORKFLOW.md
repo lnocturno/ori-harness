@@ -4,7 +4,7 @@ Open a chat in a [bound checkout](INSTALLATION.md#project-binding).
 The chat examples use Codex syntax such as `$ori-dev`. Use the skill
 picker in the desktop app or the equivalent invocation in
 [another client](INSTALLATION.md#choose-an-agent). In a terminal, run
-`ori project show` for the base branch, forge and available capabilities.
+`ori project config .` for the base branch, forge and available capabilities.
 
 | What do you want to leave behind? | Start here |
 | --- | --- |
@@ -114,7 +114,7 @@ worktrees. Prepare the series and inspect **all** commits unique to the
 topic, including dependencies on earlier topics.
 
 ```sh
-ori project show --require merge
+ori project config . --require merge
 branch=alice/empty-config
 base=$(git rev-parse HEAD)
 head=$(git rev-parse "refs/heads/$branch")
@@ -487,7 +487,7 @@ Use [`ori check` and `ori osak`](ORI_CHECK.md) to start a run. Their
 [`ori delegate`](#delegate-a-task) emit JSON directly.
 
 For the other groups, add `--json` after the action for structured output in
-scripts and agents, for example `ori project show --require dev --json`.
+scripts and agents, for example `ori project config . --require dev --json`.
 The JSON object includes `status`. Exit codes are 0 for `PASS`, 1 for
 `FAIL` (including invalid arguments) and 2 for `BLOCKED` or `INCOMPLETE`.
 
@@ -499,12 +499,12 @@ Use `ori journal list --all` for accepted open issues across projects.
 [`ori project unbind NAME [PATH]`](CONFIGURATION.md#move-or-remove-a-project)
 removes a matching binding and registration.
 
-[`ori project list`](CONFIGURATION.md#local-project-registry) shows paths and
-automation. `ori project list --git` compares local Git state. Use
-`ori project skills [NAME]` to find skills and their descriptions. `ori project show` selects the current worktree. Give a registered
-name to inspect its primary checkout from anywhere.
+[`ori project config`](CONFIGURATION.md#local-project-registry) shows paths
+and automation. Use `ori project skills` for the skill catalog. These
+commands and `ori project doctor` inspect all registrations by default.
+Give a name for one primary checkout or `.` to inspect the current worktree.
 
-`ori project show --require CAPABILITY` checks the clone binding and
+`ori project config . --require CAPABILITY` checks the clone binding and
 the named capability. `dev`, `series`, `publish` and `review` return the
 corresponding guide path. See [review guides](PROJECTS.md#5-review-changes)
 for the coordinator's optional instructions. Use

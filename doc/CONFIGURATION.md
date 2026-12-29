@@ -24,7 +24,7 @@ workstation settings in place.
 Run these commands in the bound repository.
 
 ```sh
-ori project show
+ori project config .
 git config --local --get-regexp '^harness\.'
 ```
 
@@ -47,7 +47,7 @@ report_language = "ru"
 
 Choose `"en"` for English or omit the key to use each project's default.
 All bundled projects default to English. Run
-`ori project show --require review --json` in a bound clone to see the
+`ori project config . --require review --json` in a bound clone to see the
 effective `report_language` alongside the public `review_language`.
 The preference leaves review drafts, published comments, PR descriptions
 and worker inputs unchanged.
@@ -145,26 +145,26 @@ Binding leaves both automatic workflows off. Run `ori project` for examples.
 
 | Question | Command |
 | --- | --- |
-| Where are my checkouts and which jobs are enabled? | `ori project list` |
-| Which branches have local changes or diverge from their upstream? | `ori project list --git` |
-| What does this adapter support and how is it configured? | `ori project show [NAME]` |
+| Where are my checkouts and which jobs are enabled? | `ori project config` |
+| Which workflows and languages does each project use? | `ori project config --extended` |
+| What does this adapter support and how is it configured? | `ori project config NAME` |
+| Which files and tools does this worktree require? | `ori project config . --extended` |
 | What would a full check run on HEAD? | [`ori check plan --project NAME --ref HEAD --extended`](ORI_CHECK.md#run-your-first-check) |
 | Which skills can I use? | `ori project skills [NAME]` |
 | Which local prerequisites are missing? | [`ori project doctor`](INSTALLATION.md#check-the-local-setup) |
 
-Use these commands from any directory. Without a name, `show` selects
-the current worktree. A second clone has its own binding. Paths in tables
-use `~` for the home directory. Add `--json` for absolute paths, full
-revisions and machine-readable settings. An unavailable checkout leaves
-other rows visible and returns `INCOMPLETE`.
+Use `config`, `skills` and `doctor` from any directory to inspect all
+registered projects. Give a project name to select its primary checkout.
+From a bound worktree, pass `.` to inspect that worktree, including local
+changes. A second clone has its own binding. A capability lookup such as
+`ori project config . --require dev` requires an explicit name or `.`.
 
-`list` groups adapters by source and reads the forge from each adapter. `show` also shows the host and path
-of a recognized origin. The automation columns show the configured policy.
-A dash indicates an unsupported operation. Doctor reports unsupported grants.
-
-`list --git` compares the current HEAD with locally stored upstream refs
-without fetching. Changed counts tracked paths, including staged changes.
-Worktrees includes the primary checkout.
+`config` groups adapters by source. The automation columns show the configured
+policy. A dash indicates an unsupported operation. Doctor reports unsupported
+grants. A single project also shows the host and path of a recognized origin.
+Paths in tables use `~` for the home directory. Add `--json` for absolute
+paths and machine-readable settings. An unavailable checkout leaves other
+rows visible and returns `INCOMPLETE` in the overview.
 
 `skills` lists public harness skills and those declared by registered
 adapters. Supply a project name to filter shared skills by capability.

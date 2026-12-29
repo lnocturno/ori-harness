@@ -62,7 +62,7 @@ sandbox=$(mktemp -d)
     cd "$sandbox/ori-harness"
     python3 install.py setup
     ori project bind ori-harness . --branch-prefix alice
-    ori project show --require dev
+    ori project config . --require dev
     ori check plan --ref HEAD
 )
 printf 'Inspect the disposable clone and home under %s\n' "$sandbox"
