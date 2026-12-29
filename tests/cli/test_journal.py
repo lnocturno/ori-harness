@@ -111,7 +111,7 @@ class ProjectJournal(unittest.TestCase):
         self.assertNotIn("run", item)
         self.assertFalse((project_registry.state_file().parent / "audit").exists())
         with database.connect("sample") as db:
-            self.assertFalse(db.execute("SELECT 1 FROM audit_passes").fetchone())
+            self.assertFalse(db.execute("SELECT 1 FROM runs").fetchone())
 
     def test_failed_first_link_leaves_an_empty_readable_store(self):
         args = ("add", "main.c", "--title", "One")

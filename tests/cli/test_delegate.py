@@ -681,9 +681,9 @@ class Delegate(unittest.TestCase):
         self.assertEqual(self.call("status", job["id"])["controller"], "missing")
         self.assertEqual(self.call("status")[0]["controller"], "missing")
 
-    def test_retry_does_not_advertise_a_discarded_patch(self):
+    def test_lost_acknowledgement_preserves_the_completed_patch(self):
         def edit(root, prompt, folder, settings):
-            (root / "new").write_text("discarded")
+            (root / "new").write_text("delivered")
             return "first", {}
 
         real_finish = tasks.finish
@@ -691,12 +691,35 @@ class Delegate(unittest.TestCase):
         def interrupt(folder, job, status, usage, **kwargs):
             result = real_finish(folder, job, status, usage, **kwargs)
             if status == "completed":
-                raise CheckError("interrupted after collection")
+                raise CheckError("lost acknowledgement")
             return result
 
         with (
             patch.object(delegate.execution, "invoke", side_effect=edit),
             patch.object(tasks, "finish", side_effect=interrupt),
+            self.assertRaisesRegex(CheckError, "lost acknowledgement"),
+        ):
+            self.call("run", "--mode", "edit", "--no-repo")
+        folder, = (self.root / "ori/delegate").iterdir()
+        done = self.call("status", folder.name)
+        self.assertEqual(done["status"], "completed")
+        self.assertIn("delivered", Path(done["patch"]).read_text())
+        self.assertFalse(self.call("status"))
+
+    def test_retry_does_not_advertise_a_discarded_patch(self):
+        def edit(root, prompt, folder, settings):
+            (root / "new").write_text("discarded")
+            return "first", {}
+
+        real_collect = tasks.collect
+
+        def interrupt(folder, job, paused):
+            real_collect(folder, job, paused)
+            raise CheckError("interrupted after collection")
+
+        with (
+            patch.object(delegate.execution, "invoke", side_effect=edit),
+            patch.object(tasks, "collect", side_effect=interrupt),
             self.assertRaisesRegex(CheckError, "after collection"),
         ):
             self.call("run", "--mode", "edit", "--no-repo")
