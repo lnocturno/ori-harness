@@ -196,6 +196,27 @@ class ReportStatistics(HostCommands):
         telemetry.save(path, report, guest)
         return path
 
+    def test_run_history_uses_finish_times_and_links_reports_without_ssh(self):
+        failure = self.report(120, scope="osak", state="FAIL", stage="csa")
+        self.report(300)
+        self.report(240, state="INCOMPLETE")
+        self.report(4000, state="FAIL")
+        self.report(600, project="other")
+        args = ("stats", "--project", "app", "--since", "1h", "--runs")
+        with patch.object(live, "observe") as observe:
+            runs = self.command(*args)["runs"]
+            failed = self.command(*args, "failed")["runs"]
+            observe.assert_not_called()
+        self.assertEqual([r["state"] for r in runs], ["FAIL", "INCOMPLETE", "PASS"])
+        self.assertEqual(failed, runs[:1])
+        self.assertEqual(failed[0]["failed_stages"], ["csa"])
+        self.assertEqual(failed[0]["report"], str(failure))
+        self.assertEqual(history.recent({"two"}, 1), failed)
+        self.command(*args, "--hourly", code=1)
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(ori_cli.main(["host", *args]), 0)
+        self.assertIn("csa", out.getvalue())
+
     def test_only_worker_intervals_overlap_and_failures_do_not_bias_percentiles(self):
         self.report(300)
         self.report(290, seconds=30)
