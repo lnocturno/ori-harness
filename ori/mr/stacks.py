@@ -79,28 +79,27 @@ def assignments(state, data):
         assess(state, item, data, review_existing=False)
         threads = [d["id"] for d in item["discussions"]
                    if d["agent_created"] and d["status"] == "open" and not d["mixed"]]
-        # A previous review or one already under way is enough to start work.
-        # Keep untouched branches in the tree for dependency information only.
-        reviewed = (item["checkpoint"] or {}).get("kind") == "reviewed"
-        started = reviewed or bool(item["assignment"] or threads)
         rows.append(dict(iid=item["iid"], web_url=item["web_url"], version=version,
                          target_tip=target, needs_rebase=rebase, failed_ci=failed_ci(item),
-                         threads=threads, reason=item["reason"], review_started=started,
+                         threads=threads, reason=item["reason"],
                          review_active=item["claim_expires_at"] is not None))
 
     groups = []
-    heads = {}
+    parents = {}
     for row in stack(rows, strict=True):
-        parent = row["parent"]
+        parent = parents.get(row["parent"])
         if parent is None:
             groups.append([])
-        elif row["target_tip"] != heads[parent]:
+        elif row["target_tip"] != parent["version"]["head"]:
             row["reason"] = "target_moved"
-        heads[row["iid"]] = row["version"]["head"]
+        # A parent update can require restacking every descendant. Keep
+        # unaffected ancestors and sibling branches as dependencies only.
+        row["actionable"] = bool(row["needs_rebase"] or row["failed_ci"] or row["threads"]
+                                 or parent and parent["actionable"])
+        parents[row["iid"]] = row
         groups[-1].append(row)
     for group in groups:
-        if any(row["review_started"] and (row["threads"] or row["needs_rebase"] or row["failed_ci"])
-               for row in group):
+        if any(row["actionable"] for row in group):
             yield group
 
 

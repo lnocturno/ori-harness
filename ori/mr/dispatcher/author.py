@@ -39,7 +39,7 @@ def start(db, ident, job, project, api):
 def capture(db, ident, worker, group, items):
     """Pin every original range from the same reads that validated the assignment."""
     for member in group:
-        if not member["review_started"]:
+        if not member["actionable"]:
             continue
         iid = member["iid"]
         snapshot = worker.inspect_snapshot(iid, items[iid])
@@ -66,7 +66,7 @@ def current(db, scope, iid):
                       (row["id"], iid)).fetchone()
     require(work and not work["result"], "expected a pending member of the assigned stack")
     pin = json.loads(work["pin"])
-    require(pin["review_started"], "request is dependency information only")
+    require(pin.get("fix_snapshot"), "request is dependency information only")
     return row["id"], pin
 
 
@@ -76,7 +76,7 @@ def target(db, ident, pin):
                             (ident, pin["parent"])).fetchone()
         if parent["result"] == "published":
             return parent["sha"]
-        require(not json.loads(parent["pin"])["review_started"]
+        require(not json.loads(parent["pin"]).get("fix_snapshot")
                 or parent["result"] == "no_changes", "parent publication is pending")
     return pin["target_tip"]
 
@@ -175,7 +175,7 @@ def result(db, args):
 def outcomes(db, ident):
     return [dict(row) for row in db.execute("""
         SELECT iid, result, sha, reason FROM author_work WHERE job=?
-        AND json_extract(pin, '$.review_started') ORDER BY rowid
+        AND json_extract(pin, '$.fix_snapshot') IS NOT NULL ORDER BY rowid
     """, (ident,))]
 
 
