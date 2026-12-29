@@ -556,11 +556,11 @@ class StatusOrderTest(unittest.TestCase):
     def test_review_colors_and_packed_checks_keep_the_thread_limit_separate(self):
         self.assertEqual([mr_table.open_count(n).style for n in (None, 0, 7)],
                          ["muted", "ready", "warning"])
-        self.assertEqual(mr_table.attempt_count(dict(attempts=0, failed=0)).plain, "—")
-        for failed, color in [(0, "muted"), (1, "warning"), (3, "warning"), (4, "blocked")]:
-            count = mr_table.attempt_count(dict(attempts=9, failed=failed))
+        self.assertEqual(mr_table.review_totals(0, 0).plain, "—")
+        for failed, color in [(0, "muted"), (1, "warning"), (2, "warning"), (3, "blocked")]:
+            count = mr_table.review_totals(failed, 9)
             self.assertEqual(count.plain, f"{failed}/9")
-            self.assertEqual([(s.start, s.end, s.style) for s in count.spans], [(0, 1, color)])
+            self.assertEqual(count.spans[0].style, color)
         row = dict(self.row(1, "retry"), created_at=None, author=dict(id=1, username="alice"))
         row["agent"].update(stage="threads", started_at=None, attempts=9, failed=5,
                             last_error="cyber_policy", interruptions={"threads": 2}, roles=[
@@ -572,7 +572,7 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 ↻ Retry Threads 2/4 ————✓✗ 0 5/9", " ".join(result.get().split()))
+        self.assertIn("!1 ↻ Retry Threads 2/4 ————✓✗ 0 5/1", " ".join(result.get().split()))
         self.assertIn("cyber_policy", result.get())
         self.assertLessEqual(max(map(len, result.get().splitlines())), 80)
 
@@ -631,9 +631,9 @@ class StatusOrderTest(unittest.TestCase):
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
         rendered = " ".join(result.get().split())
-        self.assertIn("MR Status Code Tests Kernel Series Delta Threads Open Failed/Tries "
+        self.assertIn("MR Status Code Tests Kernel Series Delta Threads Open Failed/Done "
                       "Age In state Last error", rendered)
-        self.assertIn("!1 ↻ Retry — — — — ✗ ✗ 8 4/4 — — cyber_policy", rendered)
+        self.assertIn("!1 ↻ Retry — — — — ✗ ✗ 8 4/1 — — cyber_policy", rendered)
 
     def test_partial_review_has_a_distinct_style_and_separate_open_count(self):
         row = dict(self.row(1, "partial"), created_at=None, author=dict(id=1, username="alice"))
@@ -662,7 +662,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 200
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
-        self.assertIn("!1 ↻ Running Series — — — — — — 0 1/2 12d 3m cyber_policy",
+        self.assertIn("!1 ↻ Running Series — — — — — — 0 1/1 12d 3m cyber_policy",
                       " ".join(result.get().split()))
         row["version"]["base"] = "base"
         row.update(history=[])
@@ -708,7 +708,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 180
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=1021, projects=groups, last_round=None))
-        self.assertIn("!483 ◷ Waiting Autofix — — — — — — 1 3/3 — — cyber_policy",
+        self.assertIn("!483 ◷ Waiting Autofix — — — — — — 1 3/1 — — cyber_policy",
                       " ".join(result.get().split()))
 
     def test_autofix_waits_show_the_native_parent_and_keep_the_worker_link(self):

@@ -93,12 +93,14 @@ def review_stage(action, plan):
     return "delta" if action == "incremental_review" else "full"
 
 
-def progress(item, state, agent, attempts, waiting, work):
+def progress(item, state, row, history, waiting, work):
     """Report the claim, even when it was taken manually or the dispatcher is between rounds."""
+    agent = row["agent"]
+    attempts = activity.current(history, row["version"])
     assignment = item.get("assignment")
     checkpoint = item.get("checkpoint")
     last = attempts[-1] if attempts else {}
-    agent.update(attempts=len(attempts), failed=sum(a["result"] == "interrupted" for a in attempts),
+    agent.update(attempts=len(history), failed=sum(a["result"] == "interrupted" for a in history),
                  last_error=activity.failure(attempts),
                  started_at=None, roles=[], previous_roles=[], action=item.get("action"))
     plan = None
@@ -264,7 +266,8 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
         if "error" in item:
             group["errors"].append(f"{ref} {item['error']}")
             since = item.get("observed_since", {}).get("revision")
-            row = dict(item, mine=own, version=None, reviewed_version=None, rounds=None,
+            row = dict(item, mine=own, version=None, reviewed_version=None,
+                       rounds=state.reviewed_revisions(item["iid"]),
                        agent=dict(state="error", open=None, since=since,
                                   stage=None, reason="error"),
                        human=dict(approved=None, open=None))
@@ -272,9 +275,8 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
             row = summarize(state, item, entry, data, ref, item["approved"])
         row["created_at"] = timestamp(item.get("created_at"))
         iid, version = row["iid"], row["version"]
-        attempts = activity.current(history[iid], version)
         queued = waiting.get((iid, version["id"])) if version else None
-        progress(item, state, row["agent"], attempts, queued, review_jobs.get(iid))
+        progress(item, state, row, history[iid], queued, review_jobs.get(iid))
         if args.reviews:
             if args.iid:
                 row["history"] = history[iid]

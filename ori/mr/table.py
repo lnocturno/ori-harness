@@ -344,12 +344,13 @@ def open_count(count):
     return text(count, "warning" if count else "ready")
 
 
-def attempt_count(agent):
-    failed = agent["failed"]
-    if not agent["attempts"]:
+def review_totals(failed, done):
+    if not (failed or done):
         return text("—", "muted")
-    style = "blocked" if failed >= 4 else "warning" if failed else "muted"
-    return Text.assemble(text(failed, style), f"/{agent['attempts']}")
+    failures = "blocked" if failed >= 3 else "warning" if failed else "muted"
+    revisions = ("partial" if done >= 10 else "warning" if done >= 5
+                 else "ready" if done else "muted")
+    return Text.assemble(text(failed, failures), text("/", "muted"), text(done, revisions))
 
 
 def role_marks(agent):
@@ -373,7 +374,7 @@ def review_grid(out, rows, sections):
     """Keep the stage visible when the checks need to share a column."""
     names = [name.title() for name in ROLES]
     headers = ["Project", "Author", "MR", "Status", *names,
-               "Open", "Failed/Tries", "Age", "In state", "Last error"]
+               "Open", "Failed/Done", "Age", "In state", "Last error"]
     checks = slice(headers.index(names[0]), headers.index("Open"))
 
     def width():
@@ -399,7 +400,7 @@ def review_grid(out, rows, sections):
         omit("Author")
         omit("Age")
     if width() > out.width:
-        headers[headers.index("Failed/Tries")] = "Fail/Try"
+        headers[headers.index("Failed/Done")] = "Fail/Done"
         headers[-2:] = ["Phase", "Error"]
     if out.width >= 100 and (extra := width() - out.width) > 0:
         limit = max(len("Author"), author_width - extra)
@@ -437,7 +438,7 @@ def reviews(out, result):
             # The first observation of a dependency is not the start of the wait.
             since = None if agent["state"] == "waiting" else agent["since"]
             rows.append([project, author, ref, review_label(agent), *role_marks(agent),
-                         open_count(agent["open"]), attempt_count(agent),
+                         open_count(agent["open"]), review_totals(agent["failed"], row["rounds"]),
                          age(row["created_at"], now), age(since, now), error])
             project = ""
             previous = row["author"]["id"]
