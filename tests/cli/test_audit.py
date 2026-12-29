@@ -15,7 +15,7 @@ from unittest.mock import patch
 from ori import cli as ori_cli
 from ori.agents import execution
 from ori.audit import cli, records, runner
-from ori.common.git import CheckError, git
+from ori.common.git import CheckBlocked, CheckError, git
 from ori.journal import cli as journal_cli
 from ori.journal import store as journal
 from ori.project import sources as projects
@@ -868,7 +868,7 @@ class Audit(unittest.TestCase):
                 "run", "--project", project, "--prompt", "Check flow", *NATIVE, repo=caller
             )
             self.assertEqual(job["repository"], project)
-            self.assertEqual(job["ref"], "develop" if project == "app" else "main")
+            self.assertEqual(job["ref"], "HEAD")
             self.assertFalse((Path(job["folder"]) / "known.json").exists())
             self.approve(self.audit_reply(job, [issue("README.md")]))
         plan = self.call("plan", *TASK, "--project", "app", repo=harness)
@@ -942,9 +942,9 @@ class Audit(unittest.TestCase):
             {"ori-harness": dict(path=str(harness), ref="main")},
         )
         self.assertEqual(self.findings("--all", repo=self.home), [])
-        with self.assertRaisesRegex(CheckError, "ori project register app PATH"):
+        with self.assertRaisesRegex(CheckError, "unregistered project: app"):
             self.call("plan", *TASK, "--project", "app", repo=harness)
-        with self.assertRaisesRegex(CheckError, "--project"):
+        with self.assertRaisesRegex(CheckBlocked, "rev-parse"):
             self.call("plan", *TASK, repo=self.home)
         custom = self.call("plan", "--project", "ori-harness", "--prompt", "Check", repo=harness)
         self.assertEqual(custom["context"], {})
@@ -973,7 +973,7 @@ class Audit(unittest.TestCase):
         projects.register("other", self.repo)
         self.assertEqual(projects.registry(), initial)
         plan = self.call("plan", "--project", "other", "--prompt", "Check")
-        self.assertEqual(plan["ref"], "release")
+        self.assertEqual(plan["ref"], "HEAD")
         self.assertEqual(self.call("plan", "--prompt", "Check"), plan)
 
     def test_first_explicit_registration_uses_the_bound_branch(self):
@@ -1076,14 +1076,14 @@ class Audit(unittest.TestCase):
                          dict(path=str(self.repo), ref="master"))
         return task
 
-    def test_driver_audit_pins_master_then_repairs_the_current_registered_branch(self):
+    def test_driver_audit_pins_linked_head_then_repairs_the_current_registered_branch(self):
         app = self.repo
         self.accepted(TEST)
         linked = self.bind_driver()
         path = "driver/include/driver.h"
         (linked / path).write_text("local edits")
-        self.git("commit", "--allow-empty", "-qm", "advance master")
         base = self.git("rev-parse", "HEAD")
+        self.git("commit", "--allow-empty", "-qm", "advance master")
         question = "Review the Driver target registration contract."
         job = self.call("run", "--prompt", question, path, *NATIVE, repo=linked)
         self.assertEqual((job["repository"], job["base"]), ("driver", base))
