@@ -23,6 +23,7 @@ on interruption, on a status query or without the handoff.
 
 Summarize what was examined, limits, round count and counts by decision and priority.
 Link the reports. For incomplete work give the run ID, pending count and
-recovery command. For requested details use `ori journal show --assessment all ID` or page through
+recovery command. For requested details use `ori journal show PROJECT:O-ID`
+with the run’s `repository` as `PROJECT` or page through
 `ori journal show --run AUDIT_ID --assessment all --page 1`. Reopen or [repair](../ori-audit-fix/SKILL.md)
 only on request.

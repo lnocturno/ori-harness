@@ -1,6 +1,5 @@
 """Handle approved author responses without taking a review assignment."""
 
-import re
 import sqlite3
 import sys
 import time
@@ -13,7 +12,7 @@ import ori.mr.threads as mr_threads
 from ori.common.cli import command
 from ori.common.git import CheckError
 from ori.common.task_tree import require
-from ori.journal import store as journal
+from ori.journal import query, store
 from ori.mr.dispatcher import author
 from ori.mr.model import LINEAGE, digest
 from ori.mr.review.messages import signed_finding
@@ -60,13 +59,15 @@ def fix_snapshot(scope, iid, source, owned, discussions):
 
 
 def require_deferral(project, item, tid, identity):
-    require(re.fullmatch(r"F-[0-9]+", identity), "expected a finding ID")
-    rows = journal.select(journal.directory(), [identity], project=project, assessment="accepted")
+    _, identity = store.local(project, identity)
+    store.number(identity, "F")
+    rows = query.select([identity], project=project)
     require(rows, "deferral requires an accepted open finding")
     base = project_sources.pin(project_sources.registry(), project)["base"]
-    require(any(n["source"] == "mr" and n["action"] == "found" and n["thread"] == tid
+    require(any(n["source"] == "mr" and n["assessments"][-1]["verdict"] == "confirmed"
+                and n["thread"] == tid
                 and n["mr"] == item["web_url"].rstrip("/") and n["head"] == item["version"]["head"]
-                and n["base"] == base for n in rows[0]["notes"]),
+                and n["base"] == base for n in rows[0]["observations"]),
             "finding lacks evidence for this thread, reviewed head and registered base")
 
 
@@ -176,6 +177,8 @@ class Author:
         require(not self.review_active(iid), "reviewer is active, retry after release")
         # A rechecked deferral can reuse the same explanation after a push.
         # The snapshot and journal evidence must still match the live revision.
+        if finding is not None:
+            _, finding = store.local(project, finding)
         deferral = [self.scope, iid, tid, finding] if finding is not None else None
         item, root, reply = self.checked(iid, tid, expected, body, deferral)
         work = author.assignment(self.scope, iid)

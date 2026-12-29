@@ -73,7 +73,7 @@ def commands(parser, kind):
                 help="override the final handoff for new findings",
             )
         sub.add_argument(
-            "paths", nargs="*", help="paths or finding IDs" if kind != "audit" else "relative paths"
+            "paths", nargs="*", help="paths or journal IDs" if kind != "audit" else "relative paths"
         )
         sub.add_argument(
             "--executor",
@@ -129,10 +129,10 @@ def models(args):
 
 
 def needs_project(args):
-    """Run IDs and global finding IDs already identify their projects."""
+    """Run IDs and qualified IDs already identify their projects."""
     if args.kind == "audit":
         return True
-    by_id = args.paths and all(re.fullmatch(r"F-[0-9]+", p) for p in args.paths)
+    by_id = args.paths and all(journal.QUALIFIED.fullmatch(p) for p in args.paths)
     return not (args.all or args.run or by_id)
 
 
@@ -181,7 +181,6 @@ def recent_runs(run_dir, kind, page):
 
 
 def dispatch(repo, args, stdin):
-    root = journal.directory()
     run_dir = records.run_root()
     if args.action == "status":
         if not args.id:
@@ -195,20 +194,24 @@ def dispatch(repo, args, stdin):
             repo = checkout_selection.checkout(args, cwd=repo)
         else:
             require(not (args.all and args.project), "choose --all or --project")
+        require(args.project is None or journal.text(args.project), "empty project name")
         if args.project is not None or needs_project(args):
+            inferred = args.project is None
             args.project = projects.discover(repo, repos, args.project)
             require(args.project, "specify --project or run inside a registered project")
+            if inferred and args.kind != "audit":
+                registry.verify_owner(args.project, repo)
             projects.repository(repos, args.project)
         request = stdin.read() if args.prompt == "-" else args.prompt or ""
         require(args.prompt is None or request.strip(), "empty prompt")
         require("\0" not in request, "invalid prompt")
         if args.kind != "audit":
             workflow = repair if args.kind == "fix" else triage
-            plan = dict(workflow.plan(repos, root, args), request=request)
+            plan = dict(workflow.plan(repos, args), request=request)
         else:
             # Resume from this clone even if the selected worktree is later removed.
             repos[args.project]["path"] = str(main_checkout(repo))
-            plan = investigation.plan(repos, root, args, request, repo)
+            plan = investigation.plan(repos, args, request, repo)
         if args.kind != "audit" and not (plan.get("known") or plan.get("plans")):
             return dict(
                 status="completed",

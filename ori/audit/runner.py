@@ -15,6 +15,7 @@ from ori.agents import execution
 from ori.common.git import CheckError, git
 from ori.common.task_tree import require
 from ori.delegate import jobs as delegate
+from ori.journal import database, query
 from ori.journal import store as journal
 from ori.project import sources as projects
 
@@ -171,7 +172,10 @@ def combined_status(folder, plan, *, reports, brief):
             result["group_count"] = len(groups)
             result["groups"] = {active: current} if active else {}
     else:
-        result["findings"] = [row for group in groups.values() for row in group["findings"]]
+        result["findings"] = [
+            dict(row, id=group["repository"] + ":" + row["id"])
+            for group in groups.values() for row in group["findings"]
+        ]
     return result
 
 
@@ -192,7 +196,7 @@ def status(folder, *, reports=False, brief=False, plan=None):
         return combined_status(folder, plan, reports=reports, brief=brief)
     rows = passes(folder, plan, reports=reports)
     if plan["kind"] == "audit":
-        recorded = records.recorded_rounds(journal.directory(), folder.name)
+        recorded = records.recorded_rounds(plan["repository"], folder.name)
         for name, row in rows.items():
             if row["status"] != "completed":
                 continue
@@ -240,16 +244,16 @@ def audit_status(folder, plan, info, brief, reports):
     rows = info["passes"]
     info["deadline"] = plan.get("deadline")
     if reports:
-        info["findings"] = records.results(journal.directory(), folder.name)
+        info["observations"] = records.results(plan["repository"], folder.name)
     if not brief:
-        with journal.connect(journal.directory()) as db:
-            items = journal.summaries(db, None, False, plan["id"])
+        items = query.select([], project=plan["repository"], assessment="all",
+                             run=plan["id"], titles_only=True, require_run=False)
         counts = dict.fromkeys(journal.ASSESSMENTS, 0)
         for item in items:
             counts[item["assessment"]] += 1
         info["counts"] = counts
         info["priorities"] = journal.priority_counts(
-            item for item in items if item["assessment"] == "accepted"
+            item for item in items if item.get("priority")
         )
         if reports:
             info["assessments"] = {
@@ -326,8 +330,8 @@ def observations(target, plan, *, include_prior=False):
                 if include_prior or origin == attempt:
                     data[path.stem] = item["reason"]
                 continue
-            journal.validate_finding(item, files)
-            data.append(item)
+            journal.validate_observation(item, files)
+            data.append(dict(item, checkpoint=path.stem))
         except (ValueError, OSError, CheckError) as error:
             errors.append(f"{path.name}: {error}")
     return data, errors
@@ -339,7 +343,7 @@ def persist(target, plan, name, job):
     if not partial or data:
         report = target / "observations" if partial else report_path(target)
         records.record(
-            journal.directory(), plan, plan.get("round", 1), name, report, data, partial=partial
+            plan, plan.get("round", 1), name, report, data, partial=partial
         )
     if not partial:
         shutil.rmtree(target / "work", ignore_errors=True)
@@ -358,8 +362,8 @@ def step(repos, folder, plan, name, args, stdin):
             target = paths[-1]
             current = plan
             if len(paths) > 1:
-                earlier = records.earlier_findings(
-                    journal.directory(), plan["id"], name, len(paths)
+                earlier = records.earlier_observations(
+                    plan["repository"], plan["id"], name, len(paths)
                 )
                 with report_path(paths[-2]).open() as report:
                     previous = report.read(600).partition("\n\n")[0]
@@ -395,6 +399,8 @@ def run_round(repos, target, plan, name, args, stdin):
             plan["models"][name],
             read_only=audit or assess,
             observations=True,
+            journal_project=primary,
+            journal_path=str(database.path(primary)),
             triage=assess,
             git_series=plan["kind"] == "fix",
             deadline=plan.get("deadline"),
@@ -425,7 +431,7 @@ def run_round(repos, target, plan, name, args, stdin):
                 paths = primary_files(Path(tmp), plan)
                 for scope in plan["scope"]:
                     require(
-                        any(journal.under(p, [scope]) for p in paths),
+                        any(query.under(p, [scope]) for p in paths),
                         f"no tracked files in scope: {scope}",
                     )
             (target / "observations").mkdir(mode=0o700, exist_ok=True)
@@ -466,7 +472,7 @@ def run_round(repos, target, plan, name, args, stdin):
             if decisions:
                 report = selection.path(target) if paused else target / "answer.txt"
                 records.record(
-                    journal.directory(), plan, plan["group"], name, report, decisions,
+                    plan, plan["group"], name, report, decisions,
                     partial=paused,
                 )
             if not paused:
@@ -504,7 +510,6 @@ def finish_fix(repo, folder, plan, name, args):
             == plan["base"]
         )
         actions = records.record(
-            journal.directory(),
             plan,
             plan.get("group", 1),
             name,

@@ -5,7 +5,7 @@ import stat
 from ori.audit import records
 from ori.check.history import report_root, report_runs
 from ori.delegate.jobs import job_root
-from ori.journal import store as journal
+from ori.journal import database
 from ori.mr import chats, state
 from ori.mr.dispatcher import store as dispatcher
 from ori.project import registry
@@ -14,14 +14,13 @@ from ori.storage import paths
 
 def add_commands(group):
     group.add_argument("--json", action="store_true", help="print a machine-readable result")
-    group.add_argument("--project", help="limit reports and cached inventory to one project")
+    group.add_argument("--project", help="limit project storage to one project")
     group.set_defaults(handler=inspect, view="ori.storage.table.display")
 
 
 def shared_stores():
     reviews = state.state_file()
     yield "Databases", "Projects", registry.state_file()
-    yield "Databases", "Findings journal", journal.directory() / journal.DB
     yield "Databases", "Reviews", reviews
     yield "Databases", "Dispatcher", dispatcher.path()
     yield "Databases", "MR chats", chats.database()
@@ -33,6 +32,10 @@ def shared_stores():
 def stores(project):
     if project is None:
         yield from shared_stores()
+    for folder in paths.projects(project):
+        file = database.path(folder.name)
+        if not file.is_symlink() and file.is_file():
+            yield "Databases", f"Journal ({folder.name})", file
     for folder in paths.projects(project, cached=True):
         yield "Cache", f"MR inventory ({folder.name})", paths.inventory(folder.name)
 

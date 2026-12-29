@@ -1,13 +1,14 @@
 """Restrict journal access to the active assignment and stage private decisions."""
 
 import json
-import re
 import sys
 import uuid
+from pathlib import Path
 
 from ori.common.task_tree import require
+from ori.journal import query
 from ori.journal import store as journal
-from ori.journal.cli import PAGE_SIZES, window
+from ori.journal.cli import PAGE_SIZES, observation, window
 
 from . import selection
 
@@ -36,6 +37,13 @@ def page(rows, args, *, total=None):
         total = len(rows)
         rows = rows[start:start + size]
     if args.action != "show":
+        roots = [s.rstrip("/") for s in args.selectors if not journal.ID.fullmatch(s)]
+        if roots:
+            for row in rows:
+                for report in row.get("observations", ()):
+                    if query.under(report["path"], roots):
+                        row.update(path=report["path"], title=report["title"])
+                        break
         keys = ("id", "project", "path", "title", "priority")
         rows = [{k: row[k] for k in keys if k in row} for row in rows]
     next_page = start // size + 2 if start + size < total else None
@@ -52,7 +60,7 @@ def audit_index(folder):
         require(
             isinstance(rows, list) and all(
                 isinstance(row, dict) and isinstance(row.get("id"), str)
-                and re.fullmatch(r"F-[0-9]+", row["id"]) for row in rows
+                and journal.ID.fullmatch(row["id"]) and row["id"].startswith("O-") for row in rows
             ),
             f"invalid audit index in {path}",
         )
@@ -60,34 +68,35 @@ def audit_index(folder):
     return list(entries.values())
 
 
-def read_assignment(folder, args, auditor):
-    root = journal.directory(folder.parents[3])  # <state>/audit/runs/<run>/<executor>
-    if args.action == "search":
-        require(auditor, "search is for auditors")
-        require(journal.text(args.text), "expected search text")
-        rows = journal.snapshot_details(root, audit_index(folder), args.text.casefold())
-        return page(rows, args)
+def read_assignment(folder, args, auditor, settings):
+    project = settings["journal_project"]
+    snapshot = Path(settings["journal_path"])
     require(
         not any((args.all, args.closed, args.assessment, args.run, args.priority, args.source)),
         "selection already pinned",
     )
+    if args.action == "search":
+        require(auditor, "search is for auditors")
+        require(journal.text(args.text), "expected search text")
+        rows = query.filter_items(audit_index(folder), args.selectors, allow_empty=True)
+        return page(query.snapshot_details(project, rows, snapshot, args.text.casefold()), args)
     if auditor:
         rows = audit_index(folder)
         if args.action == "show":
             require(
                 args.selectors
-                and all(isinstance(journal.selector(v), int) for v in args.selectors),
-                "specify finding IDs",
+                and all(journal.ID.fullmatch(v) for v in args.selectors),
+                "specify observation IDs",
             )
     else:
         total, items = selection.page(folder, args.selectors, args.remaining, *window(args))
         return page(items, args, total=total)
-    items = journal.filter_items(
+    items = query.filter_items(
         rows, args.selectors, allow_empty=auditor and args.action == "list"
     )
     result = page(items, args)
     if auditor and args.action == "show":
-        result["items"] = journal.snapshot_details(root, result["items"])
+        result["items"] = query.snapshot_details(project, result["items"], snapshot)
     return result
 
 
@@ -96,11 +105,11 @@ def decision(line):
     require(len(fields) == 3, "expected ID DECISION [PRIORITY] REASON")
     identity, action, reason = fields
     priority = None
-    if action == "accepted":
+    if action == "confirmed":
         parts = reason.split(None, 1)
-        require(len(parts) == 2, "expected ID accepted PRIORITY REASON")
+        require(len(parts) == 2, "expected ID confirmed PRIORITY REASON")
         priority, reason = parts
-    return identity, action, priority, reason
+    return identity, action, priority, reason, None, None, None
 
 
 def dispatch(folder, args):
@@ -117,17 +126,20 @@ def dispatch(folder, args):
     if args.action == "assess" or getattr(args, "remaining", False):
         require(settings.get("triage"), "only assessors can record decisions")
     if args.action == "assess":
+        require(not args.finding, "finding links require a direct decision")
         if args.id == "-":
             require(
-                args.assessment is None and args.reason is None and args.priority is None,
+                all(v is None for v in (args.assessment, args.reason, args.priority,
+                                        args.duplicate_of, args.attribution, args.evidence)),
                 "use assess - alone",
             )
             rows = [decision(line.rstrip("\r\n")) for line in sys.stdin if line.strip()]
         else:
-            rows = [(args.id, args.assessment, args.priority, args.reason)]
+            rows = [(args.id, args.assessment, args.priority, args.reason,
+                     args.duplicate_of, args.attribution, args.evidence)]
         return selection.assess(folder, rows)
     if args.action in PAGE_SIZES:
-        return read_assignment(folder, args, auditor)
+        return read_assignment(folder, args, auditor, settings)
     if args.action == "close":
         require(settings.get("git_series"), "only repair editors may close findings")
         with selection.connect(folder) as db:
@@ -138,11 +150,11 @@ def dispatch(folder, args):
         return stage(folder, args.id, dict(id=args.id, reason=args.reason, attempt=attempt))
     require(auditor, "only auditors can add findings")
     require(not any(v is not None for v in (
-        args.priority, args.reason, args.mr, args.head, args.thread, args.base
+        args.priority, args.reason, args.mr, args.head, args.thread, args.base, args.finding
     )), "auditors can only report pending observations")
-    item = dict(path=args.path, title=args.title, description=sys.stdin.read())
+    item = observation(args)
     prefix = settings["edit_root"] + "/" if "edit_root" in settings else ""
     files = json.loads((folder / "before.json").read_bytes())
     paths = {p.removeprefix(prefix) for p in files if p.startswith(prefix)}
-    journal.validate_finding(item, paths)
+    journal.validate_observation(item, paths)
     return stage(folder, uuid.uuid4().hex, item)

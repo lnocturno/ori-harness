@@ -1,9 +1,10 @@
-"""Record audit checkpoints, assessment and repair receipts in the issue journal."""
+"""Import audit checkpoints and retain one completion receipt per pass."""
 
 import json
 import time
 
 from ori.common.task_tree import require
+from ori.journal import database, query
 from ori.journal import store as journal
 from ori.storage import paths
 
@@ -12,186 +13,212 @@ def run_root():
     return paths.state() / "audit/runs"
 
 
-def save_brief(db, run, plan):
-    """Keep the original question once across checkpoints, rounds and executors."""
-    db.execute(
-        "CREATE TABLE IF NOT EXISTS audit_briefs (run TEXT PRIMARY KEY, brief TEXT NOT NULL)"
-    )
-    brief = dict(request=plan["request"], scope=plan["scope"])
-    db.execute(
-        "INSERT INTO audit_briefs VALUES (?, ?) ON CONFLICT(run) DO NOTHING",
-        (run, json.dumps(brief, ensure_ascii=False)),
-    )
-
-
-def audit_brief(root, run):
-    with journal.connect(root) as db:
+def audit_brief(project, run):
+    with database.connect(project) as db:
         row = db.execute("SELECT brief FROM audit_briefs WHERE run=?", (run,)).fetchone()
         require(row is not None, f"missing original audit brief for {run}")
         return json.loads(row["brief"])
 
 
 def selection(items, *, repair=False):
-    """Keep provenance in the journal and prior decisions out of independent assessment."""
-    keys = ("id", "project", "path", "title", "description")
-    if repair:
-        keys += ("base", "assessment_reason", "priority")
+    """Keep provenance and prior decisions out of independent assessment."""
+    keys = ("id", "project", "path", "title", "description", "cause", "trigger", "effect")
     rows = []
     for item in items:
         row = {k: item[k] for k in keys if k in item}
-        evidence = [
-            n["evidence"] for n in item["notes"]
-            if n["action"] in ("found", "update") and n["evidence"]
-        ]
+        observations = [item]
+        if repair:
+            observations = item["observations"]
+            latest = max((o["assessments"][-1] for o in observations), key=lambda a: a["id"])
+            fields = (*keys, "base", "head", "mr", "thread", "evidence")
+            reports = []
+            for obs in observations:
+                report = {k: obs[k] for k in fields if k in obs}
+                decision = obs["assessments"][-1]
+                report["assessment"] = {k: decision[k] for k in ("reason", "evidence")
+                                        if k in decision}
+                reports.append(report)
+            row.update(reports[0], id=item["id"], priority=item["priority"],
+                       assessment_reason=latest["reason"], observations=reports)
+        evidence = [o["evidence"] for o in observations if o.get("evidence")]
         if evidence:
             row["evidence"] = evidence
         rows.append(row)
     return rows
 
 
-def observe(db, project, receipt, item, known_ids):
-    fields = (item["path"], item["title"], item["description"])
-    # A checkpoint may have joined another executor's finding before it closed.
-    matches = journal.matching(db, project, *fields, receipt)
-    # An issue known at dispatch may have been closed while this audit was running.
-    if any(journal.code(row["id"]) in known_ids for row in matches):
-        return
-    row = next((r for r in matches if r["finding"] or r["closed_by"] is None), None)
-    number = row["id"] if row else journal.insert(db, project, receipt, item)
-    journal.note(db, number, receipt, "found", item.get("evidence", ""))
+def import_observations(db, plan, assignment, actor, data):
+    brief = dict(request=plan["request"], scope=plan["scope"])
+    db.execute(
+        "INSERT INTO audit_briefs VALUES (?, ?) ON CONFLICT(run) DO NOTHING",
+        (plan["id"], json.dumps(brief, ensure_ascii=False)),
+    )
+    known = set(plan.get("known_ids", ()))
+    known.update(item["id"] for item in plan.get("earlier_findings", ()))
+    for item in data:
+        if known and any(
+            f"O-{m['id']}" in known
+            and all(m[k] == item.get(k) for k in ("cause", "trigger", "effect", "evidence"))
+            for m in journal.matching(db, item)
+        ):
+            continue
+        journal.observe(db, "audit", plan["base"], item, actor, assignment=assignment,
+                        checkpoint=item["checkpoint"])
 
 
-def record(root, plan, batch, name, report, data, *, finished=None, current=True, partial=False):
-    """Merge checkpoints into one pass. A finalized pass is immutable on replay."""
+def import_decisions(db, plan, assignment, actor, data):
+    # Replacing a previous duplicate can unblock a link visited earlier.
+    pending = list(data)
+    while pending:
+        deferred = []
+        for item in pending:
+            other = item.get("duplicate_of")
+            if other and journal.duplicate_cycle(db, journal.number(item["id"], "O"),
+                                                 journal.number(other, "O")):
+                deferred.append(item)
+                continue
+            import_decision(db, plan, assignment, actor, item)
+        if len(deferred) == len(pending):
+            break
+        pending = deferred
+
+
+def import_decision(db, plan, assignment, actor, item):
+    key = item["id"]
+    obs = journal.number(key, "O")
+    version, = db.execute(
+        "SELECT coalesce(max(id),0) FROM assessments WHERE observation=?", (obs,)
+    ).fetchone()
+    if item.get("priority") and key in plan["finding_versions"]:
+        current, = db.execute(
+            """SELECT max(h.id) FROM finding_history h JOIN links l ON h.finding=l.finding
+               WHERE l.observation=? AND h.assignment IS NOT ?""", (obs, assignment),
+        ).fetchone()
+        if current != plan["finding_versions"][key]:
+            return
+    if plan["versions"][key] == version:
+        journal.assess(db, key, item["assessment"], item["reason"], assessor=actor,
+                       priority=item.get("priority"), assignment=assignment,
+                       evidence=item.get("evidence"), attribution=item.get("attribution"),
+                       duplicate_of=item.get("duplicate_of"))
+
+
+def close(db, plan, assignment, actor, closures, current):
+    status = {}
+    for key, reason in closures.items():
+        if not current:
+            status[key] = "base-changed"
+            continue
+        row = db.execute(
+            """SELECT max(h.id) FROM finding_history h JOIN findings f ON f.id=h.finding
+               WHERE f.id=? AND f.status='open'""", (journal.number(key, "F"),),
+        ).fetchone()
+        if row[0] and row[0] == plan.get("versions", {}).get(key):
+            journal.transition(db, key, "close", reason, actor=actor, assignment=assignment)
+            status[key] = "close"
+        else:
+            status[key] = "finding-changed"
+    return status
+
+
+def record(plan, batch, name, report, data, *, finished=None, current=True, partial=False):
+    """Import once under the same writer lock that protects version comparisons."""
     model = plan["models"][name]
     kind = plan["kind"]
-    if partial:
-        kind = "triage-partial" if kind == "triage" else "checkpoint"
-    project = plan["repository"]
-    with journal.connect(root, write=True) as db:
-        details = dict(executor=name, batch=batch, model=model["model"], effort=model["effort"],
-                       report=str(report))
+    with database.connect(plan["repository"], write=True, create=kind == "audit") as db:
+        actor = dict(role=kind, executor=name, model=model["model"], effort=model["effort"],
+                     base=plan["base"], run=plan["id"], batch=batch)
         if plan.get("context"):
-            details["context"] = plan["context"]
-        cursor = db.execute(
-            """INSERT INTO sources(project,base,source,kind,finished,details,reference,run)
-               VALUES (?,?,'audit',?,?,?,?,?) ON CONFLICT(project,source,reference)
-               DO UPDATE SET kind=excluded.kind, finished=excluded.finished,
-                             details=excluded.details
-               WHERE sources.kind IN ('checkpoint','triage-partial') RETURNING id""",
-            (project, plan["base"], kind, finished or time.time(), json.dumps(details),
-             json.dumps([plan["id"], batch, name]), plan["id"]),
-        )
-        row = cursor.fetchone()
-        if plan["kind"] == "fix":
-            if row is None:
-                # The SQLite transaction committed before the delivery receipt was saved.
-                done = db.execute(
-                    """SELECT finding FROM notes JOIN sources ON notes.receipt=sources.id
-                       WHERE run=? AND details->>'batch'=? AND details->>'executor'=?
-                       AND action='close'""",
-                    (plan["id"], batch, name),
-                )
-                closed = {journal.code(n[0]) for n in done}
-                return {k: "close" if k in closed else "skipped" for k in data}
-            return journal.close(
-                db, plan.get("versions", {}), project, row[0], data, current
-            )
-        if row is None:
-            return
-        receipt = row[0]
-        if plan["kind"] == "triage":
-            for item in data:
-                identity = item["id"]
-                number = int(identity[2:])
-                if db.execute(
-                    """SELECT 1 FROM findings WHERE id=? AND project=?
-                       AND closed_by IS NULL AND ?=(SELECT count(*) FROM notes WHERE finding=?)""",
-                    (number, project, plan["versions"][identity], number),
-                ).fetchone():
-                    action, reason = item["assessment"], item["reason"]
-                    priority = item.get("priority")
-                    journal.validate_decision(action, priority, reason)
-                    journal.note(db, number, receipt, action, reason, priority)
-            return
-        save_brief(db, plan["id"], plan)
-        known_ids = set(plan.get("known_ids", ()))
-        known_ids.update(item["id"] for item in plan.get("earlier_findings", ()))
-        for item in data:
-            observe(db, project, receipt, item, known_ids)
-
-
-def assessed(root, plan, reports):
-    """Keep reasons out of normal status and distinguish a missing receipt from all skipped."""
-    with journal.connect(root) as db:
+            actor["context"] = plan["context"]
+        params = (plan["id"], batch, name)
         row = db.execute(
-            "SELECT id FROM sources WHERE kind='triage' AND run=? AND details->>'batch'=?",
+            """INSERT INTO audit_passes(run,batch,executor,kind,complete,finished,report)
+               VALUES (?,?,?,?,?,?,?) ON CONFLICT(run,batch,executor)
+               DO UPDATE SET complete=excluded.complete, finished=excluded.finished,
+                             report=excluded.report
+               WHERE NOT audit_passes.complete RETURNING id""",
+            (*params, kind, not partial, finished or time.time(), str(report)),
+        ).fetchone()
+        if row is None:
+            if kind == "fix":
+                done = db.execute(
+                    """SELECT finding FROM finding_history h
+                       JOIN audit_passes p ON p.id=h.assignment
+                       WHERE run=? AND batch=? AND executor=? AND action='close'""", params,
+                )
+                closed = {f"F-{n[0]}" for n in done}
+                return {k: "close" if k in closed else "skipped" for k in data}
+            return
+        if kind == "fix":
+            return close(db, plan, row[0], actor, data, current)
+        if kind == "triage":
+            import_decisions(db, plan, row[0], actor, data)
+        else:
+            import_observations(db, plan, row[0], actor, data)
+
+
+def assessed(plan, reports):
+    with database.connect(plan["repository"]) as db:
+        row = db.execute(
+            "SELECT id FROM audit_passes WHERE kind='triage' AND run=? AND batch=? AND complete",
             (plan["id"], plan["group"]),
         ).fetchone()
         if not row:
             return None
         counts = dict.fromkeys(journal.ASSESSMENTS, 0)
         priorities = dict.fromkeys(journal.PRIORITIES, 0)
-        for action, priority, count in db.execute(
-            "SELECT action,priority,count(*) FROM notes WHERE receipt=? GROUP BY 1,2", (row["id"],)
+        decisions = {}
+        for n, verdict, priority, reason, other, evidence, attribution in db.execute(
+            """SELECT observation,verdict,priority,reason,duplicate_of,evidence,attribution
+               FROM assessments WHERE assignment=?""",
+            (row["id"],),
         ):
-            counts[action] += count
-            if action == "accepted":
-                priorities[priority] += count
+            counts[verdict] += 1
+            if priority:
+                priorities[priority] += 1
+            if reports:
+                decision = dict(assessment=verdict, priority=priority, reason=reason)
+                if other:
+                    decision["duplicate_of"] = f"O-{other}"
+                if evidence:
+                    decision["evidence"] = evidence
+                if attribution:
+                    decision["attribution"] = attribution
+                decisions[f"O-{n}"] = decision
         result = dict(counts=counts, priorities=priorities)
         if reports:
-            result["decisions"] = {
-                journal.code(n): dict(assessment=action, priority=priority, reason=why)
-                for n, action, priority, why in db.execute(
-                    "SELECT finding,action,priority,evidence FROM notes WHERE receipt=?",
-                    (row["id"],),
-                )
-            }
+            result["decisions"] = decisions
         return result
 
 
-def recorded_rounds(root, run):
-    """Only final receipts count, even for reports without findings."""
-    with journal.connect(root) as db:
+def recorded_rounds(project, run):
+    with database.connect(project) as db:
         if db is None:
             return {}
-        return dict(
-            db.execute(
-                """SELECT details->>'executor', MAX(details->>'batch') FROM sources
-                   WHERE run=? AND kind='audit' GROUP BY 1""",
-                (run,),
-            )
-        )
+        return dict(db.execute(
+            """SELECT executor, max(batch) FROM audit_passes
+               WHERE run=? AND kind='audit' AND complete GROUP BY executor""", (run,),
+        ))
 
 
-def earlier_findings(root, run, name, number):
-    """A continuation sees only its own earlier rounds, even in a mixed audit."""
-    with journal.connect(root) as db:
+def earlier_observations(project, run, name, number):
+    with database.connect(project) as db:
         rows = db.execute(
-            """SELECT DISTINCT f.id, f.path, f.title FROM findings f
-               JOIN notes n ON n.finding=f.id JOIN sources p ON p.id=n.receipt
-               WHERE p.run=? AND p.details->>'executor'=? AND p.details->>'batch'<?
-                 AND n.action='found'
-               ORDER BY f.id""",
+            """SELECT o.id, o.path, o.title FROM observations o
+               JOIN audit_passes p ON p.id=o.assignment
+               WHERE p.run=? AND p.executor=? AND p.batch<? ORDER BY o.id""",
             (run, name, number),
         )
-        return [
-            journal.index_entry(dict(row, id=journal.code(row["id"])))
-            for row in rows
-        ]
+        return [query.index_entry(dict(row, id=f"O-{row['id']}")) for row in rows]
 
 
-def results(root, run):
-    with journal.connect(root) as db:
+def results(project, run):
+    with database.connect(project) as db:
         if db is None:
             return []
         rows = db.execute(
-            """SELECT DISTINCT n.finding, n.action, p.details->>'executor', p.details->>'batch'
-               FROM notes n JOIN sources p ON n.receipt=p.id
-               WHERE p.run=? ORDER BY 4, 3, n.finding""",
-            (run,),
+            """SELECT o.id, p.executor, p.batch FROM observations o
+               JOIN audit_passes p ON o.assignment=p.id
+               WHERE p.run=? ORDER BY p.batch, p.executor, o.id""", (run,),
         )
-        return [
-            dict(id=journal.code(num), action=act, executor=name, batch=batch)
-            for num, act, name, batch in rows
-        ]
+        return [dict(id=f"O-{n}", executor=name, batch=batch) for n, name, batch in rows]
