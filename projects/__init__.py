@@ -193,6 +193,9 @@ class Project:
                       review_language=self.review_language,
                       report_language=self.chat_language,
                       forge=self.forge, allowed_attributions=self.allowed_attributions)
+        coordinator = Path(result["guide"]).with_name("review-coordinator.md")
+        if coordinator.is_file():
+            result["coordinator_guide"] = str(coordinator)
         if self.github_repository:
             result["github_repository"] = self.github_repository
         return result
