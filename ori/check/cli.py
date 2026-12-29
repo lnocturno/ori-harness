@@ -1,7 +1,6 @@
 import argparse
 import json
 import os
-import shlex
 import sqlite3
 import subprocess as sp
 import sys
@@ -39,8 +38,9 @@ def run_commands(group, *, osak, options):
     )
     plan.add_argument("--json", action="store_true", help="print the plan as JSON")
     plan.add_argument("--project", help="registered project instead of a worktree path")
+    plan.add_argument("--extended", action="store_true",
+                      help="show inputs and job limits" if osak else "show commands and policies")
     if not osak:
-        plan.add_argument("--extended", action="store_true", help="include commands and tools")
         group.add_argument("--kunit-cpus", type=positive, help="vCPUs for the KUnit VM")
         group.add_argument("--kunit-memory-gib", type=positive, help="RAM for the KUnit VM in GiB")
     for parser in (group, plan):
@@ -71,26 +71,12 @@ def source_root(args):
 
 def display_plan(meta):
     try:
-        from ori.ui.console import console, context
-        from ori.ui.table import grid
+        from .table import display
     except ModuleNotFoundError as exc:
         if exc.name != "rich":
             raise
         raise ValueError("Install Rich from requirements.txt or use --json") from exc
-    out = console()
-    context(out, ("Project", meta["project"]), ("Scope", meta["scope"]),
-            ("Snapshot", meta["snapshot"]))
-    rows = [(step["component"], step["name"], step["executor"], step["after"] or "—")
-            for step in meta["plan"]]
-    out.print(grid(("Component", "Stage", "Executor", "After"), rows, width=out.width))
-    if "commands" in meta:
-        out.print()
-        commands = [(name, shlex.join(argv)) for name, argv in meta["commands"].items()]
-        if commands:
-            out.print(grid(("Stage", "Command"), commands, width=out.width))
-        out.print()
-        out.print("Lint     ", ", ".join(meta["lint"]))
-        out.print("Tools    ", ", ".join(meta["tools"]))
+    display(meta)
 
 
 def run(args):
@@ -194,21 +180,15 @@ def local(args):
         with tempfile.TemporaryDirectory(prefix="ori-check-plan-") as tmp:
             source = select_source(root, args.ref, Path(tmp) / "src", revision=revision)
             project.validate_revision(source.repo, source.commit)
-            meta = dict(project=project.name, snapshot=source.commit,
-                        scope=policy.coverage.scope(args.only))
+            from .preview import describe
+
+            meta = dict(scope=policy.coverage.scope(args.only))
             resolve_snapshot(project, source, Path(tmp), args.only, meta)
-            meta.pop("osa_k_project", None)
-            if not args.osak:
-                meta["base"] = args.base
-            if getattr(args, "extended", False):
-                checks = project.checks
-                meta.update(commands={name: cmd.argv for name, cmd in checks.commands.items()},
-                            tools=checks.worker_tools,
-                            lint=project.lint.names if project.lint else [])
+            plan = describe(project, source, args, meta)
             if args.json:
-                print(json.dumps(meta, indent=2))
+                print(json.dumps(plan, indent=2))
             else:
-                display_plan(meta)
+                display_plan(plan)
             return 0
     parent = (args.output or report_directory(project, revision[0])).expanduser().resolve()
     if parent.is_relative_to(root):

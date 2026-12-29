@@ -45,7 +45,12 @@ def validate_plan(data, inventory, scans):
             or scope not in (inventory["compile_scopes"] if consumers else [None])):
         raise ValueError("inconsistent OSA-K execution plan")
     for name, row in checks.items():
-        if (not isinstance(row, dict) or not isinstance(row.get("family"), str)
+        if (not isinstance(row, dict)
+                or row.get("family") not in ("source", "compilation", "kbuild")
+                or not isinstance(row.get("description"), str) or not row["description"].strip()
+                or not isinstance(row.get("targets"), dict)
+                or not all(isinstance(t, str) and (t == "all" or t in inventory["targets"])
+                           for t in row["targets"].values())
                 or row.get("selection") != {"mode": "full"}
                 or not names_valid(row.get("operations"))):
             raise ValueError(f"{name}: invalid full scan plan")
