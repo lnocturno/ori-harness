@@ -13,10 +13,12 @@ def sample(review, iid, plan, *, complete=False):
     if "sample" not in passes:
         v = plan["version"]
         passes["sample"] = db.execute("""
-            INSERT INTO review_samples(scope,iid,version,base,head,action,kind,planned,files)
-            VALUES (?,?,?,?,?,?,?,?,?)
+            INSERT INTO review_samples(scope,iid,version,base,head,action,kind,planned,files,
+                                       request_url)
+            VALUES (?,?,?,?,?,?,?,?,?,?)
         """, (review.scope, iid, v["id"], v["base"], v["head"], plan["action"],
-              passes["scope"], passes.get("planned_at"), len(passes["paths"]))).lastrowid
+              passes["scope"], passes.get("planned_at"), len(passes["paths"]),
+              plan["request_url"])).lastrowid
 
     journal.save(db, plan)
     reports = {}

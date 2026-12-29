@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 from ori.common.task_tree import require
 from ori.storage import paths
 
-VERSION = 5
+VERSION = 6
 SCHEMA = """
 CREATE TABLE owner (project TEXT PRIMARY KEY);
 CREATE TABLE runs (
@@ -90,7 +90,7 @@ CREATE TABLE claims (
 );
 CREATE TABLE review_samples (
     id INTEGER PRIMARY KEY, scope TEXT, iid INTEGER, version TEXT, base TEXT, head TEXT,
-    action TEXT, kind TEXT, planned INTEGER, finished INTEGER, files INTEGER, reports TEXT
+    action TEXT, kind TEXT, planned INTEGER, finished INTEGER, files INTEGER, request_url TEXT, reports TEXT
 );
 CREATE TABLE finding_stats (
     marker TEXT PRIMARY KEY, sample INTEGER, priority TEXT, blocker INTEGER,
@@ -101,6 +101,7 @@ CREATE TABLE review_decisions (
     observation INTEGER NOT NULL REFERENCES observations,
     sample INTEGER NOT NULL REFERENCES review_samples,
     assessment INTEGER REFERENCES assessments, decision TEXT, marker TEXT UNIQUE,
+    prior_assessment INTEGER NOT NULL,
     PRIMARY KEY (observation,sample)
 );
 CREATE INDEX by_sample ON review_decisions(sample);
@@ -109,6 +110,25 @@ CREATE TABLE finding_publications (
     discussion TEXT, root_note, discarded INTEGER DEFAULT 0,
     PRIMARY KEY (scope, iid, revision, identity), UNIQUE(marker)
 );
+CREATE INDEX publication_thread ON finding_publications(scope, iid, discussion);
+CREATE VIEW review_history AS
+    SELECT d.observation, d.sample, s.scope, s.iid, s.version, s.base, s.head, d.assessment,
+           d.decision, p.discussion, p.root_note, f.verdict, f.blocker,
+           s.request_url
+    FROM review_decisions d JOIN review_samples s ON s.id=d.sample
+    LEFT JOIN finding_publications p ON p.scope=s.scope AND p.iid=s.iid
+        AND (p.marker=d.marker OR p.discussion=json_extract(d.decision, '$.discussion'))
+    LEFT JOIN finding_stats f ON f.marker=p.marker;
+
+CREATE VIEW observation_state AS
+    SELECT o.id, o.source, o.assignment, o.provenance, d.sample,
+           coalesce((SELECT max(a.id) FROM assessments a WHERE a.observation=o.id
+                     AND (d.sample IS NULL OR (a.assignment IS NULL
+                          AND a.id>max(d.prior_assessment,coalesce(d.assessment,0))))),
+                    d.assessment) AS assessment
+    FROM observations o LEFT JOIN review_decisions d ON d.observation=o.id AND d.sample=(
+        SELECT max(sample) FROM review_decisions WHERE observation=o.id);
+
 CREATE TABLE followups (
     scope TEXT, iid INTEGER, revision TEXT, threads TEXT, note_id,
     PRIMARY KEY (scope, iid, revision)

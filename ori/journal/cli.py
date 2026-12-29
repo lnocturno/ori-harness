@@ -14,6 +14,7 @@ from ori.journal import store as journal
 from ori.project import registry
 from ori.project import sources as projects
 
+SOURCES = ("audit", "review", "manual", "mr")
 PAGE_SIZES = {"list": 20, "search": 20, "show": 5}
 
 
@@ -69,7 +70,8 @@ def add_commands(group):
         scope.add_argument("--project")
         scope.add_argument("--all", action="store_true", help="include all projects")
         filters(sub)
-        sub.add_argument("--source", choices=("audit", "manual", "mr", "review"))
+        sub.add_argument("--source", choices=SOURCES)
+        sub.add_argument("--mr", type=int, help="review observations for a local MR or PR number")
         sub.add_argument("--closed", action="store_true")
         sub.add_argument("--remaining", action="store_true", help="unassessed assignment items")
         sub.add_argument("selectors", nargs="*", help="IDs or relative paths")
@@ -131,12 +133,15 @@ def query(cwd, args):
     project = args.project
     if not (args.all or args.run):
         project = project_scope(cwd, project, args.selectors)
+    if args.mr is not None:
+        require(project and args.mr > 0 and not args.run and args.source in (None, "review"),
+                "--mr requires a positive request number in one project and source review")
     if args.action == "search":
         require(journal.text(args.text), "expected search text")
     bounds = window(args) if args.page is not None or args.limit is not None else None
     result = queries.select(
         args.selectors, project=project, closed=args.closed, assessment=args.assessment,
-        priority=args.priority, run=args.run, origin=args.source,
+        priority=args.priority, run=args.run, origin=args.source, mr=args.mr,
         search=getattr(args, "text", None),
         titles_only=args.action != "show", window=bounds,
         qualify=args.all or (not project and not args.run),

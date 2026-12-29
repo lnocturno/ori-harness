@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ori.investigation import journal as private
 from ori.investigation import runner
-from ori.journal import store
+from ori.journal import query, store
 from ori.mr.review import candidates, evidence, workspace
 
 
@@ -29,6 +29,14 @@ def save(db, plan):
     """A later revision gets its own decision about the original observation."""
     review = plan["passes"]
     sample = review["sample"]
+    # Interrupted reviewers may leave observations without a terminal report.
+    for task in plan.get("issued", {}).values():
+        attempt = task["attempt"]
+        if models := review.get("attempts", {}).get(attempt, {}).get("models"):
+            db.execute("""
+                UPDATE attempts SET usage=json_set(usage, '$.models', json(:models))
+                WHERE id=:id AND json_extract(usage, '$.models') IS NOT json(:models)
+            """, dict(id=attempt, models=json.dumps(models)))
     for key, _, _ in candidates.candidates(review):
         decision = review.get("decisions", {}).get(key)
         if key in review.get("verifications", {}):
@@ -40,8 +48,10 @@ def save(db, plan):
             marker = ready.get("marker")
         assessment = review.get("assessments", {}).get(key, {}).get("id")
         db.execute("""
-            INSERT INTO review_decisions(observation,sample,assessment,decision,marker)
-            VALUES (?,?,?,?,?)
+            INSERT INTO review_decisions(observation,sample,assessment,decision,marker,
+                                         prior_assessment)
+            VALUES (?1,?2,?3,?4,?5,
+                    coalesce((SELECT max(id) FROM assessments WHERE observation=?1),0))
             ON CONFLICT(observation,sample) DO UPDATE SET assessment=excluded.assessment,
                 decision=excluded.decision, marker=excluded.marker
             WHERE assessment IS NOT excluded.assessment OR decision IS NOT excluded.decision
@@ -54,46 +64,22 @@ def entries(db, scope, iid):
     records = {}
     rows = db.execute("""
         SELECT o.id,o.provenance,o.cause,o.trigger,o.effect,o.evidence,o.created,
-               json_extract(a.response, '$.agent'),d.sample,s.base,s.head,
-               d.decision,t.discussion,t.root_note,f.verdict,
-               v.verdict,v.reason,v.attribution,v.evidence,v.duplicate_of,
-               json_extract(s.reports, '$."' || json_extract(o.provenance, '$.slot') || '"')
-        FROM review_samples s JOIN review_decisions d ON d.sample=s.id
-        JOIN observations o ON o.id=d.observation
-        JOIN attempts a ON a.id=json_extract(o.provenance, '$.attempt')
-        LEFT JOIN assessments v ON v.id=d.assessment
-        LEFT JOIN finding_publications t ON t.scope=s.scope AND t.iid=s.iid
-            AND (t.marker=d.marker OR t.discussion=json_extract(d.decision, '$.discussion'))
-        LEFT JOIN finding_stats f ON f.marker=t.marker
-        WHERE s.scope=? AND s.iid=? ORDER BY o.id,d.sample
+               json_extract(a.usage, '$.agent'),json_extract(a.usage, '$.models')
+        FROM observations o JOIN attempts a ON a.id=json_extract(o.provenance, '$.attempt')
+        WHERE o.id IN (SELECT d.observation FROM review_decisions d
+                       JOIN review_samples s ON s.id=d.sample WHERE s.scope=? AND s.iid=?)
+        ORDER BY o.id
     """, (scope, iid))
-    for row in rows:
-        number, raw, cause, trigger, effect, refs, created, agent = row[:8]
-        sample, base, head, choice, discussion, root, verdict = row[8:15]
-        metadata = row[20]
+    for number, raw, cause, trigger, effect, refs, created, agent, models in rows:
         identity = f"O-{number}"
-        if identity not in records:
-            origin = json.loads(raw)
-            finding = dict(location=origin["location"], cause=cause, trigger=trigger,
-                           effect=effect, evidence=json.loads(refs))
-            report = json.loads(metadata or "{}")
-            models = evidence.entry_models(identity, report.get("attempts", ()), report)
-            records[identity] = dict(id=identity, role=origin["role"], slot=origin["slot"],
-                                     worker=origin["worker"], agent=agent, finding=finding,
-                                     created=created, models=models, history=[])
-        record = records[identity]
-        decision = json.loads(choice) if choice else dict(status="pending")
-        if root is not None:
-            # A push may have retired the claim before a lost response was recovered.
-            if decision["status"] == "confirmed":
-                decision.update(status="published", discussion=discussion)
-            decision.update(root_note=root, latest_verdict=verdict)
-        entry = dict(sample=sample, base=base, head=head, decision=decision)
-        if row[15]:
-            entry["assessment"] = dict(verdict=row[15], reason=row[16], attribution=row[17],
-                                       evidence=row[18], duplicate_of=f"O-{row[19]}" if row[19]
-                                       else None)
-        record["history"].append(entry)
+        origin = json.loads(raw)
+        finding = dict(location=origin["location"], cause=cause, trigger=trigger,
+                       effect=effect, evidence=json.loads(refs))
+        records[identity] = dict(id=identity, role=origin["role"], slot=origin["slot"],
+                                 worker=origin["worker"], agent=agent, finding=finding,
+                                 created=created, models=json.loads(models or "[]"), history=[])
+    for key, entry in query.reviews(db, (int(k[2:]) for k in records)):
+        records[f"O-{key}"]["history"].append(entry)
     return records
 
 
