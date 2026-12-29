@@ -269,29 +269,17 @@ def index(project):
     return [index_entry(row) for row in rows if row.get("status") != "closed"]
 
 
-def snapshot_details(project, rows, snapshot, query=None):
-    """Only original text is safe to fetch after dispatch. Decisions can change."""
+def snapshot_details(project, rows):
+    """Freeze the selected text before dispatch, without later decisions or provenance."""
     if not rows:
         return []
-    selected = {store.number(row["id"], "O"): row for row in rows}
-    with database.connect(project, snapshot=snapshot) as db:
+    ids = [store.number(row["id"], "O") for row in rows]
+    with database.connect(project) as db:
         require(db is not None, "missing journal")
         records = db.execute(
             """SELECT id, title, description FROM observations
-               WHERE id IN (SELECT value FROM json_each(?))""",
-            (json.dumps(list(selected)),),
+               WHERE id IN (SELECT value FROM json_each(?))""", (json.dumps(ids),),
         )
-        matches = {}
-        for record in records:
-            row = selected[record["id"]]
-            if query is None:
-                row = dict(row, title=record["title"], description=record["description"])
-            elif not any(
-                query in field.casefold()
-                for field in (row["path"], record["title"], record["description"])
-            ):
-                continue
-            matches[record["id"]] = row
-        if query is None:
-            require(len(matches) == len(selected), "missing original observation")
-    return [matches[key] for key in selected if key in matches]
+        details = {n: dict(title=title, description=body) for n, title, body in records}
+    require(all(n in details for n in ids), "missing original observation")
+    return [dict(row, **details[n]) for row, n in zip(rows, ids, strict=True)]

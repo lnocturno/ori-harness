@@ -37,21 +37,8 @@ def filters(parser):
 
 
 def add_commands(group):
+    group.add_argument("--assignment", type=Path, help="use the assigned private journal")
     actions = group.add_subparsers(dest="action", required=True)
-
-    review = actions.add_parser("review", help="use a private MR reviewer assignment")
-    review.add_argument("--assignment-file", required=True, type=Path)
-    operations = review.add_subparsers(dest="operation", required=True)
-    for name, description in (
-        ("list", "List observations and discussions in this assignment"),
-        ("search", "Search observations and discussions"),
-        ("show", "Read one R- observation or T- discussion"),
-        ("add", "Record one private observation from JSON on stdin"),
-    ):
-        parser = command(operations, name, description, run_review)
-        parser.set_defaults(display=print_payload)
-        if name in ("search", "show"):
-            parser.add_argument("selector", metavar="TEXT" if name == "search" else "ID")
 
     def action(name, help_text):
         parser = command(actions, name, help_text, run_journal)
@@ -81,8 +68,8 @@ def add_commands(group):
         sub.add_argument("selectors", nargs="*", help="IDs or relative paths")
 
     add = action("add", "Record a finding on the registered base with Markdown on stdin")
-    add.add_argument("path", help="tracked path relative to the project root")
-    add.add_argument("--title", required=True)
+    add.add_argument("path", nargs="?", help="tracked path relative to the project root")
+    add.add_argument("--title")
     add.add_argument("--project")
     add.add_argument("--priority", choices=journal.PRIORITIES)
     add.add_argument("--reason", help="why this finding should be tracked")
@@ -114,10 +101,11 @@ def add_commands(group):
         sub.add_argument("--project", help="require this project to own the finding")
 
 
-def observation(args):
+def observation(args, body):
+    require(args.path and args.title, "expected PATH and --title")
     fields = {k: getattr(args, k) for k in ("cause", "trigger", "effect", "evidence")
               if getattr(args, k) is not None}
-    return dict(path=args.path, title=args.title, description=sys.stdin.read(), **fields)
+    return dict(path=args.path, title=args.title, description=body, **fields)
 
 
 def project_scope(cwd, requested, selectors=(), repos=None):
@@ -166,7 +154,7 @@ def add(cwd, args):
         require(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", args.head),
                 "expected a full reviewed commit SHA")
         mr = dict(mr=args.mr.rstrip("/"), thread=args.thread.strip(), head=args.head)
-    item = observation(args)
+    item = observation(args, sys.stdin.read())
     base = projects.pin(repos, project)["base"]
     require(args.base is None or base == args.base, f"registered base is now {base}")
     repo = projects.repository(repos, project)
@@ -207,13 +195,13 @@ def print_payload(result):
 
 
 def run_journal(args):
-    cwd = Path.cwd()
-    for path in (cwd, *cwd.parents):
-        if path.name == "work" and (path.parent / "job.json").is_file():
-            from ori.audit import commands
+    if args.assignment is not None:
+        from ori.investigation import commands
 
-            args.display = print_payload
-            return dict(status="PASS", **commands.dispatch(path.parent, args))
+        args.display = print_payload
+        return dict(status="PASS", **commands.dispatch(args))
+    cwd = Path.cwd()
+    require_coordinator(cwd)
     return dict(status="PASS", **dispatch(cwd, args))
 
 
@@ -225,3 +213,9 @@ def run_review(args):
     if args.operation in ("list", "search"):
         return dict(status="PASS", items=result)
     return dict(status="PASS", **result)
+
+
+def require_coordinator(cwd):
+    if any(p.name == "work" and (p.parent / "job.json").is_file()
+           for p in (cwd, *cwd.parents)):
+        raise ValueError("use --assignment in a managed workspace")

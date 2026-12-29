@@ -15,13 +15,14 @@ from pathlib import Path
 from ori.agents import tasks
 from ori.common.git import CheckError, git
 from ori.common.task_tree import require
-from ori.investigation import workspace
+from ori.investigation import journal as private
+from ori.investigation import selection, workspace
 from ori.investigation.runner import replay
-from ori.journal import database, query
+from ori.journal import query
 from ori.journal import store as journal
 from ori.project import sources as projects
 
-from . import investigation, records, repair, selection, series, triage
+from . import investigation, records, repair, series, triage
 
 COMMANDS = {
     "audit": ["ori", "audit"],
@@ -253,6 +254,21 @@ def status(folder, *, reports=False, brief=False, plan=None):
 def audit_status(folder, plan, info, brief, reports):
     rows = info["passes"]
     info["deadline"] = plan.get("deadline")
+    for name, row in rows.items():
+        batch = row.get("round", 1)
+        target = round_dir(folder, name, batch)
+        if row["status"] == "completed" or not (target / "job.json").exists():
+            continue
+        data, errors = observations(target, plan)
+        row["checkpoints"] = len(data)
+        if errors:
+            row["checkpoint_errors"] = errors
+        if data or errors:
+            # Import evidence even when its controller disappeared before submission.
+            current = dict(plan, earlier_findings=records.earlier_observations(
+                plan["repository"], plan["id"], name, batch,
+            )) if batch > 1 else plan
+            records.record(current, batch, name, data, partial=True, workspace=target)
     if reports:
         info["observations"] = records.results(plan["repository"], folder.name)
     if not brief:
@@ -287,16 +303,6 @@ def audit_status(folder, plan, info, brief, reports):
                 "--executor",
                 reviewer,
             ]
-    for name, row in rows.items():
-        step_dir = round_dir(folder, name, row.get("round", 1))
-        # A completed pass was validated before it was recorded in the journal.
-        if row["status"] == "completed":
-            continue
-        if (step_dir / "observations").is_dir():
-            staged, errors = observations(step_dir, plan)
-            row["checkpoints"] = len(staged)
-            if errors:
-                row["checkpoint_errors"] = errors
     return info
 
 
@@ -312,39 +318,32 @@ def primary_files(target, plan):
 
 def observations(target, plan, *, include_prior=False):
     """Recover standalone records even if a model never produced its final report."""
-    fix = plan["kind"] == "fix"
-    data = {} if fix else []
-    errors = []
-    paths = sorted((target / "observations").glob("*.json"))
-    if not paths:
-        return data, errors
-    files = None if fix else primary_files(target, plan)
-    if fix:
-        history = read(target / "job.json").get("history", [])
-        attempt = history[-1]["id"] if history else None
-    for path in paths:
-        try:
-            require(path.is_file() and not path.is_symlink(), "expected a regular file")
-            item = read(path)
-            require(isinstance(item, dict), "expected an observation")
-            if fix:
-                require(
-                    path.stem in plan["versions"]
-                    and item.get("id") == path.stem
-                    and journal.text(item.get("reason")),
-                    "expected a selected finding and a reason",
-                )
-                origin = item.get("attempt")
-                require(origin and any(row["id"] == origin for row in history),
-                        "unknown repair attempt")
-                if include_prior or origin == attempt:
-                    data[path.stem] = item["reason"]
-                continue
+    if plan["kind"] != "fix":
+        files = None
+        attempts = {row["id"] for row in read(target / "job.json").get("history", [])}
+
+        def validate_observation(key, item):
+            nonlocal files
+            require(journal.text(item.get("attempt")) and item["attempt"] in attempts,
+                    "unknown audit attempt")
+            if files is None:
+                files = primary_files(target, plan)
             journal.validate_observation(item, files)
-            data.append(dict(item, checkpoint=path.stem))
-        except (ValueError, OSError, CheckError) as error:
-            errors.append(f"{path.name}: {error}")
-    return data, errors
+
+        rows, errors = private.checkpoints(target, validate_observation)
+        return [dict(item, checkpoint=key) for key, item in rows.items()], errors
+
+    history = read(target / "job.json")["history"]
+
+    def validate(key, item):
+        require(key in plan["versions"] and item.get("id") == key
+                and journal.text(item.get("reason")), "expected a selected finding and a reason")
+        require(any(row["id"] == item.get("attempt") for row in history),
+                "unknown repair attempt")
+
+    rows, errors = private.checkpoints(target, validate)
+    return {key: item["reason"] for key, item in rows.items()
+            if include_prior or item["attempt"] == history[-1]["id"]}, errors
 
 
 def persist(target, plan, name, job):
@@ -406,8 +405,6 @@ def run_round(repos, target, plan, name, args, stdin):
             plan["assignments"][name],
             read_only=audit or assess,
             observations=True,
-            journal_project=primary,
-            journal_path=str(database.path(primary)),
             triage=assess,
             git_series=plan["kind"] == "fix",
             deadline=plan.get("deadline"),
@@ -432,9 +429,10 @@ def run_round(repos, target, plan, name, args, stdin):
             )
             if plan.get("round", 1) > 1 and not time_left(plan):
                 return None
-            if plan.get("earlier_findings"):
-                save(Path(tmp) / "previous.json", plan["earlier_findings"])
             if audit:
+                known = read(target.parent / "known.json") if plan["known_ids"] else []
+                rows = known + plan.get("earlier_findings", [])
+                private.write(Path(tmp) / "snapshot.json", query.snapshot_details(primary, rows))
                 paths = primary_files(Path(tmp), plan)
                 for scope in plan["scope"]:
                     require(

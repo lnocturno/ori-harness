@@ -3,13 +3,13 @@
 import json
 import sys
 import uuid
-from pathlib import Path
 
 from ori.common.task_tree import require
 from ori.journal import query
 from ori.journal import store as journal
 from ori.journal.cli import PAGE_SIZES, observation, window
 
+from . import journal as private
 from . import selection
 
 
@@ -20,15 +20,6 @@ def selection_prompt(plan):
         "Cover every selected finding. Use ori journal list for titles and "
         "ori journal show [ID ...] for details. Follow next_page with --page N."
     )
-
-
-def stage(folder, key, item):
-    # The executor only writes to its own checkpoint directory, even under bubblewrap.
-    path = folder / "observations" / (key + ".json")
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(item, ensure_ascii=False))
-    tmp.replace(path)
-    return dict(saved=key)
 
 
 def page(rows, args, *, total=None):
@@ -50,54 +41,33 @@ def page(rows, args, *, total=None):
     return dict(total=total, next_page=next_page, items=rows)
 
 
-def audit_index(folder):
-    """The launch snapshot plus completed rounds from this executor only."""
-    entries = {}
-    for path in (folder.parent / "known.json", folder / "previous.json"):
-        if not path.is_file():
-            continue
-        rows = json.loads(path.read_bytes())
-        require(
-            isinstance(rows, list) and all(
-                isinstance(row, dict) and isinstance(row.get("id"), str)
-                and journal.ID.fullmatch(row["id"]) and row["id"].startswith("O-") for row in rows
-            ),
-            f"invalid audit index in {path}",
-        )
-        entries.update((row["id"], row) for row in rows)
-    return list(entries.values())
-
-
-def read_assignment(folder, args, auditor, settings):
-    project = settings["journal_project"]
-    snapshot = Path(settings["journal_path"])
-    require(
-        not any((args.all, args.closed, args.assessment, args.run, args.priority, args.source)),
-        "selection already pinned",
-    )
-    if args.action == "search":
-        require(auditor, "search is for auditors")
-        require(journal.text(args.text), "expected search text")
-        rows = query.filter_items(audit_index(folder), args.selectors, allow_empty=True)
-        return page(query.snapshot_details(project, rows, snapshot, args.text.casefold()), args)
-    if auditor:
-        rows = audit_index(folder)
-        if args.action == "show":
-            require(
-                args.selectors
-                and all(journal.ID.fullmatch(v) for v in args.selectors),
-                "specify observation IDs",
-            )
-    else:
+def read_assignment(folder, args, auditor):
+    if not auditor:
+        require(args.action != "search", "search is for auditors and reviewers")
         total, items = selection.page(folder, args.selectors, args.remaining, *window(args))
         return page(items, args, total=total)
-    items = query.filter_items(
-        rows, args.selectors, allow_empty=auditor and args.action == "list"
+    rows = json.loads((folder / "snapshot.json").read_bytes())
+    require(
+        isinstance(rows, list) and all(
+            isinstance(row, dict) and isinstance(row.get("id"), str)
+            and journal.ID.fullmatch(row["id"]) and row["id"].startswith("O-")
+            and all(journal.text(row.get(k)) for k in ("path", "title", "description"))
+            for row in rows
+        ),
+        "invalid audit snapshot",
     )
-    result = page(items, args)
-    if auditor and args.action == "show":
-        result["items"] = query.snapshot_details(project, result["items"], snapshot)
-    return result
+    if args.action == "search":
+        require(journal.text(args.text), "expected search text")
+        text = args.text.casefold()
+        rows = [r for r in rows if any(text in r[k].casefold()
+                                       for k in ("path", "title", "description"))]
+    if args.action == "show":
+        require(args.selectors and all(journal.ID.fullmatch(v) for v in args.selectors),
+                "specify observation IDs")
+    items = query.filter_items(rows, args.selectors, allow_empty=args.action != "show")
+    if args.action != "show":
+        items = [query.index_entry(row) for row in items]
+    return page(items, args)
 
 
 def decision(line):
@@ -112,19 +82,25 @@ def decision(line):
     return identity, action, priority, reason, None, None, None
 
 
-def dispatch(folder, args):
+def dispatch(args):
+    # A slow producer must not hold up the coordinator's final drain.
+    needs_input = args.action == "add" or (args.action == "assess" and args.id == "-")
+    body = sys.stdin.read() if needs_input else None
+    with private.access(args.assignment) as grant:
+        return assigned(args.assignment.parent, grant, args, body)
+
+
+def assigned(folder, grant, args, body):
+    role = grant["role"]
+    require(role in {"auditor", "assessor", "repair"}, "unknown journal role")
     require(not getattr(args, "project", None), "selection already pinned")
     require(args.action != "reopen", "cannot reopen in an assignment")
-    job = json.loads((folder / "job.json").read_bytes())
-    settings = job["settings"]
-    require(
-        settings.get("observations") or settings.get("triage"),
-        "no journal for standalone delegation",
-    )
-    require(job["status"] in ("running", "waiting"), "assignment is inactive")
-    auditor = not (settings.get("git_series") or settings.get("triage"))
+    if args.action in PAGE_SIZES:
+        require(not any((args.all, args.closed, args.assessment, args.run,
+                         args.priority, args.source)), "selection already pinned")
+    auditor = role == "auditor"
     if args.action == "assess" or getattr(args, "remaining", False):
-        require(settings.get("triage"), "only assessors can record decisions")
+        require(role == "assessor", "only assessors can record decisions")
     if args.action == "assess":
         require(not args.finding, "finding links require a direct decision")
         if args.id == "-":
@@ -133,28 +109,28 @@ def dispatch(folder, args):
                                         args.duplicate_of, args.attribution, args.evidence)),
                 "use assess - alone",
             )
-            rows = [decision(line.rstrip("\r\n")) for line in sys.stdin if line.strip()]
+            rows = [decision(line.rstrip("\r\n")) for line in body.splitlines() if line.strip()]
         else:
             rows = [(args.id, args.assessment, args.priority, args.reason,
                      args.duplicate_of, args.attribution, args.evidence)]
-        return selection.assess(folder, rows, job["history"][-1]["id"])
+        return selection.assess(folder, rows, grant["attempt"])
     if args.action in PAGE_SIZES:
-        return read_assignment(folder, args, auditor, settings)
+        return read_assignment(folder, args, auditor)
     if args.action == "close":
-        require(settings.get("git_series"), "only repair editors may close findings")
+        require(role == "repair", "only repair editors may close findings")
         with selection.connect(folder) as db:
             found = db.execute("SELECT 1 FROM items WHERE id=?", (args.id,)).fetchone()
         require(found, "ID outside this assignment")
         require(journal.text(args.reason), "explain resolution on the unedited base")
-        attempt = job["history"][-1]["id"]
-        return stage(folder, args.id, dict(id=args.id, reason=args.reason, attempt=attempt))
+        attempt = grant["attempt"]
+        return private.stage(folder, args.id, dict(id=args.id, reason=args.reason, attempt=attempt))
     require(auditor, "only auditors can add findings")
     require(not any(v is not None for v in (
         args.priority, args.reason, args.mr, args.head, args.thread, args.base, args.finding
     )), "auditors can only report pending observations")
-    item = observation(args)
-    prefix = settings["edit_root"] + "/" if "edit_root" in settings else ""
+    item = observation(args, body)
+    prefix = grant["prefix"]
     files = json.loads((folder / "before.json").read_bytes())
     paths = {p.removeprefix(prefix) for p in files if p.startswith(prefix)}
     journal.validate_observation(item, paths)
-    return stage(folder, uuid.uuid4().hex, item)
+    return private.stage(folder, uuid.uuid4().hex, dict(item, attempt=grant["attempt"]))

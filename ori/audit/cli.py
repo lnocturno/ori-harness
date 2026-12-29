@@ -13,13 +13,13 @@ from pathlib import Path
 from ori.agents import execution
 from ori.common.git import CheckBlocked, CheckError, main_checkout
 from ori.common.task_tree import require
-from ori.investigation import workspace
+from ori.investigation import selection, workspace
 from ori.journal import store as journal
 from ori.project import registry
 from ori.project import selection as checkout_selection
 from ori.project import sources as projects
 
-from . import investigation, repair, runner, selection, triage
+from . import investigation, repair, runner, triage
 
 RUN_PAGE_SIZE = 10
 

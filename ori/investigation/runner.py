@@ -1,12 +1,15 @@
 """Issue a pinned assignment and retain the history of its executor attempts."""
 
 import json
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
 from ori.agents import tasks
 from ori.common.task_tree import require
 from ori.journal import database
+
+from . import journal
 
 
 @dataclass(frozen=True)
@@ -86,9 +89,8 @@ class Assignment:
             db.execute("UPDATE assignments SET status=?,report=? WHERE id=?",
                        (job["status"], job.get("result"), self.id))
 
-    def advance(self, folder, job, args, stdin, *, submit, validate_report=None,
-                retry=None, collect=None):
-        """The caller holds the assignment lock across preparation and collection."""
+    def verify_workspace(self, folder, job):
+        """Match a restored workspace to its pinned assignment before using its output."""
         settings = job["settings"]
         primary = self.run.project if self.context else "."
         snapshots = {primary: self.base, **self.context}
@@ -101,6 +103,18 @@ class Assignment:
             and settings.get("deadline") == self.run.deadline,
             "workspace does not match the pinned assignment",
         )
+
+    def advance(self, folder, job, args, stdin, *, submit, validate_report=None,
+                retry=None, collect=None):
+        """The caller holds the assignment lock across preparation and collection."""
+        self.verify_workspace(folder, job)
+
+        def issue(saved):
+            primary = self.run.project if self.context else "."
+            attempt = saved["history"][-1]["id"]
+            prefix = primary + "/" if self.context else ""
+            return journal.issue(folder, self.role, attempt, prefix=prefix)
+
         self.sync(job)
         if args.action == "submit":
             require(args.assignment == self.id, "stale or unknown assignment")
@@ -112,16 +126,38 @@ class Assignment:
         elif job["status"] in ("waiting", "completed"):
             if collect and job["status"] == "completed":
                 collect(job)
+            if job["status"] == "waiting":
+                # Collection can stop between revocation and saving the final answer.
+                if not journal.grant_path(folder, job["history"][-1]["id"]).exists():
+                    issue(job)
             return tasks.report(job)
+
+        def start(saved, prompt):
+            self.sync(saved)
+            path = issue(saved)
+            return (
+                "For every ori journal command below, insert "
+                f"--assignment {shlex.quote(str(path))} immediately after 'ori journal'. "
+                "Use only that private journal.\n\n" + prompt
+            )
+
+        def revoke(saved):
+            journal.revoke(journal.grant_path(folder, saved["history"][-1]["id"]))
+
+        if job["status"] in ("running", "paused"):
+            revoke(job)
         context = retry(job) if retry and job["status"] in ("running", "paused") else ""
         try:
             return tasks.run(
                 folder, job, args, stdin, submit=[*submit, "--assignment", self.id],
-                validate_report=validate_report, retry_context=context, on_start=self.sync,
+                validate_report=validate_report, retry_context=context, on_start=start,
+                on_finish=revoke,
             )
         finally:
             # A failed workspace write must not advance the journal past its receipt.
             saved = json.loads((folder / "job.json").read_bytes())
+            if saved["status"] == "paused":
+                revoke(saved)
             self.sync(saved)
             if collect and saved["status"] in ("paused", "completed"):
                 collect(saved)

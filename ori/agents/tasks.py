@@ -240,7 +240,7 @@ def begin(folder, job):
 
 
 def run(folder, job, args, stdin, *, submit, validate_report=None, retry_context="",
-        on_start=None):
+        on_start=None, on_finish=None):
     series = job["settings"].get("git_series")
     submitting = args.action == "submit"
     if submitting:
@@ -258,7 +258,7 @@ def run(folder, job, args, stdin, *, submit, validate_report=None, retry_context
         previous_error = job.get("error")
         prompt, log = begin(folder, job)
         if on_start:
-            on_start(job)
+            prompt = on_start(job, prompt)
         if (series or validate_report) and previous_error:
             prompt += "\nPrevious attempt failed. Address this diagnostic:\n" + previous_error[:500]
         if retry_context:
@@ -272,6 +272,8 @@ def run(folder, job, args, stdin, *, submit, validate_report=None, retry_context
                 save(folder, job)
                 return report(job)
             answer, usage = execution.invoke(folder / "work", prompt, log, job["settings"])
+        if on_finish:
+            on_finish(job)
         if submitting or series or validate_report:
             attempt = job["history"][-1]
             raw = folder / attempt["id"] / "response.txt"
