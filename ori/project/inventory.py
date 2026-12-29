@@ -46,6 +46,10 @@ def checkout(entry):
 
 def resolve(name, entry, *, capability=None):
     root, _ = checkout(entry)
+    return root, bound_project(root, name, entry, capability=capability)
+
+
+def bound_project(root, name, entry, *, capability=None):
     bound = projects.binding(root)
     if bound == name:
         project = projects.select(root, capability=capability)
@@ -57,7 +61,7 @@ def resolve(name, entry, *, capability=None):
         raise ValueError(f"{name} is registered for audit only")
     else:
         project = None
-    return root, project
+    return project
 
 
 def policy(name, entry, project):

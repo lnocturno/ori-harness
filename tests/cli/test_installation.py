@@ -631,9 +631,11 @@ executables = ["run"]
             with self.subTest(missing=name):
                 skill = self.home / ".agents/skills" / name
                 skill.unlink()
-                issue = next(i for i in doctor()["issues"] if str(skill) in i["detail"])
-                expected = ["publish"] if name == "ori-mr-publish" else []
-                self.assertEqual(issue["affected"], expected)
+                data = self.ori("project", "doctor", ".", cwd=self.worktree, status="FAIL")
+                self.assertTrue(any(str(skill) in i["detail"] for i in data["issues"]))
+                issues = data["projects"]["app"]["issues"]
+                affected = [i["affected"] for i in issues if str(skill) in i["detail"]]
+                self.assertEqual(affected, [["publish"]] if name == "ori-mr-publish" else [])
                 self.cli("setup").check_returncode()
 
         shadow = self.home / "shadow"
