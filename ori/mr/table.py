@@ -409,8 +409,8 @@ def role_marks(review):
 def review_grid(out, rows, sections):
     """Keep individual checks and their counters visible while they fit."""
     names = [name.title() for name in ROLES]
-    headers = ["Project", "Author", "MR", "Age", "Status", *names, "Open"]
-    checks = slice(headers.index(names[0]), headers.index("Open"))
+    headers = ["Project", "Author", "MR", "Age", "Status", "Open", *names]
+    checks = slice(headers.index(names[0]), None)
     status_index = headers.index("Status")
     clock_end = status_width(row[status_index] for row in rows)
     for row in rows:
@@ -471,7 +471,7 @@ def reviews(out, result):
             author = text(status.author(row) if row["author"]["id"] != previous else "")
             cell = StatusCell(status_label(review), status_time(review, now, show_finished=True))
             rows.append([project, author, ref, age(row["created_at"], now), cell,
-                         *role_marks(review), open_count(review["open"])])
+                         open_count(review["open"]), *role_marks(review)])
             project = ""
             previous = row["author"]["id"]
     if rows:
