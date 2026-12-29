@@ -71,7 +71,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home),
                                      XDG_CONFIG_HOME=str(self.home)))
-        self.entry = LocalProject(self.home, monitor=True)
+        self.entry = LocalProject(self.home, review="others")
         self.api = GitLabFixture()
         self.item = self.api.discussion_snapshot(1)
         self.version = self.item["version"]
@@ -197,7 +197,7 @@ class PersonalStatusTest(unittest.TestCase):
                                      return_value=fixture("driver")))
         self.enterContext(patch.object(github, "commit_checks", side_effect=AssertionError))
         self.enterContext(patch.object(github, "merge_checks", side_effect=AssertionError))
-        config.write_text(f'[projects.driver]\nrepository = "{self.home}"\nmonitor = true\n')
+        config.write_text(f'[projects.driver]\nrepository = "{self.home}"\nreview = "others"\n')
         with patch.object(github, "feedback", side_effect=AssertionError):
             self.assertFalse(self.invoke()["projects"][0]["merge_requests"])
         with redirect_stdout(io.StringIO()) as out:
@@ -280,7 +280,7 @@ class PersonalStatusTest(unittest.TestCase):
                 self.assertEqual([r["iid"] for r in groups[1]["merge_requests"]], order)
 
     def test_sync_reports_errors_for_requests_outside_the_personal_view(self):
-        entry = LocalProject(self.home, monitor=True)
+        entry = LocalProject(self.home, review="others")
         registry = project_registry.Registry(dict(driver=entry))
         with (patch("ori.mr.inventory.project_registry.load", return_value=registry),
               patch.object(LocalProject, "checkout", return_value=self.home),

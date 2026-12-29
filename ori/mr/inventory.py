@@ -187,7 +187,7 @@ def collect(entries, *, refresh=False, queue=False, sync_monitored=False, databa
                 raise CheckError(f"{name} does not support review")
             return None
         cache = Inventory(root, project, database)
-        everyone = queue or (sync_monitored and entry.monitor)
+        everyone = queue or (sync_monitored and entry.reviews)
         if local:
             data = cache.read()
             if not data or (everyone and not data["everyone"]):

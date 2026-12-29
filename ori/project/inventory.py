@@ -8,6 +8,7 @@ from ori.common.git import CheckBlocked, CheckError, git, worktrees
 from ori.mr.dispatcher import supports_autofix
 
 from . import registry
+from .installation import ROOT
 
 ERRORS = (CheckBlocked, CheckError, OSError, ValueError, subprocess.SubprocessError)
 
@@ -46,7 +47,8 @@ def resolve(name, entry, *, capability=None):
     bound = projects.binding(root)
     if bound == name:
         project = projects.select(root, capability=capability)
-    elif (bound or entry.monitor or projects.local_setting(root, "harness.projectDir")
+    elif (bound or entry.reviews or entry.autofix
+          or projects.local_setting(root, "harness.projectDir")
           or projects.local_setting(root, "harness.branchPrefix")):
         raise ValueError(f"expected harness.project={name} at {root}")
     elif capability:
@@ -72,8 +74,17 @@ def policy(name, entry, project):
     if not project and not entry.ref:
         project = projects.description(name)
     return dict(ref=entry.ref or (project.base_branch if project else "main"),
-                monitor=entry.monitor, include_own=entry.include_own,
+                review=entry.review, autofix=entry.autofix,
                 review_existing=entry.review_existing)
+
+
+def adapter(project):
+    if not project:
+        return dict(adapter="audit", audit_only=True)
+    return dict(adapter="external" if project.directory else "bundled", forge=project.forge,
+                project_dir=str(project.directory or ROOT / "projects" / project.name),
+                supports_review="review" in project.capabilities,
+                supports_autofix=supports_autofix(project))
 
 
 def show(args):
@@ -90,8 +101,7 @@ def show(args):
         entry = None if args.require else matching(root, project.name)
     info = projects.info(root, project, args.require)
     if not args.require:
-        info.update(registered=bool(entry), autofix=supports_autofix(project),
-                    adapter="external" if project.directory else "bundled")
+        info.update(registered=bool(entry), **adapter(project))
         if entry:
             info.update(policy(project.name, entry, project))
     return dict(status="PASS", **info)

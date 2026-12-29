@@ -102,7 +102,7 @@ def start(db, ident):
 def acquire(db, ident, thread, job):
     if job.kind == "review":
         with reviewer(job) as (review, root, project, entry):
-            if not entry.monitor:
+            if not entry.reviews:
                 raise ValueError("review monitoring disabled")
             context = project.review_context()
             try:
@@ -116,7 +116,10 @@ def acquire(db, ident, thread, job):
                         "project": review.api.project, "status": "PASS"}
         reason = result["reason"]
     else:
-        root = registry.load().projects[job.project].checkout()
+        entry = registry.load().projects[job.project]
+        if not entry.autofix:
+            raise ValueError("autofix disabled")
+        root = entry.checkout()
         project, api = bind.open_forge(root, "review", expected=job.project)
         group = author.start(db, ident, job, project, api)
         if group:

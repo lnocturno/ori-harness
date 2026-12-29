@@ -45,7 +45,7 @@ def candidates(name, entry, project, data, state, *, errors=None):
                include_own=entry.include_own)
         if row["claim_expires_at"]:
             busy.add((scope, iid))
-        if not entry.monitor or not row["review_needed"]:
+        if not entry.reviews or not row["review_needed"]:
             continue
         version = row["version"]["id"]
         # Progress in a partial round is not new work. A follow-up on the same
@@ -62,6 +62,9 @@ def candidates(name, entry, project, data, state, *, errors=None):
         reviews.append(Task("review", name, scope, iid, (iid,), version, key,
                             f"REVIEW {name} {prefix}{iid}", row["web_url"],
                             row["version"]["head"], retry_reason=retry))
+
+    if not entry.autofix:
+        return reviews, [], busy
 
     # A missing edge makes the author graph unsafe to split. Independently
     # pinned reviews can still proceed.
@@ -107,7 +110,8 @@ def autofixes(name, project, data, state):
 
 def observe():
     """Fetch forge data before taking the queue write lock."""
-    entries = registry.load().projects
+    entries = {name: entry for name, entry in registry.load().projects.items()
+               if entry.reviews or entry.autofix}
     projects, errors = [], []
     for name, result, error in inventory.collect(entries, refresh=True, sync_monitored=True):
         if error or not result:
@@ -125,7 +129,7 @@ def evaluate(projects, scan_errors):
         try:
             with journal.reader() as db:
                 state = journal.ReviewJournal(db, data["scope"])
-                if entry.monitor and not db.execute(
+                if entry.reviews and not db.execute(
                     "SELECT 1 FROM initialized WHERE scope=?", (data["scope"],)
                 ).fetchone():
                     raise ValueError("establish the review baseline with ori mr monitor scan")

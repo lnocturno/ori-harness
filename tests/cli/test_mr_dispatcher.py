@@ -39,10 +39,10 @@ class DispatcherTest(unittest.TestCase):
                                      CODEX_SQLITE_HOME=str(self.home)))
         self.db = self.enterContext(store.ledger())
         self.lab = FakeGitLab()
-        self.entry = LocalProject(self.home, monitor=True, include_own=True)
+        self.entry = LocalProject(self.home, review="all", autofix=True)
         self.project = fixture("app")
         self.enterContext(patch("ori.project.registry.load",
-                                return_value=Registry({"app": self.entry})))
+                                side_effect=lambda: Registry({"app": self.entry})))
         self.enterContext(patch.object(LocalProject, "checkout", return_value=self.home))
         self.enterContext(patch("ori.mr.forge.bind.open_forge",
                                 return_value=(self.project, self.lab)))
@@ -116,7 +116,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(len(row["history"]), 2)
 
     def test_personal_status_tracks_published_parent_and_waiting_child_separately(self):
-        self.entry = LocalProject(self.home)
+        self.entry = LocalProject(self.home, autofix=True)
         parent = self.lab.add(1, author=dict(id=1), target_tip="new")
         child = self.lab.add(2, author=dict(id=1), target_tip="b",
                              version=dict(version(21, base="b", head="c", target="topic"),
@@ -254,7 +254,7 @@ class DispatcherTest(unittest.TestCase):
             jobs.start(self.db, ident)
 
     def autofix(self):
-        self.entry = LocalProject(self.home, monitor=False)
+        self.entry = LocalProject(self.home, autofix=True)
         parent = self.lab.add(1, author=dict(id=1), target_tip="new")
         self.lab.add(2, author=dict(id=1), target_tip="b",
                      version=dict(version(21, base="b", head="c", target="topic"),
@@ -608,7 +608,7 @@ class DispatcherTest(unittest.TestCase):
 
     def test_completed_author_input_is_quiet_until_the_stack_changes(self):
         # Only schedule author work here. A released review is independently eligible.
-        self.entry = LocalProject(self.home, monitor=False)
+        self.entry = LocalProject(self.home, autofix=True)
         self.lab.add(1, author=dict(id=1), target_tip="new")
         token = self.review.start(1)["token"]
         self.review.release(1, token)

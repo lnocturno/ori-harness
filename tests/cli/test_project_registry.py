@@ -24,22 +24,23 @@ class LocalRegistryTest(unittest.TestCase):
         project_registry.register("sample-kit", path, "main")
         registered = project_registry.load().projects["sample-kit"]
         self.assertEqual((registered.repository, registered.ref), (path, "main"))
-        self.assertFalse(registered.monitor)
-        self.config.write_text('[projects.sample-kit]\nrepository = "~/driver"\nmonitor = true\n')
+        self.assertFalse(registered.reviews)
+        self.config.write_text(
+            '[projects.sample-kit]\nrepository = "~/driver"\nreview = "others"\n')
         configured = project_registry.load().projects["sample-kit"]
         self.assertEqual(configured.ref, "main")
-        self.assertTrue(configured.monitor)
+        self.assertTrue(configured.reviews)
         with self.assertRaisesRegex(ValueError, "configured"):
             project_registry.register("sample-kit", self.home / "other", "other", replace=True)
 
     def test_binding_supplies_the_branch_after_monitor_configuration(self):
-        self.config.write_text('[projects.app]\nrepository = "~/app"\nmonitor = true\n')
+        self.config.write_text('[projects.app]\nrepository = "~/app"\nreview = "others"\n')
         project_registry.register("app", self.home / "other", "main")
         self.assertIsNone(project_registry.load().projects["app"].ref)
         project_registry.register("app", self.home / "app", "develop")
         project = project_registry.load().projects["app"]
         self.assertEqual(project.ref, "develop")
-        self.assertTrue(project.monitor)
+        self.assertTrue(project.reviews)
 
     def test_explicit_opt_in_and_lazy_paths(self):
         self.config.write_text("""
@@ -47,15 +48,15 @@ class LocalRegistryTest(unittest.TestCase):
 repository = "~/not-available"
 [projects.library]
 repository = "/path with spaces"
-monitor = true
+review = "others"
 """)
         registry = project_registry.load()
         project = registry.projects["library"]
         self.assertFalse(project.include_own or project.review_existing)
         self.assertEqual(list(registry.projects), ["unknown", "library"])
-        self.assertFalse(registry.projects["unknown"].monitor)
+        self.assertFalse(registry.projects["unknown"].reviews)
         self.assertEqual(registry.projects["unknown"].repository, self.home / "not-available")
-        self.assertTrue(registry.projects["library"].monitor)
+        self.assertTrue(registry.projects["library"].reviews)
 
     def test_main_checkout_from_linked_worktree(self):
         main = self.home / "main"

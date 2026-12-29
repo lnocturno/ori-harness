@@ -12,10 +12,18 @@ from pathlib import Path
 @dataclass(frozen=True)
 class LocalProject:
     repository: Path
-    monitor: bool = False
-    include_own: bool = False
+    review: str = "off"
+    autofix: bool = False
     review_existing: bool = False
     ref: str | None = None
+
+    @property
+    def reviews(self):
+        return self.review != "off"
+
+    @property
+    def include_own(self):
+        return self.review == "all"
 
     def checkout(self) -> Path:
         # Resolve lazily so an offline project cannot block unrelated work.
@@ -147,10 +155,7 @@ def configuration():
             raise ValueError(f"{path}: expected [{section}] with {', '.join(sorted(keys))}")
         return value
 
-    table(data, "config", {"projects", "monitor", "report_language", "dispatcher"})
-    options = table(data.get("monitor", {}), "monitor", {"include_own", "review_existing"})
-    if not all(isinstance(value, bool) for value in options.values()):
-        raise ValueError(f"{path}: monitor options must be booleans")
+    table(data, "config", {"projects", "report_language", "dispatcher"})
     entries = data.get("projects", {})
     if not isinstance(entries, dict):
         raise ValueError(f"{path}: expected [projects.NAME] tables")
@@ -159,19 +164,21 @@ def configuration():
         if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
             raise ValueError(f"{path}: invalid project name {name!r}")
         table(entry, f"projects.{name}",
-              {"repository", "monitor", "include_own", "review_existing", "ref"})
+              {"repository", "review", "autofix", "review_existing", "ref"})
         value = entry.get("repository")
         if not isinstance(value, str) or not value.startswith(("/", "~/")):
             raise ValueError(f"{path}: projects.{name}.repository must be absolute or use ~/")
-        if not isinstance(entry.get("monitor", False), bool):
-            raise ValueError(f"{path}: projects.{name}.monitor must be a boolean")
-        policy = {key: entry.get(key, options.get(key, False))
-                  for key in ("include_own", "review_existing")}
-        if not all(isinstance(value, bool) for value in policy.values()):
-            raise ValueError(f"{path}: projects.{name} review options must be booleans")
+        review = entry.get("review", "off")
+        if review not in ("off", "others", "all"):
+            raise ValueError(f"{path}: projects.{name}.review must be off, others or all")
+        for key in ("autofix", "review_existing"):
+            if not isinstance(entry.get(key, False), bool):
+                raise ValueError(f"{path}: projects.{name}.{key} must be a boolean")
         ref = entry.get("ref")
         if "ref" in entry and (not isinstance(ref, str) or not re.fullmatch(r"[\w./-]+", ref)):
             raise ValueError(f"{path}: invalid projects.{name}.ref")
-        projects[name] = LocalProject(Path(value).expanduser(), entry.get("monitor", False),
-                                      ref=ref, **policy)
+        projects[name] = LocalProject(
+            Path(value).expanduser(), review=review, autofix=entry.get("autofix", False),
+            review_existing=entry.get("review_existing", False), ref=ref,
+        )
     return projects

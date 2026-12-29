@@ -180,7 +180,7 @@ class ExternalProject(unittest.TestCase):
         self.command(sys.executable, self.install, "setup")
         config = self.home / "config/ori-harness/config.toml"
         config.parent.mkdir(parents=True, exist_ok=True)
-        text = '[projects.sample]\nrepository = "~/repo"\nref = "trunk"\nmonitor = true\n'
+        text = '[projects.sample]\nrepository = "~/repo"\nref = "trunk"\nreview = "others"\n'
         config.write_text(text)
         self.ori("project", "doctor", status=1)
         self.ori("project", "bind", self.directory)

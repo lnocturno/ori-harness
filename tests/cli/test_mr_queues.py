@@ -48,15 +48,14 @@ class RegisteredQueuesTest(unittest.TestCase):
                                              side_effect=lambda repo, **kw: self.apis[repo]))
         self.app, self.library, self.kit = self.apis.values()
         self.config.write_text(f"""
-[monitor]
-include_own = true
-review_existing = true
 [projects.app]
 repository = "{self.app.repo}"
-monitor = true
+review = "all"
+review_existing = true
 [projects.lib]
 repository = "{self.library.repo}"
-monitor = true
+review = "all"
+review_existing = true
 [projects.offline]
 repository = "/missing"
 """)
@@ -142,7 +141,7 @@ repository = "/missing"
 repository = "{repo}"
 """
         with patch("ori.mr.forge.bind.GitHub", return_value=api) as github:
-            self.config.write_text(registry + "monitor = false\n")
+            self.config.write_text(registry)
             self.cli("status")
             self.assertEqual(self.cli("next", "--all")["project_name"], "app")
             self.assertEqual(self.cli("next", "--all")["project_name"], "lib")
@@ -151,8 +150,7 @@ repository = "{repo}"
             github.assert_not_called()
 
             self.config.write_text(registry + """
-monitor = true
-include_own = false
+review = "others"
 review_existing = false
 """)
             status = self.cli("status")
@@ -185,7 +183,8 @@ review_existing = false
 
     def test_three_queues_follow_the_claimed_projects_kernel_policy(self):
         with self.config.open("a") as stream:
-            stream.write(f'[projects.sdk]\nrepository = "{self.kit.repo}"\nmonitor = true\n')
+            stream.write(f'[projects.sdk]\nrepository = "{self.kit.repo}"\n'
+                         'review = "all"\nreview_existing = true\n')
         api = Fixture(self.kit.repo, "example/sdk")
         self.enterContext(patch("ori.mr.forge.bind.GitHub", return_value=api))
         status = self.cli("status")
@@ -342,7 +341,7 @@ review_existing = false
 
     def test_baseline_and_own_mrs_are_opt_in(self):
         self.config.write_text(
-            f'[projects.app]\nrepository = "{self.app.repo}"\nmonitor = true\n'
+            f'[projects.app]\nrepository = "{self.app.repo}"\nreview = "others"\n'
         )
         self.app.add(2)
         self.assertEqual(self.cli("next", "--all")["reason"], "no_work")
