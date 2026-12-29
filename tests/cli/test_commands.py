@@ -44,6 +44,15 @@ class Commands(unittest.TestCase):
                 with self.subTest(command=command, flag=flag), self.assertRaises(CheckError):
                     parse_args([*command, flag, "lab"])
 
+    def test_plan_has_only_source_selection_and_display_options(self):
+        for command in ("check", "osak"):
+            args = parse_args([command, "plan", "--ref", "HEAD", "--project", "demo", "--json"])
+            self.assertEqual((args.subcommand, args.ref, args.project), ("plan", "HEAD", "demo"))
+            for flag in ("--fresh", "--config", "--timeout", "--output", "--kunit-cpus"):
+                with self.subTest(command=command, flag=flag), self.assertRaises(CheckError):
+                    extra = [] if flag == "--fresh" else ["1"]
+                    parse_args([command, "plan", flag, *extra])
+
     def test_only_systemd_limits_are_supported(self):
         for command in ("check", "osak"):
             for flag in ("--max-cpus", "--max-memory-gib", "--parallel"):

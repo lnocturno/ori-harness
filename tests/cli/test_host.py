@@ -367,6 +367,12 @@ class HostInventory(HostCommands):
                       "CPUQuota", "MemoryMax", "CPUWeight", "3200%", "48G", "auto"):
             self.assertIn(label, output)
 
+    def test_named_config_filters_the_same_offline_inventory(self):
+        hosts = self.command("config")
+        selected = self.command("config", "two")
+        self.assertEqual(selected, dict(hosts, hosts=hosts["hosts"][1:]))
+        self.command("config", "absent", code=1)
+
     def test_host_commands_reject_unconfigured_destinations_and_route_options(self):
         with patch.object(inspection, "inspect_hosts") as inspect:
             for args in (("config", "--extended"), ("config", "--profile", "fast"),
