@@ -1,7 +1,7 @@
 """Schedule rebases and failing checks first, preserving arrival order within each group."""
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ori.project import registry
@@ -23,6 +23,47 @@ def limits():
                 total=values["max_workers"])
 
 
+@dataclass(frozen=True)
+class Work:
+    job: plan.Task
+    state: str
+    deferred: bool
+
+    @property
+    def due(self):
+        return self.state in ("NEW", "PENDING")
+
+
+def task_state(db, job):
+    """A completed assignment covers only the exact inputs of this task."""
+    if db is not None:
+        row = db.execute("""
+            SELECT state, json_extract(spec,'$.key') FROM tasks
+            WHERE scope=? AND kind=? AND iid=?
+        """, (job.scope, job.kind, job.iid)).fetchone()
+        if row and row[1] == job.key:
+            return row[0]
+    return "NEW"
+
+
+def workflow(db, reviews, groups):
+    """Plan dependencies without reserving workers or changing the queue."""
+    waiting = {(job.scope, job.iid) for job in reviews}
+    deferred_reviews = set()
+    for job, group in groups:
+        state = task_state(db, job)
+        changed = any(r["reason"] == "changed" and (job.scope, r["iid"]) in waiting
+                      for r in group)
+        work = Work(job, state, changed and not job.before_review)
+        # Keep the whole stack free even when a repair is waiting for a slot
+        # or cannot retry until the next round.
+        if work.due and job.before_review:
+            deferred_reviews.update(job.identities())
+        yield work
+    for job in reviews:
+        yield Work(job, task_state(db, job), (job.scope, job.iid) in deferred_reviews)
+
+
 def observe(db, job, turn):
     spec = json.dumps(asdict(job))
     row = db.execute("""
@@ -31,9 +72,9 @@ def observe(db, job, turn):
           visible=1, spec=excluded.spec, state='PENDING',
           reason=coalesce(excluded.reason,reason),
           queued=CASE WHEN state='DONE' THEN excluded.queued ELSE queued END
-        WHERE state='PENDING' OR (state='DONE' AND json_extract(spec,'$.key')!=?)
+        WHERE state!='RUNNING'
         RETURNING id
-    """, (job.scope, job.kind, job.iid, spec, turn, job.retry_reason, job.key)).fetchone()
+    """, (job.scope, job.kind, job.iid, spec, turn, job.retry_reason)).fetchone()
     # Each fresh inventory already retries an unchanged missing discussion.
     # Reserve a worker only when the monitor has work beyond that read.
     if row and not job.retry_reason:
@@ -58,23 +99,11 @@ def schedule(db, observed, turn):
     if not errors:
         db.execute("UPDATE tasks SET visible=0 WHERE state='PENDING' AND queued<=?", (turn,))
     eligible = {}
-    waiting = {(job.scope, job.iid) for job in reviews}
-    deferred_reviews = set()
-    for job, group in groups:
-        ident = observe(db, job, turn)
-        if not ident:
-            continue
-        if job.before_review:
-            # Keep the whole stack free even when the repair is waiting
-            # for a slot or cannot retry until the next round.
-            deferred_reviews.update(job.identities())
-        elif any(r["reason"] == "changed" and (job.scope, r["iid"]) in waiting for r in group):
-            continue
-        eligible[ident] = job
-    for job in reviews:
-        ident = observe(db, job, turn)
-        if ident and (job.scope, job.iid) not in deferred_reviews:
-            eligible[ident] = job
+    for work in workflow(db, reviews, groups):
+        if work.due:
+            ident = observe(db, work.job, turn)
+            if ident and not work.deferred:
+                eligible[ident] = work.job
     ordered = [(row["id"], eligible[row["id"]]) for row in store.pending(db)
                if row["id"] in eligible and row["queued"] <= turn]
     ordered.sort(key=lambda pair: not pair[1].before_review)

@@ -7,7 +7,7 @@ from ori.common.git import git, git_predicate
 from ori.common.task_tree import require
 from ori.mr import state
 from ori.mr.forge import bind
-from ori.mr.observations import compact
+from ori.mr.observations import assess_requests, compact
 from ori.snapshot.worktree import resolve_commit
 
 from . import plan
@@ -30,7 +30,8 @@ def start(db, ident, job, project, api):
                 requests=[compact(item) for item in items.values()])
     with state.reader() as source:
         worker = Author(api, source)
-        for candidate, group in plan.autofixes(job.project, project, data, worker.state):
+        assess_requests(worker.state, data)
+        for candidate, group in plan.autofixes(job.project, project, data):
             if candidate.key == job.key and candidate.members == tuple(job.members):
                 capture(db, ident, worker, group, items)
                 return group

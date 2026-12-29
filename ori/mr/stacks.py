@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from ori.mr import inventory
 from ori.mr import state as mr_journal
-from ori.mr.observations import assess, needs_rebase
+from ori.mr.observations import assess_requests, needs_rebase
 
 
 def stack(rows, *, strict=False):
@@ -60,7 +60,7 @@ def failed_ci(item):
     return failed
 
 
-def assignments(state, data):
+def assignments(data):
     """Keep related requests together even when only some can publish."""
     user = data["user_id"]
     rows = []
@@ -76,7 +76,6 @@ def assignments(state, data):
             raise ValueError(f"{item['reference']} {reason}")
         if version["source_repository"] != version["target_repository"]:
             continue
-        assess(state, item, data, review_existing=False)
         threads = [d["id"] for d in item["discussions"]
                    if d["agent_created"] and d["status"] == "open" and not d["mixed"]]
         rows.append(dict(iid=item["iid"], web_url=item["web_url"], version=version,
@@ -116,7 +115,8 @@ def discover(args):
         try:
             with mr_journal.reader() as db:
                 state = mr_journal.ReviewJournal(db, data["scope"])
-                groups = list(assignments(state, data))
+                assess_requests(state, data)
+                groups = list(assignments(data))
             for group in groups:
                 if not {"dev", "series", "check", "publish"}.issubset(project.capabilities):
                     raise ValueError("author work requires dev, series, check and publish")
