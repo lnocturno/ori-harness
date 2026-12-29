@@ -639,13 +639,13 @@ class StatusOrderTest(unittest.TestCase):
         row = dict(self.row(1, "partial"), created_at=None, author=dict(id=1, username="alice"))
         row["agent"].update(started_at=None, attempts=1, failed=0, last_error=None,
                             open=1, roles=[dict(role="delta", complete=True, partial=True)])
-        self.assertEqual(mr_table.agent_label(row["agent"], 100).plain, "Partial ● 1")
+        self.assertEqual(mr_table.agent_cell(row["agent"], 100).render().plain, "! Partial ● 1")
         out = console()
         out.width = 160
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 Partial — — — — ! — 1 0/1", " ".join(result.get().split()))
+        self.assertIn("!1 ! Partial — — — — ! — 1 0/1", " ".join(result.get().split()))
 
     def test_request_age_is_independent_of_phase_and_claim_times(self):
         now = 2000000
@@ -676,10 +676,10 @@ class StatusOrderTest(unittest.TestCase):
 
     def test_personal_clocks_and_findings_do_not_depend_on_terminal_width(self):
         for state, label in [("draft", "Draft"), ("disabled", "Disabled"),
-                             ("complete", "✓ Complete"), ("partial", "Partial"),
+                             ("complete", "✓ Complete"), ("partial", "! Partial"),
                              ("queued", "◷ Queued 4m"), ("retry", "↻ Retry 4m")]:
             row = self.row(1, state, since=1)
-            self.assertEqual(mr_table.agent_label(row["agent"], 241).plain, label)
+            self.assertEqual(mr_table.agent_cell(row["agent"], 241).render().plain, label)
         row = self.row(482, "running", since=1)
         row["agent"].update(stage="full", open=7)
         row["autofix"].update(state="wait_review", since=1)
@@ -690,9 +690,9 @@ class StatusOrderTest(unittest.TestCase):
             self.assertIn("◷ Waiting Review", plain)
             self.assertEqual(plain.count("4m"), 1)
         rich = render(groups, width=180, now=241, color=True, links=True)
-        self.assertIn("\033[1;34m↻ Running\033[0m Full", rich)
+        self.assertIn("\033[1;34m↻ Running Full\033[0m", rich)
         self.assertIn("\033[33m ● 7", rich)
-        self.assertIn("\033[36m◷ Waiting\033[0m Review", rich)
+        self.assertIn("\033[36m◷ Waiting Review\033[0m", rich)
 
     def test_dependency_age_is_not_a_wait_timer(self):
         row = dict(self.row(483, "waiting", since=1), created_at=None,
@@ -751,7 +751,7 @@ class StatusOrderTest(unittest.TestCase):
         row = dict(self.row(1, "complete"), chat=chat, autofix=fix)
         term = render([self.group("app", row)], width=110, now=190, color=True, links=True)
         self.assertEqual(labels(term, chat.url), [" ↗  "])
-        self.assertEqual(labels(term, fix["chat_url"]), ["↗ Running 3m"])
+        self.assertEqual("".join(labels(term, fix["chat_url"])), "↗ Running 3m")
 
     def test_chat_cells_align_across_personal_stacks(self):
         chat_provider(self)

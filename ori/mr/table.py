@@ -43,23 +43,26 @@ STATUS_STYLES = {
 }
 
 
-def status_label(state, stage, since, now, url=None):
+def status_label(state, stage, *, linked=False):
     """Keep the state recognizable with or without a worker link."""
     prefix = {"queued": "◷ ", "waiting": "◷ ", "pending": "◷ ",
               "running": "↻ ", "starting": "↻ ", "retry": "↻ ",
-              "complete": "✓ ", "error": "✗ ", "interrupted": "✗ "}.get(state, "")
-    if url and state != "waiting":
+              "complete": "✓ ", "partial": "! ",
+              "error": "✗ ", "interrupted": "✗ "}.get(state, "")
+    if linked and state != "waiting":
         prefix = "↗ "
-    label = text(prefix + title(state), STATUS_STYLES[state])
-    if stage:
-        label = Text.assemble(label, " ", text(stage))
-    if (now is not None and since is not None
+    name = prefix + title(state)
+    return text(f"{name} {stage}" if stage else name, STATUS_STYLES[state])
+
+
+def status_time(state, since, now):
+    if (since is not None
             and state in ("queued", "pending", "starting", "running", "retry", "published")):
-        label.append(" " + age(since, now))
-    return link(label, url)
+        return age(since, now)
+    return ""
 
 
-def review_label(agent, now=None):
+def review_label(agent):
     state, stage = agent["state"], agent["stage"]
     if stage == "starting":
         state, stage = "starting", None
@@ -67,14 +70,28 @@ def review_label(agent, now=None):
         stage = f"Threads {count}/{THREAD_LIMIT}"
     elif stage:
         stage = title(stage)
-    return status_label(state, stage, agent["since"], now)
+    return status_label(state, stage)
 
 
-def agent_label(agent, now):
-    label = review_label(agent, now)
-    if agent["open"]:
-        label.append(text(f" ● {agent['open']}", "warning"))
-    return label
+class AgentCell(NamedTuple):
+    status: Text
+    clock: str
+    count: str
+
+    def render(self, status_width=0, clock_width=0, digits=0):
+        label = Text.assemble(self.status)
+        if self.clock or self.count:
+            label.pad_right(max(0, status_width - label.cell_len))
+            if self.clock or clock_width:
+                label.append(text(f" {self.clock:>{clock_width}}", "muted"))
+            if self.count:
+                label.append(text(f" ● {self.count:>{digits}}", "warning"))
+        return label
+
+
+def agent_cell(agent, now):
+    clock = status_time(agent["state"], agent["since"], now)
+    return AgentCell(review_label(agent), clock, str(agent["open"] or ""))
 
 
 def human_label(human):
@@ -95,7 +112,11 @@ def fix_label(row, now):
         state, stage = "waiting", f"{row['reference'][0]}{fix['parent']}"
     elif state == "retry":
         stage = f"#{fix['attempts']}"
-    return status_label(state, stage, fix["since"], now, fix["chat_url"])
+    url = fix["chat_url"]
+    label = status_label(state, stage, linked=bool(url))
+    if clock := status_time(state, fix["since"], now):
+        label = Text.assemble(label, text(" " + clock, "muted"))
+    return link(label, url)
 
 
 def prefixes(rows):
@@ -114,7 +135,7 @@ class Line(NamedTuple):
     row: dict
     prefix: str
     fix: Text
-    agent: Text
+    agent: AgentCell
     human: str
 
     @property
@@ -128,7 +149,7 @@ def request_lines(groups, now):
         project = group["name"]
         for row, prefix in zip(rows, prefixes(rows)):
             yield Line(project, row, prefix, fix_label(row, now),
-                       agent_label(row["agent"], now), human_label(row["human"]))
+                       agent_cell(row["agent"], now), human_label(row["human"]))
             project = ""
 
 
@@ -161,7 +182,11 @@ def next_label(step):
 def requests(out, data):
     project = max(7, *(text(line.project).cell_len for line in data))
     number = max(2, *(line.number_width for line in data))
-    agent = max(5, *(line.agent.cell_len for line in data))
+    status_width = max(line.agent.status.cell_len for line in data)
+    clock_width = max(len(line.agent.clock) for line in data)
+    digits = max(len(line.agent.count) for line in data)
+    agent = max(5, status_width + (1 + clock_width if clock_width else 0)
+                + (3 + digits if digits else 0))
     human = max(5, *(len(line.human) for line in data))
     ci = 4 if any(line.row.get("synthetic_ci") for line in data) else 2
     # Reserve all status columns before sharing the remaining width with chat.
@@ -208,6 +233,7 @@ def requests(out, data):
         if not without_empty:
             view.add_column(fix_header)
         view.add_column("Next")
+    widths = () if stacked else (status_width, clock_width, digits)
     for line in data:
         if (line.project or stacked) and view.row_count:
             view.add_section()
@@ -232,7 +258,7 @@ def requests(out, data):
                       "warning" if behind else "muted")
         feedback = "warning" if row["human"]["open"] else (
             "ready" if row["human"]["approved"] else "muted")
-        values = (checks, rebase, line.agent, text(line.human, feedback), line.fix,
+        values = (checks, rebase, line.agent.render(*widths), text(line.human, feedback), line.fix,
                   next_label(row["next"]))
         lead = text(line.project, "label"), ref, cell
         if without_empty:
@@ -477,7 +503,7 @@ def details(out, result):
                 out.print(text(f"HEAD  {version['head']}"))
                 out.print(text(f"Base  {version['base']}"))
             agent = row["agent"]
-            out.print(text("Review  "), agent_label(agent, now),
+            out.print(text("Review  "), agent_cell(agent, now).render(),
                       text(f" · {agent['reason']} · {row['rounds']} reviewed revisions"), sep="")
             if agent["last_error"]:
                 out.print(text("Last error  " + agent["last_error"]))
