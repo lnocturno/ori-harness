@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from ori.agents import chats
 from ori.mr import activity, status
+from ori.mr.review.plan import THREAD_LIMIT
 from ori.mr.review.tasks import ROLES
 from ori.ui.console import clean, console, link, text
 from ori.ui.status import STATES, mark
@@ -30,6 +31,17 @@ def freshness(groups):
     return f" · oldest sync {label} ago{suffix}"
 
 
+def review_label(agent):
+    state = agent["state"]
+    if state == "findings":
+        return f"{agent['open']} open"
+    label = title(state)
+    if state == "retry" and (attempts := agent.get("interruptions", {}).get("threads")):
+        if any(r["role"] == "threads" and not r["complete"] for r in agent["roles"]):
+            label += f" {attempts}/{THREAD_LIMIT}"
+    return label
+
+
 def labels(row, now):
     agent, human = row["agent"], row["human"]
     state = agent["state"]
@@ -38,7 +50,9 @@ def labels(row, now):
     elif state in activity.ACTIVE:
         label, color = "↻ " + title(state), "running"
     elif state == "retry":
-        label, color = "↻ Retry", "blocked"
+        label, color = "↻ " + review_label(agent), "blocked"
+    elif state == "limited":
+        label, color = "Limited", "warning"
     elif state in ("pending", "recheck"):
         label, color = "◷ " + title(state), ""
     elif state in ("disabled", "draft", "syncing"):
@@ -331,8 +345,8 @@ def reviews(out, result):
             agent = row["agent"]
             state = agent["state"]
             color = labels(row, now)[1]
-            name = f"{agent['open']} open" if state == "findings" else title(state)
-            if state == "retry" and agent["open"]:
+            name = review_label(agent)
+            if state in ("retry", "limited") and agent["open"]:
                 name += f" ({agent['open']})"
             reason = agent["last_error"]
             error = text(reason or "—", "" if reason else "muted")

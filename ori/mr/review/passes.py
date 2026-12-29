@@ -4,6 +4,7 @@ import os
 import subprocess
 
 from ori.mr.model import model_ids
+from ori.mr.review import plan as review_plan
 
 RESOLVABLE = ("fixed", "withdrawn")
 FINDING_SUMMARY = ("location", "cause", "trigger", "effect")
@@ -214,7 +215,7 @@ def report_fields(report):
     return report
 
 
-def series_brief(passes, *, interrupted=None):
+def series_brief(passes):
     """Project first-round reports into a cause index; evidence stays with the coordinator."""
     required = passes.get("required") if isinstance(passes, dict) else None
     if not isinstance(required, list) or "series" not in required:
@@ -224,7 +225,7 @@ def series_brief(passes, *, interrupted=None):
         raise ValueError("expected first-round reports under results")
     candidates = {}
     for role in required:
-        if role in ("series", interrupted):
+        if role == "series":
             continue
         receipt = results.get(role)
         if not isinstance(receipt, dict):
@@ -236,7 +237,6 @@ def series_brief(passes, *, interrupted=None):
             summary = tuple(finding[field] for field in FINDING_SUMMARY)
             candidates.setdefault(summary, []).append(f"{role}-{number}")
     return {
-        **({"interrupted": interrupted} if interrupted else {}),
         "candidates": [
             {"ids": ids, **dict(zip(FINDING_SUMMARY, summary))}
             for summary, ids in candidates.items()
@@ -313,8 +313,13 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
     results[role] = entry
 
 
+def completeness(passes):
+    """Only call after validating the terminal state. Missing reports never earn coverage."""
+    return "limited" if set(passes["required"]) - passes["results"].keys() else "complete"
+
+
 def reviewer_models(passes):
-    return model_ids([model for role in passes["required"]
+    return model_ids([model for role in passes["required"] if role in passes["results"]
                       for model in passes["results"][role].get("models", [])])
 
 
@@ -325,6 +330,6 @@ def require_results(plan):
     if passes is None:
         raise ValueError("select the reviewer assignments with plan-passes")
     require_inventory(passes)
-    missing = [role for role in passes["required"] if role not in passes["results"]]
+    missing = review_plan.next_step(plan)["pending_roles"]
     if missing:
         raise ValueError("missing reviewer results: " + ", ".join(missing))

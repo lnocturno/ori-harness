@@ -40,7 +40,7 @@ class StackTest(unittest.TestCase):
         item = api.discussion_snapshot(iid)
         seen = review.observe(item)
         with self.db:
-            review.state.save(item, "reviewed")
+            review.state.save(item, "reviewed", passes=dict(required=[], results={}, paths=[]))
             self.db.execute("INSERT INTO followups VALUES (?, ?, ?, ?, ?)",
                             (api.scope, iid, digest(item["version"]), json.dumps(seen),
                              None if tid else 42))

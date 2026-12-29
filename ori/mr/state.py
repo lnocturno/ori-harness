@@ -10,6 +10,7 @@ from functools import wraps
 from pathlib import Path
 
 from ori.mr.model import digest, older
+from ori.mr.review.passes import completeness
 
 SCHEMA = 6
 
@@ -176,6 +177,7 @@ class ReviewJournal:
             data["full_review_roles"] = full_review_roles(previous)
         if kind == "reviewed":
             data["reviewed_at"] = time.time()
+            data["completeness"] = completeness(passes) if passes is not None else "limited"
         if "order" in item:
             data["order"] = item["order"]
         self.db.execute(

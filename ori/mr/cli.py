@@ -165,6 +165,10 @@ def review_commands(monitor, review):
     decide = add("decide", "save candidate decisions from JSON on stdin")
     decide.add_argument("iid", type=int)
     decide.add_argument("--token", required=True)
+    interrupt = add("interrupt", "record an issued reviewer that stopped without a report")
+    interrupt.add_argument("iid", type=int)
+    interrupt.add_argument("role", choices=mr_tasks.ROLES)
+    interrupt.add_argument("--token", required=True)
     release = add("release", "release an unfinished review")
     release.add_argument("iid", type=int)
     release.add_argument("token")
@@ -304,6 +308,8 @@ def review_action(review, project, args):
         )
     if args.command == "decide":
         return review.decide(args.iid, args.token, json.load(sys.stdin))
+    if args.command == "interrupt":
+        return review.interrupt(args.iid, args.token, args.role)
     if args.command == "release":
         return review.release(args.iid, args.token)
     if args.command == "complete":

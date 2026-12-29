@@ -80,7 +80,8 @@ class PersonalStatusTest(unittest.TestCase):
         self.key = self.api.scope, 1, digest(self.version)
 
     def complete(self):
-        self.monitor.state.save(self.item, "reviewed")
+        plan = dict(required=[], results={}, paths=[])
+        self.monitor.state.save(self.item, "reviewed", passes=plan)
         self.db.execute("INSERT INTO followups VALUES (?, ?, ?, '{}', 42)", self.key)
         summary = thread(42, 1, completion_marker(self.version), "comment")
         self.item["discussions"].append(summary)
