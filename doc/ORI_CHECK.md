@@ -64,6 +64,11 @@ ori project show --require check
 ori check plan --ref HEAD
 ```
 
+From any directory, use `ori project show NAME` for configured checks and
+`ori check plan --project NAME --ref HEAD --extended` for stage order,
+adapter commands, lint and worker tools. Both check and OSA-K plans support
+`--project NAME` in place of `--repo PATH` and `--json` for scripts.
+
 Once the host is ready, check local prerequisites and run the plan.
 
 ```sh
@@ -205,6 +210,8 @@ ori host doctor primary --osak --project scst
 ori host status
 ori host status primary --watch
 ori host status primary --json
+ori host stats --runs
+ori host stats --runs failed --project engine --since 24h
 ori host stats --since 7d
 ori host stats --project engine --stages
 ori host stats --since 24h --hourly
@@ -312,7 +319,7 @@ The worker updates a snapshot in its temporary workspace under `/var/tmp`
 about once a second. The reader requires
 a held worker lock and a snapshot at most five seconds old. It can see runs
 from other workstations using the same account. The three recent results
-come from local telemetry on this workstation, newest file first.
+come from local telemetry on this workstation, latest finish first.
 
 ### Compare runs over time
 
@@ -321,6 +328,13 @@ positive number of minutes, hours or days with `--since`. The command
 selects runs started in the window. `--project NAME` selects a project
 by its recorded name, even outside a checkout. All SSH targets with
 matching runs appear in the output.
+
+Use `ori host stats --runs` for individual results, newest finish first.
+Select `--runs failed` for FAIL results only. Snapshot links open report
+directories. JSON returns absolute paths in `runs[].report`. The time
+and project filters apply to this view too. Use `--hourly` and `--stages`
+with aggregate statistics. [`ori storage`](DATA.md#local-files) counts all
+default run directories, including interrupted attempts.
 
 - **Active** counts time with at least one selected worker phase on the
   target. **Overlap** counts the part with another worker active. **Peak
@@ -392,7 +406,7 @@ code and history unchanged.
 The CLI runs analysis and produces reports without editing the source.
 
 ```sh
-ori osak plan --ref HEAD --format json
+ori osak plan --ref HEAD --json
 ori osak --ref HEAD --host primary --fresh
 ori osak --ref HEAD --only csa,clang-tidy
 ori osak --ref HEAD --only smatch

@@ -37,7 +37,7 @@ Start a fresh chat in the bound clone.
 ```sh
 head=$(git rev-parse --verify "refs/heads/$branch^{commit}")
 base=$(git merge-base master "$head")
-ori check plan --ref "$head" --base "$base" --format json
+ori check plan --ref "$head" --base "$base" --json
 ori check --fresh --ref "$head" --base "$base" --host "$host"
 ```
 

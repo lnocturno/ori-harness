@@ -483,7 +483,7 @@ leave the last two values null. Time between attempts is excluded.
 
 Use `ori --help` to list groups and `ori branch --help` to explore a group.
 Use [`ori check` and `ori osak`](ORI_CHECK.md) to start a run. Their
-`plan` actions accept `--format json`. [`ori audit`](AUDIT.md) and
+`plan` actions accept `--json`. [`ori audit`](AUDIT.md) and
 [`ori delegate`](#delegate-a-task) emit JSON directly.
 
 For the other groups, add `--json` after the action for structured output in
@@ -493,13 +493,14 @@ The JSON object includes `status`. Exit codes are 0 for `PASS`, 1 for
 
 [`ori journal`](JOURNAL.md) records and manages local project findings.
 Use `ori journal list --all` for accepted open issues across projects.
+[`ori storage`](DATA.md#local-files) shows local databases, workspaces and reports.
 
 `ori project bind PROJECT [PATH]` registers a clone.
 [`ori project unbind NAME [PATH]`](CONFIGURATION.md#move-or-remove-a-project)
 removes a matching binding and registration.
 
 [`ori project list`](CONFIGURATION.md#local-project-registry) shows paths and
-automation. `ori project status` compares local Git state. Use
+automation. `ori project list --git` compares local Git state. Use
 `ori project skills [NAME]` to find skills and their descriptions. `ori project show` selects the current worktree. Give a registered
 name to inspect its primary checkout from anywhere.
 
@@ -527,7 +528,8 @@ The [publication commands](#inspect-the-publication-sequence)
 prepare, publish and verify a single topic on GitHub or GitLab.
 
 Use [`ori host status`](ORI_CHECK.md#monitor-hosts) for live checks and
-scans. [`ori host stats --since 24h`](ORI_CHECK.md#compare-runs-over-time) summarizes local telemetry across projects.
+scans. Use `ori host stats --runs` for local check and scan history.
+[`ori host stats --since 24h`](ORI_CHECK.md#compare-runs-over-time) summarizes local telemetry across projects.
 Both commands work outside a bound checkout.
 
 Use `ori report verify DIR --head SHA --base BASE` to verify an
