@@ -251,6 +251,64 @@ class DispatcherTest(unittest.TestCase):
         review, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual((review["kind"], review["iid"]), ("review", 1))
 
+    def test_push_supersedes_stale_checks_and_review_in_both_views(self):
+        item = self.lab.add(1, author=dict(id=1), target_tip="a",
+                            ci=dict(commit="b", current=True, state="failed", url="ci"))
+        ident = self.launch()
+        with patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
+            jobs.start(self.db, ident)
+        old = inventory.fetch(self.lab, everyone=True)
+        old["observed_at"] -= 60
+        with self.db:
+            author.record(self.db, ident, 1, "published", "updated")
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        personal, = self.status(data=old)
+        monitored, = self.status(data=old, reviews=True)
+        self.assertEqual(personal["review"], monitored["review"])
+        self.assertEqual(monitored["published_head"], "updated")
+        self.assertNotIn("autofix", monitored)
+        self.assertNotIn(THREAD, json.dumps(monitored))
+        review = personal["review"]
+        self.assertEqual((review["state"], review["waiting_for"]), ("waiting", "sync"))
+        self.assertIsNone(review["last_error"])
+        self.assertIsNone(review["open"])
+        self.assertFalse(review["roles"])
+        self.assertEqual(personal["autofix"]["state"], "published")
+        self.assertIsNone(personal["approval"]["approved"])
+        self.assertIsNone(personal["ci"])
+        self.assertIsNone(personal["needs_rebase"])
+        self.assertIsNone(personal["action"])
+
+        item.update(version=version(21, head="updated"), ci=None)
+        refreshed, = self.status()
+        self.assertIsNone(refreshed["published_head"])
+        self.assertEqual(refreshed["review"]["state"], "pending")
+        self.assertEqual(refreshed["autofix"]["state"], "published")
+        # A later observation may legitimately return to the original commit.
+        old["observed_at"] = personal["autofix"]["since"] + 1
+        restored, = self.status(data=old)
+        self.assertIsNone(restored["published_head"])
+        self.assertEqual(restored["ci"]["state"], "failed")
+
+    def test_running_clock_spans_launch_and_changes_of_step(self):
+        ident = self.worker()
+        starting, = self.status(reviews=True)
+        self.assertEqual(starting["review"]["state"], "running")
+        self.assertEqual(starting["review"]["step"], "start")
+        token = jobs.start(self.db, ident)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            self.review.review_passes(1, token, scope="standard")
+        tasks.prepare(self.review, 1, token, self.project, {})
+        later = starting["review"]["since"] + 90
+        with patch("ori.mr.review.session.time.time", return_value=later):
+            for role, files in (("tests", []), ("code", ["f"])):
+                self.review.review_passes(1, token, role=role, agent=role, ids=[],
+                                          coverage={"reviewed": files})
+        active, = self.status(reviews=True)
+        self.assertEqual(active["review"]["step"], "series")
+        self.assertEqual(active["review"]["since"], starting["review"]["since"])
+
     def test_published_revision_waits_for_review_before_the_next_poll(self):
         item = self.lab.add(1, author=dict(id=1), target_tip="new")
         with self.journal:
