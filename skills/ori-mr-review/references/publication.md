@@ -132,8 +132,14 @@ ori mr review publish-ready IID --token TOKEN
 
 Explain the verification in the private reason. Confirmation saves the exact
 draft, location and inspected revision locally. Delivery records the
-published decision and maintains the partial status. Refresh after each
-write. Link to the root URL on GitHub or `<MR URL>#note_<root_note>` on GitLab.
+published decision. Refresh after each write. Link to the root URL on
+GitHub or `<MR URL>#note_<root_note>` on GitLab.
+
+Publish the verified threads first. If `note_due` is true, run
+`publish-ready` once more after the batch, with no confirmed finding
+waiting. This posts or updates one partial report for the revision.
+If interrupted, finish the outstanding batch and report on resume before
+dispatch. Completion writes the final report.
 
 When `publication_due` is set, inspect the saved decision and current
 permissions. Use `publish-ready` to finish unchanged authorized work. For a

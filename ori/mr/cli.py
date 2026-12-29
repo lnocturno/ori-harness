@@ -195,7 +195,7 @@ def review_commands(monitor, review):
     confirm.add_argument("--token", required=True)
     confirm.add_argument("--discussion-at", required=True)
     confirm.add_argument("--reason", required=True)
-    publish = add("publish-ready", "deliver a verified finding and reconcile its status")
+    publish = add("publish-ready", "deliver a confirmed finding or post the report after a batch")
     publish.add_argument("iid", type=int)
     publish.add_argument("--token", required=True)
     publish.add_argument("--retry", metavar="MARKER", help="retry a verified unsent intent")
