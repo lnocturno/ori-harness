@@ -98,6 +98,7 @@ def add_commands(group):
     assess.add_argument("--finding", help="confirm against an existing open finding")
     assess.add_argument("--evidence")
     assess.add_argument("--attribution")
+    assess.add_argument("--discussion", help="existing discussion covering a review observation")
     close = action("close", "Record why a finding is resolved")
     close.add_argument("id")
     close.add_argument("--reason", required=True)
@@ -188,6 +189,7 @@ def dispatch(cwd, args):
     project, key = journal.local(scope, args.id)
     with database.connect(project, write=True) as db:
         if args.action == "assess":
+            require(args.discussion is None, "--discussion requires a review assessment")
             linked = {k: journal.local(project, getattr(args, k))[1]
                       for k in ("finding", "duplicate_of") if getattr(args, k)}
             result = journal.assess(db, key, args.assessment, args.reason, priority=args.priority,

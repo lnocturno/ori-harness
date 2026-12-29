@@ -92,7 +92,9 @@ def dispatch(args):
 
 def assigned(folder, grant, args, body):
     role = grant["role"]
-    require(role in {"auditor", "assessor", "repair", "reviewer"}, "unknown journal role")
+    review_assessor = role == "review_assessor"
+    require(role in {"auditor", "assessor", "repair", "reviewer"} or review_assessor,
+            "unknown journal role")
     require(not getattr(args, "project", None), "selection already pinned")
     require(args.action != "reopen", "cannot reopen in an assignment")
     if args.action in PAGE_SIZES:
@@ -100,12 +102,15 @@ def assigned(folder, grant, args, body):
                          args.priority, args.source)), "selection already pinned")
     auditor = role == "auditor"
     if args.action == "assess" or getattr(args, "remaining", False):
-        require(role == "assessor", "only assessors can record decisions")
+        require(role == "assessor" or review_assessor, "only assessors can record decisions")
     if role == "reviewer":
         return review(folder, args, body)
     if args.action == "assess":
         require(not args.finding, "finding links require a direct decision")
+        require(review_assessor or args.discussion is None,
+                "--discussion requires a review assessment")
         if args.id == "-":
+            require(not review_assessor, "assess review observations individually")
             require(
                 all(v is None for v in (args.assessment, args.reason, args.priority,
                                         args.duplicate_of, args.attribution, args.evidence)),
@@ -115,7 +120,8 @@ def assigned(folder, grant, args, body):
         else:
             rows = [(args.id, args.assessment, args.priority, args.reason,
                      args.duplicate_of, args.attribution, args.evidence)]
-        return selection.assess(folder, rows, grant["attempt"])
+        return selection.assess(folder, rows, grant["attempt"], review=review_assessor,
+                                discussion=args.discussion)
     if args.action in PAGE_SIZES:
         return read_assignment(folder, args, auditor)
     if args.action == "close":
