@@ -624,9 +624,12 @@ to account for in coverage. Reviewers can trace dependencies beyond them.
 
 The [assignment journal](JOURNAL.md#review-assignments) supplies earlier
 observations and a snapshot of discussions including other authors' messages.
-Reviewers use `ori journal review --assignment-file FILE add --json` with
+Reviewers use `ori journal --assignment FILE add --json` with
 one observation on stdin. The file grants access to the assigned view
-and private additions. Release removes the prompt and assignment files.
+and private additions. Each addition returns a local `C-` receipt.
+The coordinator imports valid checkpoints once and exposes their durable
+`R-` IDs. Release revokes the grant and keeps damaged files for inspection.
+Archive previous MR journals before switching to the new schema.
 
 While reviewers are running, `show` and repeated `tasks` return `wait`.
 The latter returns the original outstanding tasks with the same keys and
@@ -637,7 +640,7 @@ verdicts on stdin. Include each ID returned by `add` for that assignment once,
 or an empty list. The CLI verifies these receipts and the assigned paths
 and looks up the direct child's model locally by UUID or unique full agent
 path under the coordinator. A code report might contain
-`{"ids":["R-7"],"coverage":{"reviewed":["replica.c"]}}`. The journal provides findings
+`{"ids":["C-<attempt>-00000001"],"coverage":{"reviewed":["replica.c"]}}`. The journal provides findings
 independently, even when a reviewer never returns a coverage report.
 
 After release and reclaim,
@@ -842,7 +845,7 @@ repository and reviewer account. Writers for one request share a file lock
 under `reviews.sqlite3.locks/`. Remote calls release the SQLite writer slot
 so other reviews can progress.
 
-The monitor creates schema 7 in an empty database and refuses any other
+The monitor creates schema 8 in an empty database and refuses any other
 schema without changing it. Keep a journal with pending publications or
 thread history intact. Reconcile outstanding work before switching journals.
 A fresh journal needs a first poll to establish its baseline and has no

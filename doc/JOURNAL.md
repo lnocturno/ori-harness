@@ -13,31 +13,35 @@ and returns qualified IDs. Use one kind of ID per query.
 ## Review assignments
 
 For a claimed review, `ori mr review tasks` supplies each reviewer with a
-private `assignment_file` path. Pass that path directly to `ori journal review`.
-Keep the file private. The CLI uses the issuing coordinator's [MR journal](MR_MONITOR.md#completion-and-local-state)
-even from a different directory or when the coordinator selected a custom database.
+private `assignment_file` path. Use this file as `$FILE` for every command.
+The same `ori journal --assignment FILE` interface serves auditors,
+assessors and editors. The controller freezes the selected text and
+issues a new file for each attempt. Keep the path private.
 
 ```sh
-ori journal review --assignment-file "$FILE" list --json
-ori journal review --assignment-file "$FILE" search "stale reads" --json
-ori journal review --assignment-file "$FILE" show R-7 --json
-ori journal review --assignment-file "$FILE" show T-42 --json
-ori journal review --assignment-file "$FILE" add --json < finding.json
+ori journal --assignment "$FILE" list --json
+ori journal --assignment "$FILE" search "stale reads" --json
+ori journal --assignment "$FILE" show R-7 --json
+ori journal --assignment "$FILE" show T-42 --json
+ori journal --assignment "$FILE" add --json < finding.json
 ```
 
 Supply one JSON object with single-line `location`, `cause`, `trigger`, `effect`
 and a nonempty `evidence` array of pinned references. Save each supported
-observation immediately and include each returned `R-` ID once in the report.
+observation immediately and include each returned `C-` receipt once in the
+report. The coordinator assigns a durable `R-` ID when importing it.
 A reviewer sees the assigned snapshot and its own additions. Parallel
 observations become visible in the next round. The CLI cannot publish or
 decide findings through this interface. Completing a pass, stopping the
 reviewer, releasing the claim or letting it expire revokes access.
 
-Run reviewers with permission to read the assignment and write the MR
-database, its SQLite journal and lock files. They need no write access to
-the repository. If the command fails, report the error to the coordinator
-and leave the pass pending. Never send a private observation to the project
-journal as a fallback.
+Reviewers need read access to the snapshot and write access only to their
+private `observations/` directory. The controller owns the [MR journal](MR_MONITOR.md#completion-and-local-state).
+It collects checkpoints on inspection, submission, interruption, release
+and recovery. It can import evidence without crediting a completed pass.
+If the command fails, report the error to the coordinator and leave the
+pass pending. Never send a private observation to the project journal as
+a fallback.
 
 Use `ori mr review journal IID --json` in the bound repository to inspect
 the evidence and decisions over successive reviews. This history belongs
