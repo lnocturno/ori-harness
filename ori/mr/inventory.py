@@ -61,6 +61,11 @@ def fetch(api: InventoryForge, *, everyone, previous=None):
                 everyone=everyone, observed_at=observed_at, updated_at=time.time())
 
 
+def cache_path(database=None):
+    db = (database or state_file()).resolve()
+    return db.parent / (db.name + ".inventory") / "cache.sqlite3"
+
+
 class Inventory:
     """One local binding, one writer. Readers can use the last complete list during sync."""
 
@@ -70,9 +75,8 @@ class Inventory:
         origin = git(root, "remote", "get-url", "origin", check=False).stdout.strip()
         self.key = digest([str(root), project.name, project.forge,
                            project.github_repository, origin])
-        db = (database or state_file()).resolve()
-        self.directory = db.parent / (db.name + ".inventory")
-        self.path = self.directory / "cache.sqlite3"
+        self.path = cache_path(database)
+        self.directory = self.path.parent
 
     def read(self):
         if not self.path.exists():
