@@ -104,7 +104,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/review/messages.py](../ori/mr/review/messages.py) | Renders headers, findings and completion notes in the project's public language. Adds verified model IDs to the [Codex signature](../ori/agents/codex/__init__.py). |
 | [ori/mr/state.py](../ori/mr/state.py) | Owns the versioned SQLite schema, per-MR locks, checkpoints and saved plans. |
 | [ori/mr/review/plan.py](../ori/mr/review/plan.py) | Selects review actions and exposes the next dispatchable roles. |
-| [ori/mr/status.py](../ori/mr/status.py), [ori/mr/table.py](../ori/mr/table.py) | Show review progress and [dispatcher activity](../ori/mr/activity.py). Personal status uses the [dispatcher plan](../ori/mr/dispatcher/plan.py) and [queue](../ori/mr/dispatcher/queue.py) to show the next step. |
+| [ori/mr/status.py](../ori/mr/status.py), [ori/mr/table.py](../ori/mr/table.py) | Show review progress and [dispatcher activity](../ori/mr/activity.py). Both status views use the [dispatcher plan](../ori/mr/dispatcher/plan.py) and [queue](../ori/mr/dispatcher/queue.py) to show the next step. |
 | [Review history](../ori/mr/review/history.py) and [statistics](../ori/mr/review/stats.py) | Retain compact pass and publication evidence and summarize it with dispatcher outcomes for [`ori mr review stats`](MR_MONITOR.md#review-statistics). |
 | [ori/mr/chats.py](../ori/mr/chats.py) | Record one local development chat per account and request after confirmed publication. |
 | [ori/mr/fix.py](../ori/mr/fix.py) | Inspect agent threads and guard author replies, deferrals and pushes. [ori-mr-fix](../skills/ori-mr-fix/SKILL.md) owns investigation, planning and application for one request. |
