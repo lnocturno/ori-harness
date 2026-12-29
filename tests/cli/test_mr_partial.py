@@ -1,0 +1,464 @@
+"""Private observations, publication recovery and completion across review workers."""
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from ori.mr.review import journal, publication, tasks
+from ori.mr.review.session import Review
+from tests.cli.test_mr_github import INLINE, MESSAGES, Fixture
+from tests.cli.test_mr_monitor import FakeGitLab, note, ori_monitor, version
+from tests.fixture_projects import fixture
+
+OBSERVATION = dict(location="a.c:4", cause="lag ignored", trigger="read", effect="stale data",
+                   evidence=["base:a.c:4 checks lag", "head:a.c:4 omits the check"])
+DRAFT = dict(finding=dict(priority="high", body="A stale read can escape."))
+
+
+class PartialReview(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.api = FakeGitLab()
+        self.item = self.api.add(1)
+        changes = [("a.c", "a.c")]
+        self.enterContext(patch("ori.mr.review.passes.changed_files", return_value=changes))
+        self.start()
+        self.review.review_passes(1, self.token, scope="standard")
+        self.access = self.issue()
+
+    def start(self):
+        self.db = self.enterContext(closing(sqlite3.connect(self.home / "journal")))
+        self.review = ori_monitor(self.api, self.db)
+        claim = self.review.start(1)
+        self.token = claim["token"]
+        return claim
+
+    def issue(self):
+        batch = tasks.prepare(self.review, 1, self.token, fixture("app"), {})
+        result = {}
+        self.files = {}
+        for task in batch["tasks"]:
+            prompt = Path(task["prompt"]).read_text()
+            data = json.loads(prompt.split("## Review evidence\n\n")[1].split("\n\n## Expected")[0])
+            path = Path(data["assignment_file"])
+            self.files[task["role"]] = path
+            assignment = json.loads(path.read_text())
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn(assignment["key"], prompt)
+            self.assertNotIn(self.token, path.read_text())
+            result[task["role"]] = journal.Assignment(self.db, assignment["key"])
+        return result
+
+    def confirm(self, candidate="code-1", draft=DRAFT):
+        snap = self.review.show(1, self.token)
+        return publication.confirm(self.review, 1, self.token, snap["discussion_at"], candidate,
+                                   "Compared base and head.", draft)
+
+    def cli(self, path, *args, finding=None, expected=0):
+        binary = Path(__file__).resolve().parents[2] / "bin/ori"
+        result = subprocess.run(
+            [sys.executable, "-B", binary, "journal", "review", "--assignment-file", path,
+             *args, "--json"],
+            cwd=self.home, env=dict(os.environ, XDG_STATE_HOME=str(self.home / "other")),
+            input=json.dumps(finding), text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        self.assertFalse((self.home / "other").exists())
+        return json.loads(result.stdout)
+
+    def test_cli_writes_only_to_the_assigned_journal(self):
+        code = self.files["code"]
+        self.assertEqual(self.cli(code, "list")["items"], [])
+        for _ in range(2):
+            saved = self.cli(code, "add", finding=OBSERVATION)
+            self.assertEqual(saved, dict(status="PASS", id="R-1"))
+        self.assertEqual(self.cli(code, "search", "stale")["items"][0]["id"], "R-1")
+        self.assertEqual(self.cli(code, "show", "R-1")["finding"], OBSERVATION)
+        self.assertEqual(self.cli(self.files["tests"], "list")["items"], [])
+        self.assertEqual(self.review.show(1, self.token)["pending_candidates"], ["code-1"])
+        self.record("code", "R-1")
+        self.cli(code, "add", finding=OBSERVATION, expected=2)
+
+    def test_cli_blocks_missing_inactive_and_invalid_assignments(self):
+        code = self.files["code"]
+        self.cli(code, "add", finding=dict(OBSERVATION, evidence=[]), expected=2)
+        copy = self.home / "assignment.json"
+        copy.write_bytes(code.read_bytes())
+        self.review.release(1, self.token)
+        self.assertFalse(code.exists())
+        for path in (code, copy):
+            self.cli(path, "add", finding=OBSERVATION, expected=2)
+        self.assertFalse(self.review.journal(1)["entries"])
+        copy.write_text("{}")
+        self.cli(copy, "list", expected=2)
+        missing = self.home / "missing.sqlite3"
+        copy.write_text(json.dumps(dict(database=str(missing), key="invalid")))
+        self.cli(copy, "add", finding=OBSERVATION, expected=2)
+        self.assertFalse(missing.exists())
+
+    def test_isolated_observations_survive_loss_of_both_agents(self):
+        code = self.access["code"]
+        for _ in range(2):
+            self.assertEqual(code.request("add", finding=OBSERVATION), {"id": "R-1"})
+        self.assertEqual(len(code.request("search", "stale")), 1)
+        self.assertEqual(self.access["tests"].request("list"), [])
+        with self.assertRaises(ValueError):
+            self.access["tests"].request("show", "R-1")
+        with self.assertRaises(ValueError):
+            code.request("add", finding=dict(OBSERVATION, evidence=[]))
+        with self.db:
+            self.db.execute("UPDATE claims SET expires=0")
+        with self.assertRaises(ValueError):
+            code.request("add", finding=OBSERVATION)
+        resumed = self.start()
+        self.assertEqual(resumed["pending_candidates"], ["code-1"])
+        self.assertEqual(resumed["completed_roles"], [])
+        self.assertEqual(resumed["file_coverage"]["reviewed"], 0)
+        self.assertEqual(publication.publish_ready(self.review, 1, self.token), {})
+        self.assertEqual(self.item["discussions"], [])
+        fresh = self.issue()
+        self.assertEqual(fresh["code"].request("show", "R-1")["finding"], OBSERVATION)
+        with self.assertRaises(ValueError):
+            code.request("list")
+        self.review.review_passes(1, self.token, role="code", agent="reviewer", ids=[],
+                                  coverage=dict(reviewed=["a.c"]))
+        with self.assertRaises(ValueError):
+            fresh["code"].request("add", finding=OBSERVATION)
+        self.assertEqual(self.review.show(1, self.token)["pending_candidates"], ["code-1"])
+
+    def test_resume_delivery_without_crediting_unfinished_passes(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.assertEqual(self.confirm()["id"], "R-1")
+        self.assertEqual(self.item["discussions"], [])
+        self.review.release(1, self.token)
+        self.assertTrue(self.start()["publication_due"])
+        receipt = publication.publish_ready(self.review, 1, self.token)
+        self.assertEqual(publication.publish_ready(self.review, 1, self.token), {})
+        thread, status = self.item["discussions"]
+        self.assertEqual(receipt["discussion"], thread["id"])
+        body = status["notes"][0]["body"]
+        self.assertIn("| Первый проход | ⏳ Code · ⏳ Tests · 0/1 файл |", body)
+        snap = self.review.show(1, self.token)
+        self.assertEqual(snap["pending_candidates"], [])
+        self.assertIsNone(snap["completion_note_id"])
+        self.assertFalse(snap["publication_due"])
+        with self.assertRaisesRegex(ValueError, "missing reviewer results"):
+            self.review.complete(1, 20, self.token, snap["threads_at"])
+        self.assertIsNone(self.review.state.checkpoint(1))
+        fresh = self.issue()
+        fresh["tests"].request("add", finding=dict(OBSERVATION, cause="missing test"))
+        for role, paths in (("code", ["a.c"]), ("tests", [])):
+            self.review.review_passes(1, self.token, role=role, agent=role,
+                                      ids=["R-2"] if role == "tests" else [],
+                                      coverage=dict(reviewed=paths))
+        self.confirm("tests-1", dict(finding=dict(priority="low", body="Missing test.")))
+        second = publication.publish_ready(self.review, 1, self.token)
+        self.assertEqual(second["status_note"], receipt["status_note"])
+        self.assertIn("| Series | ⏳ Ожидает отчёта |", status["notes"][0]["body"])
+        series = self.issue()["series"]
+        self.assertEqual(len(series.request("search", "lag ignored")), 1)
+        self.review.review_passes(1, self.token, role="series", agent="series", ids=[],
+                                  coverage=dict(reviewed=["a.c"]))
+        snap = self.review.show(1, self.token)
+        end = self.review.complete(1, 20, self.token, snap["threads_at"])
+        self.assertEqual(end["completion_note_id"], receipt["status_note"])
+        self.assertIn("| Замечания | 2 новых · 2 открытых |", status["notes"][0]["body"])
+        self.assertNotIn("Продолжается", status["notes"][0]["body"])
+        self.assertEqual(len(self.item["discussions"]), 3)
+        history = self.review.journal(1)["entries"]["R-1"]["history"]
+        self.assertEqual(history[0]["decision"]["discussion"], thread["id"])
+        self.assertEqual(history[0]["decision"]["root_note"], receipt["root_note"])
+        self.assertEqual(history[0]["decision"]["reason"], "Compared base and head.")
+
+    def test_full_repeat_on_same_revision_keeps_the_partial_status(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.confirm()
+        receipt = publication.publish_ready(self.review, 1, self.token)
+        self.review.release(1, self.token)
+        token = self.review.start(1, 20, again=True)["token"]
+        self.review.review_passes(1, token, scope="standard")
+        for role in ("code", "tests", "series"):
+            self.review.review_passes(1, token, role=role, agent=role, findings=[],
+                                      coverage=dict(reviewed=["a.c"]))
+        snap = self.review.show(1, token)
+        self.assertFalse(snap["publication_due"])
+        end = self.review.complete(1, 20, token, snap["threads_at"])
+        self.assertEqual(end["completion_note_id"], receipt["status_note"])
+        self.assertEqual(len(self.item["discussions"]), 2)
+        self.assertIn("🟢 Завершено", self.item["discussions"][1]["notes"][0]["body"])
+
+    def test_duplicates_cannot_reopen_publication_or_add_another_status(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.confirm()
+        receipt = publication.publish_ready(self.review, 1, self.token)
+        self.access["tests"].request("add", finding=OBSERVATION)
+        with self.assertRaisesRegex(ValueError, "already published"):
+            self.confirm("tests-1")
+        self.review.decide(1, self.token, {"tests-1": dict(status="duplicate", candidate="code-1")})
+        self.assertEqual(publication.publish_ready(self.review, 1, self.token), {})
+        self.review.review_passes(1, self.token, role="tests", agent="t", ids=["R-2"],
+                                  coverage=dict(reviewed=[]))
+        update = publication.publish_ready(self.review, 1, self.token)
+        self.assertEqual(update["status_note"], receipt["status_note"])
+        self.assertEqual(len(self.item["discussions"]), 2)
+        self.assertIn("⏳ Code · ✅ Tests", self.item["discussions"][1]["notes"][0]["body"])
+
+    def test_changed_discussion_and_push_invalidate_approval(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.confirm()
+        self.item["discussions"].append(dict(id="other", status="open", notes=[note(1, 2)]))
+        with self.assertRaisesRegex(ValueError, "snapshot changed"):
+            publication.publish_ready(self.review, 1, self.token)
+        self.confirm()
+        self.item["version"] = version(21, head="next")
+        with self.assertRaises(ValueError):
+            publication.publish_ready(self.review, 1, self.token)
+        self.review.release(1, self.token)
+        self.start()
+        self.review.review_passes(1, self.token, scope="standard")
+        self.assertEqual(publication.publish_ready(self.review, 1, self.token), {})
+        self.assertEqual(len(self.item["discussions"]), 1)
+        history = self.review.journal(1)["entries"]["R-1"]["history"]
+        self.assertEqual([r["decision"]["status"] for r in history], ["confirmed", "pending"])
+
+    def test_new_reviewer_model_does_not_change_finding_identity(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.confirm()
+        receipt = publication.publish_ready(self.review, 1, self.token)
+        self.access["tests"].request("add", finding=OBSERVATION)
+        self.review.review_passes(1, self.token, role="tests", agent="t", ids=["R-2"],
+                                  coverage=dict(reviewed=[]), models=["model-v1"])
+        with self.assertRaisesRegex(ValueError, "already published"):
+            self.confirm("tests-1")
+        self.assertEqual(len(self.item["discussions"]), 2)
+        original = self.item["discussions"][0]["notes"][0]
+        self.assertNotIn("model-v1", original["body"])
+        self.assertTrue(self.review.findings.original_root(1, receipt["discussion"], original))
+
+    def test_new_push_recovers_old_receipt_before_carrying_candidates(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.confirm()
+        post = self.api.create_thread
+
+        def lose(*args):
+            post(*args)
+            raise TimeoutError
+
+        with patch.object(self.api, "create_thread", side_effect=lose):
+            with self.assertRaises(TimeoutError):
+                publication.publish_ready(self.review, 1, self.token)
+        self.review.release(1, self.token)
+        self.item["version"] = version(21, head="next")
+        self.review.show(1)
+        thread = self.item["discussions"][0]
+        decision = self.review.journal(1)["entries"]["R-1"]["history"][0]["decision"]
+        self.assertEqual(decision["status"], "published")
+        self.assertEqual(decision["discussion"], thread["id"])
+        self.assertFalse(self.start()["pending_publications"])
+        plan = self.review.review_passes(1, self.token, scope="standard")
+        self.assertEqual(plan["pending_candidates"], [])
+        history = self.review.journal(1)["entries"]["R-1"]["history"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["decision"]["reason"], "Compared base and head.")
+        self.assertEqual(history[0]["decision"]["root_note"], thread["notes"][0]["id"])
+
+    def test_running_role_keeps_its_snapshot_and_validates_its_own_receipts(self):
+        self.access["tests"].request("add", finding=OBSERVATION)
+        self.record("tests", "R-1")
+        step = self.review.show(1, self.token)
+        self.assertEqual(step["next_action"], "wait")
+        batch = tasks.prepare(self.review, 1, self.token, fixture("app"), {})
+        self.assertEqual(batch["next_action"], "wait")
+        self.assertEqual([task["role"] for task in batch["tasks"]], ["code"])
+        self.assertEqual(self.issue()["code"].key, self.access["code"].key)
+        code = self.access["code"]
+        self.assertEqual(code.request("list"), [])
+        self.assertEqual(code.request("add", finding=OBSERVATION)["id"], "R-2")
+        for ids in ([], ["R-1"], ["R-2", "R-2"], ["R-3"]):
+            with self.assertRaisesRegex(ValueError, "journal ID"):
+                self.record("code", *ids)
+        self.record("code", "R-2")
+        self.assertEqual(self.review.show(1, self.token)["ready_roles"], ["series"])
+
+    def test_lost_note_response_updates_only_the_existing_status(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.confirm()
+        post = self.api.post_note
+
+        def lose(*args):
+            post(*args)
+            raise TimeoutError
+
+        with patch.object(self.api, "post_note", side_effect=lose):
+            with self.assertRaises(TimeoutError):
+                publication.publish_ready(self.review, 1, self.token)
+        self.review.release(1, self.token)
+        self.assertTrue(self.start()["publication_due"])
+        result = publication.publish_ready(self.review, 1, self.token)
+        self.assertIn("status_note", result)
+        self.assertEqual(len(self.item["discussions"]), 2)
+
+    def test_github_recovers_the_thread_before_posting_the_partial_status(self):
+        api = Fixture()
+        review = Review(api, self.db, MESSAGES)
+        token = review.start(1)["token"]
+        review.review_passes(1, token, scope="standard")
+        review.review_passes(1, token, role="code", agent="agent", findings=[OBSERVATION],
+                             coverage=dict(reviewed=["a.c"]))
+        snap = review.show(1, token)
+        with patch("ori.mr.review.anchors.unique_line", return_value=1):
+            publication.confirm(review, 1, token, snap["discussion_at"], "code-1",
+                                "Verified", INLINE)
+            api.lose_response = True
+            with self.assertRaises(TimeoutError):
+                publication.publish_ready(review, 1, token)
+        api.lose_response = False
+        review.release(1, token)
+        token = review.start(1)["token"]
+        publication.publish_ready(review, 1, token)
+        self.assertEqual(len(api.comments), 1)
+        self.assertEqual(len(api.issues), 1)
+        self.assertIn("| Review | 🟡 In progress |", api.issues[0]["body"])
+        self.assertEqual(len(review.journal(1)["entries"]), 1)
+
+    def record(self, role, *ids):
+        self.review.review_passes(1, self.token, role=role, agent=role, ids=list(ids),
+                                  coverage=dict(reviewed=[] if role == "tests" else ["a.c"]))
+
+    def complete(self):
+        snap = self.review.show(1, self.token)
+        return self.review.complete(1, snap["version"]["id"], self.token, snap["threads_at"])
+
+    def repeat(self, with_threads=True):
+        ids = []
+        if with_threads:
+            ids.append(self.access["code"].request("add", finding=OBSERVATION)["id"])
+        self.record("code", *ids)
+        self.record("tests")
+        self.issue()
+        self.record("series")
+        if with_threads:
+            self.confirm()
+            publication.publish_ready(self.review, 1, self.token)
+        self.complete()
+        self.item["version"] = version(21, head="second")
+        self.start()
+        self.review.review_passes(1, self.token, scope="standard")
+        return self.issue()
+
+    def test_series_has_no_retry_limit_and_standard_code_cannot_be_waived(self):
+        self.record("tests")
+        first = self.review.interrupt(1, self.token, "code")
+        self.assertEqual(first["pending_roles"], ["code", "series"])
+        self.assertFalse(first["waived_roles"])
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["ready_roles"], ["code"])
+        self.issue()
+        self.record("code")
+        for _ in range(5):
+            self.issue()
+            self.review.interrupt(1, self.token, "series")
+            with self.assertRaisesRegex(ValueError, "missing reviewer results: series"):
+                self.complete()
+            self.review.release(1, self.token)
+            self.assertEqual(self.start()["ready_roles"], ["series"])
+        self.assertFalse(self.item["discussions"])
+        self.issue()
+        self.record("series")
+        self.assertEqual(self.complete()["completeness"], "complete")
+
+    def test_failed_delta_finishes_only_with_threads_and_carries_unreviewed_paths(self):
+        self.repeat()
+        snap = self.review.show(1, self.token)
+        root = self.item["discussions"][0]
+        tid = root["id"]
+        self.review.interrupt(1, self.token, "delta")
+        with self.assertRaisesRegex(ValueError, "missing reviewer results: threads"):
+            self.complete()
+        verdict = dict(status="fixed", evidence="guard restored", remaining=None,
+                       seen_at=snap["discussions"][0]["seen_at"])
+        step = self.review.review_passes(1, self.token, role="threads", agent="t", ids=[],
+                                         thread_verdicts={tid: verdict})
+        self.assertEqual(step["waived_roles"], ["delta"])
+        self.assertEqual(step["next_action"], "reconcile")
+        with self.assertRaisesRegex(ValueError, "resolve fixed threads"):
+            self.complete()
+        self.review.update_thread(1, self.token, tid)
+        result = self.complete()
+        self.assertEqual(result["completeness"], "limited")
+        self.assertEqual(result["file_coverage"]["reviewed"], 0)
+        self.assertFalse(self.review.start(1)["claimed"])
+        body = self.item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("| Повторное ревью | 🟠 Завершено без Delta |", body)
+        self.assertIn("| Threads | ✅ Подтверждено 1 исправление |", body)
+        self.assertIn("| Delta | ❌ Прервана · 0/1 файл |", body)
+        self.assertNotIn("a.c", body)
+        self.item["version"] = version(22, head="third")
+        self.start()
+        with patch("ori.mr.review.passes.changed_files", side_effect=[[], [("a.c", "a.c")]]):
+            next_plan = self.review.review_passes(1, self.token, scope="standard")
+        self.assertEqual(list(next_plan["carried_paths"]), ["a.c"])
+
+    def test_delta_only_review_requires_delta(self):
+        self.assertEqual(list(self.repeat(with_threads=False)), ["delta"])
+        with self.assertRaisesRegex(ValueError, "issued reviewer"):
+            self.review.interrupt(1, self.token, "threads")
+        self.review.interrupt(1, self.token, "delta")
+        with self.assertRaisesRegex(ValueError, "missing reviewer results: delta"):
+            self.complete()
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["ready_roles"], ["delta"])
+
+    def test_four_threads_failures_leave_open_threads_and_end_automatic_retries(self):
+        self.repeat()
+        self.record("delta")
+        for attempt in range(1, 5):
+            for _ in range(2):
+                step = self.review.interrupt(1, self.token, "threads")
+                self.assertEqual(step["interruptions"], {"threads": attempt})
+            if attempt < 4:
+                self.assertEqual(step["next_action"], "stop")
+                with self.assertRaisesRegex(ValueError, "missing reviewer results: threads"):
+                    self.complete()
+                self.review.release(1, self.token)
+                self.assertEqual(self.start()["ready_roles"], ["threads"])
+                self.issue()
+        self.assertEqual(step["next_action"], "reconcile")
+        self.assertEqual(step["waived_roles"], ["threads"])
+        self.assertEqual(len(self.item["discussions"]), 2)
+        result = self.complete()
+        self.assertEqual(result["completeness"], "limited")
+        self.assertEqual(self.item["discussions"][0]["status"], "open")
+        self.assertFalse(self.review.start(1)["claimed"])
+        body = self.item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("❌ Лимит попыток исчерпан (4/4) · 1 тред не проверен", body)
+        self.item["version"] = version(22, head="third")
+        self.start()
+        step = self.review.review_passes(1, self.token, scope="standard")
+        self.assertEqual(step["interruptions"], {})
+        self.assertCountEqual(step["ready_roles"], ["threads", "delta"])
+
+    def test_both_interrupted_roles_end_at_four_and_preserve_pending_observations(self):
+        access = self.repeat()
+        for attempt in range(4):
+            self.review.interrupt(1, self.token, "threads")
+            if attempt == 3:
+                access["delta"].request("add", finding=OBSERVATION)
+            step = self.review.interrupt(1, self.token, "delta")
+            if attempt < 3:
+                self.review.release(1, self.token)
+                self.assertCountEqual(self.start()["ready_roles"], ["threads", "delta"])
+                access = self.issue()
+        self.assertEqual(step["waived_roles"], ["delta", "threads"])
+        with self.assertRaisesRegex(ValueError, "pending candidate decisions"):
+            self.complete()
+        decision = dict(status="rejected", reason="caller already checks lag")
+        self.review.decide(1, self.token, {"delta-1": decision})
+        self.assertEqual(self.complete()["completeness"], "limited")

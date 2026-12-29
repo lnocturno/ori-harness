@@ -187,6 +187,87 @@ def submit_passes(monitor, token, *, reconcile=True, models=None, scope="standar
         reconcile_threads(monitor, token)
 
 
+class ReviewNoteTest(unittest.TestCase):
+    def test_series_retry_and_completion_keep_one_table_and_verified_models(self):
+        pinned = version(21, head="a5032815f2c8", base="e97110d83b6a")
+        files = ["a.c", "b.c", "c.c", "test.c"]
+        passes = dict(
+            paths=files, required=["code", "tests", "kernel", "series"],
+            interruptions={"kernel": 1, "series": 5},
+            results={
+                "code": dict(coverage={"reviewed": files[:3]}, models=["model-v1"]),
+                "tests": dict(coverage={"reviewed": files[3:]}, models=["model-v1"]),
+            },
+        )
+
+        def render(pending):
+            return MESSAGES.review_note(pinned, None, passes=passes, published=3,
+                                        outstanding=3, pending=pending).splitlines()
+
+        expected = [
+            "| Основное ревью | 🟡 Продолжается |",
+            "|---|---|",
+            "| Ревизия | `a5032815f` · база <code>develop</code> (`e97110d83`) |",
+            "| Первый проход | ✅ Code · ✅ Tests · ❌ Kernel · 4/4 файлов |",
+            "| Series | 🔄 Ожидает повтора |",
+            "| Замечания | 3 новых · 3 открытых |",
+            "",
+            "— LLM Codex · `model-v1`",
+        ]
+        self.assertEqual(render(["series"]), expected)
+        passes["results"]["series"] = dict(coverage={"reviewed": files}, models=["model-v2"])
+        expected[0] = "| Основное ревью | 🟠 Завершено без Kernel |"
+        expected[4] = "| Series | ✅ Проверено 4 из 4 файлов |"
+        expected[-1] += " · `model-v2`"
+        self.assertEqual(render([]), expected)
+
+    def test_follow_up_only_reports_assigned_checks_and_current_verdicts(self):
+        passes = dict(
+            paths=["file.c"], required=["threads", "delta"], thread_ids=["a", "b", "c", "d"],
+            interruptions={"delta": 1}, rechecked={"b": "fixed"},
+            results={"threads": dict(thread_verdicts={
+                "a": dict(status="fixed"), "b": dict(status="unchanged"),
+                "c": dict(status="withdrawn"), "d": dict(status="partial"),
+            }, models=["model-v3"])},
+        )
+        note = MESSAGES.review_note(version(21), "old", passes=passes, published=0, outstanding=1)
+        self.assertEqual(note.splitlines(), [
+            "| Повторное ревью | 🟠 Завершено без Delta |",
+            "|---|---|",
+            "| Ревизия | `old` → `b` · база <code>develop</code> (`a`) |",
+            "| Threads | ✅ Подтверждено 2 исправления · 1 замечание актуально · Отозвано 1 |",
+            "| Delta | ❌ Прервана · 0/1 файл |",
+            "| Замечания | 0 новых · 1 открыто |",
+            "",
+            "— LLM Codex · `model-v3`",
+        ])
+
+    def test_thread_attempts_and_missing_reports_in_english(self):
+        passes = dict(paths=["a.c", "b.c"], required=["threads", "delta"], thread_ids=["a", "b"],
+                      results={}, interruptions={"threads": 3, "delta": 1})
+        messages = Messages("en")
+
+        def render(pending):
+            return messages.review_note(version(21), "old", passes=passes, published=1,
+                                        outstanding=3, pending=pending)
+
+        progress = render(["threads", "delta"])
+        self.assertIn("| Threads | 🔄 Retry pending (3/4) · 2 unverified |", progress)
+        passes["interruptions"]["threads"] = 4
+        final = render([])
+        self.assertIn("| Follow-up review | 🟠 Completed without Threads, Delta |", final)
+        self.assertIn("| Threads | ❌ Attempt limit reached (4/4) · 2 unverified |", final)
+        self.assertIn("| Delta | ❌ Interrupted · 0/2 files |", final)
+        self.assertTrue(final.endswith("— LLM Codex"))
+
+    def test_empty_diff_with_markdown_in_target_keeps_two_columns(self):
+        pinned = version(21, target="topic|a`b")
+        passes = dict(paths=[], required=[], results={})
+        note = MESSAGES.review_note(pinned, None, passes=passes, published=0, outstanding=0)
+        self.assertIn("<code>topic&#124;a&#96;b</code>", note)
+        self.assertEqual([line.count("|") for line in note.splitlines() if line], [3, 3, 3, 3, 0])
+
+
 class InventoryTest(unittest.TestCase):
     @property
     def queue(self):
