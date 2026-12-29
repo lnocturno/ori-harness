@@ -497,6 +497,36 @@ class StatusOrderTest(unittest.TestCase):
         row["autofix"].update(state="retry", last_error="forge_error")
         self.assertEqual(mr_status.next_step(row), "await_fix")
 
+    def test_next_step_distinguishes_manual_work_checks_and_approval(self):
+        row = dict(self.row(1, "passed"), ci=None, synthetic_ci=None, needs_rebase=False)
+        failed = dict(current=True, state="failed", commit="head", url="ci")
+        self.assertEqual(mr_status.next_step(row), "await_approval")
+        self.assertEqual(mr_status.next_step(dict(row, needs_rebase=True)), "rebase")
+        self.assertEqual(mr_status.next_step(dict(row, ci=failed)), "fix")
+        self.assertEqual(mr_status.next_step(dict(row, synthetic_ci=failed)), "fix")
+        for checks in (dict(ci=dict(failed, current=False)), dict(ci=dict(failed, state="pending")),
+                       dict(synthetic_ci=dict(failed, state="running"))):
+            self.assertEqual(mr_status.next_step(dict(row, **checks)), "await_ci")
+        row["human"]["approved"] = None
+        self.assertEqual(mr_status.next_step(row), "inspect")
+        for agent, step in (("disabled", "manual_review"), ("delta", "reviewing"),
+                            ("findings", "fix"), ("limited", "inspect")):
+            row["agent"]["state"] = agent
+            self.assertEqual(mr_status.next_step(row), step)
+
+    def test_next_colors_and_plain_labels(self):
+        steps = {"reply": ("33", "Reply"), "merge": ("32", "Merge"),
+                 "reviewing": ("34", "Reviewing"), "await_approval": ("36", "Await approval"),
+                 "await_ci": ("36", "Await CI"), "draft": ("2", "Draft")}
+        rows = [dict(self.row(i, "passed"), next=step) for i, step in enumerate(steps)]
+        groups = [self.group("app", *rows)]
+        rich = render(groups, width=120, now=0, color=True, links=True)
+        plain = render(groups, width=80, now=0, color=False, links=False)
+        for code, label in steps.values():
+            self.assertRegex(rich, rf"\x1b\[{code}m{label} *\x1b\[0m")
+            self.assertIn(label, plain)
+        self.assertNotIn("\033", plain)
+
     def test_every_review_counts_once_including_syncing_and_unavailable(self):
         states = ["starting", "delta", "reviewing", "reviewing", "reconcile"]
         states += ["retry"] * 4 + ["passed"] * 2 + ["findings"] * 5 + ["syncing"]

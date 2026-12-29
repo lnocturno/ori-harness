@@ -134,6 +134,7 @@ class DispatcherTest(unittest.TestCase):
                                  for r in group])
         root, leaf = self.status()
         self.assertEqual(root["autofix"]["state"], "running")
+        self.assertEqual((root["next"], leaf["next"]), ("rebasing", "await_fix"))
         self.assertEqual(leaf["autofix"]["state"], "wait_parent")
         self.assertEqual(leaf["autofix"]["parent"], 1)
         with self.db:
@@ -240,6 +241,55 @@ class DispatcherTest(unittest.TestCase):
         self.event(THREAD, "task_complete")
         review, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual((review["kind"], review["iid"]), ("review", 1))
+
+    def test_new_feedback_on_the_same_revision_reopens_author_work_before_poll(self):
+        self.entry = LocalProject(self.home, autofix=True)
+        item = self.lab.add(1, author=dict(id=1), target_tip="a")
+        register_thread(self.review, 1, "first", 41)
+        item["discussions"].append(dict(id="first", status="open", notes=[note(41, 1)]))
+        ident = self.launch()
+        with patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
+            jobs.start(self.db, ident)
+        with self.db:
+            author.record(self.db, ident, 1, "no_changes", reason="already covered")
+            jobs.finish(self.db, store.active(self.db)[0], 1, "idle")
+        self.assertFalse(tick.schedule(self.db, self.candidates())["launch"])
+        row, = self.status()
+        self.assertEqual(row["next"], "inspect")
+
+        item["discussions"][0]["status"] = "resolved"
+        register_thread(self.review, 1, "second", 42)
+        item["discussions"].append(dict(id="second", status="open", notes=[note(42, 1)]))
+        before = store.path().read_bytes()
+        row, = self.status(iid=1)
+        self.assertEqual(store.path().read_bytes(), before)
+        self.assertNotIn("action", row)
+        self.assertEqual((row["next"], row["autofix"]["state"]), ("await_fix", "pending"))
+        self.assertIsNone(row["autofix"]["chat_url"])
+        self.assertEqual(row["history"][0]["result"], "no_changes")
+        with patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=0)):
+            self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
+        row, = self.status()
+        self.assertEqual(row["next"], "await_fix")
+        self.assertIsNone(row["autofix"]["chat_url"])
+        self.assertIsNotNone(row["autofix"]["since"])
+        job, = tick.schedule(self.db, self.candidates())["launch"]
+        self.assertEqual(job["kind"], "autofix")
+
+    def test_changed_revision_waits_for_review_until_rebase_takes_precedence(self):
+        item = self.lab.add(1, author=dict(id=1), target_tip="a")
+        with self.journal:
+            self.review.state.save(item, "reviewed")
+        item["version"] = version(21, head="updated")
+        register_thread(self.review, 1, "finding", 41)
+        item["discussions"].append(dict(id="finding", status="open", notes=[note(41, 1)]))
+        cases = (("a", "review", "await_review"), ("behind", "autofix", "await_fix"))
+        for tip, kind, step in cases:
+            item["target_tip"] = tip
+            row, = self.status()
+            self.assertEqual(row["next"], step)
+            job, = tick.schedule(self.db, self.candidates())["launch"]
+            self.assertEqual(job["kind"], kind)
 
     def test_start_rechecks_revision_and_owner(self):
         ident = self.worker()
