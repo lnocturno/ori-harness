@@ -1988,7 +1988,10 @@ class Audit(unittest.TestCase):
         self.assertIn("obsolete", prompt)
         self.assertIn("F-2", prompt)
         self.assertIn("already fixed", prompt)
-        self.journal(work, "close", "F-1", "--reason", "confirmed on base")
+        clean = work / "verify"
+        git(work, "worktree", "add", "--detach", str(clean), resumed["base"])
+        self.journal(clean, "close", "F-1", "--reason", "confirmed on base")
+        git(work, "worktree", "remove", str(clean))
         done = self.submit(resumed, "Done")
         self.assertEqual(done["head"], head)
         self.assertEqual([x["id"] for x in self.findings()], ["F-2"])

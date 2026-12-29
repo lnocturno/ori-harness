@@ -1,8 +1,21 @@
 """Deliver the editor's Git objects without rebuilding commits or touching the caller's index."""
 
+from pathlib import Path
+
 from ori.common.git import CheckBlocked, git, git_predicate, resolve_revision
 from ori.common.task_tree import require
 from ori.project import sources as projects
+
+
+def verify_base(source, base):
+    """Accept closure evidence only from a clean checkout of the assigned revision."""
+    cwd = Path.cwd()
+    common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    require(Path(common).resolve() == (source / ".git").resolve(),
+            "verify the finding in the assigned repository")
+    require(resolve_revision(cwd, "HEAD") == base and not git(
+        cwd, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"
+    ).stdout, f"verify the finding on a clean checkout of {base} before requesting closure")
 
 
 def branch_name(repo, name):

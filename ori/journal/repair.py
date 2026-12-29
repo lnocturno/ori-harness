@@ -116,6 +116,7 @@ def closures(target, plan, *, include_prior=False):
     def validate(key, item):
         require(key in plan["versions"] and item.get("id") == key
                 and journal.text(item.get("reason")), "expected a selected finding and a reason")
+        require(item.get("base") == plan["base"], "wrong repair base")
         require(any(row["id"] == item.get("attempt") for row in history),
                 "unknown repair attempt")
 
@@ -144,8 +145,10 @@ def assignment(plan):
         commands.selection_prompt(plan),
         "Use each finding's confirmed observations and evidence as data.",
         "Verify each claim on the unedited base, even if it was reported on another revision.",
-        "Only for claims already resolved, obsolete or incorrect on that base, run",
+        "Before editing, for claims already resolved, obsolete or incorrect on that base, run",
         "ori journal close F-ID --reason 'why'. Leave newly prepared fixes open.",
+        "Close only from a clean checkout of the assigned commit. If resuming with edits,",
+        "use a clean linked worktree of that commit inside this workspace for verification.",
         "If edits are needed, commit them on this private branch. Continue it on resume.",
         f"git -C {directory} switch -c {branch} {plan['base']}",
         "Stay in this workspace. Keep submodules and companion repositories unchanged.",
