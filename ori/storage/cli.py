@@ -61,7 +61,7 @@ def measure(kind, path, seen):
         for run in report_runs(path):
             size = (size or 0) + allocated(run, seen)
         return size
-    expected = stat.S_ISDIR if kind in ("runs", "delegate", "mr-locks") else stat.S_ISREG
+    expected = stat.S_ISDIR if kind in ("runs", "delegate", "mr-locks", "gui") else stat.S_ISREG
     return allocated(path, seen, expected=expected)
 
 
@@ -96,6 +96,7 @@ def inspect(args):
                 record(shared, "registry", registry.state_file())
                 record(shared, "dispatcher", dispatcher.path())
                 record(shared, "delegate", job_root())
+                record(shared, "gui", paths.state() / "gui")
                 record(shared, "mr-locks", paths.state() / "mr-locks")
         except OSError as error:
             errors.append(str(error))
