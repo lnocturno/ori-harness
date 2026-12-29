@@ -936,6 +936,23 @@ class Audit(unittest.TestCase):
             self.call("plan", *TASK, repo=harness)
         self.assertEqual(projects.registry(), {})
 
+    def test_configured_audit_claims_the_pinned_repository_only_on_run(self):
+        from ori.project import registry
+
+        self.empty_registry()
+        self.git("remote", "add", "origin", "git@github.com:original/app")
+        config = self.config.with_name("config.toml")
+        config.write_text(f'[projects.app]\nrepository = "{self.repo}"\nref = "develop"\n')
+        self.full_plan(*TASK, *NATIVE)
+        self.assertFalse(registry.state_file().exists())
+        self.seed(TEST)
+        other = self.home / "other"
+        self.git("clone", "-q", str(self.repo), str(other))
+        git(other, "remote", "set-url", "origin", "git@github.com:other/app")
+        config.write_text(f'[projects.app]\nrepository = "{other}"\nref = "develop"\n')
+        with self.assertRaisesRegex(ValueError, "another repository"):
+            self.full_plan("--project", "app", *TASK, *NATIVE)
+
     def test_registered_harness_does_not_register_a_sibling_app(self):
         self.empty_registry()
         harness = self.harness()

@@ -34,6 +34,14 @@ class InventoryTest(unittest.TestCase):
         self.item = self.api.add(1)
         self.client = self.enterContext(patch("ori.mr.forge.bind.client", return_value=self.api))
 
+    def test_linked_worktree_uses_the_registered_inventory(self):
+        git(self.home, "-c", "user.name=Test", "-c", "user.email=t@example.org",
+            "commit", "--allow-empty", "-qm", "base")
+        linked = self.home / "linked"
+        git(self.home, "worktree", "add", "--detach", str(linked))
+        snapshot = Inventory(linked, fixture("app")).load(everyone=True)
+        self.assertEqual(self.cache.read(), snapshot)
+
     def test_views_are_local_until_explicit_refresh_even_when_stale(self):
         with patch("ori.mr.inventory.time.time", return_value=100):
             initial = self.cache.load(everyone=True)
