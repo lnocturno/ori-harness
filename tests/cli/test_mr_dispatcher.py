@@ -1642,12 +1642,15 @@ class DispatcherTest(unittest.TestCase):
             print(json.dumps(dict(type="turn_context", payload=dict(turn_id=child, model="a"))),
                   file=out)
         self.event(child, "model_reroute", to_model="b")
+        self.event(child, "token_count", info=dict(total_token_usage={"input_tokens": 72}))
         self.event(child, "task_complete")
         self.assertIsNone(runs.reviewer_model(child))
         self.assertIsNone(runs.reviewer_model(path))
         with self.codex:
             self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?,?)", (THREAD, child))
         self.assertEqual(runs.reviewer_model(child), "b")
+        self.assertEqual(runs.reviewer_evidence(child),
+                         dict(model="b", execution_seconds=1, tokens={"input_tokens": 72}))
         self.assertEqual(runs.reviewer_model(path), "b")
         for selector in (child, path):
             self.assertEqual(runs.dispatched_child(THREAD, selector, "series_123"), child)
@@ -1664,6 +1667,10 @@ class DispatcherTest(unittest.TestCase):
         self.event(child, "task_started")
         self.assertIsNone(runs.reviewer_model(child))
         self.assertEqual(runs.reviewer_turn(THREAD, child), ("running", None))
+        self.event(child, "model_reroute", to_model="new")
+        self.event(child, "task_complete")
+        self.assertEqual(runs.reviewer_evidence(child), dict(model="new", execution_seconds=1))
+        self.event(child, "task_started")
         self.event(child, "model_reroute", to_model="c")
         self.event(child, "turn_aborted")
         self.assertIsNone(runs.reviewer_model(child))

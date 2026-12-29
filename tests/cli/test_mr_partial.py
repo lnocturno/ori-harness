@@ -15,7 +15,7 @@ from unittest.mock import patch
 from ori.agents.kimi import session
 from ori.common.git import CheckError
 from ori.investigation import journal as private
-from ori.journal import database, query, repair, store
+from ori.journal import database, query, repair, stats, store
 from ori.mr.forge import github_threads
 from ori.mr.review import publication, tasks, triage, workspace
 from ori.mr.review.messages import Messages
@@ -135,8 +135,17 @@ class PartialReview(unittest.TestCase):
         self.cli(grant, "assess", "O-1", "confirmed", "--reason", "No attribution", expected=1)
         self.cli(grant, "assess", "O-1", "confirmed", "--reason", "Missing guard",
                  "--attribution", "introduced", "--evidence", "head:a.c:4")
-        with self.assertRaisesRegex(ValueError, "independent agent"):
+        measured = dict(model="reviewer-model", tokens={"input_tokens": 72}, execution_seconds=1)
+        with (patch.object(triage.runs, "turn_usage", return_value=measured) as lookup,
+              self.assertRaisesRegex(ValueError, "independent agent")):
             triage.record(self.review, 1, self.token, task["attempt"], "private-reviewer")
+        lookup.assert_called_once_with(task["coordinator"], "private-reviewer")
+        usage, seconds = self.db.execute(
+            "SELECT usage,execution_seconds FROM attempts WHERE id=?", (task["attempt"],)
+        ).fetchone()
+        self.assertNotIn("tokens", json.loads(usage))
+        self.assertNotEqual(json.loads(usage).get("model"), "reviewer-model")
+        self.assertIsNone(seconds)
         self.assertFalse(Path(grant).exists())
         self.assertEqual(self.triage()["task"]["versions"], ["O-1"])
 
@@ -243,6 +252,13 @@ class PartialReview(unittest.TestCase):
             self.review.release(1, self.token)
         self.start()
         self.assertEqual(self.triage()["task"]["versions"], ["O-1"])
+
+    def test_reroute_does_not_inherit_measurements_from_a_later_turn(self):
+        task = dict(coordinator="parent", dispatch=dict(model="assigned"),
+                    unverified_model="rerouted")
+        measured = dict(model="assigned", execution_seconds=10, tokens={"output_tokens": 100})
+        with patch.object(triage.runs, "turn_usage", return_value=measured):
+            self.assertEqual(triage.issued_usage(task, "child"), {"model": "rerouted"})
 
     def test_release_skips_checkpoints_from_a_rerouted_assessor(self):
         self.request(self.access["code"], "add", finding=OBSERVATION)
@@ -537,6 +553,47 @@ class PartialReview(unittest.TestCase):
         receipt = publication.publish_ready(self.review, 1, self.token)
         self.assertTrue(receipt["note_due"])
         return receipt | publication.publish_ready(self.review, 1, self.token)
+
+    def test_release_preserves_the_model_already_collected_by_show(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        with patch("ori.mr.review.evidence.runs.reviewer_turn", return_value=("running", "seen")):
+            self.review.show(1, self.token)
+        self.review.release(1, self.token)
+        self.assertEqual(self.review.journal(1)["entries"]["O-1"]["models"], ["seen"])
+
+    def test_release_keeps_model_seen_only_during_retry_progress(self):
+        self.check_retry_progress(timeout=False)
+
+    def test_release_keeps_retry_model_when_progress_acknowledgement_is_lost(self):
+        self.check_retry_progress(timeout=True)
+
+    def check_retry_progress(self, *, timeout):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        self.review.release(1, self.token, ended_roles=["code", "tests"])
+        self.token = self.review.start(1, scheduled=True)["token"]
+        self.confirm()
+        self.publish_batch()
+        self.issue()
+        attempt = self.files["code"].stem
+        edit = self.api.edit_note
+
+        def lose_reply(*args):
+            edit(*args)
+            raise TimeoutError
+
+        with patch("ori.mr.review.evidence.runs.reviewer_turn",
+                   return_value=("running", "model-retry")):
+            if timeout:
+                with (patch.object(self.api, "edit_note", side_effect=lose_reply),
+                      self.assertRaises(TimeoutError)):
+                    publication.publish_ready(self.review, 1, self.token)
+            else:
+                publication.publish_ready(self.review, 1, self.token)
+        self.review.release(1, self.token)
+        status, usage = self.db.execute(
+            "SELECT status,usage FROM attempts WHERE id=?", (attempt,)
+        ).fetchone()
+        self.assertEqual((status, json.loads(usage)["models"]), ("paused", ["model-retry"]))
 
     def test_interrupted_attempt_keeps_models_and_resumed_checks_replace_retry_icons(self):
         def observe(owner, path):
@@ -1432,6 +1489,7 @@ class PartialReview(unittest.TestCase):
         usage = json.loads(saved)
         self.assertEqual((usage["model"], usage["session"]), (model, "session_test"))
         self.assertEqual(usage["tokens"], {"output": 7})
+        self.assertEqual(usage["models"], [model])
         self.assertEqual(self.review.journal(1)["entries"]["O-1"]["models"], [model])
 
     def test_release_recovers_receipt_after_launcher_stops_before_recording_usage(self):
@@ -1459,7 +1517,8 @@ class PartialReview(unittest.TestCase):
         status, saved = self.db.execute(
             "SELECT status,usage FROM attempts WHERE id=?", (path.stem,)
         ).fetchone()
-        self.assertEqual((status, json.loads(saved)), ("paused", usage))
+        self.assertEqual(status, "paused")
+        self.assertEqual(json.loads(saved), dict(usage, models=[usage["model"]]))
         self.assertEqual(self.review.journal(1)["entries"]["O-1"]["models"], [usage["model"]])
 
     def test_invalid_external_report_retains_the_usage_and_only_credits_the_retry(self):
@@ -1485,7 +1544,11 @@ class PartialReview(unittest.TestCase):
         status, saved, seconds = self.db.execute(
             "SELECT status,usage,execution_seconds FROM attempts WHERE id=?", (path.stem,)
         ).fetchone()
-        self.assertEqual((status, json.loads(saved), seconds), ("paused", usage, 3))
+        expected = dict(usage, models=[usage["model"]])
+        self.assertEqual((status, json.loads(saved), seconds), ("paused", expected, 3))
+        with patch.object(stats, "journals", return_value=[self.db]):
+            model = stats.run("app", "review", 1)["models"][usage["model"]]
+        self.assertEqual((model["metered"], model["tokens"]["input"]), (2, 14))
         self.assertEqual(self.review.journal(1)["entries"]["O-1"]["models"], [usage["model"]])
 
     def test_recover_one_replica_without_leaking_peer_evidence(self):

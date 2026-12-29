@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from ori.common.git import CheckError
 from ori.investigation import records
-from ori.journal import database, query, store
+from ori.journal import database, query, repair, store
 
 
 class Journal(unittest.TestCase):
@@ -51,6 +51,10 @@ class Journal(unittest.TestCase):
         with database.connect("app", write=True) as db:
             for identity in ids:
                 store.assess(db, identity, "confirmed", "Verified", priority="normal")
+
+    def repair_versions(self):
+        item, = query.select([], project="app", repair=True)
+        return {item["id"]: repair.finding(item)["version"]}
 
     def repair(self, versions, *, current=True, run="repair"):
         plan = dict(self.plan, kind="fix", id=run, versions=versions)
@@ -181,7 +185,7 @@ class Journal(unittest.TestCase):
         self.assertEqual(counts["priorities"], dict(high=0, normal=2, low=0))
         item, = query.select([], project="app", run="two")
         self.assertEqual(item["id"], "F-1")
-        self.assertEqual(self.repair({"F-1": item["version"]}), {"F-1": "close"})
+        self.assertEqual(self.repair(self.repair_versions()), {"F-1": "close"})
         with database.connect("app", write=True) as db:
             store.transition(db, "F-1", "reopen", "still current")
         self.assertEqual(query.select([], project="app", run="one")[0]["status"], "open")
@@ -228,7 +232,7 @@ class Journal(unittest.TestCase):
         self.assertEqual(self.repair({}, current=False), {"F-1": "base-changed"})
         self.assertEqual(self.repair({}, run="next"), {"F-1": "finding-changed"})
         self.assertEqual(len(query.select([], project="app")), 1)
-        self.repair({"F-1": 1}, run="latest")
+        self.repair(self.repair_versions(), run="latest")
         self.assertEqual(query.select([], project="app"), [])
         closed, = query.select([], project="app", closed=True)
         self.assertEqual((closed["base"], closed["reason"]), ("a", "resolved"))
@@ -243,7 +247,7 @@ class Journal(unittest.TestCase):
     def test_reopening_after_a_whitespace_only_match_keeps_a_single_open_id(self):
         self.record()
         self.confirm("O-1")
-        self.repair({"F-1": 1})
+        self.repair(self.repair_versions())
         self.plan["id"] = "two"
         self.item["description"] += "\n"
         self.record()
@@ -257,17 +261,18 @@ class Journal(unittest.TestCase):
     def test_replaying_closure_after_manual_reopen_never_closes_again(self):
         self.record()
         self.confirm("O-1")
-        self.assertEqual(self.repair({"F-1": 1}), {"F-1": "close"})
+        versions = self.repair_versions()
+        self.assertEqual(self.repair(versions), {"F-1": "close"})
         with database.connect("app", write=True) as db:
             store.transition(db, "F-1", "reopen", "again")
-        self.assertEqual(self.repair({"F-1": 1}), {"F-1": "close"})
+        self.assertEqual(self.repair(versions), {"F-1": "close"})
         item, = query.select([], project="app")
         self.assertEqual([n["action"] for n in item["history"]], ["create", "close", "reopen"])
 
     def test_replaying_checkpoint_after_closure_does_not_reopen_or_duplicate(self):
         self.record(partial=True)
         self.confirm("O-1")
-        self.repair({"F-1": 1})
+        self.repair(self.repair_versions())
         self.record()
         self.assertFalse(query.select([], project="app"))
         closed, = query.select([], project="app", closed=True)
