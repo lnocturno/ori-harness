@@ -12,6 +12,7 @@ from ori.mr.fix import Author
 from ori.mr.forge.bind import review_messages
 from ori.mr.forge.github import GitHub
 from ori.mr.forge.github_threads import REPLIES, RESOLVE, THREADS
+from ori.mr.review import publication
 from ori.mr.review.session import Review
 from tests.fixture_projects import fixture
 
@@ -223,7 +224,7 @@ class GitHubReviewTest(unittest.TestCase):
         self.at = self.monitor.show(1, self.token)["discussion_at"]
 
     def publish(self, payload=INLINE):
-        return self.monitor.publish_thread(1, self.token, self.at, payload)
+        return publication.deliver(self.monitor, 1, self.token, self.at, payload)
 
     def finish(self):
         snap = self.monitor.show(1, self.token)
@@ -316,7 +317,7 @@ class GitHubReviewTest(unittest.TestCase):
     def test_publication_requires_completed_passes_and_a_verified_file(self):
         claim = self.monitor.start(1)
         with self.assertRaisesRegex(ValueError, "plan-passes"):
-            self.monitor.publish_thread(1, claim["token"], claim["discussion_at"], INLINE)
+            publication.deliver(self.monitor, 1, claim["token"], claim["discussion_at"], INLINE)
         self.monitor.release(1, claim["token"])
         self.ready()
         for request in (
@@ -531,6 +532,6 @@ class GitHubReviewTest(unittest.TestCase):
             self.publish()
         self.assertFalse(self.api.writes)
         pending, = self.monitor.show(1, self.token)["pending_publications"]
-        self.monitor.discard_publication(1, self.token, pending["marker"])
+        publication.discard(self.monitor, 1, self.token, pending["marker"])
         self.publish()
         self.assertEqual(len(self.api.writes), 1)

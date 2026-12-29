@@ -97,6 +97,8 @@ def interrupt(plan, role):
         stopped.append(role)
         counts = review.setdefault("interruptions", {})
         counts[role] = counts.get(role, 0) + 1
+        if review.get("partial"):
+            review["note_due"] = bool(next_step(plan)["pending_roles"])
 
 
 def waived(plan):

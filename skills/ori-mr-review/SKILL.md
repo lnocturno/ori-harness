@@ -55,9 +55,12 @@ For `follow_up`, skip passes. Reassess `recheck_threads`, use saved verdicts
 for other changed threads and finish authorized replies or resolutions.
 Leave missing threads unverified and closed discussions alone.
 
-On resume, use saved reports even at the same SHA. Check carried evidence
-and pending observations against the current range and discussions.
-Use `ori mr review journal IID --json` for their history.
+On resume, use saved reports even at the same SHA. Check `pending_publications`
+and `publication_due` under the current authority. Before dispatch, reconcile
+saved decisions and independently verify pending observations, including
+those from unfinished passes. Use `ori mr review journal IID --json` for history.
+Check carried evidence against the current range and discussions. Follow
+[publication](references/publication.md) for verified, permitted findings.
 
 Follow the CLI's `next_action` after each operation that returns it.
 
@@ -107,8 +110,10 @@ outstanding results. Run `ori mr review interrupt IID ROLE --token TOKEN`
 once per issued reviewer that ended without a usable report. Exclude
 launch failures, pending responses and coordinator failures. Follow `next_action`.
 
-Stop publication on interruption and leave unfinished work pending.
-On claim, version or target change stop writes and outstanding reviewers.
+On `stop` with pending roles, publish only independently verified, authorized
+journal findings and refresh a due partial report with `publish-ready`.
+Leave other observations pending. Skip completion. On claim, version or
+target change stop writes and outstanding reviewers immediately.
 Release with `ori mr monitor release IID TOKEN`. Report the reason, revision,
 saved evidence, uncertain writes, remaining work and any release failure.
 

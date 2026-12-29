@@ -1,4 +1,4 @@
-"""Run one claimed review, including pinned passes and publication."""
+"""Run one claimed review, from acquisition to checkpoint."""
 
 import json
 import time
@@ -11,8 +11,8 @@ import ori.mr.review.passes as mr_passes
 import ori.mr.review.plan as mr_plan
 import ori.mr.review.publication as publication
 import ori.mr.review.tasks as tasks
-from ori.mr.model import ReviewForge, ReviewMessages, diff_identity, older
-from ori.mr.review.findings import FindingJournal, render_thread
+from ori.mr.model import ReviewForge, ReviewMessages, older
+from ori.mr.review.findings import FindingJournal
 from ori.mr.state import ReviewJournal, digest, mr_write
 from ori.mr.threads import ThreadJournal, discussion_evidence, missing_reason
 
@@ -23,13 +23,27 @@ class StaleReview(ValueError):
     """The requested revision is no longer reviewable."""
 
 
+def carry_review(previous, version):
+    """Replace coverage while keeping evidence and this revision's public status."""
+    saved = {}
+    if previous.get("version") == version and not previous.get("finished"):
+        passes = previous.get("passes", {})
+        if passes.get("ready", {}).get("marker"):
+            raise ValueError("reconcile the attempted publication before replacing the review")
+        if passes.get("partial") or previous.get("partial"):
+            saved["partial"] = True
+    if carried := mr_candidates.carry(previous):
+        saved["carried_candidates"] = carried
+    return saved
+
+
 def summarize_checkpoint(item):
     """Trim the completed review in this response only. Keep the active plan intact."""
     passes = (item.get("checkpoint") or {}).get("passes")
     if not passes:
         return
     for key in ("carried_candidates", "decisions", "duplicate_snapshots", "paths", "carried_paths",
-                "ids"):
+                "verifications", "ids"):
         passes.pop(key, None)
     for receipt in passes["results"].values():
         for key in ("coverage", "findings", "thread_verdicts"):
@@ -185,8 +199,11 @@ class Review(Claims):
                 if status["reason"] == "unfinished" and "brief" in saved:
                     plan["brief"] = saved["brief"]
                 history.sample(self, iid, plan)
-            elif carried := mr_candidates.carry(saved):
-                plan["carried_candidates"] = carried
+            else:
+                marker = saved.get("passes", {}).get("ready", {}).get("marker")
+                if marker and (receipt := self.findings.receipt(iid, marker)):
+                    publication.record_receipt(self, item, saved, receipt)
+                plan.update(carry_review(saved, item["version"]))
             # A restored plan may predate the current project configuration.
             self.check_scope(plan.get("passes", {}).get("scope"))
             self.db.execute("DELETE FROM review_access WHERE scope=? AND iid=?", (self.scope, iid))
@@ -239,8 +256,7 @@ class Review(Claims):
                 raise ValueError("use an explicit full review to repeat a completed revision")
             if plan["action"] != "full_review":
                 mr_candidates.refresh_duplicates(plan.get("passes"), discussion_evidence(item))
-                if carried := mr_candidates.carry(plan):
-                    plan["carried_candidates"] = carried
+                plan.update(carry_review(plan, item["version"]))
                 plan.pop("passes", None)
                 plan.pop("issued", None)
                 plan.pop("assignment_ids", None)
@@ -304,6 +320,8 @@ class Review(Claims):
                     if not required and inventory["carried_paths"]:
                         raise ValueError("use standard scope to review outstanding paths")
                     passes.update(inventory)
+                if plan.pop("partial", False):
+                    passes.update(partial=True, note_due=bool(required))
                 if "carried_candidates" in plan:
                     passes["carried_candidates"] = plan.pop("carried_candidates")
                 passes["closed_thread_ids"] = sorted(tid for tid, status in threads.items()
@@ -328,6 +346,8 @@ class Review(Claims):
                 self.db.execute("DELETE FROM review_access WHERE token=? AND role=?", (token, role))
                 if first_result:
                     passes.setdefault("recorded_at", {})[role] = int(time.time())
+                    if passes.get("partial"):
+                        passes["note_due"] = bool(mr_plan.next_step(plan)["pending_roles"])
                 if role == "threads" and first_result:
                     for tid, verdict in (thread_verdicts or {}).items():
                         if "seen_at" in verdict:
@@ -362,6 +382,11 @@ class Review(Claims):
             passes = plan.get("passes")
             if plan.get("finished") or not passes:
                 raise ValueError("expected an unfinished reviewer assignment")
+            ready = passes.get("ready")
+            if ready and isinstance(decisions, dict) and ready["candidate"] in decisions:
+                if ready.get("marker"):
+                    raise ValueError("reconcile the attempted publication first")
+                del passes["ready"]
             published = self.findings.published_discussions(iid, item["version"])
             mr_candidates.decide(passes, decisions, discussion_evidence(item), published)
             history.sample(self, iid, plan)
@@ -402,6 +427,7 @@ class Review(Claims):
                     journal.save(self.db, self.scope, iid, item["review_plan"])
                     self.state.save_plan(iid, token, item["review_plan"])
                 item["pending_candidates"] = mr_candidates.pending(passes)
+                item["publication_due"] = bool(passes.get("ready") or passes.get("note_due"))
         record = item.get("review_plan", {})
         if not record or record["action"] == "follow_up":
             record = item.get("checkpoint") or {}
@@ -506,55 +532,6 @@ class Review(Claims):
         }
 
     @mr_write
-    def publish_thread(self, iid, token, inspected, payload):
-        item = self.api.pin_revision(iid)
-        if not isinstance(payload, dict) or not item["version"]:
-            raise ValueError("expected a finding and an available diff version")
-        version = item["version"]
-        refs = item["diff"]
-        with self.db:
-            plan = self.renew(item, token)
-        if plan["action"] == "follow_up" or plan.get("finished"):
-            raise ValueError("new findings require an active code review")
-        mr_passes.require_results(plan)
-        retry = set(payload) == {"retry"}
-        if retry:
-            marker = payload["retry"]
-            if not isinstance(marker, str):
-                raise ValueError("expected the pending publication marker")
-            pinned = self.findings.retry(iid, version, marker)
-        else:
-            pinned = render_thread(
-                self.api, self.messages, iid, refs["id"], payload, expected=refs,
-                models=mr_passes.reviewer_models(plan["passes"]),
-            )
-        # Reconcile a lost response and check all discussions after locating the quote.
-        item = self.api.discussion_snapshot(iid)
-        plan, _ = self.observe_claimed_threads(item, token)
-        with self.db:
-            if diff_identity(item["diff"]) != diff_identity(refs):
-                raise ValueError("diff changed during placement, refresh the request")
-            if not retry:
-                marker = self.findings.prepare(iid, version, pinned)
-                history.labels(self.db, plan["passes"]["sample"], marker, payload["finding"])
-            receipt = self.findings.receipt(iid, marker)
-            if receipt:
-                return receipt
-            if any(not retry or pending["marker"] != marker
-                   for pending in item["pending_publications"]):
-                raise ValueError("delivery is uncertain, reconcile the pending intent first")
-            if item["discussion_at"] != inspected or self.threads.threads_to_recheck(item, plan):
-                raise ValueError("refresh discussions and recheck outstanding threads")
-        # Commit the intent before the request, without holding a database write lock.
-        marked = {**pinned, "body": pinned["body"] + "\n\n" + marker}
-        result = self.api.create_thread(iid, refs, marked)
-        with self.db:
-            self.findings.confirm(iid, marker, result, sent=marked)
-            self.threads.observe_thread(item, result["id"], result["status"], result["notes"],
-                                        outdated=result.get("outdated"))
-            return self.findings.receipt(iid, marker)
-
-    @mr_write
     def update_thread(self, iid, token, discussion_id, body=None, *, model=None, verdict=None,
                       seen_at=None):
         item = self.api.discussion_snapshot(iid)
@@ -571,14 +548,3 @@ class Review(Claims):
                 return result
             self.state.save_plan(iid, token, plan)
         return result
-
-    @mr_write
-    def discard_publication(self, iid, token, marker):
-        item = self.api.discussion_snapshot(iid)
-        self.observe_claimed_threads(item, token)
-        with self.db:
-            receipt = self.findings.receipt(iid, marker)
-            if receipt:
-                return receipt
-            self.findings.discard(iid, marker)
-            return {"discarded": True}

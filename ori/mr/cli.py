@@ -11,6 +11,7 @@ import ori.mr.fix as mr_fix
 import ori.mr.publish as mr_publication
 import ori.mr.queues as mr_queues
 import ori.mr.review.passes as mr_passes
+import ori.mr.review.publication as review_publication
 import ori.mr.review.stats as mr_stats
 import ori.mr.review.tasks as mr_tasks
 import ori.mr.state as mr_journal
@@ -188,10 +189,16 @@ def review_commands(monitor, review):
     preview = add("preview-thread", "render an anchored draft without posting", journal=False)
     preview.add_argument("iid", type=int)
     preview.add_argument("diff_id", help="diff.id from the request snapshot")
-    publish = add("publish-thread", "publish a finding from JSON on stdin")
+    confirm = add("confirm", "verify a candidate and save the exact public draft from stdin")
+    confirm.add_argument("iid", type=int)
+    confirm.add_argument("candidate")
+    confirm.add_argument("--token", required=True)
+    confirm.add_argument("--discussion-at", required=True)
+    confirm.add_argument("--reason", required=True)
+    publish = add("publish-ready", "deliver a verified finding and reconcile its status")
     publish.add_argument("iid", type=int)
     publish.add_argument("--token", required=True)
-    publish.add_argument("--discussion-at", required=True, help="digest from claimed show")
+    publish.add_argument("--retry", metavar="MARKER", help="retry a verified unsent intent")
     for name in ("reply", "resolve", "thread-verdict"):
         followup = add(name, f"{name} an open registered agent thread")
         followup.add_argument("iid", type=int)
@@ -316,10 +323,13 @@ def review_action(review, project, args):
         return review.complete(
             args.iid, args.version, args.token, args.threads_at, keep_open=args.keep_open
         )
-    if args.command == "publish-thread":
-        return review.publish_thread(
-            args.iid, args.token, args.discussion_at, json.load(sys.stdin)
+    if args.command == "confirm":
+        return review_publication.confirm(
+            review, args.iid, args.token, args.discussion_at, args.candidate,
+            args.reason, json.load(sys.stdin),
         )
+    if args.command == "publish-ready":
+        return review_publication.publish_ready(review, args.iid, args.token, args.retry)
     if args.command == "reply":
         return review.update_thread(
             args.iid, args.token, args.discussion, sys.stdin.read(),
@@ -331,5 +341,5 @@ def review_action(review, project, args):
     if args.command == "resolve":
         return review.update_thread(args.iid, args.token, args.discussion)
     if args.command == "discard-publication":
-        return review.discard_publication(args.iid, args.token, args.marker)
+        return review_publication.discard(review, args.iid, args.token, args.marker)
     raise CheckError(f"unknown review action: {args.command}")

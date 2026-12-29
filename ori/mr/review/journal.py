@@ -27,11 +27,19 @@ def save(db, scope, iid, plan):
                       source["agent"], json.dumps(finding))).fetchone()[0]
                 ids[key] = f"R-{number}"
         decision = review.get("decisions", {}).get(key)
+        if key in review.get("verifications", {}):
+            decision = dict(decision, reason=review["verifications"][key])
+        ready = review.get("ready", {})
+        marker = None
+        if ready.get("candidate") == key:
+            decision = dict(status="confirmed", reason=ready["reason"])
+            marker = ready.get("marker")
         db.execute("""
-            INSERT INTO review_decisions(entry,sample,name,decision) VALUES (?,?,?,?)
-            ON CONFLICT(entry,sample) DO UPDATE SET decision=excluded.decision
-            WHERE decision IS NOT excluded.decision
-        """, (int(ids[key][2:]), sample, key, json.dumps(decision) if decision else None))
+            INSERT INTO review_decisions(entry,sample,name,decision,marker) VALUES (?,?,?,?,?)
+            ON CONFLICT(entry,sample) DO UPDATE SET decision=excluded.decision,
+                                                    marker=excluded.marker
+            WHERE decision IS NOT excluded.decision OR marker IS NOT excluded.marker
+        """, (int(ids[key][2:]), sample, key, json.dumps(decision) if decision else None, marker))
 
 
 def entries(db, scope, iid):
@@ -39,17 +47,17 @@ def entries(db, scope, iid):
     records = {}
     rows = db.execute("""
         SELECT e.id,e.role,e.worker,e.agent,e.finding,e.created,d.sample,s.base,s.head,
-               d.name,d.decision,t.root_note,f.verdict
+               d.name,d.decision,t.discussion,t.root_note,f.verdict
         FROM review_entries e JOIN review_decisions d ON d.entry=e.id
         JOIN review_samples s ON s.id=d.sample
         LEFT JOIN finding_publications t ON t.scope=e.scope AND t.iid=e.iid
-            AND t.discussion=json_extract(d.decision, '$.discussion')
+            AND (t.marker=d.marker OR t.discussion=json_extract(d.decision, '$.discussion'))
         LEFT JOIN finding_stats f ON f.marker=t.marker
         WHERE e.scope=? AND e.iid=? ORDER BY e.id,d.sample
     """, (scope, iid))
     for row in rows:
         number, role, worker, agent, raw, created = row[:6]
-        sample, base, head, key, choice, root, verdict = row[6:]
+        sample, base, head, key, choice, discussion, root, verdict = row[6:]
         identity = f"R-{number}"
         if identity not in records:
             records[identity] = dict(id=identity, role=role, worker=worker, agent=agent,
@@ -57,6 +65,9 @@ def entries(db, scope, iid):
         record = records[identity]
         decision = json.loads(choice) if choice else dict(status="pending")
         if root is not None:
+            # A push may have retired the claim before a lost response was recovered.
+            if decision["status"] == "confirmed":
+                decision.update(status="published", discussion=discussion)
             decision.update(root_note=root, latest_verdict=verdict)
         record["history"].append(dict(sample=sample, base=base, head=head,
                                       candidate=key, decision=decision))

@@ -87,7 +87,7 @@ def create_tables(db):
     );
     CREATE INDEX by_request ON review_entries(scope,iid);
     CREATE TABLE review_decisions (
-        entry INTEGER, sample INTEGER, name TEXT, decision TEXT,
+        entry INTEGER, sample INTEGER, name TEXT, decision TEXT, marker TEXT UNIQUE,
         PRIMARY KEY (entry,sample), UNIQUE(sample,name)
     );
     CREATE TABLE review_access (
@@ -95,9 +95,9 @@ def create_tables(db):
         sample INTEGER, snapshot TEXT, UNIQUE(token, role)
     );
     CREATE TABLE finding_publications (
-        scope TEXT, iid INTEGER, revision TEXT, payload TEXT, marker TEXT,
+        scope TEXT, iid INTEGER, revision TEXT, identity TEXT, payload TEXT, marker TEXT,
         discussion TEXT, root_note, discarded INTEGER DEFAULT 0,
-        PRIMARY KEY (scope, iid, revision, payload), UNIQUE(marker)
+        PRIMARY KEY (scope, iid, revision, identity), UNIQUE(marker)
     );
     CREATE TABLE followups (
         scope TEXT, iid INTEGER, revision TEXT, threads TEXT, note_id,

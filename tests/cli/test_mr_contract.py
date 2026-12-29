@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import ori.mr.review.plan as mr_plan
 from ori.mr.model import ReviewForge, ReviewMessages, Revision
+from ori.mr.review import publication
 from ori.mr.review.session import Review
 from ori.mr.threads import completion_marker
 
@@ -101,9 +102,9 @@ class ReviewContractTest(unittest.TestCase):
         token = self.start_review()
         payload = {"finding": {"body": "Evidence"}}
         with self.assertRaises(TimeoutError):
-            self.monitor.publish_thread(1, token, self.at, payload)
+            publication.deliver(self.monitor, 1, token, self.at, payload)
         resumed = Review(self.forge, self.db, self.messages)
-        receipt = resumed.publish_thread(1, token, self.at, payload)
+        receipt = publication.deliver(resumed, 1, token, self.at, payload)
         self.assertEqual(receipt, dict(iid=1, discussion="thread", root_note="007"))
         self.forge.create_thread.assert_called_once()
         thread, = resumed.show(1, token)["discussions"]
@@ -116,13 +117,13 @@ class ReviewContractTest(unittest.TestCase):
         token = self.start_review()
         self.forge.create_thread.side_effect = TimeoutError
         with self.assertRaises(TimeoutError):
-            self.monitor.publish_thread(1, token, self.at, {"finding": {"body": "Evidence"}})
+            publication.deliver(self.monitor, 1, token, self.at, {"finding": {"body": "Evidence"}})
         pending, = self.monitor.show(1)["pending_publications"]
         self.monitor.release(1, token)
         self.item["version"] = dict(self.version, source_repository="host/another-fork")
         token = self.start_review()
         with self.assertRaisesRegex(ValueError, "unknown finding marker"):
-            self.monitor.publish_thread(1, token, self.at, {"retry": pending["marker"]})
+            publication.deliver(self.monitor, 1, token, self.at, {"retry": pending["marker"]})
         self.forge.create_thread.assert_called_once()
 
     def test_wrong_position_cannot_confirm_publication(self):
@@ -133,7 +134,7 @@ class ReviewContractTest(unittest.TestCase):
         self.forge.create_thread.side_effect = move
         token = self.start_review()
         with self.assertRaisesRegex(ValueError, "confirm the marked finding"):
-            self.monitor.publish_thread(1, token, self.at, {"finding": {"body": "Evidence"}})
+            publication.deliver(self.monitor, 1, token, self.at, {"finding": {"body": "Evidence"}})
         snap = self.monitor.show(1, token)
         self.assertEqual(len(snap["pending_publications"]), 1)
         self.assertFalse(snap["outstanding_agent_threads"])

@@ -181,10 +181,13 @@ class TwoVersionReview(unittest.TestCase):
                     if role == "series":
                         self.assertNotIn("series_brief", step)
                     report = dict(ids=[])
-                    if role == "delta":
+                    if role in ("series", "delta"):
                         finding = dict(location="replica.c", cause="wrong units",
                                        trigger="multi-sector read", effect="inflated count",
                                        evidence=["head: adds sectors per request"])
+                        if role == "series":
+                            finding.update(cause="lag ignored", trigger="remote read",
+                                           effect="stale copy", evidence=["head: no lag check"])
                         entry = run([*MR_CLI[:-1], "journal", "review", "--assignment-file",
                                      access[role], "add", "--json"], finding)
                         report["ids"].append(entry["id"])
@@ -211,8 +214,11 @@ class TwoVersionReview(unittest.TestCase):
 
             def publish(token, payload):
                 snap = monitor("show", "1", "--token", token)
-                return monitor("publish-thread", "1", "--token", token,
-                               "--discussion-at", snap["discussion_at"], payload=payload)
+                candidate, = snap["pending_candidates"]
+                monitor("confirm", "1", candidate, "--token", token, "--reason",
+                        "Checked both pinned implementations.", "--discussion-at",
+                        snap["discussion_at"], payload=payload)
+                return monitor("publish-ready", "1", "--token", token)
 
             def finish(version, token):
                 snap = monitor("show", "1", "--token", token)
@@ -318,7 +324,7 @@ class TwoVersionReview(unittest.TestCase):
             self.assertEqual(draft["position"]["head"], head)
             record_passes("2", token)
             added = publish(token, payload)
-            self.assertEqual(publish(token, payload), added)
+            self.assertEqual(monitor("publish-ready", "1", "--token", token), {})
             saved = monitor("decide", "1", "--token", token, payload={
                 "delta-1": dict(status="published", discussion=added["discussion"])})
             self.assertEqual(saved["pending_candidates"], [])
