@@ -386,7 +386,8 @@ class DispatcherTest(unittest.TestCase):
         self.lab.items[1]["discussions"].clear()
         row, = self.status(reviews=True)
         self.assertEqual(row["agent"]["state"], "retry")
-        self.assertIn(receipt["discussion"], row["agent"]["last_error"])
+        self.assertEqual(row["agent"]["last_error"], "missing_thread")
+        self.assertIn(receipt["discussion"], row["agent"]["error_detail"])
 
     def test_missing_thread_retries_in_inventory_until_follow_up_has_work(self):
         ident = self.worker()
@@ -408,7 +409,8 @@ class DispatcherTest(unittest.TestCase):
             self.assertEqual(pending["number"], 1)
         row, = self.status(reviews=True, iid=1)
         self.assertEqual(row["agent"]["state"], "retry")
-        self.assertEqual(row["agent"]["last_error"], pending["reason"])
+        self.assertEqual(row["agent"]["last_error"], "missing_thread")
+        self.assertEqual(row["history"][0]["detail"], pending["reason"])
         self.assertEqual(row["history"][0]["result"], "interrupted")
         self.lab.items[1]["discussions"].append(dict(id="gone", status="open", notes=[note(42, 1)]))
         retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]

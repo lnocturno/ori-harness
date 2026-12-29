@@ -5,8 +5,9 @@ import sqlite3
 from collections import Counter, defaultdict
 from contextlib import closing, contextmanager
 
-from ori.agents.codex import threads
+from ori.agents.codex import runs, threads
 from ori.mr.dispatcher import jobs, store
+from ori.mr.review.tasks import ROLES
 
 
 @contextmanager
@@ -38,6 +39,39 @@ def targets(job):
         yield from job.targets
 
 
+def review_outcome(row, receipt, report):
+    """A receipt decides success. Only terminal evidence identifies a stopped reviewer."""
+    if receipt:
+        detail = receipt.get("retry_reason")
+        return dict(ended=receipt.get("completed_at"), detail=detail,
+                    result="interrupted" if detail else "completed",
+                    reason="missing_thread" if detail else None)
+
+    reason = row["reason"]
+    turns = json.loads(row["turns"]) if row["turns"] else []
+    if not row["ended"] and row["thread"]:
+        terminal = runs.observed(row["thread"])
+        if terminal:
+            outcome, results = terminal
+            turns = jobs.review_turns(results)
+            reason = jobs.interruption(reason, outcome)
+            if not reason:
+                reason = "missing_receipt" if row["started"] else "not_started"
+    if not reason:
+        result = "completed" if row["ended"] else ("running" if row["started"] else "starting")
+        return dict(result=result, reason=None, ended=None)
+
+    ended = max((turn.get("ended", 0) for turn in turns), default=0) or report.get("reported")
+    if reason == "launch_timeout":
+        ended = row["created"] + jobs.START_TIMEOUT
+    outcomes = {t["role"]: t["outcome"] for t in turns if t["role"] in ROLES}
+    detail = report.get("detail")
+    if reason not in jobs.REASONS:
+        reason, detail = "interrupted", reason
+    return dict(result="interrupted", reason=reason, detail=detail, ended=ended,
+                role_outcomes=outcomes)
+
+
 def project(db, journal, kind):
     """Expand stack attempts using each member's pin, including pre-start failures."""
     waiting, history = {}, defaultdict(list)
@@ -51,10 +85,17 @@ def project(db, journal, kind):
         for iid, version, _, parent in targets(store.task(row)):
             waiting[iid, version] = dict(since=row["created"], parent=parent)
 
+    reports = {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='attempt_reports'").fetchone():
+        reports = {r["attempt"]: dict(r) for r in db.execute("""
+            SELECT r.* FROM attempt_reports r JOIN attempts a ON a.id=r.attempt
+            JOIN tasks t ON t.id=a.task WHERE t.scope=? AND t.kind=?
+        """, params)}
     counts = Counter()
     for row in db.execute("""
-        SELECT a.*,w.iid,w.pin,w.result,w.sha,w.reason AS member_reason
+        SELECT a.*,w.iid,w.pin,w.result,w.sha,w.reason AS member_reason,r.turns
         FROM tasks t JOIN attempts a ON t.id=a.task LEFT JOIN author_work w ON a.id=w.job
+        LEFT JOIN review_runs r ON r.attempt=a.id
         WHERE t.scope=? AND t.kind=? ORDER BY a.id
     """, params):
         job = store.task(row)
@@ -67,30 +108,24 @@ def project(db, journal, kind):
             members = targets(job)
         for iid, version, head, parent in members:
             counts[iid, version] += 1
-            reason = row["reason"]
-            result = row["result"]
-            ended = row["ended"]
             attempt = dict(id=row["id"], number=counts[iid, version], version=version, head=head,
-                           created=row["created"], started=row["started"], reconciled=ended)
+                           created=row["created"], started=row["started"], reconciled=row["ended"])
+            report = reports.get(row["id"], {})
             if kind == "review":
                 receipt = journal.receipt(iid, version, jobs.label(row["id"], row["thread"]))
-                if receipt:
-                    ended = receipt.get("completed_at") or ended
-                    reason = receipt.get("retry_reason")
-                    result = "interrupted" if reason else "completed"
-                elif ended and not reason:
-                    result = "completed"
+                attempt.update(review_outcome(row, receipt, report))
             else:
+                reason, result, ended = row["reason"], row["result"], row["ended"]
                 if result:
                     ended = pin.get("recorded_at") or ended
                     reason = row["member_reason"]
-                attempt.update(parent=parent, sha=row["sha"], chat_url=threads.url(row["thread"]))
-            if not result:
-                if reason:
+                elif reason:
                     result = "interrupted"
                 else:
                     result = "running" if row["started"] else "starting"
-            attempt.update(ended=ended, result=result, reason=reason)
+                attempt.update(parent=parent, sha=row["sha"], chat_url=threads.url(row["thread"]),
+                               ended=ended, result=result, reason=reason,
+                               detail=report.get("detail"))
             history[iid].append(attempt)
     return waiting, history
 

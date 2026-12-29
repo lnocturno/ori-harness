@@ -2,12 +2,23 @@
 
 import json
 import sqlite3
+from functools import lru_cache
 from pathlib import Path
 
 from . import state, threads
 
 
 def last_turn(path):
+    try:
+        stat = Path(path).stat()
+    except (OSError, TypeError, ValueError):
+        return None
+    return read_turn(path, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+
+
+@lru_cache(maxsize=128)
+def read_turn(path, inode, size, modified):
+    """Avoid rescanning unchanged workers on every status refresh."""
     start = end = None
     blocked = False
     tokens = {}
@@ -34,7 +45,8 @@ def last_turn(path):
                         return None
                     if msg["completed_at"] < start["started_at"]:
                         return None
-                    elapsed = msg["completed_at"] - start["started_at"]
+                    ended = msg["completed_at"]
+                    elapsed = ended - start["started_at"]
                     blocked |= (msg.get("error") or {}).get("codex_error_info") == "cyber_policy"
                     if msg.get("error"):
                         end = "system_error"
@@ -44,7 +56,7 @@ def last_turn(path):
         return None
     if end:
         fields = ("input_tokens", "cached_input_tokens", "output_tokens")
-        return dict(outcome="cyber_policy" if blocked else end, seconds=elapsed,
+        return dict(outcome="cyber_policy" if blocked else end, seconds=elapsed, ended=ended,
                     **{k: tokens[k] for k in fields if type(tokens.get(k)) is int})
 
 
@@ -68,6 +80,15 @@ def terminal(db, thread):
     outcome = ("cyber_policy" if "cyber_policy" in outcomes else
                next((value for value in outcomes if value != "idle"), "idle"))
     return outcome, results
+
+
+def observed(thread):
+    """Read a bound tree between dispatcher rounds without changing its ownership."""
+    try:
+        with state.reader() as db:
+            return terminal(db, thread)
+    except (OSError, ValueError, sqlite3.Error):
+        return None
 
 
 def turn_model(path, *, completed):

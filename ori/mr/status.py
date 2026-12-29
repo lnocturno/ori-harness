@@ -87,7 +87,8 @@ def progress(item, state, agent, attempts, waiting):
     assignment = item.get("assignment")
     checkpoint = item.get("checkpoint")
     last = attempts[-1] if attempts else {}
-    agent.update(attempts=len(attempts), last_error=activity.failure(attempts),
+    agent.update(attempts=len(attempts), failed=sum(a["result"] == "interrupted" for a in attempts),
+                 last_error=activity.failure(attempts),
                  started_at=None, roles=[], previous_roles=[], action=item.get("action"))
     passes = {}
     if assignment:
@@ -96,6 +97,10 @@ def progress(item, state, agent, attempts, waiting):
         agent.update(action=assignment["action"], started_at=assignment["started_at"],
                      current=assignment["current"], version=assignment["version"],
                      next_action=assignment["next_action"], expires_at=item["claim_expires_at"])
+        if (assignment["current"] and last.get("result") == "interrupted"
+                and (assignment["worker"] or "").startswith(f"dispatcher-{last['id']}@")):
+            # A stopped worker may still hold its lease until the next round.
+            agent.update(state="retry", started_at=None)
     if checkpoint and agent.get("current", True):
         if agent["action"] == "incremental_review":
             agent["previous_roles"] = mr_journal.full_review_roles(checkpoint)
@@ -105,8 +110,18 @@ def progress(item, state, agent, attempts, waiting):
             passes = checkpoint["passes"] or {}
             agent["previous_roles"] = checkpoint.get("full_review_roles", [])
     recorded = passes.get("recorded_at", {})
+    outcomes = {}
+    for attempt in reversed(attempts):
+        if attempt["result"] == "completed":
+            break
+        if attempt["ended"] and attempt["ended"] < passes.get("planned_at", 0):
+            break
+        for role, outcome in attempt.get("role_outcomes", {}).items():
+            outcomes.setdefault(role, outcome)
     for role in passes.get("required", ()):
-        agent["roles"].append(dict(role=role, complete=role in passes["results"],
+        complete = role in passes["results"]
+        interrupted = not complete and outcomes.get(role, "idle") != "idle"
+        agent["roles"].append(dict(role=role, complete=complete, interrupted=interrupted,
                                    issued_at=passes.get("issued_at", {}).get(role),
                                    recorded_at=recorded.get(role)))
     if agent["state"] == "reviewing":
@@ -122,7 +137,8 @@ def progress(item, state, agent, attempts, waiting):
             agent["state"] = "delta"
     elif agent["state"] in ("pending", "recheck", "retry"):
         if agent["state"] == "retry" and not agent["last_error"]:
-            agent["last_error"] = missing_reason(item["missing_agent_threads"])
+            agent["last_error"] = "missing_thread"
+            agent["error_detail"] = missing_reason(item["missing_agent_threads"])
         if last.get("result") in ("starting", "running"):
             agent.update(state="starting", since=last["created"])
         elif last.get("result") == "interrupted":
