@@ -113,6 +113,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(row["agent"]["attempts"], 2)
         self.assertEqual(row["agent"]["failed"], 1)
         self.assertIsNone(row["agent"]["last_error"])
+        self.assertEqual(row["agent"]["state"], "queued")
         self.assertEqual(len(row["history"]), 2)
 
     def test_personal_status_tracks_published_parent_and_waiting_child_separately(self):
@@ -662,6 +663,7 @@ class DispatcherTest(unittest.TestCase):
             agent = row["agent"]
             self.assertEqual((agent["state"], agent["stage"], agent["open"]),
                              ("complete", None, 1))
+            self.assertEqual(row["rounds"], 1)  # Manual review and follow-up on the same head.
             if not reviews:
                 self.assertEqual(row["next"], "fix")
 
