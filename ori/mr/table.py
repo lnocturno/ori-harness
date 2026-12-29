@@ -8,6 +8,7 @@ from rich.text import Text
 
 from ori.agents import chats
 from ori.mr import status
+from ori.mr.review.plan import attempt_limit
 from ori.mr.review.tasks import ROLES
 from ori.ui.console import clean, console, link, text
 from ori.ui.status import STATES, mark
@@ -387,21 +388,40 @@ def review_totals(failed, done):
     return Text.assemble(text(failed, failures), text("/", "muted"), text(done, revisions))
 
 
+def role_mark(check, count):
+    if check["complete"]:
+        label = text("!", "partial") if check.get("partial") else mark("PASSED")
+        if count:
+            label.append(text(count, "muted"))
+        return label
+    limit = check.get("limit") or attempt_limit(check["role"], {})
+    if check["role"] == "threads" and count >= limit:
+        if check["running"]:
+            return text(f"↻{count}", "running")
+        if not check.get("waived"):
+            return text(f"✗{count}", "warning")
+        if count > limit:
+            return text(f"✗{count}", "blocked")
+    if check["running"]:
+        return text("↻" + (f"{count}/{limit}" if count else ""), "running")
+    if not check["interrupted"]:
+        return text("·", "muted")
+    if not count:
+        return mark("FAILED")
+    if count >= limit:
+        return text(f"✗{count}/{limit}", "blocked")
+    if check.get("waived"):
+        return text(f"✗{count}", "blocked")
+    return text(f"✗{count}/{limit}", "partial" if count == limit - 1 else "warning")
+
+
 def role_marks(agent):
     roles = {r["role"]: r for r in agent["roles"] if agent.get("current", True)}
     for role in ROLES:
-        if role not in roles:
-            yield text("✓" if role in agent.get("previous_roles", ()) else "—", "muted")
-        elif roles[role].get("partial"):
-            yield text("!", "partial")
-        elif roles[role]["complete"]:
-            yield mark("PASSED")
-        elif roles[role]["running"]:
-            yield mark("RUNNING")
-        elif roles[role]["interrupted"]:
-            yield mark("FAILED")
+        if role in roles:
+            yield role_mark(roles[role], agent.get("interruptions", {}).get(role, 0))
         else:
-            yield text("·", "warning")
+            yield text("✓" if role in agent.get("previous_roles", ()) else "—", "muted")
 
 
 def review_grid(out, rows, sections):
@@ -433,7 +453,7 @@ def review_grid(out, rows, sections):
     if out.width < 120 or width() - author_width + len("Author") > out.width:
         headers[checks] = ["Checks"]
         for row in rows:
-            row[checks] = [Text().join(row[checks])]
+            row[checks] = [Text().join(cell[:1] for cell in row[checks])]
     if out.width < 100:
         omit("Author")
         omit("Age")
@@ -541,10 +561,11 @@ def details(out, result):
                             state = text("Running", "running")
                         elif r["interrupted"]:
                             state, duration = text("Interrupted", "blocked"), "—"
-                        roles.append((r["role"], state, timestamp(issued), timestamp(done),
-                                      duration))
-                    out.print(grid(("Role", "State", "Issued", "Recorded", "Elapsed"), roles,
-                                   width=out.width))
+                        count = agent["interruptions"].get(r["role"], 0)
+                        roles.append((r["role"], role_mark(r, count), state, timestamp(issued),
+                                      timestamp(done), duration))
+                    out.print(grid(("Role", "Check", "State", "Issued", "Recorded", "Elapsed"),
+                                   roles, width=out.width))
             else:
                 fix = row["autofix"]
                 rebase = {True: "yes", False: "no", None: "unknown"}[row["needs_rebase"]]
