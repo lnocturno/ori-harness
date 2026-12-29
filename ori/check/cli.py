@@ -176,8 +176,7 @@ def local(args):
         raise ValueError(f"{root} is bound to {project.name}, expected {args.project}")
     if args.osak:
         project = project.for_osak()
-    else:
-        args.base = series_base(root, revision[0], project, args.base)
+    base = None if args.osak else series_base(root, revision[0], project, args.base)
     reject_private_inputs(root, revision, project.private_paths)
     policy = project.checks.plan(project.name)
     policy.validate_selection(args.only, pending=True)
@@ -189,12 +188,13 @@ def local(args):
 
             meta = dict(scope=policy.coverage.scope(args.only))
             resolve_snapshot(project, source, Path(tmp), args.only, meta)
-            plan = describe(project, source, args, meta)
+            plan = describe(project, source, args, meta, root=root, base=base)
             if args.json:
                 print(json.dumps(plan, indent=2))
             else:
                 display_plan(plan)
             return 0
+    args.base = base
     parent = (args.output or report_directory(project, revision[0])).expanduser().resolve()
     if parent.is_relative_to(root):
         raise ValueError("report directory must be outside the tree being checked")
