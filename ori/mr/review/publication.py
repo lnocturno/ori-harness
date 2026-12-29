@@ -3,7 +3,7 @@
 import ori.mr.review.passes as mr_passes
 import ori.mr.review.plan as mr_plan
 from ori.mr.model import diff_identity
-from ori.mr.review import candidates, history, journal
+from ori.mr.review import candidates, evidence, history, journal
 from ori.mr.review.findings import render_thread
 from ori.mr.state import digest, mr_write
 from ori.mr.threads import completion_marker, discussion_evidence
@@ -88,12 +88,14 @@ def confirm(review, iid, token, inspected, candidate, reason, payload):
     if ready and (ready["candidate"] != candidate or ready.get("marker")):
         raise ValueError("settle the existing publication first")
     refs = item["diff"]
+    models = evidence.finding_models(passes, candidate)
     pinned = render_thread(review.api, review.messages, iid, refs["id"], payload, expected=refs,
-                           models=mr_passes.reviewer_models(passes))
+                           models=models)
     if review.findings.already_published(iid, item["version"], pinned):
         raise ValueError("finding already published, link the existing discussion")
     passes["ready"] = dict(candidate=candidate, reason=reason, inspected=inspected,
-                           diff=list(diff_identity(refs)), payload=payload, pinned=pinned)
+                           models=models, diff=list(diff_identity(refs)),
+                           payload=payload, pinned=pinned)
     with review.db:
         journal.save(review.db, review.scope, iid, plan)
         review.state.save_plan(iid, token, plan)
@@ -115,7 +117,7 @@ def record_receipt(review, item, plan, receipt):
             "UPDATE followups SET note_id=NULL WHERE scope=? AND iid=? AND revision=?",
             (review.scope, item["iid"], digest(plan["version"])),
         )
-    history.sample(review, item["iid"], plan)
+    journal.sample(review, item["iid"], plan)
 
 
 @mr_write
@@ -183,7 +185,7 @@ def deliver(review, iid, token, inspected, payload, *, ready=None):
     else:
         pinned = render_thread(
             review.api, review.messages, iid, refs["id"], payload, expected=refs,
-            models=mr_passes.reviewer_models(plan["passes"]),
+            models=ready["models"] if ready else mr_passes.reviewer_models(plan["passes"]),
         )
     if ready and ready["pinned"] != pinned:
         raise ValueError("finding or placement changed, verify the decision again")

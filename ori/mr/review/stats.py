@@ -63,6 +63,8 @@ def report(db, ledger, scope=None, iid=None):
             reviews["plans"] += 1
             reviews["finished"] += finished is not None
             for role, counts in json.loads(reports).items():
+                if "candidates" not in counts:
+                    continue  # Attempt metadata alone does not establish a report.
                 stats = roles[role]
                 stats["reports"] += 1
                 for field in ("candidates", "rejected", "duplicate", "reviewed", "skipped"):

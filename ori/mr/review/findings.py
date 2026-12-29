@@ -24,7 +24,7 @@ def render_thread(
     finding = payload["finding"]
     if models is not None:
         if not isinstance(finding, dict) or "models" in finding:
-            raise ValueError("model IDs for publication come from completed passes")
+            raise ValueError("model IDs for publication come from reviewer evidence")
         finding = dict(finding, models=models)
     refs, patches = None, []
     if "anchor" in payload:

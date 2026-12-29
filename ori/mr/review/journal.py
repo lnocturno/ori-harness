@@ -6,8 +6,24 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-from ori.mr.review import candidates, passes
+from ori.mr.review import candidates, evidence, history, passes
 from ori.mr.state import ReviewJournal, mr_write
+
+
+def sample(review, iid, plan, *, complete=False):
+    """Update a single plan across releases. A new review gets a new sample."""
+    db = review.db
+    passes = plan["passes"]
+    if "sample" not in passes:
+        v = plan["version"]
+        passes["sample"] = db.execute("""
+            INSERT INTO review_samples(scope,iid,version,base,head,action,kind,planned,files)
+            VALUES (?,?,?,?,?,?,?,?,?)
+        """, (review.scope, iid, v["id"], v["base"], v["head"], plan["action"],
+              passes["scope"], passes.get("planned_at"), len(passes["paths"]))).lastrowid
+
+    save(db, review.scope, iid, plan)
+    history.record(db, review.scope, iid, passes, complete=complete)
 
 
 def save(db, scope, iid, plan):
@@ -47,7 +63,8 @@ def entries(db, scope, iid):
     records = {}
     rows = db.execute("""
         SELECT e.id,e.role,e.worker,e.agent,e.finding,e.created,d.sample,s.base,s.head,
-               d.name,d.decision,t.discussion,t.root_note,f.verdict
+               d.name,d.decision,t.discussion,t.root_note,f.verdict,
+               json_extract(s.reports, '$."' || e.role || '"')
         FROM review_entries e JOIN review_decisions d ON d.entry=e.id
         JOIN review_samples s ON s.id=d.sample
         LEFT JOIN finding_publications t ON t.scope=e.scope AND t.iid=e.iid
@@ -57,11 +74,14 @@ def entries(db, scope, iid):
     """, (scope, iid))
     for row in rows:
         number, role, worker, agent, raw, created = row[:6]
-        sample, base, head, key, choice, discussion, root, verdict = row[6:]
+        sample, base, head, key, choice, discussion, root, verdict, metadata = row[6:]
         identity = f"R-{number}"
         if identity not in records:
+            report = json.loads(metadata or "{}")
+            models = evidence.entry_models(identity, report.get("attempts", ()), report)
             records[identity] = dict(id=identity, role=role, worker=worker, agent=agent,
-                                     finding=json.loads(raw), created=created, history=[])
+                                     finding=json.loads(raw), created=created, models=models,
+                                     history=[])
         record = records[identity]
         decision = json.loads(choice) if choice else dict(status="pending")
         if root is not None:
@@ -196,5 +216,7 @@ class Assignment:
             ids = plan.setdefault("assignment_ids", {}).setdefault(role, [])
             if identity not in ids:
                 ids.append(identity)
+                evidence.observe(plan, role)
+                history.record(self.db, self.scope, iid, review)
                 self.state.save_plan(iid, token, plan)
         return dict(id=identity)

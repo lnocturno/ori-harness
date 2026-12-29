@@ -56,14 +56,16 @@ The default likelihood is unknown. Put any supporting evidence in the body.
 
 Pipe this object to `ori mr review format-finding` for an offline draft.
 For an anchored draft, use `preview-thread` below. For drafts only, include
-verified model IDs in `models`. Publication gets the signature from recorded
-passes. Return the formatted Markdown and any resolved position.
+verified model IDs in `models`. Publication signs a finding with its recorded
+reviewer evidence. Return the formatted Markdown and any resolved position.
 
 ## Reviewer models
 
 Pass the returned UUID or full agent path. The CLI reads the completed
 turn of the unique direct child or the current chat's active turn for a
-reply. A runtime reroute takes precedence.
+reply. A runtime reroute takes precedence. Saving observations and recording
+interruptions also capture available model metadata for the issued reviewer.
+This never counts as a completed pass.
 If local evidence is unavailable, supply `--model ID` only with independent
 verification. Omit unknown models. Do not search session logs manually.
 

@@ -337,8 +337,11 @@ def completeness(passes):
 
 
 def reviewer_models(passes):
-    return model_ids([model for role in passes["required"] if role in passes["results"]
-                      for model in passes["results"][role].get("models", [])])
+    sources = [passes["results"][role] for role in passes["required"] if role in passes["results"]]
+    sources.extend(passes.get("attempts", {}).values())
+    sources.extend(entry for key, entry in passes.get("carried_candidates", {}).items()
+                   if passes.get("decisions", {}).get(key, {}).get("status") == "published")
+    return model_ids([model for source in sources for model in source.get("models", [])])
 
 
 def require_results(plan):

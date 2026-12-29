@@ -3,22 +3,8 @@
 import json
 from collections import Counter, defaultdict
 
-from . import journal
 
-
-def sample(review, iid, plan, *, complete=False):
-    """Update a single plan across releases. A new review gets a new sample."""
-    db = review.db
-    passes = plan["passes"]
-    if "sample" not in passes:
-        v = plan["version"]
-        passes["sample"] = db.execute("""
-            INSERT INTO review_samples(scope,iid,version,base,head,action,kind,planned,files)
-            VALUES (?,?,?,?,?,?,?,?,?)
-        """, (review.scope, iid, v["id"], v["base"], v["head"], plan["action"],
-              passes["scope"], passes.get("planned_at"), len(passes["paths"]))).lastrowid
-
-    journal.save(db, review.scope, iid, plan)
+def record(db, scope, iid, passes, *, complete=False):
     decisions = defaultdict(Counter)
     for key, decision in passes.get("decisions", {}).items():
         if key not in passes.get("carried_candidates", {}):
@@ -31,8 +17,12 @@ def sample(review, iid, plan, *, complete=False):
                              recorded=passes.get("recorded_at", {}).get(role),
                              reviewed=len(coverage.get("reviewed", ())),
                              skipped=len(coverage.get("skipped", ())), **decisions[role])
+    for attempt in passes.get("attempts", {}).values():
+        report = reports.setdefault(attempt["role"], {})
+        report.setdefault("attempts", []).append(dict(models=attempt["models"],
+                                                      entries=attempt["entries"]))
     if complete:
-        attribute(db, review.scope, iid, passes)
+        attribute(db, scope, iid, passes)
     db.execute("""
         UPDATE review_samples SET reports=?, finished=CASE WHEN ? THEN unixepoch() END
         WHERE id=? AND finished IS NULL
