@@ -27,6 +27,7 @@ class Task:
     targets: tuple = ()
     retry_reason: str | None = None
     before_review: bool = False
+    profile: dict | None = None
 
     def identities(self):
         return {(self.scope, iid) for iid in self.members}
@@ -60,12 +61,23 @@ def candidates(name, entry, project, data, state, *, ledger=None, errors=None):
                                if d["agent_created"])
         # A later disappearance can look identical to an earlier, completed follow-up.
         checkpoint = (row["checkpoint"] or {}).get("reviewed_at")
-        key = digest([scope, iid, version, row["action"], follow_up, checkpoint])
+        # A reply can change the queue key during an unfinished plan.
+        # Conversely, an explicit new review can reuse the same key.
+        profile = None
+        if row["reason"] == "unfinished":
+            saved = state.current_claim(iid)[1]
+            # A manual replacement before its first task has no settings
+            # yet. It must not inherit the previous attempt's profile.
+            profile = {}
+            if reviewer := saved.get("reviewer"):
+                profile = dict(executor="native", model=reviewer["model"],
+                               effort=reviewer["reasoning_effort"])
+        key = digest([scope, iid, version, follow_up, checkpoint])
         retry = (missing_reason(row["missing_agent_threads"])
                  if row["reason"] == "missing_threads" else None)
         reviews.append(Task("review", name, scope, iid, (iid,), version, key,
                             f"REVIEW {name} {prefix}{iid}", row["web_url"],
-                            row["version"]["head"], retry_reason=retry))
+                            row["version"]["head"], retry_reason=retry, profile=profile))
 
     if not entry.autofix:
         return reviews, [], busy

@@ -88,8 +88,10 @@ class Claims:
 
 
 class Review(Claims):
-    def __init__(self, api: ReviewForge, db, messages: ReviewMessages, *, kernel_review=True):
+    def __init__(self, api: ReviewForge, db, messages: ReviewMessages, *, kernel_review=True,
+                 profile=None):
         super().__init__(db, api.scope)
+        self.profile = profile
         self.kernel_review = kernel_review
         self.api = api
         self.messages = messages
@@ -217,7 +219,13 @@ class Review(Claims):
             mr_candidates.refresh_duplicates(saved.get("passes"), discussion_evidence(item))
             resume = not again and (status["reason"] == "unfinished" or token)
             if resume and "reviewer" in saved:
+                if scheduled and self.profile and saved["reviewer"] != tasks.reviewer_options(
+                    self.profile
+                ):
+                    return {"claimed": False, "reason": "review profile changed"}
                 plan["reviewer"] = saved["reviewer"]
+            elif self.profile:
+                plan["reviewer"] = tasks.reviewer_options(self.profile)
             if resume and saved.get("action") == action and "rechecked" in saved:
                 plan["rechecked"] = saved["rechecked"]
             if resume and saved.get("action") == action and "passes" in saved:

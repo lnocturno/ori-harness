@@ -1,12 +1,14 @@
 """Schedule rebases and failing checks first, preserving arrival order within each group."""
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from ori.project import registry
 
 from . import plan, store
+
+DESKTOP_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
 
 def limits():
@@ -83,13 +85,29 @@ def observe(db, job, turn):
         return row["id"]
 
 
+def launch_profile(db, job, profiles):
+    # A saved review plan takes precedence even if its discussions changed.
+    if job.profile is not None:
+        return job.profile or profiles[job.kind]
+    # Startup can fail before the first claim. Ignore unstarted launches.
+    previous = db.execute("""
+        SELECT a.spec FROM attempts a JOIN tasks t ON t.id=a.task
+        WHERE t.scope=? AND t.kind=? AND t.iid=? AND a.started IS NOT NULL
+        ORDER BY a.number DESC LIMIT 1
+    """, (job.scope, job.kind, job.iid)).fetchone()
+    if previous and (prior := store.task(previous)).key == job.key and prior.profile:
+        return prior.profile
+    return profiles[job.kind]
+
+
 def reserve(db, task, turn):
     row = db.execute("""UPDATE tasks SET state='RUNNING', tries=tries+1, reason=NULL
                         WHERE id=? AND state='PENDING' RETURNING spec,tries""", (task,)).fetchone()
+    job = store.task(row)
     attempt = db.execute("""INSERT INTO attempts(task,round,number,spec,cwd) VALUES (?,?,?,?,?)
                             RETURNING *""",
                          (task, turn, row["tries"], row["spec"], str(Path.cwd()))).fetchone()
-    return store.attempt(attempt)
+    return dict(store.attempt(attempt), profile=job.profile)
 
 
 def dependencies(pending, owners, busy):
@@ -124,29 +142,35 @@ def record_waits(db, pending, owners, busy, turn, partial):
                    [(*key, turn) for key in current - previous])
 
 
-def schedule(db, observed, turn):
+def schedule(db, observed, turn, profiles):
     reviews, groups, busy, errors = observed
     capacity = limits()
     running = store.active(db)
     active = [store.task(r) for r in running]
     # A partial scan can add work but cannot retire unseen requests. Only
     # candidates positively observed in this round can consume a slot.
-    if not errors:
+    partial = bool(errors)
+    if not partial:
         db.execute("UPDATE tasks SET visible=0 WHERE state='PENDING' AND queued<=?", (turn,))
     eligible = {}
     pending = []
     for work in workflow(db, reviews, groups, active=active):
         if work.due:
             pending.append(work)
-            ident = observe(db, work.job, turn)
+            profile = launch_profile(db, work.job, profiles)
+            job = replace(work.job, profile=profile)
+            ident = observe(db, job, turn)
             if ident and not work.deferred:
-                eligible[ident] = work.job
+                if profile["effort"] not in DESKTOP_EFFORTS:
+                    errors.append(f"{job.title}: unsupported saved Desktop effort")
+                    continue
+                eligible[ident] = job
     ordered = [(row["id"], eligible[row["id"]]) for row in store.pending(db)
                if row["id"] in eligible and row["queued"] <= turn]
     ordered.sort(key=lambda pair: not pair[1].before_review)
     selected = plan.select(ordered, busy, active, capacity)
     launch = [reserve(db, ident, turn) for ident in selected]
     owners = active + [eligible[ident] for ident in selected]
-    record_waits(db, pending, owners, busy, turn, partial=bool(errors))
+    record_waits(db, pending, owners, busy, turn, partial=partial)
     return dict(launch=launch, limits=capacity, pending=store.waiting(db),
                 active=[store.attempt(row) for row in running], errors=errors)
