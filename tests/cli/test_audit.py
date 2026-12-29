@@ -926,6 +926,19 @@ class Audit(unittest.TestCase):
         self.assertEqual(done["findings"][0]["action"], "base-changed")
         self.assertEqual(len(self.findings()[0]["notes"]), 2)
 
+    def test_worktree_and_named_audits_pin_different_heads_without_registration_changes(self):
+        task = self.home / "task"
+        self.git("worktree", "add", "-q", "--detach", str(task))
+        self.git("commit", "--allow-empty", "-qm", "advance primary")
+        head = self.git("rev-parse", "HEAD")
+        initial = projects.registry()
+        self.assertEqual(self.call("plan", *TASK, repo=task)["base"], self.base)
+        self.assertEqual(self.call("plan", *TASK, "--repo", "task", repo=self.home)["base"],
+                         self.base)
+        self.assertEqual(self.call("plan", *TASK, "--project", "app", repo=task)["base"], head)
+        self.assertEqual(self.call("plan", *TASK, "--ref", head, repo=task)["base"], head)
+        self.assertEqual(projects.registry(), initial)
+
     def test_bundled_markers_do_not_register_a_checkout(self):
         self.empty_registry()
         harness = self.harness(register=False)

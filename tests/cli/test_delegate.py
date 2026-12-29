@@ -15,6 +15,7 @@ from unittest.mock import patch
 from ori.cli import parse_args
 from ori.common.git import CheckError, git
 from ori.delegate import jobs as delegate
+from ori.project import sources
 
 
 class Delegate(unittest.TestCase):
@@ -309,6 +310,11 @@ class Delegate(unittest.TestCase):
         job = execute("run", "--executor", "native", "--model", "live", text="read", cwd=repo)
         self.assertEqual(job["base"], git(repo, "rev-parse", "HEAD").stdout.strip())
         self.assertEqual((Path(job["task"]["workspace"]) / "file").read_text(), "committed")
+        sources.register("library", repo, "stable")
+        for selector in (("--repo", "library"), ("--project", "library")):
+            selected = execute("run", "--executor", "native", "--model", "live", *selector,
+                               text="read")
+            self.assertEqual(selected["base"], job["base"])
         self.assertFalse((home / "ori-harness/audit").exists())
         binding = git(repo, "config", "--local", "--get", "harness.project", check=False)
         self.assertEqual(binding.returncode, 1)
