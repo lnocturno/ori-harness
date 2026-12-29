@@ -520,9 +520,9 @@ run can release it immediately with `release IID TOKEN`. After release or expiry
 the next owner resumes the saved review mode for that version and target,
 including an explicit full repeat or a promotion to full review. A new
 revision is routed from the last completed checkpoint. On a replacement
-assignment the monitor carries only undecided or deferred candidates, with
+assignment the monitor carries only unsettled observations, with
 their original range and evidence. After planning, read them from
-`review_plan.passes.carried_candidates` and decide them on the new version.
+`review_plan.passes.carried_candidates` and assess them on the new version.
 The new assignment starts with no completed passes.
 
 For an explicit incremental review, use `ori mr review repeat IID VERSION_ID`.
@@ -553,7 +553,7 @@ comments and submitted reviews. `outdated` is independent of `status`.
 ## Publish and update threads
 
 Use the [shared publication procedure](../skills/ori-mr-review/references/publication.md)
-on both platforms. Check each observation against pinned code and current
+on both platforms. Check each confirmed cause against current policy and
 discussions with `show IID --token TOKEN` before each write. Pipe one
 JSON object per finding to
 `confirm IID CANDIDATE --token TOKEN --discussion-at DIGEST --reason TEXT`
@@ -681,12 +681,33 @@ reopening requires a verdict even before the first review completes.
 For a follow-up this applies to changed open agent threads.
 The claimed `show` lists `recheck_threads`;
 update only those verdicts and reuse the completed code passes.
-Journaled candidates are private
-drafts until the coordinator publishes a confirmed finding. Before completion
-use [the decision format](../skills/ori-mr-review/references/publication.md#account-for-candidates)
-with `decide IID --token TOKEN` to account for every candidate. A claimed
-`show` lists outstanding IDs under `pending_candidates` and saved decisions
-under `review_plan.passes.decisions`. A deferral blocks completion.
+
+### Independent assessment
+
+After full or incremental passes, `next_action=triage` indicates fresh
+observations. Empty selections and thread-only follow-up need no assessor.
+Run `ori mr review triage IID --token TOKEN --json`. On `dispatch` launch the
+returned `task.dispatch` unchanged. On `wait` collect the existing assignment.
+Triage uses the native default profile independently of the reviewer slots.
+It gets the original request, project guide, pinned revision, discussion
+text and [private evidence](JOURNAL.md#review-assignments). Reviewer identity,
+models, previous assessments and coordinator advice stay outside its brief.
+
+Use `record-triage IID ATTEMPT AGENT_ID --token TOKEN` after assessment.
+If interrupted, use `interrupt IID ATTEMPT --token TOKEN`. Release or lease
+takeover also imports saved assessments. A retry selects missing observations.
+Explicitly run `triage` again for insufficient evidence once further investigation
+is possible. Pending evidence blocks completion. On a new revision carried
+observations require fresh assessment.
+
+A claimed `show` separates `review_plan.passes.assessments` from `decisions`.
+Use [the decision format](../skills/ori-mr-review/references/publication.md#account-for-candidates)
+with `decide IID --token TOKEN` for policy exclusions and newly identified
+discussion matches. Only a confirmed cause can enter publication. The
+draft inherits its attribution. Each delivery and retry checks the pinned
+approval and the current project policy. A receipt settles publication.
+Resolve all `pending_candidates` before completing the review.
+
 For a duplicate tied to a discussion, `decide` requires the `discussion_at`
 value returned alongside the inspected messages in claimed `show`.
 It rejects a stale or missing value even on the first submission or a retry.

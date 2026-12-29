@@ -133,7 +133,8 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/forge/gitlab.py](../ori/mr/forge/gitlab.py) | Resolves the server project from `origin`, reads and writes MRs and discussions via `glab`, pins inline positions and checks the published diff. |
 | [ori/mr/review/tasks.py](../ori/mr/review/tasks.py) | Builds private assignments with frozen [journal views](../ori/mr/review/journal.py) accessed through [ori journal --assignment FILE](../ori/journal/cli.py). |
 | [ori/mr/review/passes.py](../ori/mr/review/passes.py) | Selects reviewer assignments, records their results and checks that required passes completed. |
-| [ori/mr/review/candidates.py](../ori/mr/review/candidates.py) | Tracks candidate IDs and validates the coordinator's publication, duplicate, rejection and deferral decisions. |
+| [ori/mr/review/candidates.py](../ori/mr/review/candidates.py) | Tracks outstanding observations, policy exclusions and discussion dependencies. |
+| [Independent review triage](../ori/mr/review/triage.py) | Issues an anonymous [selection](../ori/investigation/selection.py) and imports revision-specific assessments. |
 | [ori/mr/review/publication.py](../ori/mr/review/publication.py) | Confirms verified candidates, delivers findings, restores decisions from receipts and updates the revision report. |
 | [ori/mr/review/findings.py](../ori/mr/review/findings.py) | Places structured findings and confirms publication receipts, including interrupted writes. |
 | [ori/mr/review/anchors.py](../ori/mr/review/anchors.py) | Matches a reviewer's quoted code against pinned file contents and diff hunks for inline placement. |
