@@ -3,6 +3,7 @@
 import json
 import uuid
 
+import ori.mr.review.history as history
 import ori.mr.review.passes as mr_passes
 from ori.mr.model import ReviewForge
 from ori.mr.state import digest
@@ -202,9 +203,11 @@ class ThreadJournal:
                       and d["agent_created"] and d["status"] == "open" and d["verdict"] is None)
 
     def save_verdict(self, iid, tid, seen_at, verdict):
-        self.db.execute("UPDATE thread_reviews SET verdict=? WHERE scope=? AND iid=? "
-                        "AND discussion=? AND seen_at=?",
-                        (json.dumps(verdict), self.scope, iid, tid, seen_at))
+        saved = self.db.execute("UPDATE thread_reviews SET verdict=? WHERE scope=? AND iid=? "
+                                "AND discussion=? AND seen_at=?",
+                                (json.dumps(verdict), self.scope, iid, tid, seen_at))
+        if saved.rowcount:
+            history.verdict(self.db, self.scope, iid, tid, verdict["status"])
 
     def update(self, item, discussion_id, body, verdict, seen_at):
         iid = item["iid"]
