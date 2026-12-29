@@ -9,55 +9,50 @@ from ori.ui.console import console, context, link, path, text
 from ori.ui.status import mark
 from ori.ui.table import Row, comparison, grid, grouped
 
-CAPABILITIES = ("dev", "series", "lint", "check", "merge", "review", "publish")
+COMPONENTS = ("checkout", "adapter", "guides", "lint", "forge", "skills", "automation")
+INSTALLATION = {
+    "command": "ORI command", "runtime": "Git and Python", "skills": "Shared skills",
+    "dependencies": "Submodule pins", "reviewer": "Codex reviewer", "hosts": "Check host config",
+}
 
 
 def overview(out, projects):
     rows = []
     for name, row in projects.items():
-        cells = []
-        for key in CAPABILITIES:
-            state = row["readiness"].get(key)
-            if state:
-                cells.append(mark(state))
-            elif "capabilities" not in row:
-                cells.append(mark("UNKNOWN"))
-            else:
-                cells.append(text("—", "muted"))
+        cells = [mark(row["checks"][key]) if key in row["checks"] else text("—", "muted")
+                 for key in COMPONENTS]
         label = f"{name} (audit)" if row.get("audit_only") else name
         rows.append(Row(label, cells))
-    comparison(out, "Project", [key.title() for key in CAPABILITIES], rows)
+    comparison(out, "Project", [key.title() for key in COMPONENTS], rows)
     out.print()
     context(out, ("", mark("READY", full=True)), ("", mark("BLOCKED", full=True)),
-            ("", mark("UNKNOWN", full=True)), ("", text("— Unsupported", "muted")))
+            ("", mark("UNKNOWN", full=True)), ("", text("— Not checked", "muted")))
 
 
 def focused(out, row):
     out.print(path(row["repository"]))
     if row.get("audit_only"):
         out.print(text("Audit only", "muted"))
-    cells = [(key.title(), mark(state, full=True)) for key, state in row["readiness"].items()]
-    if cells:
-        out.print(grid(("Workflow", "Readiness"), cells, width=out.width))
+    cells = [(key.title(), mark(state, full=True)) for key, state in row["checks"].items()]
+    out.print(grid(("Local check", "Result"), cells, width=out.width))
 
 
-def problems(out, projects):
+def problems(out, result):
     groups = {}
-    for name, row in projects.items():
+    for issue in result["issues"]:
+        groups[("Installation", issue["detail"])] = (set(), set())
+    for name, row in result["projects"].items():
         for issue in row["issues"]:
-            key = (issue["stage"], issue["state"], issue["detail"])
-            groups.setdefault(key, {})[name] = issue["affected"]
-    if not groups:
-        return
-    out.print()
-    rows = []
-    for (stage, state, detail), impacts in groups.items():
-        scope = "All" if len(impacts) == len(projects) > 1 else ", ".join(impacts)
-        affected = set().union(*impacts.values())
-        label = ", ".join(key for key in CAPABILITIES if key in affected) or stage
-        rows.append((scope, "All" if stage == "local" else label, mark(state),
-                     text(detail, "warning")))
-    out.print(grid(("Projects", "Affected", "", "Problem"), rows, width=out.width))
+            key = (issue["component"].title(), issue["detail"])
+            names, affected = groups.setdefault(key, (set(), set()))
+            names.add(name)
+            affected.update(issue["affected"])
+    if groups:
+        rows = [("Shared" if key == "Installation" else ", ".join(sorted(names)), key,
+                 text(detail, "warning"), ", ".join(sorted(affected)) or "—")
+                for (key, detail), (names, affected) in groups.items()]
+        out.print(grid(("Scope", "Component", "Problem", "Affected workflows"), rows,
+                       width=out.width))
 
 
 def extended(out, result):
@@ -92,6 +87,11 @@ def doctor(result):
             out.print(text(error, "blocked"))
         return
     projects = result["projects"]
+    if result["installation"]:
+        section(out, "Local installation", [
+            (title, mark(result["installation"][key], full=True))
+            for key, title in INSTALLATION.items() if key in result["installation"]
+        ])
     if result["focused"]:
         name, row = next(iter(projects.items()))
         context(out, ("Project", name), ("", mark(row["status"], full=True)))
@@ -102,7 +102,7 @@ def doctor(result):
                 ("Blocked", str(counts["BLOCKED"])), ("Unknown", str(counts["UNKNOWN"])))
         if projects:
             overview(out, projects)
-    problems(out, projects)
+    problems(out, result)
     if "components" in result:
         extended(out, result)
 

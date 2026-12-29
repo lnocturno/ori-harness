@@ -150,7 +150,7 @@ class ExternalProject(unittest.TestCase):
         text = self.command("ori", "project", "doctor", status=1).stdout
         self.assertEqual(text.count("ori-dev"), 1)
         self.assertIn("Ready 0 Blocked 2 Unknown 0", " ".join(text.split()))
-        self.assertIn("Unsupported", text)
+        self.assertIn("Not checked", text)
         self.assertNotIn("Status", text)
         self.assertIn("—", text)
         (self.home / ".agents/skills/ori-delegate").unlink()

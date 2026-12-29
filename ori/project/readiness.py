@@ -51,43 +51,39 @@ def forge_requirements(root, project, station):
 
 
 def requirements(root, project, station, details):
+    """Keep local components distinct from the workflows they can block."""
     capabilities = project.capabilities
-    for issue in station.installation:
-        if issue.stage in ("local", "skills") or issue.stage in capabilities:
-            yield issue
+    checks = {"adapter": []}
     if projects.binding(root) is None:
         command = shlex.join(["ori", "project", "bind", str(project.directory or project.name),
                               str(root)])
-        yield Finding("local", "binding", f"missing harness.project. Run {command}")
+        checks["adapter"].append(Finding("local", "binding", f"Missing binding. Run {command}"))
     for capability in projects.GUIDED_CAPABILITIES:
         if capability in capabilities:
+            guides = checks.setdefault("guides", [])
             try:
                 project.guide(capability)
             except ValueError as exc:
-                yield Finding(capability, "guide", str(exc))
-    yield from station.project_skills(project)
+                guides.append(Finding(capability, "guide", str(exc)))
+    if project.prerequisites.skills:
+        checks["skills"] = list(station.project_skills(project))
     for name in project.prerequisites.tools:
         if not station.tool(name):
-            yield Finding("local", name, f"{name}: missing from PATH")
+            checks["adapter"].append(Finding("local", name, f"{name}: missing from PATH"))
     problems = []
     project.prerequisites.check(root, problems)
-    for problem in problems:
-        yield Finding("local", "executable", problem)
+    checks["adapter"].extend(Finding("local", "executable", problem) for problem in problems)
     if project.lint:
         problems = []
         project.lint.check(root, problems, details)
-        for problem in problems:
-            yield Finding("lint", "configuration", problem)
-    if "check" in capabilities:
-        yield from station.hosts
-    if "review" in capabilities:
-        yield from station.review
-        if (project.kernel_review
-                and not (ROOT / "vendor/review-prompts/kernel/review-core.md").is_file()):
-            yield Finding("review", "review-prompts", "kernel references missing; "
-                          "run git submodule update --init vendor/review-prompts")
+        checks["lint"] = [Finding("lint", "configuration", problem) for problem in problems]
     if "review" in capabilities or "publish" in capabilities:
-        yield from forge_requirements(root, project, station)
+        checks["forge"] = list(forge_requirements(root, project, station))
+    if ("review" in capabilities and project.kernel_review
+            and not (ROOT / "vendor/review-prompts/kernel/review-core.md").is_file()):
+        checks["guides"].append(Finding("review", "review-prompts", "kernel references missing. "
+                                       "Run git submodule update --init vendor/review-prompts"))
+    return checks
 
 
 def registration(root, name, project, entry, row):
@@ -114,17 +110,25 @@ def verdict(issues):
     return "BLOCKED" if states else "READY"
 
 
-def report(row, findings):
+def summarize(checks):
+    return {name: verdict(map(asdict, findings)) for name, findings in checks.items()}
+
+
+def report(row, checks, shared=()):
     capabilities = row.get("capabilities", [])
     issues = []
-    for finding in findings:
+    findings = [(key, issue) for key, items in checks.items() for issue in items]
+    findings.extend(("installation", issue) for issue in shared)
+    for component, finding in findings:
         stage = finding.stage
         affected = [name for name in capabilities if stage in ("local", name)
                     or name in DEPENDENTS.get(stage, ())]
-        issues.append(dict(**asdict(finding), affected=affected))
+        if component != "installation" or affected:
+            issues.append(dict(**asdict(finding), affected=affected, component=component))
     readiness = {name: verdict(i for i in issues if name in i["affected"])
                  for name in capabilities}
-    return dict(**row, status=verdict(issues), readiness=readiness, issues=issues)
+    return dict(**row, status=verdict(issues), readiness=readiness, issues=issues,
+                checks=summarize(checks))
 
 
 def failure(stage, exc):
@@ -135,20 +139,24 @@ def failure(stage, exc):
 def diagnose(root, project, station, *, entry=None, name=None):
     """The installer can inspect a candidate worktree before registration."""
     row = dict(project=name, repository=str(root), audit_only=True, capabilities=[], details=[])
-    findings = []
+    checks = {"checkout": []}
+    shared = []
     if project:
         row = dict(**projects.info(root, project), details=[])
-        findings.extend(requirements(root, project, station, row["details"]))
+        shared = station.requirements(project)
+        checks.update(requirements(root, project, station, row["details"]))
     if entry:
-        if entry.reviews and "review" not in row["capabilities"]:
-            findings.append(Finding("automation", "review", f"{name} does not support review"))
-        if entry.autofix and (not project or not supports_autofix(project)):
-            findings.append(Finding("automation", "autofix", f"{name} does not support autofix"))
+        if project and ("review" in project.capabilities or entry.reviews or entry.autofix):
+            automation = checks["automation"] = []
+            if entry.reviews and "review" not in project.capabilities:
+                automation.append(Finding("automation", "review", f"{name} cannot review"))
+            if entry.autofix and not supports_autofix(project):
+                automation.append(Finding("automation", "autofix", f"{name} cannot autofix"))
         try:
             registration(root, name, project, entry, row)
         except inventory.ERRORS as exc:
-            findings.append(failure("registration", exc))
-    return report(row, findings)
+            checks["checkout"].append(failure("registration", exc))
+    return report(row, checks, shared)
 
 
 def inspect_projects(args):
@@ -162,14 +170,24 @@ def inspect_projects(args):
     else:
         for name, entry in sorted(inventory.entries(args.name).items()):
             try:
-                root, project = inventory.resolve(name, entry)
-                rows[name] = diagnose(root, project, station, entry=entry, name=name)
+                root, _ = inventory.checkout(entry)
             except inventory.ERRORS as exc:
                 row = dict(project=name, repository=str(entry.repository))
-                rows[name] = report(row, [failure("checkout", exc)])
-    states = {row["status"] for row in rows.values()}
+                rows[name] = report(row, {"checkout": [failure("checkout", exc)]})
+                continue
+            try:
+                project = inventory.bound_project(root, name, entry)
+                rows[name] = diagnose(root, project, station, entry=entry, name=name)
+            except inventory.ERRORS as exc:
+                row = dict(project=name, repository=str(root))
+                rows[name] = report(row, {"checkout": [], "adapter": [failure("adapter", exc)]})
+    installation = summarize(station.shared)
+    issues = [dict(component=key, **asdict(issue))
+              for key, items in station.shared.items() for issue in items]
+    states = {row["status"] for row in rows.values()} | set(installation.values())
     status = "INCOMPLETE" if "UNKNOWN" in states else "FAIL" if "BLOCKED" in states else "PASS"
-    result = dict(status=status, projects=rows, focused=bool(args.name))
+    result = dict(status=status, projects=rows, focused=bool(args.name),
+                  installation=installation, issues=issues)
     if args.extended:
         result.update(station.details())
     return result

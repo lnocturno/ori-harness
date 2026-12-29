@@ -46,7 +46,17 @@ class Workstation:
     def __init__(self, bindir):
         self.bindir = bindir
         self.tools = {}
+        self.shared = {}
         self.skills = {"ori-harness": list(skills.inspect())}
+
+    def requirements(self, project):
+        checks = self.installation.copy()
+        if "check" in project.capabilities:
+            checks["hosts"] = self.hosts
+        if "review" in project.capabilities:
+            checks["reviewer"] = self.review
+        self.shared.update(checks)
+        return [issue for group in checks.values() for issue in group]
 
     def project_skills(self, project):
         if project.prerequisites.skills:
@@ -54,8 +64,12 @@ class Workstation:
             self.skills[project.name] = items
             yield from skill_problems(items)
 
+    @cached_property
+    def checkout(self):
+        return components()
+
     def details(self):
-        checkout = components()
+        checkout = self.checkout
         if (command := self.tool("ori")) and Path(command).resolve() == ROOT / "bin/ori":
             self.tools["ori"]["version"] = checkout["ori-harness"]["head"]
         for name in ("gh", "glab"):
@@ -83,7 +97,16 @@ class Workstation:
 
     @cached_property
     def installation(self):
-        issues = list(skill_problems(self.skills["ori-harness"]))
+        issues = []
+        checks = {"command": issues}
+        checks["skills"] = list(skill_problems(self.skills["ori-harness"]))
+        dependencies = checks["dependencies"] = []
+        for name, item in self.checkout.items():
+            if item.get("pin") and item["state"] != "pinned":
+                dependencies.append(Finding(
+                    "dependencies", name, f"vendor/{name} is {item['state']}. "
+                    f"Run git submodule update --init vendor/{name} in {ROOT}",
+                ))
         target = self.bindir / "ori"
         if not target.is_symlink() or target.resolve() != ROOT / "bin/ori":
             issues.append(Finding("local", "ori", f"{target}: run setup from {ROOT}"))
@@ -91,6 +114,7 @@ class Workstation:
         if not command or Path(command).resolve() != ROOT / "bin/ori":
             issues.append(Finding("local", "ori", f"ori resolves to {command or 'nothing'}; "
                                   f"put {self.bindir} first on PATH"))
+        issues = checks["runtime"] = []
         probes = {
             "git": (["--no-lazy-fetch", "--version"],
                     "git must support --no-lazy-fetch (Git 2.45+ or an equivalent backport)"),
@@ -111,7 +135,7 @@ class Workstation:
             self.tools[name]["version"] = result.stdout.strip().removeprefix("git version ")
             if result.returncode:
                 issues.append(Finding("local", name, reason))
-        return issues
+        return checks
 
     @cached_property
     def review(self):
@@ -128,8 +152,9 @@ class Workstation:
 
     @cached_property
     def hosts(self):
+        issues = []
         try:
             load_config(config_path())
         except (OSError, ValueError, KeyError) as exc:
-            return [Finding("check", "host configuration", str(exc))]
-        return []
+            issues.append(Finding("check", "host configuration", str(exc)))
+        return issues
