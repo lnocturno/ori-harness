@@ -53,11 +53,11 @@ def status_label(activity):
     return text(label, style)
 
 
-def status_time(activity, now):
-    since = activity["since"]
-    if since is None or activity["state"] not in ("pending", "running", "published"):
+def status_time(activity, now, *, show_finished=False):
+    if not show_finished and activity["state"] in ("complete", "partial", None):
         return ""
-    return age(since, now)
+    since = activity["since"]
+    return age(since, now) if since is not None else ""
 
 
 class StatusCell(NamedTuple):
@@ -469,8 +469,7 @@ def reviews(out, result):
             review = row["review"]
             ref = web_link(text(row["reference"], "link"), row["web_url"])
             author = text(status.author(row) if row["author"]["id"] != previous else "")
-            since = None if review["state"] == "waiting" else review["since"]
-            cell = StatusCell(status_label(review), age(since, now) if since is not None else "")
+            cell = StatusCell(status_label(review), status_time(review, now, show_finished=True))
             rows.append([project, author, ref, age(row["created_at"], now), cell,
                          *role_marks(review), open_count(review["open"])])
             project = ""
