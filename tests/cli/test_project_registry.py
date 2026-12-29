@@ -73,7 +73,10 @@ review = "others"
             'projects = []', '[monitor]\ninclude_own = "false"', '[monitor]\nall = true',
             '[projects.lib]\nrepository = "/path"\nmaintainer = true',
             '[projects.bad_name]\nrepository = "/path"', '[projects.lib]\nrepository = "local"',
-            '[projects.lib]\nrepository = "/path"\nmonitor = 1',
+            '[projects.lib]\nrepository = "/path"\nmonitor = true',
+            '[projects.lib]\nrepository = "/path"\nreview = true',
+            '[projects.lib]\nrepository = "/path"\nreview = "mine"',
+            '[projects.lib]\nrepository = "/path"\nautofix = 1',
             '[projects.lib]\nrepository = "/path"\nmonitoring = true',
         ):
             with self.subTest(config=config), self.assertRaises(ValueError):

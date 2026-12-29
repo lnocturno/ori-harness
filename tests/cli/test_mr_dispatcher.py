@@ -265,6 +265,25 @@ class DispatcherTest(unittest.TestCase):
         self.journal.commit()
         return self.launch()
 
+    def test_disabled_projects_are_not_fetched_or_assigned(self):
+        self.entry = LocalProject(self.home)
+        with patch.object(inventory, "collect", return_value=[]) as collect:
+            self.assertEqual(plan.observe(), ([], []))
+            self.assertEqual(collect.call_args.args[0], {})
+        self.entry = LocalProject(self.home, review="all")
+        self.lab.add(1, author=dict(id=1), target_tip="new")
+        with patch.object(plan, "autofixes", side_effect=AssertionError):
+            reviews, fixes, _, errors = plan.evaluate(*self.candidates())
+        self.assertEqual([job.iid for job in reviews], [1])
+        self.assertEqual((fixes, errors), ([], []))
+
+    def test_revoking_autofix_prevents_a_queued_author_from_starting(self):
+        ident = self.autofix()
+        self.entry = LocalProject(self.home, review="all")
+        with patch.object(author, "start", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "autofix disabled"):
+                jobs.start(self.db, ident)
+
     def test_autofix_reads_only_its_tree_and_reuses_the_live_discussions(self):
         ident = self.autofix()
         del self.lab.items[3]
