@@ -9,6 +9,7 @@ from ori.common.cli import command
 from ori.common.git import git
 from ori.common.task_tree import require
 from ori.journal import store as journal
+from ori.project import registry
 from ori.project import sources as projects
 
 PAGE_SIZES = {"list": 20, "search": 20, "show": 5}
@@ -148,6 +149,8 @@ def add(cwd, args):
     mode, _, path = tree.removesuffix("\0").partition("\t")
     journal.validate_finding(item, [path] if " blob " in mode else [])
     reason = "Manual entry" if args.reason is None else args.reason
+    with registry.writable() as db:
+        registry.check_owner(db, project, repo, base, claim=True)
     return journal.add(journal.directory(), project, base, item, args.priority or "normal",
                        reason, mr=mr)
 

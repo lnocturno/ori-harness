@@ -379,7 +379,7 @@ def validate_options(args, project):
             raise ValueError(f"invalid branch prefix: {args.branch_prefix!r}")
 
 
-def bind(root, project, args):
+def bind(root, project, args, *, install=None):
     """Store the project once in the clone's shared configuration."""
     if args.branch_prefix is None:
         branch_prefix(root)  # Reject an invalid existing value before changing the clone.
@@ -394,13 +394,17 @@ def bind(root, project, args):
     if subprocess.check_output(
         ["git", "-C", root, "rev-parse", "--show-superproject-working-tree"]
     ).strip():
+        if install:
+            install()
         write_binding(root, project, args, current, stored)
         return
     listing = subprocess.check_output(
         ["git", "-C", root, "worktree", "list", "--porcelain", "-z"]
     )
     main = Path(os.fsdecode(listing.split(b"\0", 1)[0].removeprefix(b"worktree ")))
-    with register_binding(project.name, main.resolve(), project.base_branch):
+    with register_binding(project.name, main.resolve(), project.base_branch, forge=project.forge):
+        if install:
+            install()
         write_binding(root, project, args, current, stored)
 
 

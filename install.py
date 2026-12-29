@@ -126,11 +126,16 @@ def main():
             from ori.project.workstation import Workstation
 
             return print_setup(diagnose(root, project, Workstation(bindir)))
-        links = list(project_links(home, project))
-        install_personal(home, bindir)
-        install_links(links)
-        if project is not None:
-            projects.bind(root, project, args)
+
+        def install():
+            links = list(project_links(home, project))
+            install_personal(home, bindir)
+            install_links(links)
+
+        if project is None:
+            install()
+        else:
+            projects.bind(root, project, args, install=install)
             print(f"Bound {root} to {project.name}.")
         if importlib.util.find_spec("rich") is None:
             print("For terminal tables install Rich from requirements.txt for python3.",
