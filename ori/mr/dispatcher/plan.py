@@ -108,7 +108,8 @@ def autofixes(name, project, data):
                    root["web_url"], root["version"]["head"],
                    tuple((r["iid"], r["version"]["id"], r["version"]["head"], r["parent"])
                          for r in group if r["actionable"]),
-                   before_review=any(r["needs_rebase"] or r["failed_ci"] for r in group))
+                   before_review=any(r["rebase"]["state"] == "direct" or r["failed_ci"]
+                                     for r in group))
         yield job, group
 
 

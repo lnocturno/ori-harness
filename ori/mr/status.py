@@ -12,7 +12,6 @@ from ori.common.git import CheckBlocked, CheckError
 from ori.common.output import print_result
 from ori.mr import activity, chats, stacks
 from ori.mr.dispatcher import plan, queue
-from ori.mr.observations import needs_rebase
 from ori.mr.review import plan as review_plan
 from ori.mr.review.passes import incomplete_roles
 from ori.mr.threads import agent_finding, missing_reason
@@ -209,14 +208,17 @@ def action(row):
         return "inspect"
     if fix in ("pending", "running", "waiting") or review in ("running", "waiting"):
         return None
-    if review == "partial" or row["needs_rebase"] is None:
+    rebase = row["rebase"]["state"]
+    if review == "partial" or rebase == "unknown":
         return "inspect"
 
     findings = review in ("complete", None) and row["review"]["open"]
-    if row["needs_rebase"] or stacks.failed_ci(row) or findings:
+    if rebase == "direct" or stacks.failed_ci(row) or findings:
         if row["autofix"]["result"] == "no_changes":
             return "inspect"
-        return "rebase" if row["needs_rebase"] else "fix"
+        return "rebase" if rebase == "direct" else "fix"
+    if rebase == "inherited":
+        return None
     if review is None:
         return "review" if row["review"]["action"] else None
     if review != "complete":
@@ -239,6 +241,13 @@ PRIORITY = ("reply", "inspect", "fix", "rebase", "review", "merge", None)
 def request_order(row):
     since = row["review"]["since"]
     return PRIORITY.index(row["action"]), row["draft"], since is None, since, -row["iid"]
+
+
+def order_requests(rows):
+    """Choose actions once the siblings know which rebases they inherit."""
+    for row in rows:
+        row["action"] = action(row)
+    rows.sort(key=request_order)
 
 
 def author(row):
@@ -287,25 +296,21 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
                 row["history"] = history[iid]
             rows.append(row)
             continue
-        target = item.get("target_tip")
-        row.update(target_tip=target, needs_rebase=needs_rebase(version, target),
-                   ci=item.get("ci"), synthetic_ci=item.get("synthetic_ci"))
-        if published:
-            row.update(needs_rebase=None, ci=None, synthetic_ci=None)
+        row.update(target_tip=item.get("target_tip"), ci=None if published else item.get("ci"),
+                   synthetic_ci=None if published else item.get("synthetic_ci"))
         chat = links.get((data["scope"], iid))
         row["chat_url"] = chat.url if chat else None
         if not args.json:
             row["chat"] = chat
         row["autofix"] = activity.autofix(row, fixes, attempts_by_member, planned.get(iid))
         activity.apply_wait_clock(clocks, planned.get(iid), iid, row["autofix"])
-        row["action"] = action(row)
         if args.iid:
             row["history"] = attempts_by_member[iid]
         rows.append(row)
     if args.reviews:
         rows.sort(key=review_order)
     else:
-        rows = stacks.stack(sorted(rows, key=request_order))
+        rows = stacks.stack(rows, order=order_requests)
     if args.iid:
         rows = [r for r in rows if r["iid"] == args.iid]
         if not rows and not group["errors"]:

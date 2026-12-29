@@ -78,7 +78,9 @@ on unexpected movement and never replace a rejected pin.
 
 Process requests in order. The target is the direct parent's verified
 published SHA if it changed in this pass, otherwise the assigned `target_tip`.
-Rebase onto that target whenever `needs_rebase` is true or the parent moved.
+Rebase onto that target when `rebase.state` is `direct` or the parent moved.
+For `inherited`, `rebase.ancestor` identifies the request that needs a direct
+rebase. Follow the actual publication of your immediate parent.
 Skip branches that need neither fixes nor a rebase.
 
 Complete the rebase autonomously. Resolve conflicts and adapt the code and

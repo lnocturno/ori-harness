@@ -350,9 +350,9 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertIn("expected", app["errors"][0])
         self.assertIn("incomplete page", driver["errors"][0])
         self.assertEqual(driver["merge_requests"][0]["review"]["state"], "error")
-        self.assertIsNone(driver["merge_requests"][0]["needs_rebase"])
+        self.assertEqual(driver["merge_requests"][0]["rebase"]["state"], "unknown")
 
-    def test_rebase_tracks_each_direct_target_even_with_passing_checks_and_review(self):
+    def test_rebase_follows_the_stack_even_with_passing_checks_and_review(self):
         self.complete()
         parent = self.item
         parent["author"]["id"] = 1
@@ -373,20 +373,20 @@ class PersonalStatusTest(unittest.TestCase):
             mr_status.fill(group, self.monitor.state, data, self.entry, fixture("app"), args, {})
             return group["merge_requests"]
 
-        self.assertFalse(rows()[0]["needs_rebase"])
+        self.assertEqual(rows()[0]["rebase"]["state"], "current")
         parent["target_tip"] = "advanced"
         root, leaf = rows()
-        self.assertTrue(root["needs_rebase"])
+        self.assertEqual(root["rebase"]["state"], "direct")
         self.assertEqual(root["target_tip"], "advanced")
         self.assertEqual(root["ci"]["state"], "passed")
         self.assertEqual(root["review"]["state"], "complete")
         self.assertEqual(leaf["parent"], 1)
-        self.assertFalse(leaf["needs_rebase"])
+        self.assertEqual(leaf["rebase"], dict(state="inherited", ancestor=1))
         self.assertIsNone(leaf["ci"])
         child["target_tip"] = "new-parent"
-        self.assertTrue(rows()[1]["needs_rebase"])
+        self.assertEqual(rows()[1]["rebase"]["state"], "direct")
         child["version"] = None
-        self.assertIsNone(next(r for r in rows() if r["iid"] == 2)["needs_rebase"])
+        self.assertEqual(next(r for r in rows() if r["iid"] == 2)["rebase"]["state"], "unknown")
 
     def test_failed_discussions_keep_a_safe_reason_until_refresh(self):
         registry = project_registry.Registry(dict(app=self.entry))
@@ -481,7 +481,7 @@ class StatusOrderTest(unittest.TestCase):
                                 outcome="clean" if state == "complete" else state,
                                 action="full_review", last_error=None),
                     approval=dict(approved=approved, open=opened), draft=state == "draft",
-                    autofix=idle(), action=None,
+                    autofix=idle(), action=None, rebase=dict(state="current"),
                     rounds=1, web_url=f"https://example.org/{iid}")
 
     def group(self, name, *rows):
@@ -525,7 +525,7 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual((pending["state"], pending["waiting_for"]), ("waiting", "diff"))
 
     def test_automatic_retries_need_no_inspection(self):
-        row = dict(self.row(1, "pending"), ci=None, synthetic_ci=None, needs_rebase=False)
+        row = dict(self.row(1, "pending"), ci=None, synthetic_ci=None)
         row["review"].update(attempts=3, last_error="start_timeout")
         self.assertIsNone(mr_status.action(row))
         row["review"]["last_error"] = "launch_timeout"
@@ -541,7 +541,7 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual(mr_status.action(row), "reply")
 
     def test_repeated_review_interruptions_leave_independent_actions_visible(self):
-        row = dict(self.row(1, "pending"), ci=None, synthetic_ci=None, needs_rebase=False)
+        row = dict(self.row(1, "pending"), ci=None, synthetic_ci=None)
         row["autofix"]["result"] = "no_changes"
         for attempts in (1, 19, 100):
             row["review"].update(attempts=attempts, last_error="cyber_policy")
@@ -556,27 +556,26 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual(mr_status.action(row), "reply")
 
     def test_rebase_and_failed_checks_prevent_merge_without_requesting_manual_work(self):
-        row = dict(self.row(1, "complete", approved=True), ci=None, synthetic_ci=None,
-                   needs_rebase=False)
+        row = dict(self.row(1, "complete", approved=True), ci=None, synthetic_ci=None)
         failed = dict(current=True, state="failed", commit="head", url="ci")
-        for signal in (dict(needs_rebase=True), dict(ci=failed), dict(synthetic_ci=failed)):
+        for signal in (dict(rebase=dict(state="direct")), dict(ci=failed),
+                       dict(synthetic_ci=failed)):
             pending = dict(row, **signal, autofix=dict(idle(), state="pending"))
             self.assertIsNone(mr_status.action(pending))
             running = dict(row, **signal, autofix=dict(idle(), state="running"))
             self.assertIsNone(mr_status.action(running))
 
     def test_pending_autofix_retry_defers_merge_advice(self):
-        row = dict(self.row(1, "complete", approved=True), ci=None, synthetic_ci=None,
-                   needs_rebase=False)
+        row = dict(self.row(1, "complete", approved=True), ci=None, synthetic_ci=None)
         self.assertEqual(mr_status.action(row), "merge")
         row["autofix"].update(state="pending", last_error="forge_error")
         self.assertIsNone(mr_status.action(row))
 
     def test_action_distinguishes_manual_work_checks_and_approval(self):
-        row = dict(self.row(1, "complete"), ci=None, synthetic_ci=None, needs_rebase=False)
+        row = dict(self.row(1, "complete"), ci=None, synthetic_ci=None)
         failed = dict(current=True, state="failed", commit="head", url="ci")
         self.assertIsNone(mr_status.action(row))
-        self.assertEqual(mr_status.action(dict(row, needs_rebase=True)), "rebase")
+        self.assertEqual(mr_status.action(dict(row, rebase=dict(state="direct"))), "rebase")
         self.assertEqual(mr_status.action(dict(row, ci=failed)), "fix")
         self.assertEqual(mr_status.action(dict(row, synthetic_ci=failed)), "fix")
         for checks in (dict(ci=dict(failed, current=False)), dict(ci=dict(failed, state="pending")),
@@ -603,8 +602,7 @@ class StatusOrderTest(unittest.TestCase):
         self.assertNotIn("\033", plain)
 
     def test_complete_with_open_findings_never_suggests_merge(self):
-        row = dict(self.row(1, "complete", approved=True), ci=None, synthetic_ci=None,
-                   needs_rebase=False)
+        row = dict(self.row(1, "complete", approved=True), ci=None, synthetic_ci=None)
         row["review"]["open"] = 1
         self.assertEqual(mr_status.action(row), "fix")
         row["review"]["open"] = 0
@@ -889,10 +887,11 @@ class StatusOrderTest(unittest.TestCase):
         success = dict(state="passed", current=True, url=url)
         merge = dict(state="failed", current=False, url=url + "/merge")
         rows = [
-            dict(self.row(1, "complete"), ci=success, synthetic_ci=merge, needs_rebase=True),
-            dict(self.row(2, "complete"), ci=dict(success, current=False), needs_rebase=False),
-            dict(self.row(3, "pending"), ci=None, needs_rebase=False),
-            dict(self.row(4, "error"), ci=None, version=None, needs_rebase=None),
+            dict(self.row(1, "complete"), ci=success, synthetic_ci=merge,
+                 rebase=dict(state="direct")),
+            dict(self.row(2, "complete"), ci=dict(success, current=False)),
+            dict(self.row(3, "pending"), ci=None),
+            dict(self.row(4, "error"), ci=None, version=None, rebase=dict(state="unknown")),
         ]
         groups = [self.group("app", *rows)]
         plain = render(groups, width=80, now=0, color=False, links=False)
@@ -948,7 +947,7 @@ class StatusOrderTest(unittest.TestCase):
         for parent, child in zip(rows, rows[1:]):
             child["parent"] = parent["iid"]
         rows[0]["review"]["open"] = 2
-        rows[0]["needs_rebase"] = True
+        rows[0]["rebase"] = dict(state="direct")
         group = self.group("engine", *rows)
         plain = render([group], width=80, now=7201, color=False, links=False)
         header, _, *lines = plain.splitlines()
@@ -974,7 +973,7 @@ class StatusOrderTest(unittest.TestCase):
         self.assertLessEqual(max(map(len, plain.splitlines())), 110)
 
     def test_ci_follows_the_widest_visible_title_even_with_spare_room(self):
-        long = dict(self.row(1, "complete"), title="界" * 20, needs_rebase=True)
+        long = dict(self.row(1, "complete"), title="界" * 20, rebase=dict(state="direct"))
         groups = [self.group("app", self.row(2, "draft")), self.group("engine", long)]
         for width in (160, 272):
             output = render(groups, width=width, now=0, color=False, links=False)
@@ -992,7 +991,7 @@ class StatusOrderTest(unittest.TestCase):
         self.assertLessEqual(len(header), 80)
 
     def test_review_fields_move_below_the_title_when_columns_would_disappear(self):
-        row = dict(self.row(1, "pending"), needs_rebase=True, rounds=9)
+        row = dict(self.row(1, "pending"), rebase=dict(state="direct"), rounds=9)
         groups = [self.group("engine", row)]
         plain = render(groups, width=50, now=0, color=False, links=False)
         for value in ("Change 1", "CI", "Rebase ↑ Yes", "Review ◷ Pending", "Approval", "Autofix",

@@ -161,7 +161,8 @@ class FixPublicationTest(PublicationFixture):
         db = self.enterContext(store.ledger())
         snapshot = self.author.inspect(1)
         member = dict(iid=1, actionable=True, parent=None, version=snapshot["version"],
-                      target_tip=snapshot["target_tip"], failed_ci={}, needs_rebase=True)
+                      target_tip=snapshot["target_tip"], failed_ci={},
+                      rebase=dict(state="direct"))
         job = plan.Task("autofix", "app", self.api.scope, 1, (1,), member["version"]["id"],
                         "assigned", "AUTOFIX app !1", "", self.old, before_review=True)
         with db:

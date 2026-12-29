@@ -221,8 +221,8 @@ class DispatcherTest(unittest.TestCase):
             ident = self.launch()
         with patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
             root, leaf = jobs.start(self.db, ident)["requests"]
-        self.assertTrue(root["needs_rebase"])
-        self.assertFalse(leaf["needs_rebase"])
+        self.assertEqual(root["rebase"]["state"], "direct")
+        self.assertEqual(leaf["rebase"], dict(state="inherited", ancestor=1))
         self.assertEqual(leaf["parent"], root["iid"])
         self.assertEqual([r["iid"] for r in author.outcomes(self.db, ident)], [1, 2])
         with self.db:
@@ -349,7 +349,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(review["since"], personal["autofix"]["since"])
         self.assertIsNone(personal["approval"]["approved"])
         self.assertIsNone(personal["ci"])
-        self.assertIsNone(personal["needs_rebase"])
+        self.assertEqual(personal["rebase"]["state"], "unknown")
         self.assertIsNone(personal["action"])
 
         item.update(version=version(21, head="updated"), ci=None)
@@ -555,7 +555,7 @@ class DispatcherTest(unittest.TestCase):
         row, = self.status(iid=1)
         self.assertEqual(row["autofix"]["state"], "pending")
         self.assertEqual(row["autofix"]["last_error"], "start_timeout")
-        self.assertTrue(row["needs_rebase"])
+        self.assertEqual(row["rebase"]["state"], "direct")
         self.assertIsNone(row["action"])
         retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual((retry["kind"], retry["number"]), ("autofix", 2))
@@ -673,7 +673,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual([r["role"] for r in row["review"]["roles"] if r["interrupted"]],
                          ["kernel"])
         row.update(autofix=dict(state=None), approval=dict(approved=True, open=0),
-                   needs_rebase=False, ci=None, synthetic_ci=None)
+                   rebase=dict(state="current"), ci=None, synthetic_ci=None)
         self.assertEqual(status.action(row), "inspect")
         self.assertFalse(self.review.start(1)["claimed"])
 

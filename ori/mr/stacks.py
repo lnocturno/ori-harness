@@ -4,10 +4,21 @@ from collections import defaultdict
 
 from ori.mr import inventory
 from ori.mr import state as mr_journal
-from ori.mr.observations import assess_requests, needs_rebase
+from ori.mr.observations import assess_requests
 
 
-def stack(rows, *, strict=False):
+def rebase(row, ancestor):
+    """A direct gap takes precedence over a rebase further up the stack."""
+    if not row.get("version") or not row.get("target_tip") or row.get("published_head"):
+        return dict(state="unknown")
+    if row["version"]["base"] != row["target_tip"]:
+        return dict(state="direct")
+    if ancestor is not None:
+        return dict(state="inherited", ancestor=ancestor)
+    return dict(state="current")
+
+
+def stack(rows, *, strict=False, order=None):
     """Keep ambiguous rows visible in status, but never assign them for editing."""
     sources = defaultdict(list)
     for row in rows:
@@ -28,22 +39,27 @@ def stack(rows, *, strict=False):
     ordered = []
     seen = set()
 
-    def visit(row):
-        if row["iid"] in seen:
-            return
-        seen.add(row["iid"])
-        ordered.append(row)
-        for child in children[row["iid"]]:
-            visit(child)
+    def visit(siblings, ancestor=None):
+        for row in siblings:
+            row["rebase"] = rebase(row, ancestor)
+        if order:
+            order(siblings)
+        for row in siblings:
+            iid = row["iid"]
+            seen.add(iid)
+            ordered.append(row)
+            if iid in children:
+                status = row["rebase"]
+                cause = iid if status["state"] == "direct" else status.get("ancestor")
+                visit([child for child in children[iid] if child["iid"] not in seen], cause)
 
-    for row in children[None]:
-        visit(row)
+    visit(children[None])
     for row in rows:
         if row["iid"] not in seen:  # Break a cycle without losing requests.
             if strict:
                 raise ValueError("cyclic request dependencies")
             row["parent"] = None
-            visit(row)
+            visit([row])
     return ordered
 
 
@@ -69,8 +85,7 @@ def assignments(data):
             continue
         version = item.get("version")
         target = item.get("target_tip")
-        rebase = needs_rebase(version, target)
-        if rebase is None:
+        if not version or not target:
             # A missing edge could split a single stack between two editors.
             reason = item.get("error", "unknown revision")
             raise ValueError(f"{item['reference']} {reason}")
@@ -79,7 +94,7 @@ def assignments(data):
         threads = [d["id"] for d in item["discussions"]
                    if d["agent_created"] and d["status"] == "open" and not d["mixed"]]
         rows.append(dict(iid=item["iid"], web_url=item["web_url"], version=version,
-                         target_tip=target, needs_rebase=rebase, failed_ci=failed_ci(item),
+                         target_tip=target, failed_ci=failed_ci(item),
                          threads=threads, reason=item["reason"],
                          review_active=item["claim_expires_at"] is not None))
 
@@ -93,8 +108,8 @@ def assignments(data):
             row["reason"] = "target_moved"
         # A parent update can require restacking every descendant. Keep
         # unaffected ancestors and sibling branches as dependencies only.
-        row["actionable"] = bool(row["needs_rebase"] or row["failed_ci"] or row["threads"]
-                                 or parent and parent["actionable"])
+        row["actionable"] = bool(row["rebase"]["state"] == "direct" or row["failed_ci"]
+                                 or row["threads"] or parent and parent["actionable"])
         parents[row["iid"]] = row
         groups[-1].append(row)
     for group in groups:

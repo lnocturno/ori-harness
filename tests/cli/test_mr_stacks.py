@@ -101,8 +101,10 @@ class StackTest(unittest.TestCase):
 
         parent["target_tip"] = "new-main"
         stack, = self.discover()["stacks"]
-        self.assertEqual([(r["iid"], r["parent"], r["needs_rebase"]) for r in stack["requests"]],
-                         [(1, None, True), (2, 1, False), (3, 2, False), (4, 1, False)])
+        self.assertEqual([(r["iid"], r["parent"], r["rebase"]["state"])
+                          for r in stack["requests"]], [
+            (1, None, "direct"), (2, 1, "inherited"), (3, 2, "inherited"), (4, 1, "inherited"),
+        ])
         self.assertEqual(stack["requests"][0]["target_tip"], "new-main")
         self.assertFalse(any(r["threads"] for r in stack["requests"]))
 
@@ -120,14 +122,14 @@ class StackTest(unittest.TestCase):
         self.add(1, "parent", clean=True)
         child = self.add(2, "child", "parent", clean=True, base="old-parent")
         stack, = self.discover()["stacks"]
-        self.assertEqual([(r["iid"], r["needs_rebase"]) for r in stack["requests"]],
-                         [(1, False), (2, True)])
+        self.assertEqual([(r["iid"], r["rebase"]["state"]) for r in stack["requests"]],
+                         [(1, "current"), (2, "direct")])
 
         child["version"]["head"] = "new-child"
         stack, = self.discover()["stacks"]
         row = stack["requests"][1]
         self.assertEqual(row["reason"], "changed")
-        self.assertTrue(row["needs_rebase"])
+        self.assertEqual(row["rebase"]["state"], "direct")
         self.assertEqual(row["version"]["head"], "new-child")
 
     def test_failed_ci_alone_selects_the_whole_stack_on_every_pass(self):
@@ -229,7 +231,7 @@ class StackTest(unittest.TestCase):
         result = self.discover()
         self.assertFalse(result["waiting"])
         row, = result["stacks"][0]["requests"]
-        self.assertTrue(row["needs_rebase"])
+        self.assertEqual(row["rebase"]["state"], "direct")
         self.assertEqual((row["reason"], row["threads"]), ("changed", []))
 
     def test_only_visible_findings_are_assigned_when_another_is_missing(self):
@@ -273,4 +275,4 @@ class StackTest(unittest.TestCase):
                 stack, = result["stacks"]
                 self.assertEqual(stack["project"], "driver")
                 self.assertEqual(stack["requests"][0]["threads"], ["t"])
-                self.assertTrue(stack["requests"][0]["needs_rebase"])
+                self.assertEqual(stack["requests"][0]["rebase"]["state"], "direct")
