@@ -46,6 +46,21 @@ class InventoryTest(unittest.TestCase):
         self.assertFalse(age(current)["stale"])
         self.assertFalse((self.home / "state").exists())
 
+    def test_cache_is_disposable_and_isolated_by_project(self):
+        other = Inventory(self.home, fixture("lib"))
+        cache = self.home / "cache/ori/cache/projects"
+        self.assertEqual(self.cache.path, cache / "app/inventory.sqlite3")
+        self.assertEqual(other.path, cache / "lib/inventory.sqlite3")
+        self.assertIsNone(self.cache.read())
+        self.assertFalse(cache.exists())
+        self.cache.load(everyone=True)
+        self.assertIsNone(other.read())
+        saved = other.load(everyone=True)
+        self.cache.path.unlink()
+        self.assertIsNone(self.cache.read())
+        self.assertEqual(other.read(), saved)
+        self.assertFalse((self.home / "state").exists())
+
     def test_failed_refresh_retains_the_original_time_and_recovers(self):
         before = self.cache.load(everyone=True)
         with patch.object(self.api, "list_open", side_effect=OSError("offline")):
