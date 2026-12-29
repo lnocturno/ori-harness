@@ -89,7 +89,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(result["status"], "PASS", result)
         return result["projects"][0]["merge_requests"]
 
-    def test_review_status_keeps_failures_with_their_revision_and_hides_chats(self):
+    def test_review_status_keeps_totals_across_revisions_and_hides_chats(self):
         ident = self.worker()
         jobs.owner(self.db, ident, THREAD)
         with self.db:
@@ -110,8 +110,8 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(row["agent"]["last_error"], "cyber_policy")
         self.lab.items[1]["version"] = version(21, head="next")
         row, = self.status(reviews=True, iid=1)
-        self.assertEqual(row["agent"]["attempts"], 0)
-        self.assertEqual(row["agent"]["failed"], 0)
+        self.assertEqual(row["agent"]["attempts"], 2)
+        self.assertEqual(row["agent"]["failed"], 1)
         self.assertIsNone(row["agent"]["last_error"])
         self.assertEqual(len(row["history"]), 2)
 
