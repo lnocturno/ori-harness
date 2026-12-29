@@ -20,7 +20,7 @@ COMMANDS = {
     "host": "inspect SSH hosts and runs",
     "check": "run lint, builds and tests on one SSH host",
     "osak": "run OSA-K analyzers on a bound project",
-    "audit": "investigate a revision, triage findings or prepare fixes",
+    "audit": "investigate a revision or prepare fixes",
     "delegate": "delegate a task in a private snapshot",
 }
 

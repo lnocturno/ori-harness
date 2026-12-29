@@ -1082,7 +1082,7 @@ class PartialReview(unittest.TestCase):
         from ori.investigation import commands
 
         path = self.access["code"]
-        args = Namespace(action="add", assignment=path)
+        args = Namespace(action="add", journal_assignment=path)
 
         def read():
             fd = os.open(path.parent, os.O_DIRECTORY)

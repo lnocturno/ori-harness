@@ -382,7 +382,7 @@ executables = ["run"]
         self.assertEqual(listed["items"], [])
         self.assertFalse((self.bin / "ori-journal").is_symlink())
         empty = subprocess.check_output(
-            [self.bin / "ori", "audit", "triage", "run", "--all"], cwd=self.worktree, env=self.env
+            [self.bin / "ori", "journal", "triage", "run", "--all"], cwd=self.worktree, env=self.env
         )
         self.assertEqual(json.loads(empty)["targets"], 0)
         subprocess.run([self.bin / "ori", "mr", "monitor", "--help"],
