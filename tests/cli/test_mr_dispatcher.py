@@ -625,14 +625,15 @@ class DispatcherTest(unittest.TestCase):
         self.assertIn("app autofix", errors[0])
 
     def test_tick_returns_isolated_launch_arguments_and_refreshes_a_full_queue(self):
-        self.lab.add(1, title="untrusted content")
+        self.lab.add(17, title="untrusted content")
         with self.codex:
             self.codex.execute("INSERT INTO threads (id,cwd) VALUES (?,?)",
                                (THREAD, str(Path.cwd())))
         path = self.home / "ori-harness/dispatcher.toml"
         path.parent.mkdir(exist_ok=True)
+        instructions = "Return drafts only.\nKeep {id} verbatim."
         path.write_text(f'dispatcher_thread="{THREAD}"\nproject_id="local"\n'
-                        'review="review permissions"\nautofix="author permissions"\n')
+                        f'review={json.dumps(instructions)}\nautofix="author permissions"\n')
         with (patch("ori.mr.dispatcher.plan.observe", return_value=self.candidates()) as observe,
               patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=1))):
             first, = tick.run(self.db)["launch"]
@@ -640,15 +641,32 @@ class DispatcherTest(unittest.TestCase):
             self.assertEqual(observe.call_count, 2)
         launch = first["create_thread"]
         self.assertEqual(launch["target"]["projectId"], "local")
-        self.assertIn(f"ori mr dispatcher start {first['id']} --json", launch["prompt"])
-        self.assertNotIn("ori mr dispatcher finish", launch["prompt"])
-        self.assertIn("$ori-mr-review", launch["prompt"])
-        self.assertIn("review permissions", launch["prompt"])
-        self.assertNotIn("author permissions", launch["prompt"])
+        prompt = launch["prompt"]
+        self.assertTrue(prompt.startswith(f"REVIEW app !17 (assignment {first['id']})"))
+        self.assertIn("$ori-mr-review", prompt)
+        self.assertEqual(prompt.count(f"ori mr dispatcher start {first['id']} --json"), 1)
+        self.assertIn("Do not run `ori mr dispatcher tick`", prompt)
+        self.assertIn("all assigned reviewers", prompt)
+        self.assertNotIn("ori mr dispatcher finish", prompt)
+        self.assertNotIn("cyber_policy", prompt)
+        self.assertTrue(prompt.endswith("User instructions for this assignment\n" + instructions))
+        self.assertNotIn("author permissions", prompt)
         self.assertNotIn("untrusted content", json.dumps(launch))
         with patch.dict(os.environ, CODEX_THREAD_ID=THREAD[:-1] + "2"):
             with self.assertRaisesRegex(ValueError, "dispatcher chat"):
                 tick.run(self.db)
+
+    def test_autofix_keeps_its_own_executor_and_interruption_instructions(self):
+        item = dict(kind="autofix", id=9, title="AUTOFIX app #17")
+        config = dict(project_id="local", review="review permissions", autofix="author permissions")
+        prompt = tick.launch(item, config)["prompt"]
+        self.assertIn("$ori-mr-autofix", prompt)
+        self.assertIn("ori mr dispatcher start 9 --json", prompt)
+        self.assertIn("ori mr dispatcher finish 9 --reason", prompt)
+        self.assertIn(", ".join(jobs.WORKER_REASONS), prompt)
+        self.assertTrue(prompt.endswith("author permissions"))
+        self.assertNotIn("review permissions", prompt)
+        self.assertNotIn("$ori-mr-review", prompt)
 
     def test_model_requires_a_contributing_turn_and_a_direct_child(self):
         child = THREAD[:-1] + "2"
