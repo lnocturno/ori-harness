@@ -180,6 +180,32 @@ the GitLab host and project.
 
 ## 5. Review changes
 
+Create `review.md` in the adapter before enabling review. Each independent
+reviewer receives the guide text, including on subsequent pushes. Explain
+what the product does, who relies on it and which engineering contracts
+matter. Describe the contracts that guide investigation without prescribing
+a path through unrelated code. Keep detailed references with the code.
+
+Put project-specific coordination procedures in a separate
+[`review-coordinator.md`](../projects/scst/review-coordinator.md) beside
+`review.md` when needed. The coordinator receives its path in
+`coordinator_guide`. Only `review.md` goes to reviewers. Neither guide
+grants permission to publish.
+
+For example, a guide for a library could read as follows.
+
+```md
+# Review the sample library
+
+The library stores readings for the desktop and mobile clients.
+Both clients can open the same archive.
+
+## Engineering considerations
+
+Follow changes to a stored record through the writer, both readers
+and the examples in the file format guide.
+```
+
 Add `"review"` to the capability list and append this table.
 
 ```toml
@@ -198,7 +224,7 @@ ori project show --require review
 ori project doctor
 ```
 
-Add an optional `review.md` with project-specific invariants. Try
+Try
 `$ori-mr-review #123 drafts only` on an actual GitHub PR or
 `$ori-mr-review !123 drafts only` on GitLab. This keeps findings in chat.
 [Monitor multiple projects](CONFIGURATION.md#local-project-registry) only
@@ -241,7 +267,7 @@ pin the adapter's absolute path and declared name.
 | `check` | One or more named `[check.commands.NAME]` tables |
 | `merge` | `dev`, `series`, `lint` and `check` |
 | `publish` | `publish.md`, `series`, `lint`, `check` and a supported forge |
-| `review` | A supported forge and `[review].language`. `review.md` is optional. |
+| `review` | A supported forge, `[review].language` and a nonempty regular file `review.md`. |
 
 Both `repository.required_files` and `repository.required_submodules` are
 arrays of relative paths. Use empty arrays for unused marker types.
