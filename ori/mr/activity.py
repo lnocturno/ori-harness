@@ -82,8 +82,10 @@ def project(db, journal, kind):
         SELECT t.spec,r.created FROM tasks t LEFT JOIN rounds r ON r.id=t.queued
         WHERE t.scope=? AND t.kind=? AND t.visible AND t.state='PENDING'
     """, params):
-        for iid, version, _, parent in targets(store.task(row)):
-            waiting[iid, version] = dict(since=row["created"], parent=parent)
+        job = store.task(row)
+        for iid, version, _, parent in targets(job):
+            waiting[iid, version] = dict(since=row["created"], parent=parent,
+                                         before_review=job.before_review)
 
     reports = {}
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='attempt_reports'").fetchone():
@@ -175,8 +177,7 @@ def autofix(row, waiting, history):
         state, since = "pending", pending["since"]
         reason = None
         if row["agent"]["state"] in ACTIVE or (
-                row["agent"]["reason"] == "changed" and not row["needs_rebase"]
-                and not (row["ci"] and row["ci"]["state"] == "failed")):
+                row["agent"]["reason"] == "changed" and not pending["before_review"]):
             state = "wait_review"
     else:
         state = result or "idle"

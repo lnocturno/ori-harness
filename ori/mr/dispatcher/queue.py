@@ -1,4 +1,4 @@
-"""Reserve eligible work in arrival order, with retries at the tail."""
+"""Schedule rebases and failing checks first, preserving arrival order within each group."""
 
 import json
 from dataclasses import asdict
@@ -32,11 +32,11 @@ def observe(db, job, turn):
           reason=coalesce(excluded.reason,reason),
           queued=CASE WHEN state='DONE' THEN excluded.queued ELSE queued END
         WHERE state='PENDING' OR (state='DONE' AND json_extract(spec,'$.key')!=?)
-        RETURNING id,queued
+        RETURNING id
     """, (job.scope, job.kind, job.iid, spec, turn, job.retry_reason, job.key)).fetchone()
     # Each fresh inventory already retries an unchanged missing discussion.
     # Reserve a worker only when the monitor has work beyond that read.
-    if row and row["queued"] <= turn and not job.retry_reason:
+    if row and not job.retry_reason:
         return row["id"]
 
 
@@ -59,20 +59,25 @@ def schedule(db, observed, turn):
         db.execute("UPDATE tasks SET visible=0 WHERE state='PENDING' AND queued<=?", (turn,))
     eligible = {}
     waiting = {(job.scope, job.iid) for job in reviews}
+    deferred_reviews = set()
     for job, group in groups:
         ident = observe(db, job, turn)
         if not ident:
             continue
-        if not any(r["failed_ci"] or r["needs_rebase"] for r in group):
-            if any(r["reason"] == "changed" and (job.scope, r["iid"]) in waiting
-                   for r in group):
-                continue
+        if job.before_review:
+            # Keep the whole stack free even when the repair is waiting
+            # for a slot or cannot retry until the next round.
+            deferred_reviews.update(job.identities())
+        elif any(r["reason"] == "changed" and (job.scope, r["iid"]) in waiting for r in group):
+            continue
         eligible[ident] = job
     for job in reviews:
-        if ident := observe(db, job, turn):
+        ident = observe(db, job, turn)
+        if ident and (job.scope, job.iid) not in deferred_reviews:
             eligible[ident] = job
     ordered = [(row["id"], eligible[row["id"]]) for row in store.pending(db)
-               if row["id"] in eligible]
+               if row["id"] in eligible and row["queued"] <= turn]
+    ordered.sort(key=lambda pair: not pair[1].before_review)
     selected = plan.select(ordered, busy, [store.task(r) for r in running], capacity)
     launch = [reserve(db, ident, turn) for ident in selected]
     return dict(launch=launch, limits=capacity, pending=store.waiting(db),

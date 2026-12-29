@@ -25,6 +25,7 @@ class Task:
     head: str
     targets: tuple = ()
     retry_reason: str | None = None
+    before_review: bool = False
 
     def identities(self):
         return {(self.scope, iid) for iid in self.members}
@@ -98,7 +99,8 @@ def autofixes(name, project, data, state):
                    digest([scope, inputs]), f"AUTOFIX {name} {prefix}{iid}",
                    root["web_url"], root["version"]["head"],
                    tuple((r["iid"], r["version"]["id"], r["version"]["head"], r["parent"])
-                         for r in group if r["actionable"]))
+                         for r in group if r["actionable"]),
+                   before_review=any(r["needs_rebase"] or r["failed_ci"] for r in group))
         yield job, group
 
 

@@ -163,7 +163,7 @@ class FixPublicationTest(PublicationFixture):
         member = dict(iid=1, actionable=True, parent=None, version=snapshot["version"],
                       target_tip=snapshot["target_tip"], failed_ci={}, needs_rebase=True)
         job = plan.Task("autofix", "app", self.api.scope, 1, (1,), member["version"]["id"],
-                        "assigned", "AUTOFIX app !1", "", self.old)
+                        "assigned", "AUTOFIX app !1", "", self.old, before_review=True)
         tick.schedule(db, ([], [(job, [member])], set(), []), db)
         with db:
             db.execute("UPDATE attempts SET thread=?, started=unixepoch()", (thread,))
