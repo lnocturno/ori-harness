@@ -62,12 +62,9 @@ Only requests by the authenticated author appear, including drafts.
 The footer counts open requests, drafts and successful agent reviews,
 then lists projects with no matching requests. Failed queries appear separately.
 
-In both status views, Age measures time since GitLab or GitHub created
-the request, including time as a draft. It shows whole days after the
-first 24 hours and shorter units before then. Pushes and review attempts
-leave the creation time unchanged. JSON exposes it as `created_at` in
-Unix seconds. A dash means the timestamp is unavailable. Use `--refresh`
-to fetch a new observation after upgrading.
+Request details and the review queue show Age from creation on the forge,
+including time as a draft. JSON exposes the creation time as `created_at`
+in Unix seconds. The personal table leaves that space for the title.
 
 Click the request number to open GitHub or GitLab. Click a CI symbol to
 open the corresponding checks or pipeline. When the Chat column
@@ -137,9 +134,8 @@ and native forge references.
   against its direct parent. A dash means the branch includes the target
   tip and `?` means the comparison is unavailable.
 - **Agent** shows the same state and stage as `ori mr review status`.
-  The yellow open count includes unresolved agent threads from prior
-  revisions. Narrow tables abbreviate two open threads as `● 2` and
-  keep the stage in place of its age when both would compete for space.
+  A yellow `● 2` means two unresolved agent threads, including any from
+  prior revisions. The count disappears when all threads are closed.
   A complete review can leave findings for the author. Check **Next**
   for the recommended action. Partial coverage calls for inspection even
   when all threads are closed. Disabled scheduling still allows manual review.
@@ -153,6 +149,11 @@ and native forge references.
   members receive a status. Publication follows the output SHA when
   the new head appears. A prepared commit still needs attention.
   JSON keeps `autofix.chat_url` separate from the development `chat_url`.
+- Agent and Autofix show elapsed time for queued work, startup, running
+  work and retries. Published shows time since publication. Cyan
+  `◷ Waiting Review` and `◷ Waiting Autofix` identify the dependency.
+  A child waiting for its parent shows `◷ Waiting #482` on GitHub or
+  `◷ Waiting !482` on GitLab. The start of a dependency wait is unknown.
 - Use `ori mr status --project sample 123` to see the branch, checks,
   both chat links and per-member attempt history, including reasons
   and prepared or published commits. The detail also counts distinct
@@ -265,14 +266,14 @@ summary counts each visible request once and omits empty categories.
 The dispatch result describes scheduling. Individual attempts may still
 fail. Open findings counts outstanding agent threads across visible requests.
 
-- **HEAD** shows the first nine characters of the current commit.
 - **Status** reports progress independently of open findings. Cyan Queued
-  awaits dispatch. Waiting indicates a dependency. Running is bold blue.
-  Blue Retry means another attempt is due. Green Complete means the checks
-  finished and the report is confirmed. Orange Partial means checks ended
-  with gaps. Syncing waits for an inventory at least as recent as the local
-  review. Red Error marks an inventory failure.
-- **Stage** names the current or next step. Full and Delta come from the
+  awaits dispatch. Waiting indicates a dependency. Running and Starting
+  are bold blue. Yellow Retry means another attempt is due. Green Complete
+  means the checks finished and the report is confirmed. Orange Partial
+  means checks ended with gaps. Syncing waits for an inventory at least
+  as recent as the local review. Red Error marks an inventory failure.
+  The current or next stage follows the state in the same cell, as in
+  `↻ Running Series` or `↻ Retry Delta`. Full and Delta come from the
   review plan. A changed target may require a new full review. Series
   can proceed after a waived check. Autofix means the stack must be free
   before review. Releasing waits for the previous revision's claim.
@@ -286,7 +287,7 @@ fail. Open findings counts outstanding agent threads across visible requests.
   interrupted reviewer, a blue ↻ for a confirmed live reviewer, · for a
   pending report and — for an unassigned role. Narrow tables pack these
   marks in the order shown below the table. Below 100 columns the table
-  omits author, age and runtime. Both JSON views expose `agent.state`,
+  omits author and age. Both JSON views expose `agent.state`,
   `agent.stage` and the `running` flag on each role.
   Only a terminal event from the assigned reviewer can mark that role
   interrupted. An accepted report takes precedence. A muted ✓ marks a completed pass
@@ -294,21 +295,21 @@ fail. Open findings counts outstanding agent threads across visible requests.
   until the next full review. Request details list previous roles separately
   and JSON exposes them in `agent.previous_roles`. A check mark says nothing
   about whether the pass found problems.
-- **Tries** counts dispatcher attempts for the observed revision, including
-  start failures. **Failed** counts interrupted attempts once each, even
-  when several reviewers stopped. A running attempt counts only in Tries.
-  Manual claims can have progress with no dispatcher attempt. One to three
-  failures appear in yellow. Four or more appear in red. This color
+- **Failed/Tries** counts interrupted dispatcher attempts out of all
+  attempts for the revision, including start failures. For example,
+  `3/4` can mean three interruptions and one running attempt. Several
+  stopped reviewers in one attempt count once. A dash means no dispatcher
+  attempts, even if a manual review is active. Only the failure count
+  changes color, yellow for one to three and red from four. The color
   threshold has no effect on dispatch.
-- **Age** measures time since request creation, **In state** measures time
-  in the current phase and **Runtime** measures the current live claim.
-  For unscheduled requests the clock starts with the first cached
-  observation of the relevant revision, discussion or dependency change.
-  A dash means no known timestamp or no active claim.
+- **Age** measures time since request creation. **In state** measures
+  time in the current phase. For unscheduled requests the clock starts
+  with the first cached observation of the relevant revision or discussion.
+  A dash means the timestamp is unavailable, including for dependency waits.
 - **Last error** shows the interruption code during retries on this revision.
   Request history and JSON include the worker's optional explanation.
-- Supply a project and positive request number for role handoff and
-  recording times, plus dispatch history across revisions. Role elapsed
+- Supply a project and positive request number for the full HEAD and base,
+  live claim duration, role times and dispatch history across revisions. Role elapsed
   time runs from assignment issue to result recording. An attempt runs
   from start (reservation if it never started) to its recorded outcome.
   Between dispatcher rounds the status view can read terminal events of
