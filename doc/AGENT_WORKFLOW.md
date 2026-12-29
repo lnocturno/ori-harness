@@ -499,7 +499,8 @@ The JSON object includes `status`. Exit codes are 0 for `PASS`, 1 for
 
 [`ori journal`](JOURNAL.md) records and manages local project findings.
 Use `ori journal list --all` for accepted open issues across projects.
-[`ori storage`](DATA.md#local-files) shows local databases, workspaces and reports.
+[`ori storage`](DATA.md#local-files) summarizes disk usage by project.
+Add `--paths` to locate individual stores.
 
 Commands that work on one checkout use the current worktree by default.
 Choose a different worktree with `--repo PATH` or the registered primary
