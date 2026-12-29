@@ -145,7 +145,9 @@ If interrupted, finish the outstanding batch and report on resume before
 dispatch. Completion writes the final report.
 
 When `publication_due` is set, inspect the saved decision and current
-permissions. Use `publish-ready` to finish unchanged authorized work. For a
+permissions. Use `publish-ready` to finish unchanged authorized work. It can
+also mark a previous revision's untouched progress report as superseded.
+Refresh after the edit before confirming a new finding. For a
 changed snapshot, reassess and confirm again or record another decision.
 For `pending_publications`, refresh to reconcile markers before any retry.
 Only after verifying a write was unsent and still applies, use

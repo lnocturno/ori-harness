@@ -21,35 +21,31 @@ def thread_links(item):
     return links
 
 
-def publish_status(review, reviewed, token, passes, since, *, pending=None, automatic=False):
-    iid = reviewed["iid"]
-    version = reviewed["version"]
-    marker = completion_marker(version)
-    body = review.messages.review_note(
-        version, since, passes=passes, pending=pending, automatic=automatic,
-        published=review.findings.published_discussions(iid, version),
-        threads=thread_links(reviewed),
-    )
-    body += "\n\n" + marker
-    # Reconcile the forge first, including after a write with a lost response.
-    item = review.api.discussion_snapshot(iid)
-    review.observe_claimed_threads(item, token)
-    if (
-        item["pending_publications"]
-        or item["version"] != version
-        or item["threads_at"] != reviewed["threads_at"]
-    ):
-        raise ValueError("version or agent threads changed before posting; refresh the MR")
-    existing = next(
-        (
-            d["notes"][0]
-            for d in item["discussions"]
-            if d["notes"]
-            and d["notes"][0]["author"]["id"] == review.api.user_id
-            and marker in d["notes"][0]["body"].splitlines()
-        ),
-        None,
-    )
+def own_comments(review, item):
+    # A reply can turn a standalone report into an open or resolved discussion.
+    for discussion in item["discussions"]:
+        if discussion["notes"] and not discussion["agent_created"]:
+            root = discussion["notes"][0]
+            if not root.get("system") and root["author"]["id"] == review.api.user_id:
+                yield root
+
+
+def progress_marker(review, iid, body):
+    fingerprint = digest([review.scope, iid, body])
+    return f"<!-- ori-mr-progress:{fingerprint} -->"
+
+
+def obsolete_progress(review, item):
+    """Only untouched, owned progress reports for a different revision qualify."""
+    current = completion_marker(item["version"])
+    for note in own_comments(review, item):
+        body, _, marker = note["body"].rpartition("\n")
+        if (marker.startswith("<!-- ori-mr-progress:") and not body.endswith(current)
+                and marker == progress_marker(review, item["iid"], body)):
+            yield note, body
+
+
+def write_note(review, iid, body, existing):
     if not existing:
         note = review.api.post_note(iid, body)
     elif existing["body"] == body:
@@ -60,6 +56,50 @@ def publish_status(review, reviewed, token, passes, since, *, pending=None, auto
             or note["author"]["id"] != review.api.user_id or note["body"] != body
             or (existing and note["id"] != existing["id"])):
         raise ValueError("could not confirm the completion note; refresh the MR")
+    return note
+
+
+def retire_progress(review, item):
+    retired = []
+    for note, body in obsolete_progress(review, item):
+        if item["pending_publications"]:
+            raise ValueError("reconcile pending publications before updating review reports")
+        replacement = review.messages.superseded(body)
+        write_note(review, item["iid"], replacement, note)
+        retired.append(note["id"])
+    return retired
+
+
+def publish_status(review, reviewed, token, passes, since, *, pending=None, automatic=False):
+    iid = reviewed["iid"]
+    version = reviewed["version"]
+    marker = completion_marker(version)
+    body = review.messages.review_note(
+        version, since, passes=passes, pending=pending, automatic=automatic,
+        published=review.findings.published_discussions(iid, version),
+        threads=thread_links(reviewed),
+    )
+    body += "\n\n" + marker
+    if pending:
+        body += "\n" + progress_marker(review, iid, body)
+    # Reconcile the forge first, including after a write with a lost response.
+    item = review.api.discussion_snapshot(iid)
+    review.observe_claimed_threads(item, token)
+    if (
+        item["pending_publications"]
+        or item["version"] != version
+        or item["threads_at"] != reviewed["threads_at"]
+    ):
+        raise ValueError("version or agent threads changed before posting; refresh the MR")
+    if retire_progress(review, item):
+        # The old note changed the discussion snapshot. Check the claim again.
+        item = review.api.discussion_snapshot(iid)
+        review.observe_claimed_threads(item, token)
+        if item["pending_publications"] or item["threads_at"] != reviewed["threads_at"]:
+            raise ValueError("agent threads changed before posting; refresh the MR")
+    existing = next((note for note in own_comments(review, item)
+                     if marker in note["body"].splitlines()), None)
+    note = write_note(review, iid, body, existing)
     if pending:
         return note["id"]
     with review.db:
@@ -127,6 +167,8 @@ def publish_ready(review, iid, token, retry=None):
     plan, _ = review.observe_claimed_threads(item, token)
     passes = plan.get("passes")
     if not passes or plan.get("finished"):
+        if not retry and not plan.get("finished") and (retired := retire_progress(review, item)):
+            return dict(superseded=retired)
         raise ValueError("expected an active code review")
     ready = passes.get("ready")
     if retry and (not ready or ready.get("marker") != retry):
@@ -153,7 +195,8 @@ def publish_ready(review, iid, token, retry=None):
 
     pending = mr_plan.next_step(plan)["pending_roles"]
     if not passes.get("note_due") or not pending:
-        return {}
+        retired = retire_progress(review, item)
+        return dict(superseded=retired) if retired else {}
     phases = evidence.progress(plan, pending)
     note = publish_status(review, item, token, passes, plan["reviewed_from"], pending=phases,
                           automatic=plan["scheduled"])
