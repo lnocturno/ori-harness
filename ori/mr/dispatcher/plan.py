@@ -105,23 +105,30 @@ def autofixes(name, project, data, state):
 
 
 def observe():
+    """Fetch forge data before taking the queue write lock."""
     entries = registry.load().projects
-    reviews, fixes, busy, errors = [], [], set(), []
+    projects, errors = [], []
     for name, result, error in inventory.collect(entries, refresh=True, sync_monitored=True):
         if error or not result:
             errors.append(f"{name}: {error or 'no inventory'}")
             continue
         _, project, data = result
+        projects.append((name, entries[name], project, data))
+    return projects, errors
+
+
+def evaluate(projects, scan_errors):
+    """Read local claims only after the dispatcher has released stopped workers."""
+    reviews, fixes, busy, errors = [], [], set(), list(scan_errors)
+    for name, entry, project, data in projects:
         try:
             with journal.reader() as db:
                 state = journal.ReviewJournal(db, data["scope"])
-                if entries[name].monitor and not db.execute(
+                if entry.monitor and not db.execute(
                     "SELECT 1 FROM initialized WHERE scope=?", (data["scope"],)
                 ).fetchone():
                     raise ValueError("establish the review baseline with ori mr monitor scan")
-                jobs, groups, claims = candidates(
-                    name, entries[name], project, data, state, errors=errors
-                )
+                jobs, groups, claims = candidates(name, entry, project, data, state, errors=errors)
             reviews.extend(jobs)
             fixes.extend(groups)
             busy.update(claims)

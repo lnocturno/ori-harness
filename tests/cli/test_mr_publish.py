@@ -18,7 +18,7 @@ from ori import cli as ori_cli
 from ori.agents.chats import ChatRef
 from ori.common.git import CheckBlocked, CheckError, git
 from ori.mr import chats
-from ori.mr.dispatcher import author, plan, store, tick
+from ori.mr.dispatcher import author, plan, queue, store
 from ori.mr.fix import Author
 from ori.mr.forge.gitlab import GitLab
 from ori.mr.publish import prepare, publish, verify, verify_commit_gitlinks
@@ -164,8 +164,8 @@ class FixPublicationTest(PublicationFixture):
                       target_tip=snapshot["target_tip"], failed_ci={}, needs_rebase=True)
         job = plan.Task("autofix", "app", self.api.scope, 1, (1,), member["version"]["id"],
                         "assigned", "AUTOFIX app !1", "", self.old, before_review=True)
-        tick.schedule(db, ([], [(job, [member])], set(), []), db)
         with db:
+            queue.reserve(db, queue.observe(db, job, 1), 1)
             db.execute("UPDATE attempts SET thread=?, started=unixepoch()", (thread,))
         author.capture(db, 1, self.author, [member], {1: self.api.discussion_snapshot(1)})
         return db, member

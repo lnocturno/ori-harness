@@ -179,8 +179,9 @@ def finish(db, row, turn, terminal):
     state = "PENDING" if reason else "DONE"
     db.execute("""UPDATE attempts SET ended=unixepoch(), reason=?, archived=thread IS NULL
                   WHERE id=?""", (reason, row["id"]))
+    queued = turn if job.kind == "review" else turn + 1
     db.execute("UPDATE tasks SET state=?, queued=?, reason=? WHERE id=?",
-               (state, turn + 1, reason, row["task"]))
+               (state, queued, reason, row["task"]))
     return dict(info, state=state, reason=reason)
 
 

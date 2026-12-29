@@ -57,8 +57,9 @@ def active(db):
 
 
 def pending(db):
+    # A retried review keeps its task ID but joins behind this round's new work.
     return db.execute("""SELECT * FROM tasks WHERE state='PENDING' AND visible
-                         ORDER BY queued,id""").fetchall()
+                         ORDER BY queued, kind='review' AND reason IS NOT NULL, id""").fetchall()
 
 
 def describe(job):

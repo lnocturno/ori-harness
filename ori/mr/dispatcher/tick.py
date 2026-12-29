@@ -69,12 +69,11 @@ def schedule(db, observed, local=None):
     with db:
         db.execute("BEGIN IMMEDIATE")
         turn = db.execute("INSERT INTO rounds DEFAULT VALUES").lastrowid
+        result = jobs.reconcile(db, local, turn) if local is not None else None
+        work = queue.schedule(db, plan.evaluate(*observed), turn)
         if local is None:
-            result = queue.schedule(db, observed, turn)
             db.rollback()
-            return dict(result, status="INCOMPLETE" if result["errors"] else "PASS")
-        result = jobs.reconcile(db, local, turn)
-        work = queue.schedule(db, observed, turn)
+            return dict(work, status="INCOMPLETE" if work["errors"] else "PASS")
         errors = result["errors"] + work["errors"]
         snapshot = dict(result, **work, round=turn)
         snapshot.update(errors=errors, status="INCOMPLETE" if errors else "PASS")
@@ -92,7 +91,7 @@ def run(db):
         try:
             observed = plan.observe()
         except inventory.ERRORS as exc:
-            observed = [], [], set(), [str(exc)]
+            observed = [], [str(exc)]
         result = schedule(db, observed, local)
     # Store only the assignment. Never persist permissions in a round report.
     launchers = [dict(id=item["id"], create_thread=launch(item, config))
