@@ -189,7 +189,7 @@ class TwoVersionReview(unittest.TestCase):
                         if version == "1":
                             finding.update(cause="lag ignored", trigger="remote read",
                                            effect="stale copy", evidence=["head: no lag check"])
-                        entry = run([*MR_CLI[:-1], "journal", "review", "--assignment-file",
+                        entry = run([*MR_CLI[:-1], "journal", "--assignment",
                                      access[role], "add", "--json"], finding)
                         report["ids"].append(entry["id"])
                     if role == "threads":

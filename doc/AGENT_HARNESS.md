@@ -130,7 +130,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/forge/github.py](../ori/mr/forge/github.py) | Reads PRs, forks, Git refs, checks and patches. Posts individual line or file threads and manages report comments. |
 | [ori/mr/forge/github_threads.py](../ori/mr/forge/github_threads.py) | Joins GraphQL thread state to REST comments and handles authorized replies and resolutions. |
 | [ori/mr/forge/gitlab.py](../ori/mr/forge/gitlab.py) | Resolves the server project from `origin`, reads and writes MRs and discussions via `glab`, pins inline positions and checks the published diff. |
-| [ori/mr/review/tasks.py](../ori/mr/review/tasks.py) | Builds private assignments with frozen [journal views](../ori/mr/review/journal.py) accessed through [ori journal review](../ori/journal/cli.py). |
+| [ori/mr/review/tasks.py](../ori/mr/review/tasks.py) | Builds private assignments with frozen [journal views](../ori/mr/review/journal.py) accessed through [ori journal --assignment FILE](../ori/journal/cli.py). |
 | [ori/mr/review/passes.py](../ori/mr/review/passes.py) | Selects reviewer assignments, records their results and checks that required passes completed. |
 | [ori/mr/review/candidates.py](../ori/mr/review/candidates.py) | Tracks candidate IDs and validates the coordinator's publication, duplicate, rejection and deferral decisions. |
 | [ori/mr/review/publication.py](../ori/mr/review/publication.py) | Confirms verified candidates, delivers findings, restores decisions from receipts and updates the revision report. |

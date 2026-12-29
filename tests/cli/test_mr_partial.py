@@ -11,7 +11,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from ori.mr.review import journal, publication, tasks
+from ori.investigation import journal as private
+from ori.mr.review import publication, tasks, workspace
 from ori.mr.review.session import Review
 from tests.cli.test_mr_github import INLINE, MESSAGES, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab, note, ori_monitor, register_thread, version
@@ -52,10 +53,16 @@ class PartialReview(unittest.TestCase):
             self.files[task["role"]] = path
             assignment = json.loads(path.read_text())
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-            self.assertNotIn(assignment["key"], prompt)
+            self.assertEqual(assignment["role"], "reviewer")
+            self.assertNotIn("database", assignment)
             self.assertNotIn(self.token, path.read_text())
-            result[task["role"]] = journal.Assignment(self.db, assignment["key"])
+            result[task["role"]] = path
         return result
+
+    def request(self, path, *args, **kwargs):
+        with private.access(path) as grant:
+            self.assertEqual(grant["role"], "reviewer")
+            return workspace.request(path.parent, *args, **kwargs)
 
     def confirm(self, candidate="code-1", draft=DRAFT):
         snap = self.review.show(1, self.token)
@@ -65,7 +72,7 @@ class PartialReview(unittest.TestCase):
     def cli(self, path, *args, finding=None, expected=0):
         binary = Path(__file__).resolve().parents[2] / "bin/ori"
         result = subprocess.run(
-            [sys.executable, "-B", binary, "journal", "review", "--assignment-file", path,
+            [sys.executable, "-B", binary, "journal", "--assignment", path,
              *args, "--json"],
             cwd=self.home, env=dict(os.environ, XDG_STATE_HOME=str(self.home / "other")),
             input=json.dumps(finding), text=True, capture_output=True,
@@ -77,20 +84,21 @@ class PartialReview(unittest.TestCase):
     def test_cli_writes_only_to_the_assigned_journal(self):
         code = self.files["code"]
         self.assertEqual(self.cli(code, "list")["items"], [])
-        for _ in range(2):
-            saved = self.cli(code, "add", finding=OBSERVATION)
-            self.assertEqual(saved, dict(status="PASS", id="R-1"))
-        self.assertEqual(self.cli(code, "search", "stale")["items"][0]["id"], "R-1")
-        self.assertEqual(self.cli(code, "show", "R-1")["finding"], OBSERVATION)
+        saved = self.cli(code, "add", finding=OBSERVATION)
+        key = saved["id"]
+        self.assertTrue(key.startswith("C-"))
+        self.assertEqual(self.cli(code, "add", finding=OBSERVATION), saved)
+        self.assertEqual(self.cli(code, "search", "stale")["items"][0]["id"], key)
+        self.assertEqual(self.cli(code, "show", key)["items"][0]["finding"], OBSERVATION)
         self.assertEqual(self.cli(self.files["tests"], "list")["items"], [])
         self.assertEqual(self.review.show(1, self.token)["pending_candidates"], ["code-1"])
-        self.record("code", "R-1")
+        self.record("code", key)
         self.cli(code, "add", finding=OBSERVATION, expected=2)
 
     def test_cli_blocks_missing_inactive_and_invalid_assignments(self):
         code = self.files["code"]
         self.cli(code, "add", finding=dict(OBSERVATION, evidence=[]), expected=2)
-        copy = self.home / "assignment.json"
+        copy = self.home / "copy.grant"
         copy.write_bytes(code.read_bytes())
         self.review.release(1, self.token)
         self.assertFalse(code.exists())
@@ -106,18 +114,19 @@ class PartialReview(unittest.TestCase):
 
     def test_isolated_observations_survive_loss_of_both_agents(self):
         code = self.access["code"]
-        for _ in range(2):
-            self.assertEqual(code.request("add", finding=OBSERVATION), {"id": "R-1"})
-        self.assertEqual(len(code.request("search", "stale")), 1)
-        self.assertEqual(self.access["tests"].request("list"), [])
+        saved = self.request(code, "add", finding=OBSERVATION)
+        self.assertEqual(self.request(code, "add", finding=OBSERVATION), saved)
+        self.assertEqual(len(self.request(code, "search", "stale")), 1)
+        self.assertEqual(self.request(self.access["tests"], "list"), [])
         with self.assertRaises(ValueError):
-            self.access["tests"].request("show", "R-1")
+            self.request(self.access["tests"], "show", saved["id"])
         with self.assertRaises(ValueError):
-            code.request("add", finding=dict(OBSERVATION, evidence=[]))
+            self.request(code, "add", finding=dict(OBSERVATION, evidence=[]))
         with self.db:
             self.db.execute("UPDATE claims SET expires=0")
-        with self.assertRaises(ValueError):
-            code.request("add", finding=OBSERVATION)
+        with patch("time.time", return_value=json.loads(code.read_text())["expires"]):
+            with self.assertRaisesRegex(ValueError, "expired"):
+                self.request(code, "add", finding=OBSERVATION)
         resumed = self.start()
         self.assertEqual(resumed["pending_candidates"], ["code-1"])
         self.assertEqual(resumed["completed_roles"], [])
@@ -125,13 +134,13 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(publication.publish_ready(self.review, 1, self.token), {})
         self.assertEqual(self.item["discussions"], [])
         fresh = self.issue()
-        self.assertEqual(fresh["code"].request("show", "R-1")["finding"], OBSERVATION)
+        self.assertEqual(self.request(fresh["code"], "show", "R-1")["finding"], OBSERVATION)
         with self.assertRaises(ValueError):
-            code.request("list")
+            self.request(code, "list")
         self.review.review_passes(1, self.token, role="code", agent="reviewer", ids=[],
                                   coverage=dict(reviewed=["a.c"]))
         with self.assertRaises(ValueError):
-            fresh["code"].request("add", finding=OBSERVATION)
+            self.request(fresh["code"], "add", finding=OBSERVATION)
         self.assertEqual(self.review.show(1, self.token)["pending_candidates"], ["code-1"])
 
     def publish_batch(self):
@@ -146,7 +155,7 @@ class PartialReview(unittest.TestCase):
             return "interrupted", "model-tests"
 
         with patch("ori.mr.review.evidence.runs.reviewer_turn", side_effect=observe):
-            self.access["code"].request("add", finding=OBSERVATION)
+            self.request(self.access["code"], "add", finding=OBSERVATION)
             self.review.release(1, self.token, ended_roles=["code", "tests"])
         entry = self.review.journal(1)["entries"]["R-1"]
         self.assertEqual(entry["models"], ["model-code"])
@@ -183,7 +192,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(len(self.item["discussions"]), 2)
 
     def test_manual_review_does_not_promise_automatic_retry(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.review.release(1, self.token, ended_roles=["code", "tests"])
         self.token = self.review.start(1, worker="manual")["token"]
         self.confirm()
@@ -193,7 +202,7 @@ class PartialReview(unittest.TestCase):
         self.assertNotIn("Автоповтор", body)
 
     def test_replaced_revision_retires_only_unedited_owned_progress_on_publication(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.confirm()
         self.publish_batch()
         self.review.release(1, self.token)
@@ -217,7 +226,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(len(self.item["discussions"]), 3)
 
     def test_completion_retires_previous_progress_even_without_an_early_flush(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.confirm()
         self.publish_batch()
         self.review.release(1, self.token)
@@ -235,7 +244,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(thread["status"], "open")
 
     def test_resume_delivery_without_crediting_unfinished_passes(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.assertEqual(self.confirm()["id"], "R-1")
         self.assertEqual(self.item["discussions"], [])
         self.review.release(1, self.token)
@@ -254,10 +263,11 @@ class PartialReview(unittest.TestCase):
             self.review.complete(1, 20, self.token, snap["threads_at"])
         self.assertIsNone(self.review.state.checkpoint(1))
         fresh = self.issue()
-        fresh["tests"].request("add", finding=dict(OBSERVATION, cause="missing test"))
+        other = dict(OBSERVATION, cause="missing test")
+        receipt_id = self.request(fresh["tests"], "add", finding=other)["id"]
         for role, paths in (("code", ["a.c"]), ("tests", [])):
             self.review.review_passes(1, self.token, role=role, agent=role,
-                                      ids=["R-2"] if role == "tests" else [],
+                                      ids=[receipt_id] if role == "tests" else [],
                                       coverage=dict(reviewed=paths))
         self.confirm("tests-1", dict(finding=dict(priority="low", body="Missing test.")))
         second = self.publish_batch()
@@ -269,7 +279,7 @@ class PartialReview(unittest.TestCase):
         self.assertIn("| Замечания | Открыто 2 · [1](mr/1#note_100) "
                       "[2](mr/1#note_102) |", status["notes"][0]["body"])
         series = self.issue()["series"]
-        self.assertEqual(len(series.request("search", "lag ignored")), 1)
+        self.assertEqual(len(self.request(series, "search", "lag ignored")), 1)
         self.review.review_passes(1, self.token, role="series", agent="series", ids=[],
                                   coverage=dict(reviewed=["a.c"]))
         snap = self.review.show(1, self.token)
@@ -283,7 +293,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(history[0]["decision"]["reason"], "Compared base and head.")
 
     def test_full_repeat_on_same_revision_removes_progress_after_full_coverage(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.confirm()
         receipt = self.publish_batch()
         self.review.release(1, self.token)
@@ -300,15 +310,15 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(thread["id"], receipt["discussion"])
 
     def test_duplicates_cannot_reopen_publication_or_add_another_status(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.confirm()
         receipt = self.publish_batch()
-        self.access["tests"].request("add", finding=OBSERVATION)
+        saved = self.request(self.access["tests"], "add", finding=OBSERVATION)
         with self.assertRaisesRegex(ValueError, "already published"):
             self.confirm("tests-1")
         self.review.decide(1, self.token, {"tests-1": dict(status="duplicate", candidate="code-1")})
         self.assertEqual(publication.publish_ready(self.review, 1, self.token), {})
-        self.review.review_passes(1, self.token, role="tests", agent="t", ids=["R-2"],
+        self.review.review_passes(1, self.token, role="tests", agent="t", ids=[saved["id"]],
                                   coverage=dict(reviewed=[]))
         update = publication.publish_ready(self.review, 1, self.token)
         self.assertEqual(update["status_note"], receipt["status_note"])
@@ -316,7 +326,7 @@ class PartialReview(unittest.TestCase):
         self.assertIn("⏳ Code · ✅ Tests", self.item["discussions"][1]["notes"][0]["body"])
 
     def test_changed_discussion_and_push_invalidate_approval(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.confirm()
         self.item["discussions"].append(dict(id="other", status="open", notes=[note(1, 2)]))
         with self.assertRaisesRegex(ValueError, "snapshot changed"):
@@ -334,11 +344,11 @@ class PartialReview(unittest.TestCase):
         self.assertEqual([r["decision"]["status"] for r in history], ["confirmed", "pending"])
 
     def test_new_reviewer_model_does_not_change_finding_identity(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.confirm()
         receipt = self.publish_batch()
-        self.access["tests"].request("add", finding=OBSERVATION)
-        self.review.review_passes(1, self.token, role="tests", agent="t", ids=["R-2"],
+        saved = self.request(self.access["tests"], "add", finding=OBSERVATION)
+        self.review.review_passes(1, self.token, role="tests", agent="t", ids=[saved["id"]],
                                   coverage=dict(reviewed=[]), models=["model-v1"])
         with self.assertRaisesRegex(ValueError, "already published"):
             self.confirm("tests-1")
@@ -348,7 +358,7 @@ class PartialReview(unittest.TestCase):
         self.assertTrue(self.review.findings.original_root(1, receipt["discussion"], original))
 
     def test_new_push_recovers_old_receipt_before_carrying_candidates(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.confirm()
         post = self.api.create_thread
 
@@ -375,26 +385,27 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(history[0]["decision"]["root_note"], thread["notes"][0]["id"])
 
     def test_running_role_keeps_its_snapshot_and_validates_its_own_receipts(self):
-        self.access["tests"].request("add", finding=OBSERVATION)
-        self.record("tests", "R-1")
+        saved = self.request(self.access["tests"], "add", finding=OBSERVATION)
+        self.record("tests", saved["id"])
         step = self.review.show(1, self.token)
         self.assertEqual(step["next_action"], "wait")
         batch = tasks.prepare(self.review, 1, self.token, fixture("app"), {})
         self.assertEqual(batch["next_action"], "wait")
         self.assertEqual([task["role"] for task in batch["tasks"]], ["code"])
-        self.assertEqual(self.issue()["code"].key, self.access["code"].key)
+        self.assertEqual(self.issue()["code"], self.access["code"])
         code = self.access["code"]
-        self.assertEqual(code.request("list"), [])
-        self.assertEqual(code.request("add", finding=OBSERVATION)["id"], "R-2")
-        for ids in ([], ["R-1"], ["R-2", "R-2"], ["R-3"]):
+        self.assertEqual(self.request(code, "list"), [])
+        key = self.request(code, "add", finding=OBSERVATION)["id"]
+        self.assertNotEqual(key, saved["id"])
+        for ids in ([], [saved["id"]], [key, key], ["R-2"]):
             with self.assertRaisesRegex(ValueError, "journal ID"):
                 self.record("code", *ids)
-        self.record("code", "R-2")
+        self.record("code", key)
         self.assertEqual(self.review.show(1, self.token)["ready_roles"], ["series"])
 
     def test_interrupted_batch_recovers_one_note_after_all_threads(self):
         for role in ("code", "tests"):
-            self.access[role].request("add", finding=dict(OBSERVATION, cause=role))
+            self.request(self.access[role], "add", finding=dict(OBSERVATION, cause=role))
             self.confirm(f"{role}-1", dict(finding=dict(priority="high", body=f"Check {role}.")))
             receipt = publication.publish_ready(self.review, 1, self.token)
             self.assertTrue(receipt["note_due"])
@@ -411,11 +422,11 @@ class PartialReview(unittest.TestCase):
         self.assertFalse(self.review.show(1, self.token)["publication_due"])
 
     def second_report_due(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.confirm()
         self.publish_batch()
         old = self.item["discussions"][-1]
-        self.access["tests"].request("add", finding=dict(OBSERVATION, cause="missing test"))
+        self.request(self.access["tests"], "add", finding=dict(OBSERVATION, cause="missing test"))
         self.confirm("tests-1", dict(finding=dict(priority="low", body="Missing test.")))
         self.assertTrue(publication.publish_ready(self.review, 1, self.token)["note_due"])
         return old
@@ -469,10 +480,10 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(self.item["discussions"][-1]["notes"][0]["id"], result["status_note"])
 
     def test_failed_cleanup_retries_only_publication_before_omitting_the_report(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        receipt = self.request(self.access["code"], "add", finding=OBSERVATION)
         self.confirm()
         self.publish_batch()
-        self.record("code", "R-1")
+        self.record("code", receipt["id"])
         self.record("tests")
         self.issue()
         self.record("series")
@@ -489,7 +500,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual([d["status"] for d in self.item["discussions"]], ["open"])
 
     def test_lost_note_response_updates_only_the_existing_status(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.confirm()
         publication.publish_ready(self.review, 1, self.token)
         post = self.api.post_note
@@ -555,7 +566,7 @@ class PartialReview(unittest.TestCase):
     def repeat(self, with_threads=True):
         ids = []
         if with_threads:
-            ids.append(self.access["code"].request("add", finding=OBSERVATION)["id"])
+            ids.append(self.request(self.access["code"], "add", finding=OBSERVATION)["id"])
         self.record("code", *ids)
         self.record("tests")
         self.issue()
@@ -653,7 +664,7 @@ class PartialReview(unittest.TestCase):
 
     def test_solo_series_exhaustion_preserves_candidates_and_carries_the_gap(self):
         access = self.repeat(with_threads=False)
-        access["series"].request("add", finding=OBSERVATION)
+        self.request(access["series"], "add", finding=OBSERVATION)
         step = self.exhaust("series")
         self.assertEqual(step["next_action"], "reconcile")
         with self.assertRaisesRegex(ValueError, "pending candidate decisions"):
@@ -743,7 +754,7 @@ class PartialReview(unittest.TestCase):
         for attempt in range(6):
             self.review.interrupt(1, self.token, "threads")
             if attempt == 5:
-                access["series"].request("add", finding=OBSERVATION)
+                self.request(access["series"], "add", finding=OBSERVATION)
             step = self.review.interrupt(1, self.token, "series")
             if attempt < 5:
                 self.review.release(1, self.token)
@@ -807,7 +818,7 @@ class PartialReview(unittest.TestCase):
                                          ids=[], thread_verdicts=reports)
 
     def test_push_after_publishing_before_first_series_still_owes_full_series(self):
-        identity = self.access["code"].request("add", finding=OBSERVATION)["id"]
+        identity = self.request(self.access["code"], "add", finding=OBSERVATION)["id"]
         self.record("code", identity)
         self.record("tests")
         self.issue()
@@ -891,7 +902,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(self.complete()["outcome"], "partial")
 
     def test_threads_share_the_first_batch_on_a_push_before_the_gate(self):
-        self.access["code"].request("add", finding=OBSERVATION)
+        self.request(self.access["code"], "add", finding=OBSERVATION)
         self.confirm()
         self.publish_batch()
         self.review.release(1, self.token)

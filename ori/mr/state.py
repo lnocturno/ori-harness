@@ -12,7 +12,7 @@ from ori.mr.model import digest, older
 from ori.mr.review.passes import completeness
 from ori.storage import paths
 
-SCHEMA = 7
+SCHEMA = 8
 
 
 def state_file():
@@ -88,10 +88,6 @@ def create_tables(db):
     CREATE TABLE review_decisions (
         entry INTEGER, sample INTEGER, name TEXT, decision TEXT, marker TEXT UNIQUE,
         PRIMARY KEY (entry,sample), UNIQUE(sample,name)
-    );
-    CREATE TABLE review_access (
-        access TEXT PRIMARY KEY, scope TEXT, iid INTEGER, token TEXT, role TEXT,
-        sample INTEGER, snapshot TEXT, UNIQUE(token, role)
     );
     CREATE TABLE finding_publications (
         scope TEXT, iid INTEGER, revision TEXT, identity TEXT, payload TEXT, marker TEXT,

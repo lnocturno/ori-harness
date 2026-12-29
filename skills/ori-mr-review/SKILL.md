@@ -90,7 +90,7 @@ Use `--input-stdin` for a JSON object with the following inputs as needed.
 Only on `dispatch`, launch every returned `dispatch` unchanged in parallel.
 If tasks return `note_due`, refresh the existing report with authorized
 [`publish-ready`](references/publication.md) after launching the batch.
-Reviewers use local Git and [ori journal review](../../doc/JOURNAL.md#review-assignments)
+Reviewers use local Git and [ori journal --assignment FILE](../../doc/JOURNAL.md#review-assignments)
 with a private assignment file. If access fails, report the error and keep
 the review pending. Never copy peer reports into the assignment.
 For drafts use the first unclaimed `show` response's `reviewer` arguments
@@ -102,7 +102,7 @@ instructions separate from author intent.
 
 For each claimed result pipe the report to
 `ori mr review record-pass IID ROLE AGENT_ID --token TOKEN`.
-Include `ids` from this attempt's journal additions ([] if none), plus
+Include `ids` with this attempt's private `C-` receipts ([] if none), plus
 `thread_verdicts` for Threads or `coverage` for other roles. The CLI checks
 the IDs, paths and [model evidence](references/publication.md#reviewer-models).
 Keep findings in the journal. Never invent a report for an unfinished role.
