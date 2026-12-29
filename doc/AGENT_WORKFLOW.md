@@ -398,7 +398,7 @@ can proceed.
 Publication is per branch. If a later update fails, inspect the reported
 published tips and remaining local work before resuming. Keep the
 [review chats](MR_MONITOR.md#scheduled-monitoring-chat) separate and enable
-`include_own` there for automatic rechecks. Follow `ROUNDS` in
+`review = "all"` there for automatic rechecks. Follow `ROUNDS` in
 [`ori mr status`](MR_MONITOR.md#view-personal-status). The author pass has
 no round limit. Approval and merging stay with people.
 
@@ -498,8 +498,9 @@ Use `ori journal list --all` for accepted open issues across projects.
 [`ori project unbind NAME [PATH]`](CONFIGURATION.md#move-or-remove-a-project)
 removes a matching binding and registration.
 
-[`ori project status`](CONFIGURATION.md#local-project-registry) summarizes local
-checkouts. `ori project show` selects the current worktree. Give a registered
+[`ori project list`](CONFIGURATION.md#local-project-registry) shows paths and
+automation. `ori project status` compares local Git state. Use
+`ori project skills [NAME]` to find skills and their descriptions. `ori project show` selects the current worktree. Give a registered
 name to inspect its primary checkout from anywhere.
 
 `ori project show --require CAPABILITY` checks the clone binding and

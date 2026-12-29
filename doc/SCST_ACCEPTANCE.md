@@ -20,7 +20,7 @@ Run `make test` in the harness checkout. These scenarios use disposable reposito
 
 After integration, refresh the installation from the harness main checkout
 with `python3 install.py setup`. Follow [SCST setup](SCST.md)
-and keep `monitor = false` in the registry.
+and keep `review = "off"` and `autofix = false` in the registry.
 Start a fresh chat in the bound clone.
 
 1. Inspect `ori project doctor scst --json`, including the `review`, `publish` and
@@ -77,6 +77,6 @@ Inspect the shared compiler export and native reports.
 
 ## Scheduled monitoring
 
-Keep monitoring disabled until explicitly authorized. Review `include_own`,
+Keep monitoring disabled until explicitly authorized. Review `review`, `autofix`,
 `review_existing` and the permissions of each scheduled chat before
-enabling `monitor`. Queue membership grants no publication rights.
+enabling automation. Queue membership grants no publication rights.

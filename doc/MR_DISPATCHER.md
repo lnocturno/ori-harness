@@ -108,7 +108,10 @@ their IDs. The regular inventory refresh retries the read without a
 worker while only those discussions are missing. A change to a tracked
 thread or a new revision can launch work immediately.
 
-Review selection respects monitor filters. Author work follows the
+The dispatcher skips projects with both workflows off. Set `review` to
+`"others"` or `"all"` for review jobs and `autofix = true` for author jobs
+in each participating project's registry entry. The worker checks its
+grant again at startup. Author work follows the
 [stack rules](AGENT_WORKFLOW.md#fix-stacks-autonomously). Reserve the whole
 stack for one author. Live review and publication guards still apply.
 

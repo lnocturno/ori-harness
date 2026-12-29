@@ -219,12 +219,15 @@ and files of the current worktree independently of the registry.
 The checks stay local. They do not run lint, test logins or contact hosts.
 
 Read each column as ready (✓), blocked (✗), unknown (?) or unsupported (—).
-Totals count projects known to support the operation. Problems below the
-table list the affected workflows. For example, a missing host configuration
+The summary counts projects. Ready means the local requirements passed.
+A problem can affect the installation alone, such as a missing optional
+skill. The table below the matrix identifies affected workflows. For example, a missing host configuration
 blocks `check`, `merge` and `publish` where supported. You can still use
 `dev`. See [host configuration](ORI_CHECK.md#install-on-the-workstation).
-Add `--extended` for tool paths, Git and Python versions, registered revisions,
-the harness HEAD and submodule pins.
+Add `--extended` for installation paths, tool versions, skill counts and a
+comparison of the installed submodules with the gitlinks in HEAD.
+The comparison is informational. Use `ori project show NAME` for configured
+lint and adapter paths and `ori project skills NAME` to identify broken links.
 
 With `--json`, read `projects.NAME.readiness` for the state of each supported
 workflow and `projects.NAME.issues` for each requirement, detail, state and

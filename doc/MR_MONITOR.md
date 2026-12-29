@@ -356,10 +356,10 @@ The filter is local to this invocation and never changes the journal.
 ### Registered queues
 
 `next --all` walks monitored projects in registry order until it claims one
-MR or runs out of work. The monitor reads `include_own` and `review_existing`
-from `[monitor]`. Each `[projects.NAME]` entry can override either default,
-including with `false`. Explicit CLI flags enable the corresponding option
-for all projects on that walk.
+MR or runs out of work. Each `[projects.NAME]` entry selects `review`
+(`"off"`, `"others"` or `"all"`) and `review_existing` (default `false`).
+Explicit CLI flags can include your own requests and the backlog for
+all participating projects on that walk.
 The usual per-project queue rules, journal and MR locks apply.
 
 A claim includes the local `project_name`, remote path in `project`, absolute
@@ -400,7 +400,7 @@ completion note when scope, coverage or reviewers change. A lost write
 response leaves a pending follow-up that checks the visible text first.
 Human-owned threads do not schedule work. By default, the user's
 own MRs are visible with reason `own_mr`. To queue them alongside colleagues'
-MRs, enable `include_own` in the registry or pass `--include-own`. Enable
+MRs, set `review = "all"` in the registry or pass `--include-own`. Enable
 `review_existing` or pass `--review-existing` to include the backlog.
 A manual `$ori-mr-review !123` works for either author. While the forge
 is preparing a diff, `diff_pending` preserves previous
