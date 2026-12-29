@@ -156,8 +156,8 @@ class HarnessProject(unittest.TestCase):
     def test_installed_ori_requires_a_group_and_an_explicit_action(self):
         for args in (("bind",), ("project", "config", ".", "--req", "dev"),
                      ("project", "doctor", "--all"),
-                     ("project", "config", ".", "--repository", "."),
-                     ("project", "doctor", "--repository", ".")):
+                     ("project", "config", ".", "--repo", "."),
+                     ("project", "doctor", "--repo", ".")):
             with self.subTest(args=args):
                 result = self.ori(*args, status=1)
                 self.assertEqual(result["status"], "FAIL")

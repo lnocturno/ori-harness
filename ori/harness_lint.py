@@ -136,8 +136,8 @@ def run(repository: Path) -> dict[str, Any]:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="harness_lint", description=__doc__)
-    parser.add_argument("--repository", type=Path, default=Path.cwd(),
+    parser.add_argument("--repo", type=Path, default=Path.cwd(),
                         help="path inside the harness checkout (default: current directory)")
-    result = run(parser.parse_args(argv).repository)
+    result = run(parser.parse_args(argv).repo)
     print(json.dumps(result, sort_keys=True))
     return {"PASS": 0, "FAIL": 1, "BLOCKED": 2}[result["status"]]

@@ -8,7 +8,10 @@ import tempfile
 import time
 from pathlib import Path
 
-from .common import command_errors, dump, git, read_object, say
+from ori.common.git import CheckBlocked, CheckError
+from ori.project import selection
+
+from .common import command_errors, dump, read_object, say
 from .history import lookup, report_directory, same_run_settings
 from .hosts import config_path, run_settings
 from .project import bound_project
@@ -43,33 +46,13 @@ def run_commands(group, *, osak, options):
         group.add_argument("--kunit-cpus", type=positive, help="vCPUs for the KUnit VM")
         group.add_argument("--kunit-memory-gib", type=positive, help="RAM for the KUnit VM in GiB")
     for parser in (group, plan):
-        source = parser.add_mutually_exclusive_group()
-        source.add_argument("--repo", type=Path, metavar="PATH",
-                            help="worktree including local edits (default: current directory)")
-        source.add_argument("--project", metavar="NAME",
-                            help="registered primary checkout (defaults to its local HEAD)")
-        parser.add_argument("--ref", metavar="REV", help="local revision without worktree edits")
+        selection.arguments(parser)
+        parser.add_argument("--ref", metavar="REV",
+                            help="commit (default: HEAD for --project, worktree edits otherwise)")
         options(parser)
     run_options(group)
     group.set_defaults(entrypoint=run, reuse=False, osak=osak, only=None, base=None,
                        config=config_path(), timeout=10800)
-
-
-def source_selection(args):
-    if args.project is None:
-        return args.repo or Path.cwd(), args.ref
-    if args.project == ".":
-        raise ValueError("omit --project to use the current worktree")
-    if not args.project:
-        raise ValueError("expected a registered project name")
-    from ori.project import inventory
-
-    try:
-        target, = inventory.targets(args.project)
-        root = target.checkout()
-    except (*inventory.ERRORS, sqlite3.Error) as exc:
-        raise ValueError(str(exc)) from exc
-    return root, "HEAD" if args.ref is None else args.ref
 
 
 def display_plan(meta):
@@ -84,7 +67,10 @@ def display_plan(meta):
 
 def run(args):
     with command_errors():
-        return local(args)
+        try:
+            return local(args)
+        except (CheckError, CheckBlocked, sqlite3.Error) as exc:
+            raise ValueError(str(exc)) from exc
 
 
 def run_options(p):
@@ -167,14 +153,12 @@ def local(args):
     timer = Timeline()
     # Pin and export only objects already present on the workstation.
     os.environ["GIT_NO_LAZY_FETCH"] = "1"
-    checkout, args.ref = source_selection(args)
-    top = git(checkout, "rev-parse", "--show-toplevel")
-    root = Path(os.fsdecode(top).strip()).resolve()
+    root = selection.checkout(args)
+    if args.project is not None and args.ref is None:
+        args.ref = "HEAD"
     revision = input_revision(root, args.ref)
     head, dirty = revision
     project = bound_project(root, head)
-    if args.project not in (None, project.name):
-        raise ValueError(f"{root} is bound to {project.name}, expected {args.project}")
     if args.osak:
         project = project.for_osak()
     base = None if args.osak else series_base(root, head, project, args.base)

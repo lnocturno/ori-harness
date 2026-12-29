@@ -31,10 +31,10 @@ class InstructionCheckTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             git(root, "init", "-q")
-            report = self.cli(self.repository, "--repository", root, status=1)
+            report = self.cli(self.repository, "--repo", root, status=1)
             self.assertEqual(report["status"], "FAIL")
             self.assertIn("missing required skill: skills/ori-dev/SKILL.md", report["errors"])
-            report = self.cli(self.repository, "--repository", root / "gone", status=2)
+            report = self.cli(self.repository, "--repo", root / "gone", status=2)
             self.assertEqual(report["status"], "BLOCKED")
             self.assertTrue(report["errors"])
 

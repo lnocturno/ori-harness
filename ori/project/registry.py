@@ -29,6 +29,8 @@ class LocalProject:
         # Resolve lazily so an offline project cannot block unrelated work.
         from ori.common.git import main_checkout
 
+        if not (self.repository / ".git").exists():
+            raise ValueError(f"missing checkout at {self.repository}")
         return main_checkout(self.repository)
 
 
