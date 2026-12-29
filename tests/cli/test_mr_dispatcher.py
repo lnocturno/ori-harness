@@ -99,21 +99,21 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(store.path().read_bytes(), before)
         self.assertNotIn(THREAD, json.dumps(row))
         self.assertNotIn("chat", json.dumps(row))
-        self.assertEqual(row["agent"]["state"], "retry")
-        self.assertEqual(row["agent"]["since"], row["history"][0]["ended"])
+        self.assertEqual(row["review"]["state"], "retry")
+        self.assertEqual(row["review"]["since"], row["history"][0]["ended"])
         with self.db:
             queue.reserve(self.db, store.pending(self.db)[0]["id"], 2)
         row, = self.status(reviews=True)
-        self.assertEqual(row["agent"]["state"], "running")
-        self.assertEqual(row["agent"]["attempts"], 2)
-        self.assertEqual(row["agent"]["failed"], 1)
-        self.assertEqual(row["agent"]["last_error"], "cyber_policy")
+        self.assertEqual(row["review"]["state"], "running")
+        self.assertEqual(row["review"]["attempts"], 2)
+        self.assertEqual(row["review"]["failed"], 1)
+        self.assertEqual(row["review"]["last_error"], "cyber_policy")
         self.lab.items[1]["version"] = version(21, head="next")
         row, = self.status(reviews=True, iid=1)
-        self.assertEqual(row["agent"]["attempts"], 2)
-        self.assertEqual(row["agent"]["failed"], 1)
-        self.assertIsNone(row["agent"]["last_error"])
-        self.assertEqual(row["agent"]["state"], "queued")
+        self.assertEqual(row["review"]["attempts"], 2)
+        self.assertEqual(row["review"]["failed"], 1)
+        self.assertIsNone(row["review"]["last_error"])
+        self.assertEqual(row["review"]["state"], "queued")
         self.assertEqual(len(row["history"]), 2)
 
     def test_personal_status_tracks_published_parent_and_waiting_child_separately(self):
@@ -228,7 +228,7 @@ class DispatcherTest(unittest.TestCase):
                 personal, = self.status(iid=iid)
                 review, = self.status(iid=iid, reviews=True)
                 for item in (personal, review):
-                    agent = item["agent"]
+                    agent = item["review"]
                     self.assertEqual((agent["state"], agent["stage"]), ("waiting", "autofix"))
                 self.assertEqual(personal["next"], "fixing" if iid == 1 else "await_fix")
             with self.db:
@@ -267,12 +267,12 @@ class DispatcherTest(unittest.TestCase):
 
         before = store.path().read_bytes()
         row, = self.status()
-        self.assertEqual((row["agent"]["stage"], row["autofix"]["state"], row["next"]),
+        self.assertEqual((row["review"]["stage"], row["autofix"]["state"], row["next"]),
                          ("autofix", "published", "await_fix"))
         self.event(THREAD, "task_complete")
         row, = self.status(iid=1)
         review, = self.status(reviews=True)
-        for agent in (row["agent"], review["agent"]):
+        for agent in (row["review"], review["review"]):
             self.assertEqual((agent["state"], agent["stage"]), ("queued", "full"))
         self.assertEqual((row["autofix"]["state"], row["next"]), ("wait_review", "await_review"))
         self.assertEqual(row["history"][0]["sha"], "updated")
@@ -450,22 +450,22 @@ class DispatcherTest(unittest.TestCase):
         expires, saved = self.review.state.current_claim(1)
         self.assertGreater(expires, time.time())
         row, = self.status(reviews=True, iid=1)
-        self.assertEqual(row["agent"]["last_error"], "interrupted")
-        self.assertEqual((row["agent"]["state"], row["agent"]["failed"]), ("running", 0))
-        self.assertTrue(row["agent"]["since"])
-        self.assertFalse(any(r["interrupted"] for r in row["agent"]["roles"]))
-        self.assertEqual([r["role"] for r in row["agent"]["roles"] if r["running"]], ["kernel"])
+        self.assertEqual(row["review"]["last_error"], "interrupted")
+        self.assertEqual((row["review"]["state"], row["review"]["failed"]), ("running", 0))
+        self.assertTrue(row["review"]["since"])
+        self.assertFalse(any(r["interrupted"] for r in row["review"]["roles"]))
+        self.assertEqual([r["role"] for r in row["review"]["roles"] if r["running"]], ["kernel"])
         stopped = saved["passes"]["planned_at"]
         self.event("child", "task_complete", completed_at=stopped,
                    error={"codex_error_info": "cyber_policy"})
         before, = self.status(reviews=True, iid=1)
-        self.assertEqual(before["agent"]["last_error"], "cyber_policy")
-        self.assertEqual(before["agent"]["state"], "retry")
-        self.assertIsNone(before["agent"]["started_at"])
-        self.assertEqual(before["agent"]["since"], stopped)
+        self.assertEqual(before["review"]["last_error"], "cyber_policy")
+        self.assertEqual(before["review"]["state"], "retry")
+        self.assertIsNone(before["review"]["started_at"])
+        self.assertEqual(before["review"]["since"], stopped)
         self.assertEqual(before["history"][0]["detail"], "no report")
         self.assertIsNone(before["history"][0]["reconciled"])
-        roles = before["agent"]["roles"]
+        roles = before["review"]["roles"]
         self.assertEqual([r["role"] for r in roles if r["interrupted"]], ["kernel"])
         self.assertFalse(any(r["running"] for r in roles))
         self.assertEqual(self.review.state.current_claim(1), (expires, saved))
@@ -478,8 +478,8 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(self.review.state.current_claim(1), (0, saved))
         with patch.object(runs, "observed", side_effect=AssertionError):
             after, = self.status(reviews=True, iid=1)
-        self.assertEqual(after["agent"]["roles"], roles)
-        self.assertEqual(after["agent"]["state"], "running")
+        self.assertEqual(after["review"]["roles"], roles)
+        self.assertEqual(after["review"]["state"], "running")
         self.assertTrue(after["history"][0]["reconciled"])
         retry, = result["launch"]
         self.assertEqual(retry["task"], result["finished"][0]["task"])
@@ -496,10 +496,10 @@ class DispatcherTest(unittest.TestCase):
         self.review.review_passes(1, token, role="kernel", agent="fresh", findings=[],
                                   coverage={"reviewed": ["f"]})
         row, = self.status(reviews=True)
-        kernel = next(r for r in row["agent"]["roles"] if r["role"] == "kernel")
+        kernel = next(r for r in row["review"]["roles"] if r["role"] == "kernel")
         self.assertTrue(kernel["complete"])
         self.assertFalse(kernel["interrupted"])
-        self.assertEqual(row["agent"]["failed"], 1)
+        self.assertEqual(row["review"]["failed"], 1)
 
     def test_dispatcher_recovers_a_stopped_role_and_partial_review_is_terminal(self):
         ident = self.worker()
@@ -520,7 +520,7 @@ class DispatcherTest(unittest.TestCase):
             row, = store.active(self.db)
             jobs.finish(self.db, row, 1, "turn_aborted", turns=turns)
         row, = self.status(reviews=True)
-        self.assertEqual((row["agent"]["state"], row["agent"]["stage"]), ("retry", "series"))
+        self.assertEqual((row["review"]["state"], row["review"]["stage"]), ("retry", "series"))
         resumed = self.review.start(1)
         self.assertEqual(resumed["interruptions"], {"kernel": 1})
         self.assertEqual(resumed["ready_roles"], ["series"])
@@ -534,10 +534,10 @@ class DispatcherTest(unittest.TestCase):
         self.assertIn("| Review | 🟠 Partially completed |", note_body)
         self.assertIn("| First pass | ✅ Code · ✅ Tests · ❌ Kernel |", note_body)
         row, = self.status(reviews=True)
-        self.assertEqual(row["agent"]["state"], "partial")
-        self.assertEqual([r["role"] for r in row["agent"]["roles"] if r["interrupted"]],
+        self.assertEqual(row["review"]["state"], "partial")
+        self.assertEqual([r["role"] for r in row["review"]["roles"] if r["interrupted"]],
                          ["kernel"])
-        row.update(autofix=dict(state="disabled"), human=dict(approved=True, open=0),
+        row.update(autofix=dict(state="disabled"), approval=dict(approved=True, open=0),
                    needs_rebase=False, ci=None, synthetic_ci=None)
         self.assertEqual(status.next_step(row), "inspect")
         self.assertFalse(self.review.start(1)["claimed"])
@@ -549,8 +549,8 @@ class DispatcherTest(unittest.TestCase):
         self.event(THREAD, "task_started")
         self.event(THREAD, "turn_aborted")
         row, = self.status(reviews=True)
-        self.assertEqual(row["agent"]["last_error"], "turn_aborted")
-        self.assertFalse(any(r["interrupted"] for r in row["agent"]["roles"]))
+        self.assertEqual(row["review"]["last_error"], "turn_aborted")
+        self.assertFalse(any(r["interrupted"] for r in row["review"]["roles"]))
 
     def test_stats_separate_retries_from_first_turns_and_ignore_author_work(self):
         self.worker()
@@ -647,19 +647,19 @@ class DispatcherTest(unittest.TestCase):
         snap = self.review.show(1, token)
         self.review.complete(1, 20, token, snap["threads_at"])
         row, = self.status(reviews=True, data=old)
-        agent = row["agent"]
+        agent = row["review"]
         self.assertEqual((agent["state"], agent["attempts"]), ("syncing", 1))
         self.assertTrue(agent["roles"] and all(r["complete"] for r in agent["roles"]))
         self.assertIsNone(agent["last_error"])
         reviews, _, _ = plan.candidates("app", self.entry, self.project, old, self.review.state)
         self.assertFalse(reviews)
         row, = self.status(reviews=True)
-        self.assertEqual(row["agent"]["state"], "findings")
+        self.assertEqual(row["review"]["state"], "findings")
         self.lab.items[1]["discussions"].clear()
         row, = self.status(reviews=True)
-        self.assertEqual(row["agent"]["state"], "retry")
-        self.assertEqual(row["agent"]["last_error"], "missing_thread")
-        self.assertIn(receipt["discussion"], row["agent"]["error_detail"])
+        self.assertEqual(row["review"]["state"], "retry")
+        self.assertEqual(row["review"]["last_error"], "missing_thread")
+        self.assertIn(receipt["discussion"], row["review"]["error_detail"])
 
     def test_full_coverage_with_open_findings_needs_no_report_or_retry(self):
         self.entry = LocalProject(self.home, review="all")
@@ -676,7 +676,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(len(item["discussions"]), 1)
         for reviews in (True, False):
             row, = self.status(reviews=reviews)
-            agent = row["agent"]
+            agent = row["review"]
             self.assertEqual((agent["state"], agent["stage"], agent["open"]),
                              ("findings", None, 1))
             if not reviews:
@@ -703,7 +703,7 @@ class DispatcherTest(unittest.TestCase):
             self.db.execute("UPDATE tasks SET state='DONE' WHERE id=?", (task,))
         for reviews in (True, False):
             row, = self.status(reviews=reviews)
-            agent = row["agent"]
+            agent = row["review"]
             self.assertEqual((agent["state"], agent["stage"], agent["open"]),
                              ("queued", "follow_up", 1))
         claim = jobs.start(self.db, self.launch())
@@ -716,7 +716,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(len(item["discussions"]), 2)
         for reviews in (True, False):
             row, = self.status(reviews=reviews)
-            agent = row["agent"]
+            agent = row["review"]
             self.assertEqual((agent["state"], agent["stage"], agent["open"]),
                              ("partial", None, 1))
             self.assertEqual(row["rounds"], 1)  # Manual review and follow-up on the same head.
@@ -742,8 +742,8 @@ class DispatcherTest(unittest.TestCase):
             self.assertIn("gone", pending["reason"])
             self.assertEqual(pending["number"], 1)
         row, = self.status(reviews=True, iid=1)
-        self.assertEqual(row["agent"]["state"], "retry")
-        self.assertEqual(row["agent"]["last_error"], "missing_thread")
+        self.assertEqual(row["review"]["state"], "retry")
+        self.assertEqual(row["review"]["last_error"], "missing_thread")
         self.assertEqual(row["history"][0]["detail"], pending["reason"])
         self.assertEqual(row["history"][0]["result"], "interrupted")
         self.lab.items[1]["discussions"].append(dict(id="gone", status="open", notes=[note(42, 1)]))

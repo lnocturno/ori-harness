@@ -75,8 +75,8 @@ def summarize(state, item, entry, data, reference, approved):
         iid=item["iid"], reference=reference,
         title=item["title"], web_url=item["web_url"], author=item["author"], mine=mine,
         draft=item["draft"], version=item["version"], reviewed_version=reviewed,
-        agent=dict(state=phase, stage=None, open=agent, since=since, reason=item["reason"]),
-        human=dict(approved=approved, open=human),
+        review=dict(state=phase, stage=None, open=agent, since=since, reason=item["reason"]),
+        approval=dict(approved=approved, open=human),
         rounds=state.reviewed_revisions(item["iid"]),
     )
 
@@ -97,7 +97,7 @@ def review_stage(action, plan):
 
 def progress(item, state, row, history, waiting, work):
     """Report the claim, even when it was taken manually or the dispatcher is between rounds."""
-    agent = row["agent"]
+    agent = row["review"]
     attempts = activity.current(history, row["version"])
     assignment = item.get("assignment")
     checkpoint = item.get("checkpoint")
@@ -186,13 +186,13 @@ def progress(item, state, row, history, waiting, work):
 
 def next_step(row):
     """Show one next step while retaining all blockers in their own columns."""
-    agent = row["agent"]["state"]
+    agent = row["review"]["state"]
     fix = row["autofix"]["state"]
     if row["draft"]:
         return "draft"
     if row.get("published_head"):
         return "await_review"
-    if row["human"]["open"]:
+    if row["approval"]["open"]:
         return "reply"
     if fix in ("prepared", "interrupted") or agent in ("unknown", "error"):
         return "inspect"
@@ -200,7 +200,7 @@ def next_step(row):
         return "rebasing" if row["needs_rebase"] else "fixing"
     if agent == "running":
         return "reviewing"
-    if agent == "waiting" and row["agent"]["stage"] == "autofix":
+    if agent == "waiting" and row["review"]["stage"] == "autofix":
         return "await_fix"
     if fix == "wait_review":
         return "await_review"
@@ -210,7 +210,7 @@ def next_step(row):
         return "inspect"
 
     # No automatic repair is outstanding. Stale head checks cannot demand a fix.
-    findings = agent == "findings" or (agent in ("clean", "disabled") and row["agent"]["open"])
+    findings = agent == "findings" or (agent in ("clean", "disabled") and row["review"]["open"])
     if row["needs_rebase"] or stacks.failed_ci(row) or findings:
         if fix == "no_changes":
             return "inspect"
@@ -226,9 +226,9 @@ def next_step(row):
     for checks in (head, merge):
         if checks and checks["state"] != "passed":
             return "await_ci" if checks["state"] in ("pending", "running") else "inspect"
-    if row["human"]["approved"] is None:
+    if row["approval"]["approved"] is None:
         return "inspect"
-    return "merge" if row["human"]["approved"] else "await_approval"
+    return "merge" if row["approval"]["approved"] else "await_approval"
 
 
 PRIORITY = (
@@ -241,7 +241,7 @@ PRIORITY = (
 
 
 def request_order(row):
-    since = row["agent"]["since"]
+    since = row["review"]["since"]
     return PRIORITY.index(row["next"]), since is None, since, -row["iid"]
 
 
@@ -281,9 +281,9 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
             since = item.get("observed_since", {}).get("revision")
             row = dict(item, mine=own, version=None, reviewed_version=None,
                        rounds=state.reviewed_revisions(item["iid"]),
-                       agent=dict(state="error", open=None, since=since,
+                       review=dict(state="error", open=None, since=since,
                                   stage=None, reason="error"),
-                       human=dict(approved=None, open=None))
+                       approval=dict(approved=None, open=None))
         else:
             row = summarize(state, item, entry, data, ref, item["approved"])
         row["created_at"] = timestamp(item.get("created_at"))
@@ -291,7 +291,7 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
         published = activity.unobserved_publication(
             attempts_by_member[iid], version, data.get("observed_at"))
         if published:
-            row.update(published_head=published, human=dict(approved=None, open=None))
+            row.update(published_head=published, approval=dict(approved=None, open=None))
         queued = waiting.get((iid, version["id"])) if version else None
         progress(item, state, row, history[iid], queued, review_jobs.get(iid))
         if args.reviews:
