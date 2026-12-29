@@ -10,7 +10,7 @@ from ori.common.git import CheckBlocked, CheckError
 from ori.common.output import print_result
 
 COMMANDS = {
-    "project": "manage local project bindings",
+    "project": "inspect projects, skills and local readiness",
     "branch": "deliver or integrate a topic",
     "snapshot": "verify or recover a worktree",
     "report": "inspect worker evidence",

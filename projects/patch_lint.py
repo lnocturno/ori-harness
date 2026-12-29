@@ -89,17 +89,21 @@ class LintPlan:
     def required_tools(self):
         return (*self.tools, "uvx") if self.ruff else self.tools
 
-    def check(self, root, problems, details):
-        scripts = self.scripts + self.diff_scripts
-        check_executables(root, (script for _, script in scripts), problems)
+    @property
+    def names(self):
         names = ["git diff --check"]
         names.extend(name for name, _ in self.scripts)
         names.extend(f"{name} (diff)" for name, _ in self.diff_scripts)
         if self.ruff:
             names.append("python-ruff")
-            if self.ruff.config and not (root / self.ruff.config).is_file():
-                problems.append(f"missing Ruff configuration: {root / self.ruff.config}")
-        details.append("Configured lint: " + ", ".join(names))
+        return names
+
+    def check(self, root, problems, details):
+        scripts = self.scripts + self.diff_scripts
+        check_executables(root, (script for _, script in scripts), problems)
+        if self.ruff and self.ruff.config and not (root / self.ruff.config).is_file():
+            problems.append(f"missing Ruff configuration: {root / self.ruff.config}")
+        details.append("Configured lint: " + ", ".join(self.names))
 
     def wrappers(self, root, base):
         commands = [(name, [str(root / script)]) for name, script in self.scripts]
