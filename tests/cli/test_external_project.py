@@ -366,7 +366,11 @@ include = ["tools/cli-*"]
         (self.directory / "publish.md").touch()
         error = self.ori("project", "bind", self.directory, status=2)
         self.assertIn("review.md", error["errors"][0])
-        (self.directory / "review.md").write_text("Review the sample application.")
+        guide = self.directory / "review.md"
+        guide.write_text("   ")
+        error = self.ori("project", "bind", self.directory, status=2)
+        self.assertIn("nonempty", error["errors"][0])
+        guide.write_text("Review the sample application.")
         self.ori("project", "bind", self.directory)
         for capability in ("publish", "review"):
             result = self.ori("project", "show", "--require", capability)

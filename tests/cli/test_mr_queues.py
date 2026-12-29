@@ -358,6 +358,52 @@ review_existing = false
                 self.cli(*args, status="FAIL")
         self.forge.assert_not_called()
 
+    def test_coordinator_procedures_stay_out_of_reviewer_assignments(self):
+        repo = ("--repository", str(self.library.repo))
+        preview = self.cli("show", "1", *repo)
+        claim = self.cli("start", "1", *repo)
+        guide = Path(preview["guide"])
+        coordinator = guide.with_name("review-coordinator.md")
+        self.assertEqual(preview["coordinator_guide"], str(coordinator))
+        self.assertEqual(claim["coordinator_guide"], str(coordinator))
+        args = ("--token", claim["token"], *repo)
+        with patch("ori.mr.review.passes.changed_files", return_value=[("lib.c", "lib.c")]):
+            self.cli("plan-passes", "1", "standard", *args)
+        tasks = self.cli("tasks", "1", *args)["tasks"]
+        self.assertEqual(len(tasks), 2)
+        for task in tasks:
+            text = Path(task["prompt"]).read_text()
+            self.assertTrue(text.startswith(guide.read_text().strip()))
+            assignment = task["dispatch"]["message"] + "\n" + text
+            self.assertNotIn(str(coordinator), assignment)
+            self.assertNotIn(coordinator.read_text().strip(), assignment)
+
+    def test_reacquire_keeps_review_inputs_but_a_fresh_plan_starts_clean(self):
+        repo = ("--repository", str(self.library.repo))
+        first = self.cli("start", "1", *repo)
+        token = first["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("lib.c", "lib.c")]):
+            self.cli("plan-passes", "1", "standard", "--token", token, *repo)
+        inputs = dict(instructions="Check reads.\nReport only regressions.",
+                      intent="Read the stored format.")
+        with patch.object(sys, "stdin", io.StringIO(json.dumps(inputs))):
+            self.cli("tasks", "1", "--input-stdin", "--token", token, *repo)
+        self.cli("release", "1", token, *repo)
+        resumed = self.cli("start", "1", *repo)
+        self.assertNotEqual(token, resumed["token"])
+        self.assertEqual(resumed["review_plan"]["brief"], inputs)
+        tasks = self.cli("tasks", "1", "--token", resumed["token"], *repo)
+        for task in tasks["tasks"]:
+            text = Path(task["prompt"]).read_text()
+            self.assertIn(Path(first["guide"]).read_text().strip(), text)
+            self.assertIn(inputs["instructions"], text)
+            self.assertIn(inputs["intent"], text)
+            self.assertNotIn(token, text)
+            self.assertNotIn(resumed["token"], text)
+        self.cli("release", "1", resumed["token"], *repo)
+        again = self.cli("start", "1", "--again", "--version", str(first["version"]["id"]), *repo)
+        self.assertNotIn("brief", again["review_plan"])
+
     def test_role_files_and_summary_refresh_are_bound_to_the_claim(self):
         repo = ("--repository", str(self.app.repo))
         thread = dict(id="old", status="resolved", notes=[
@@ -379,9 +425,17 @@ review_existing = false
             result = self.cli("tasks", "1", "--input-stdin", *args)
         self.assertEqual(result["assigned_paths"]["kernel"], ["prod.c", "mixed.c"])
         self.assertEqual(result["assigned_paths"]["tests"], ["tests/check.c", "mixed.c"])
-        self.assertEqual(len(result["tasks"]), 3)
+        self.assertEqual(result["assigned_paths"]["code"], result["assigned_paths"]["kernel"])
+        self.assertCountEqual([t["role"] for t in result["tasks"]], ["code", "tests", "kernel"])
         for task in result["tasks"]:
+            message = task["dispatch"]["message"]
+            self.assertIn("app !1", message)
+            self.assertIn(task["role"], message)
+            self.assertIn(task["prompt"], message)
+            self.assertNotIn(token, message)
             text = Path(task["prompt"]).read_text()
+            self.assertTrue(text.startswith("# app review fixture\n\n## Your responsibility"))
+            self.assertEqual(text.count("app review fixture"), 1)
             self.assertIn("Deferred wraparound.", text)
             self.assertIn("Only regressions.", text)
             self.assertNotIn("private explanation", text)
