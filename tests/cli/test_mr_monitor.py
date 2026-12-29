@@ -320,7 +320,7 @@ class ReviewNoteTest(unittest.TestCase):
         passes["rechecked"] = {"a": "unchanged"}
         self.assertEqual(mr_passes.completeness(passes), "complete")
 
-    def test_delta_counts_only_its_receipts_and_lists_each_open_thread_once(self):
+    def test_delta_leaves_counts_to_findings_and_lists_each_open_thread_once(self):
         passes = dict(required=["threads", "delta"], paths=["a"], thread_ids=["old"], results={
             "threads": dict(thread_verdicts={"old": dict(status="unchanged")}),
             "delta": dict(coverage=dict(reviewed=["a"])),
@@ -342,7 +342,7 @@ class ReviewNoteTest(unittest.TestCase):
             pending={"threads": "running"},
         )
         self.assertIn("🟡 In progress", note)
-        self.assertIn("| Delta | ✅ Changes reviewed · 1 published |", note)
+        self.assertIn("| Delta | ✅ Changes reviewed |", note)
         self.assertIn("| Findings | 2 published this revision · 3 open · ", note)
         for url in ("old-root", "delta-root", "previous-root"):
             self.assertEqual(note.count(f"]({url})"), 1)

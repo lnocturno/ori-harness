@@ -2,7 +2,15 @@
 
 from ori.mr.model import LINEAGE, older
 
+FINISHED = ("clean", "findings", "partial")
 THREAD_LIMIT = 4
+
+
+def outcome(*, partial, opened):
+    """Classify a finished review separately from its coverage."""
+    if partial:
+        return "partial"
+    return "findings" if opened else "clean"
 
 
 def can_review_incrementally(last, item):

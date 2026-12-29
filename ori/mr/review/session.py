@@ -533,6 +533,11 @@ class Review(Claims):
                            completeness=mr_passes.completeness(passes),
                            published=len(published),
                            resolved=len(set(plan.get("resolved", []))))
+            if not item["missing_agent_threads"]:
+                summary["outcome"] = mr_plan.outcome(
+                    partial=summary["completeness"] == "partial",
+                    opened=bool(item["outstanding_agent_threads"]),
+                )
             if files:
                 summary.update(reviewed=files["reviewed"], total=files["total"])
             if item["missing_agent_threads"]:
@@ -543,6 +548,7 @@ class Review(Claims):
             "iid": iid,
             "reviewed": item["version"],
             "completeness": summary["completeness"],
+            "outcome": summary.get("outcome"),
             **mr_passes.coverage_summary(passes),
             "completion_note_id": note_id,
             "outstanding_agent_threads": item["outstanding_agent_threads"],

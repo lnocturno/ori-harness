@@ -34,6 +34,8 @@ def signature(models):
 
 def signed_finding(body):
     """Recognize a standalone Codex footer, including findings outside the journal."""
+    if "<!-- ori-mr-report:" in body or "<!-- ori-mr-archived -->" in body:
+        return False
     for line in body.splitlines():
         if line.startswith("<!-- ori-mr-finding:") and line.endswith(" -->"):
             return True

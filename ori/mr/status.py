@@ -15,7 +15,7 @@ from ori.mr.dispatcher import plan, queue
 from ori.mr.observations import needs_rebase
 from ori.mr.review import plan as review_plan
 from ori.mr.review.passes import incomplete_roles
-from ori.mr.threads import missing_reason
+from ori.mr.threads import agent_finding, missing_reason
 
 
 def open_threads(item, user_id):
@@ -23,16 +23,14 @@ def open_threads(item, user_id):
     for thread in item["discussions"]:
         if thread["status"] != "open":
             continue
-        root = thread["notes"][0]
-        if (root["author"]["id"] == user_id
-                and (thread.get("agent_created") or thread["signed"])):
+        if agent_finding(thread, user_id):
             agent += 1
         else:
             human += 1
     return agent, human
 
 
-def agent_state(item, enabled):
+def agent_state(item, enabled, opened):
     """Coverage and outstanding discussions are independent."""
     reason = item["reason"]
     assignment = item["assignment"]
@@ -48,7 +46,9 @@ def agent_state(item, enabled):
         return "running", assignment["started_at"]
     if reason in ("syncing", "reviewed"):
         checkpoint = item["checkpoint"]
-        state = "syncing" if reason == "syncing" else checkpoint["completeness"]
+        state = "syncing" if reason == "syncing" else review_plan.outcome(
+            partial=checkpoint["completeness"] == "partial", opened=bool(opened),
+        )
         return state, int(checkpoint.get("reviewed_at", 0)) or None
     if not enabled or not item["review_needed"]:
         return "disabled", since
@@ -68,7 +68,7 @@ def summarize(state, item, entry, data, reference, approved):
     mine = item["author"]["id"] == user_id
     agent, human = open_threads(item, user_id)
     enabled = plan.monitored(entry, mine)
-    phase, since = agent_state(item, enabled)
+    phase, since = agent_state(item, enabled, agent)
     last = item["checkpoint"]
     reviewed = last["version"] if last and last["kind"] == "reviewed" else None
     return dict(
@@ -123,7 +123,8 @@ def progress(item, state, row, history, waiting, work):
     if checkpoint and agent.get("current", True):
         if agent["action"] == "incremental_review":
             agent["previous_roles"] = mr_journal.full_review_roles(checkpoint)
-        elif agent["action"] == "follow_up" or agent["state"] in ("complete", "partial", "syncing"):
+        elif (agent["action"] == "follow_up"
+              or agent["state"] in (*review_plan.FINISHED, "syncing")):
             passes = checkpoint["passes"] or {}
             agent["previous_roles"] = checkpoint.get("full_review_roles", [])
     interruptions = passes.get("interruptions", {})
@@ -170,7 +171,7 @@ def progress(item, state, row, history, waiting, work):
                 agent["stage"] = "threads"
         elif waiting and agent["since"] is None:
             agent["since"] = waiting["since"]
-    elif agent["state"] in ("complete", "partial") and last.get("result") == "completed":
+    elif agent["state"] in review_plan.FINISHED and last.get("result") == "completed":
         agent["since"] = max(last["ended"] or 0, agent["since"] or 0) or None
 
 
@@ -198,14 +199,14 @@ def next_step(row):
         return "inspect"
 
     # No automatic repair is outstanding. Stale head checks cannot demand a fix.
-    findings = agent in ("complete", "disabled") and row["agent"]["open"]
+    findings = agent == "findings" or (agent in ("clean", "disabled") and row["agent"]["open"])
     if row["needs_rebase"] or stacks.failed_ci(row) or findings:
         if fix == "no_changes":
             return "inspect"
         return "rebase" if row["needs_rebase"] else "fix"
     if agent == "disabled":
         return "manual_review"
-    if agent != "complete":
+    if agent != "clean":
         return "await_review"
 
     head, merge = row["ci"], row["synthetic_ci"]
