@@ -611,6 +611,12 @@ In full reviews, `code`, `tests` and the optional `kernel` pass run in
 parallel before `series`. A Markdown-only diff assigns just `tests` before
 `series`. Saved plans keep their original role and candidate IDs.
 
+If one of `code` or `kernel` is [interrupted](../skills/ori-mr-review/SKILL.md#interrupted-reviews)
+and both other reports are saved, the coordinator can still run `series`.
+Its brief identifies the missing role and includes the available candidates.
+Recording `series` returns `stop` for this claim. The next claim retries the
+missing role.
+
 For a full review, the plan includes all paths in the pinned diff. Submit each
 reviewer's file report under `coverage`, for example
 `{"reviewed":["file.c"],"skipped":{"file.h":"missing context"}}`.
