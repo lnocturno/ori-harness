@@ -19,6 +19,10 @@ def state_file():
     return state.resolve() / "ori-mr-monitor/reviews.sqlite3"
 
 
+def task_root(parent):
+    return parent / "review-tasks"
+
+
 @contextmanager
 def reader(path=None):
     """Read one consistent view without replaying observations or acquiring MR locks."""

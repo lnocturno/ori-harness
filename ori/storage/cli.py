@@ -2,6 +2,7 @@
 
 import stat
 
+from ori.audit import records
 from ori.check.history import report_root, report_runs
 from ori.delegate.jobs import job_root
 from ori.journal import store as journal
@@ -25,9 +26,9 @@ def stores():
     yield "Databases", "Dispatcher", dispatcher.path()
     yield "Databases", "MR chats", chats.database()
     yield "Cache", "MR inventory", inventory.cache_path()
-    yield "Workspaces", "Audit runs", projects.parent / "audit/runs"
+    yield "Workspaces", "Audit runs", records.run_root()
     yield "Workspaces", "Delegation", job_root()
-    yield "Workspaces", "Review tasks", reviews.parent / "review-tasks"
+    yield "Workspaces", "Review tasks", state.task_root(reviews.parent)
 
 
 def allocated(path, seen):

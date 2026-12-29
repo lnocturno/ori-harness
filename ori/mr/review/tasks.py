@@ -9,7 +9,7 @@ from pathlib import Path
 from ori.agents.execution import write_prompt
 from ori.mr.model import digest
 from ori.mr.review import candidates, passes, plan
-from ori.mr.state import mr_write
+from ori.mr.state import mr_write, task_root
 from ori.mr.threads import discussion_evidence
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -176,8 +176,7 @@ def brief(role, item, active, context, known, previous):
 
 def directory(review, iid, token):
     if review.state.lock_dir:
-        return (review.state.lock_dir.parent / "review-tasks"
-                / digest([review.scope, iid, token]))
+        return task_root(review.state.lock_dir.parent) / digest([review.scope, iid, token])
     raise ValueError("review tasks need a persistent journal")
 
 
