@@ -30,8 +30,12 @@ def checkout(args, *, cwd=None):
     if entry is None:
         raise CheckError(f"unregistered project: {args.project}")
     path = entry.checkout()
+    check_binding(path, args.project)
+    return path
+
+
+def check_binding(path, name):
     # Standalone audit registrations have no adapter. Never borrow another binding.
     bound = projects.binding(path)
-    if bound is not None and bound != args.project:
-        raise CheckError(f"{path} is bound to {bound}, expected {args.project}")
-    return path
+    if bound is not None and bound != name:
+        raise CheckError(f"{path} is bound to {bound}, expected {name}")

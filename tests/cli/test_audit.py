@@ -112,6 +112,10 @@ class Audit(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "base")
         self.base = self.git("rev-parse", "HEAD")
+        projects.register("app", self.repo)
+
+    def empty_registry(self):
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home / "empty")))
 
     def git(self, *args):
         return git(self.repo, *args).stdout.strip()
@@ -847,7 +851,7 @@ class Audit(unittest.TestCase):
         git(harness, "commit", "-qm", "h")
         (harness / "script").write_text("dirty")
         if register:
-            self.call("register", "ori-harness", str(harness), repo=self.home)
+            projects.register("ori-harness", harness)
         return harness
 
     def audit_file(self, name, path):
@@ -902,9 +906,9 @@ class Audit(unittest.TestCase):
         job = self.fix(*NATIVE)
         copy = self.home / "fork"
         self.git("clone", "-q", str(self.repo), str(copy))
-        self.assertEqual(self.call("projects", repo=copy)["app"]["path"], str(self.repo))
-        self.call("register", "app", str(copy))
-        self.assertEqual(self.call("projects")["app"]["path"], str(copy))
+        self.assertEqual(projects.registry()["app"]["path"], str(self.repo))
+        projects.register("app", copy)
+        self.assertEqual(projects.registry()["app"]["path"], str(copy))
         self.assertEqual(self.findings()[0]["id"], "F-0001")
         work = Path(job["passes"]["native"]["task"]["workspace"])
         (work / TEST).write_text("prepared")
@@ -917,57 +921,65 @@ class Audit(unittest.TestCase):
         job = self.fix(*NATIVE)
         copy = self.home / "fork"
         self.git("clone", "-q", str(self.repo), str(copy))
-        self.call("register", "app", str(copy))
+        projects.register("app", copy)
         done = self.close(job)
         self.assertEqual(done["findings"][0]["action"], "base-changed")
         self.assertEqual(len(self.findings()[0]["notes"]), 2)
 
     def test_bundled_markers_do_not_register_a_checkout(self):
+        self.empty_registry()
         harness = self.harness(register=False)
-        self.assertEqual(self.call("projects", repo=self.home), {})
-        self.assertEqual(self.call("projects", repo=harness), {})
+        self.assertEqual(projects.registry(), {})
         with self.assertRaisesRegex(CheckError, "--project"):
             self.call("plan", *TASK, repo=harness)
-        self.assertEqual(self.call("projects", repo=self.home), {})
+        self.assertEqual(projects.registry(), {})
 
     def test_registered_harness_does_not_register_a_sibling_app(self):
+        self.empty_registry()
         harness = self.harness()
         self.assertEqual(
-            self.call("projects", repo=self.home),
+            projects.registry(),
             {"ori-harness": dict(path=str(harness), ref="main")},
         )
         self.assertEqual(self.findings("--all", repo=self.home), [])
-        with self.assertRaisesRegex(CheckError, "ori audit register app PATH"):
+        with self.assertRaisesRegex(CheckError, "ori project register app PATH"):
             self.call("plan", *TASK, "--project", "app", repo=harness)
         with self.assertRaisesRegex(CheckError, "--project"):
             self.call("plan", *TASK, repo=self.home)
         custom = self.call("plan", "--project", "ori-harness", "--prompt", "Check", repo=harness)
         self.assertEqual(custom["context"], {})
         self.call("plan", "--project", "ori-harness", "--prompt", "Check")
-        self.assertNotIn("app", self.call("projects", repo=self.home))
+        self.assertNotIn("app", projects.registry())
         explicit = self.call("plan", *TASK, "--project", "ori-harness")
         self.assertEqual(explicit["context"], {})
         self.assertEqual(self.call("plan", *TASK, repo=harness), explicit)
-        self.assertNotIn("app", self.call("projects", repo=self.home))
+        self.assertNotIn("app", projects.registry())
         self.assertEqual(self.call("plan", "--prompt", "Check", repo=harness), custom)
-        self.assertEqual(self.call("plan", *TASK)["base"], self.base)
+        with self.assertRaisesRegex(CheckError, "unregistered project: app"):
+            self.call("plan", *TASK)
+        self.assertNotIn("app", projects.registry())
 
     def test_register_first_keeps_a_custom_branch_and_respects_explicit_bindings(self):
+        self.empty_registry()
         self.git("branch", "release")
         self.git("config", "--unset", "harness.projectDir")
         self.git("config", "harness.project", "other")
-        self.assertNotIn("app", self.call("projects"))
-        initial = self.call("register", "other", str(self.repo), "--ref", "release")
+        self.assertNotIn("app", projects.registry())
+        projects.register("other", self.repo, "release")
+        initial = projects.registry()
         self.assertNotIn("app", initial)
         self.git("config", "--unset", "harness.project")
-        self.assertEqual(self.call("projects"), initial)
-        self.assertEqual(self.call("register", "other", str(self.repo)), initial)
+        self.assertEqual(projects.registry(), initial)
+        projects.register("other", self.repo)
+        self.assertEqual(projects.registry(), initial)
         plan = self.call("plan", "--project", "other", "--prompt", "Check")
         self.assertEqual(plan["ref"], "release")
         self.assertEqual(self.call("plan", "--prompt", "Check"), plan)
 
     def test_first_explicit_registration_uses_the_bound_branch(self):
-        registered = self.call("register", "app", str(self.repo), repo=self.home)
+        self.empty_registry()
+        projects.register("app", self.repo)
+        registered = projects.registry()
         self.assertEqual(registered["app"], dict(path=str(self.repo), ref="develop"))
 
     def test_registered_ref_is_a_branch_even_when_a_tag_has_the_same_name(self):
@@ -975,8 +987,8 @@ class Audit(unittest.TestCase):
         self.git("tag", "main")
         self.git("switch", "-qc", "stable")
         self.git("commit", "--allow-empty", "-qm", "advance stable")
-        self.call("register", "library", str(self.repo), "--ref", "stable")
-        args = ("plan", "--project", "library", "--prompt", "Check flow")
+        projects.register("app", self.repo, "stable")
+        args = ("plan", "--project", "app", "--prompt", "Check flow")
         head = self.git("rev-parse", "HEAD")
         self.assertEqual(self.call(*args)["base"], head)
         self.assertEqual(self.call(*args, "--ref", "stable")["base"], head)
@@ -1005,6 +1017,7 @@ class Audit(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "library base")
         base = self.git("rev-parse", "main")
+        projects.register("lib", self.repo)
         self.assertEqual(self.call("plan", "--prompt", "Check the codec")["base"], base)
         plan = self.call("plan", *TASK, "--project", "lib", repo=app)
         self.assertNotIn("profile", plan)
@@ -1059,7 +1072,7 @@ class Audit(unittest.TestCase):
             cwd=task, check=True, capture_output=True,
             env=dict(os.environ, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / "config")),
         )
-        self.assertEqual(self.call("projects", repo=self.home)["driver"],
+        self.assertEqual(projects.registry()["driver"],
                          dict(path=str(self.repo), ref="master"))
         return task
 
@@ -1125,13 +1138,15 @@ class Audit(unittest.TestCase):
             projects.require_export("alias", self.repo, self.git("rev-parse", "HEAD"))
 
     def test_custom_audit_triage_and_repair_without_app(self):
+        self.empty_registry()
         self.repo.rename(self.home / "unused")
         harness = self.harness()
         self.repo = self.home / "library"
         git(harness, "clone", "-q", str(harness), str(self.repo))
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.com")
-        registered = self.call("register", "library", str(self.repo), repo=self.home)
+        projects.register("library", self.repo)
+        registered = projects.registry()
         self.assertEqual(set(registered), {"ori-harness", "library"})
         self.assertEqual(registered["library"]["ref"], "main")
         job = self.call("run", "--project", "library", "--prompt", "Check flow", *NATIVE)
@@ -1145,14 +1160,14 @@ class Audit(unittest.TestCase):
         self.assertEqual(done["branch"], "audit-library-" + fix["id"])
         self.assertEqual(self.git("show", done["branch"] + ":script"), "repaired")
         self.assertEqual(self.git("show", "main:script"), "committed")
-        self.assertEqual(self.call("projects"), registered)
+        self.assertEqual(projects.registry(), registered)
 
     def test_registered_custom_target_and_branch(self):
         with self.assertRaisesRegex(CheckError, "unregistered"):
             self.call("plan", "--project", "other", "--prompt", "Check flow")
         clone = self.home / "other"
         self.git("clone", "-q", str(self.repo), str(clone))
-        self.call("register", "other", str(clone), "--ref", "develop")
+        projects.register("other", clone, "develop")
         job = self.call("run", "--project", "other", "--prompt", "Check flow", *NATIVE)
         self.approve(self.audit_reply(job, [issue(TEST)]))
         plan = self.call("plan", "F-0001", fix=True)
@@ -1200,7 +1215,7 @@ class Audit(unittest.TestCase):
             self.assertNotEqual(jobs[0]["folder"], jobs[1]["folder"])
             done = list(pool.map(finish, jobs, (self.repo, linked)))
         self.assertTrue(all(x["status"] == "completed" for x in done))
-        self.assertEqual(self.call("projects")["app"]["path"], str(self.repo))
+        self.assertEqual(projects.registry()["app"]["path"], str(self.repo))
         self.assertEqual(len(self.discoveries()), 3)
         self.assertEqual(len(self.discoveries(TEST)[0]["notes"]), 2)
 
@@ -1217,7 +1232,6 @@ class Audit(unittest.TestCase):
 
     def test_audit_markers_are_checked_on_each_pinned_revision(self):
         self.harness()
-        self.call("projects")
         self.git("rm", "-q", BUILD)
         self.git("commit", "-qm", "drop marker")
         # A dirty working tree cannot add a missing marker to the pinned snapshot.

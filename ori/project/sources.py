@@ -8,10 +8,11 @@ from ori.check.snapshot import reject_private_inputs
 from ori.common.git import git, main_checkout
 from ori.common.task_tree import require
 from ori.project import registry as project_registry
+from ori.project.selection import check_binding
 
 
 def repository(repos, name):
-    require(name in repos, f"unregistered project: {name}. Run ori audit register {name} PATH")
+    require(name in repos, f"unregistered project: {name}. Run ori project register {name} PATH")
     return Path(repos[name]["path"])
 
 
@@ -82,33 +83,24 @@ def registry():
     return result
 
 
-def discover(caller, repos, requested=None, *, register=True):
-    """Resolve the current checkout without guessing another project's location."""
-    if requested in repos:
+def discover(caller, repos, requested=None):
+    """Identify a project without modifying the registry."""
+    if requested is not None:
         return requested
-    result = git(caller, "rev-parse", "--show-toplevel", check=False)
-    if result.returncode:
-        return requested
-    main = str(main_checkout(caller))
+    if git(caller, "rev-parse", "--show-toplevel", check=False).returncode:
+        return None
+    main = main_checkout(caller)
     for name, entry in repos.items():
-        if entry["path"] == main:
-            return requested or name
-    project = bundled.declared_project(Path(main))
-    if not project or not project.audit_files or (requested and requested != project.name):
-        return requested
-    # A submodule can select the project but cannot stand in for its integration branch.
-    if not register or project.name in repos or git(
-        caller, "rev-parse", "--show-superproject-working-tree"
-    ).stdout.strip():
-        return project.name
-    project_registry.register(project.name, Path(main), project.base_branch)
-    repos.update(registry())
-    return project.name
+        if Path(entry["path"]).resolve() == main:
+            check_binding(main, name)
+            return name
+    return bundled.binding(main)
 
 
-def register(name, path, branch):
+def register(name, path, branch=None):
     require(re.fullmatch(r"[a-z][a-z0-9-]*", name), "invalid project name")
     path = main_checkout(path.expanduser())
+    check_binding(path, name)
     ref = branch or registry().get(name, {}).get("ref")
     if not ref:
         project = project_description(name, path)
@@ -119,3 +111,4 @@ def register(name, path, branch):
     )
     git(path, "--no-lazy-fetch", "rev-parse", "--verify", "refs/heads/" + ref + "^{commit}")
     project_registry.register(name, path, ref, replace=True)
+    return dict(status="PASS", project=name, repository=str(path), ref=ref)

@@ -108,7 +108,7 @@ def query(cwd, args):
     by_id = args.selectors and all(isinstance(journal.selector(s), int) for s in args.selectors)
     project = args.project
     if not (project or args.all or args.run or by_id):
-        project = projects.discover(cwd, projects.registry(), register=False)
+        project = projects.discover(cwd, projects.registry())
     bounds = window(args) if args.page is not None or args.limit is not None else None
     result = journal.select(
         journal.directory(), args.selectors, project=project, closed=args.closed,

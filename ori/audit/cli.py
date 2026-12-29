@@ -97,12 +97,6 @@ def commands(parser, kind):
     submit = actions.add_parser("submit")
     submit.add_argument("id")
     execution.submission(submit)
-    if kind == "audit":
-        actions.add_parser("projects", help="list registered projects and local paths")
-        register = actions.add_parser("register", help="register or relocate a project")
-        register.add_argument("name")
-        register.add_argument("path", type=Path)
-        register.add_argument("--ref", help="default local branch")
     return actions
 
 
@@ -188,17 +182,8 @@ def dispatch(repo, args, stdin):
         execution.configure(args, args.kind)
     root = journal.directory()
     run_dir = records.run_root()
-    if not run_dir.is_dir():
-        run_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        run_dir.mkdir(mode=0o700, exist_ok=True)
-    if args.action == "register":
-        projects.register(args.name, args.path, args.ref)
-        return projects.registry()
-    repos = projects.registry()
-    if args.action == "projects":
-        projects.discover(repo, repos)
-        return repos
     if args.action in ("plan", "run"):
+        repos = projects.registry()
         require(not (getattr(args, "all", False) and args.project), "choose --all or --project")
         if args.project or needs_project(args):
             args.project = projects.discover(repo, repos, args.project)
@@ -244,7 +229,8 @@ def dispatch(repo, args, stdin):
         names = {name for part in parts for name in (part["repository"], *part["context"])}
         plan["projects"] = {name: repos[name] for name in sorted(names)}
         folder = run_dir / identity
-        folder.mkdir(mode=0o700, parents=True)
+        run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder.mkdir(mode=0o700)
         if args.kind == "audit":
             known = plan.pop("known")
             plan["known_ids"] = [item["id"] for item in known]

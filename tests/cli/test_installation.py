@@ -353,22 +353,15 @@ executables = ["run"]
         row = self.ori("project", "doctor", ".", cwd=other)["projects"]["sample"]
         self.assertEqual(row["project_dir"], str(external))
 
-    def test_setup_adds_app_to_a_standalone_journal_only_once(self):
-        def audit(*args):
-            return json.loads(subprocess.check_output(
-                [self.harness / "bin/ori", "audit", *args], cwd=self.home, env=self.env
-            ))
-
-        before = audit("projects")
-        self.assertEqual(before, {})
+    def test_setup_preserves_the_registered_branch(self):
+        self.assertEqual(self.ori("project", "config")["projects"], {})
         self.cli("setup").check_returncode()
-        expected = dict(before, app=dict(path=str(self.app), ref="develop"))
-        self.assertEqual(audit("projects"), expected)
+        self.assertEqual(self.ori("project", "config", "app")["ref"], "develop")
         self.git("-C", self.app, "branch", "stable")
-        saved = audit("register", "app", self.worktree, "--ref", "stable")
+        saved = self.ori("project", "register", "app", self.worktree, "--ref", "stable")
+        self.assertEqual(saved["repository"], str(self.app))
         self.cli("setup").check_returncode()
-        self.assertEqual(audit("projects"), saved)
-        self.assertEqual(saved["app"]["ref"], "stable")
+        self.assertEqual(self.ori("project", "config", "app")["ref"], "stable")
 
     def test_setup_from_linked_worktree_preserves_existing_tools(self):
         other = self.bin / "standalone-tool"
@@ -377,10 +370,9 @@ executables = ["run"]
         user_edit.write_text("pending")
         self.cli("setup", "--branch-prefix", "user/team").check_returncode()
         self.cli("setup").check_returncode()
-        registry = json.loads(subprocess.check_output(
-            [self.bin / "ori", "audit", "projects"], cwd=self.home, env=self.env
-        ))
-        self.assertEqual(registry["app"], dict(path=str(self.app), ref="develop"))
+        registry = self.ori("project", "config")["projects"]
+        self.assertEqual(registry["app"]["repository"], str(self.app))
+        self.assertEqual(registry["app"]["ref"], "develop")
         self.assertEqual(set(registry), {"app"})
         self.assertEqual(
             self.git("-C", self.app, "config", "--local", "harness.branchPrefix"), "user/team"
