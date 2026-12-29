@@ -136,10 +136,11 @@ and native forge references.
   against its direct parent. A dash means the branch includes the target
   tip and `?` means the comparison is unavailable.
 - **Agent** shows `Pending`, `Reviewing` or `Recheck` while work is outstanding.
-  Counts in parentheses include still-open threads from prior revisions.
+  The open count includes unresolved agent threads from prior revisions.
+  Narrow personal tables abbreviate the count as `● 2` for two threads.
   `Passed` requires a completed review of the current revision, its visible
   completion note and no outstanding agent findings or follow-up.
-  `Limited` means the review finished with a missing report. Next
+  `Partial` means the review ended with gaps in its checks. Next
   shows Inspect even when the remaining merge conditions are satisfied. A missing
   tracked thread stays unverified. `Disabled` means scheduling excludes
   this request. A manual review can still supply a result.
@@ -269,12 +270,13 @@ worker interruptions.
   Series, Reconcile and Follow up. Releasing means another revision still
   holds the claim. Syncing means the local review is newer than the
   conflicting discussion or completion note snapshot. The next sync
-  checks the result. Yellow **N open** means the review finished with open
-  findings. Red **Retry** indicates an interruption or a missing discussion.
-  The number in parentheses counts open findings. A separate fraction
+  checks the result. Yellow **Findings** means the review finished with open
+  findings. Orange **Partial** means the review finished with gaps. Blue
+  **Retry** indicates another attempt is due. Red **Error** marks an inventory
+  failure. **Open** counts outstanding agent threads. The fraction
   in `Retry 2/4` counts unsuccessful Threads runs on this revision.
 - **Code**, **Tests**, **Kernel**, **Series**, **Delta** and **Threads** show
-  a green ✓ for an accepted report on this revision, a red ✗ for an
+  a green ✓ for a complete report, an orange ! for gaps, a red ✗ for an
   interrupted reviewer, · for a pending report and — for an unassigned role.
   Only a terminal event from the assigned reviewer can mark that role
   interrupted. An accepted report takes precedence. A muted ✓ marks a completed pass
@@ -503,9 +505,10 @@ JSON object per finding to
 `confirm IID CANDIDATE --token TOKEN --discussion-at DIGEST --reason TEXT`
 using the top-level `discussion_at` from that inspection. This records a
 private decision. Use `publish-ready IID --token TOKEN` for delivery.
-Refresh after each
-publication. A changed inventory, outstanding rechecks or uncertain
-delivery blocks new findings.
+Refresh after each publication. A changed inventory, outstanding rechecks
+or uncertain delivery blocks new findings. If delivery returns `note_due`,
+finish the batch before calling `publish-ready` with no confirmed finding
+waiting. This writes a single report after the threads.
 
 The `finding` object contains priority, unsigned `body`, optional attribution,
 likelihood and boolean `blocker` and `test` flags. The shared formatter writes
@@ -578,7 +581,8 @@ snapshots. A new claim issues fresh keys for the remaining roles.
 `record-pass IID ROLE AGENT --token TOKEN` reads `ids` and coverage or thread
 verdicts on stdin. Include each ID returned by `add` for that assignment once,
 or an empty list. The CLI verifies these receipts and the assigned paths
-and looks up the direct child's model locally. A code report might contain
+and looks up the direct child's model locally by UUID or unique full agent
+path under the coordinator. A code report might contain
 `{"ids":["R-7"],"coverage":{"reviewed":["replica.c"]}}`. The journal provides findings
 independently, even when a reviewer never returns a coverage report.
 
@@ -665,8 +669,8 @@ After any [interruption](../skills/ori-mr-review/SKILL.md#interrupted-reviews),
 the journal retains individual observations and accepted passes. Check
 `publication_due` before dispatch. With publication authority, independently
 verified findings can be delivered before the last pass. Only a confirmed
-delivery triggers a partial status note. The next coordinator can recover a
-lost response by marker. Never infer authorization from a retry. Once the claim is released or
+delivery makes a partial status note due. The next coordinator can recover
+a lost response by marker and finish the batch before dispatch. Never infer authorization from a retry. Once the claim is released or
 expires, `start` and `next` resume an `unfinished` review of the same revision
 with its saved results and decisions. Dispatch only `ready_roles`. A pass
 that still needs a report runs from the beginning. When no roles remain
@@ -687,17 +691,18 @@ and acknowledges inspected discussions with
 `threads_at` from `show`. The claim records the review scope and previous head.
 Use `promote-full IID --token TOKEN` before expanding an incremental assignment
 to a full review. Both platforms use one Markdown table per revision
-and target. Its header shows progress or the final outcome, naming
-any missing reviews. The table identifies the revision and base, groups
-first-pass roles, shows coverage per pass and counts new and open findings.
-On a repeat, the Threads row shows verdicts or the retry count when assigned.
-A partial report requires a newly delivered finding. Completion publishes
-or edits the report even with open findings or no new findings. An
-unchanged report produces no write. The report lists verified models
-and omits internal interruption reasons.
+and target. The header distinguishes ongoing work, partial completion and
+completion. The report links open agent threads and counts actual closures,
+including cases where an acknowledged fix stays open for discussion.
+It shows retries and any remaining manual checks. File counts, private
+skip reasons and internal interruption codes stay local. The footer lists
+verified models. Completion updates the same report even with no new
+findings. An unchanged report produces no write.
 
 The checkpoint and dispatcher receipt distinguish `completeness=complete`
-from `limited`. A limited review ends automatic retries on this revision.
+from `partial`. Missing reports, explicit file skips and unverified thread
+checks make the result partial. A completed partial review ends automatic
+retries on this revision.
 New discussions can still require follow-up. The next push includes
 outstanding paths from the previous review, including a missing Delta.
 Approval stays with the human reviewer.
