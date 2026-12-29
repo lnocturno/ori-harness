@@ -12,32 +12,23 @@ from functools import partial
 from pathlib import Path
 
 from ori.agents import tasks
-from ori.audit import investigation, repair, series
-from ori.common.git import CheckError, git
+from ori.audit import investigation
+from ori.common.git import CheckError
 from ori.common.task_tree import require
-from ori.journal import query
+from ori.journal import query, repair
 from ori.journal import store as journal
 from ori.project import sources as projects
 
 from . import journal as private
 from . import records, selection, triage, workspace
 from .runner import replay
+from .workspace import read
 
 COMMANDS = {
     "audit": ["ori", "audit"],
     "triage": ["ori", "journal", "triage"],
-    "fix": ["ori", "audit", "fix"],
+    "fix": ["ori", "journal", "fix"],
 }
-
-
-def read(path):
-    return json.loads(path.read_bytes())
-
-
-def save(path, data):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
-    tmp.replace(path)
 
 
 @contextmanager
@@ -192,7 +183,7 @@ def validate_plan(plan):
         and plan.get("assignments") and "started" in plan
         and ("repository" in plan or "plans" in plan)
         and (plan["kind"] != "audit" or "triage" in plan),
-        "invalid audit plan",
+        "invalid investigation plan",
     )
 
 
@@ -227,23 +218,7 @@ def status(folder, *, reports=False, brief=False, plan=None):
         info.update(triage.summary(target, plan, info["status"], reports))
         return info
     if plan["kind"] == "fix":
-        info.update(
-            targets=len(plan["targets"]),
-            context_only=plan["context_only"],
-            selected=list(plan["versions"]),
-            findings=[],
-        )
-        if (folder / "delivery.json").exists():
-            delivery = read(folder / "delivery.json")
-            row = next(iter(rows.values()))
-            row["changes"] = delivery.pop("changes")
-            row["additional_files"] = sorted(set(row["changes"]) - set(plan["targets"]))
-            if "findings" not in delivery:
-                info["status"] = "pending"
-            info.update(delivery)
-        elif info["status"] == "completed":
-            info.update(status="undelivered", requested_branch=delivery_branch(folder, plan))
-        return info
+        return repair.summary(folder, plan, info)
     return audit_status(folder, plan, info, brief, reports)
 
 
@@ -314,47 +289,29 @@ def audit_status(folder, plan, info, brief, reports):
     return info
 
 
-def delivery_branch(folder, plan):
-    path = folder / "progress.json"
-    return read(path).get("branch", plan["branch"]) if path.is_file() else plan["branch"]
-
-
 def primary_files(target, plan):
     prefix = projects.prefix(plan)
     return {p.removeprefix(prefix) for p in read(target / "before.json") if p.startswith(prefix)}
 
 
-def observations(target, plan, *, include_prior=False):
+def observations(target, plan):
     """Recover standalone records even if a model never produced its final report."""
-    if plan["kind"] != "fix":
-        files = None
-        attempts = {row["id"] for row in read(target / "job.json").get("history", [])}
+    files = None
+    attempts = {row["id"] for row in read(target / "job.json").get("history", [])}
 
-        def validate_observation(key, item):
-            nonlocal files
-            # A concurrent resume can publish a new attempt during the directory scan.
-            if journal.text(item.get("attempt")) and item["attempt"] not in attempts:
-                attempts.update(row["id"] for row in read(target / "job.json")["history"])
-            require(journal.text(item.get("attempt")) and item["attempt"] in attempts,
-                    "unknown audit attempt")
-            if files is None:
-                files = primary_files(target, plan)
-            journal.validate_observation(item, files)
+    def validate_observation(key, item):
+        nonlocal files
+        # A concurrent resume can publish a new attempt during the directory scan.
+        if journal.text(item.get("attempt")) and item["attempt"] not in attempts:
+            attempts.update(row["id"] for row in read(target / "job.json")["history"])
+        require(journal.text(item.get("attempt")) and item["attempt"] in attempts,
+                "unknown audit attempt")
+        if files is None:
+            files = primary_files(target, plan)
+        journal.validate_observation(item, files)
 
-        rows, errors = private.checkpoints(target, validate_observation)
-        return [dict(item, checkpoint=key) for key, item in rows.items()], errors
-
-    history = read(target / "job.json")["history"]
-
-    def validate(key, item):
-        require(key in plan["versions"] and item.get("id") == key
-                and journal.text(item.get("reason")), "expected a selected finding and a reason")
-        require(any(row["id"] == item.get("attempt") for row in history),
-                "unknown repair attempt")
-
-    rows, errors = private.checkpoints(target, validate)
-    return {key: item["reason"] for key, item in rows.items()
-            if include_prior or item["attempt"] == history[-1]["id"]}, errors
+    rows, errors = private.checkpoints(target, validate_observation)
+    return [dict(item, checkpoint=key) for key, item in rows.items()], errors
 
 
 def persist(target, plan, name, job):
@@ -481,8 +438,7 @@ def run_round(repos, target, plan, name, args, stdin):
             return ""
         if assess:
             return "Continue only unfinished items from ori journal list --remaining."
-        prior, _ = observations(target, plan, include_prior=True)
-        return repair.retry_context(prior)
+        return repair.retry_context(target, plan)
 
     def collect(saved):
         if audit:
@@ -508,48 +464,6 @@ def run_round(repos, target, plan, name, args, stdin):
         submit=[*COMMANDS[plan["kind"]], "submit", plan["id"]],
         retry=retry, collect=collect, validate_report=validate,
     )
-
-
-def finish_fix(repo, folder, plan, name, args):
-    """Delivery and journal collection are independently replayable without another model call."""
-    receipt = folder / "delivery.json"
-    target = folder / name
-    work = target / "work"
-    replay = receipt.exists()
-    if replay:
-        result = read(receipt)
-    else:
-        branch = getattr(args, "branch", None)
-        if branch:
-            save(folder / "progress.json", dict(branch=branch))
-        branch = delivery_branch(folder, plan)
-        result = series.deliver(repo, work, plan, branch)
-        save(receipt, result)
-    if "findings" in result:
-        return
-    closures, errors = observations(target, plan)
-    if errors:
-        result["checkpoint_errors"] = errors
-    current = True
-    if closures:
-        project = plan["repository"]
-        current = (
-            projects.registry().get(project) == plan["projects"][project]
-            and git(
-                repo, "show-ref", "--hash", "--verify", "refs/heads/" + plan["ref"], check=False
-            ).stdout.strip()
-            == plan["base"]
-        )
-    actions = records.record(plan, plan.get("group", 1), name, closures, current=current)
-    result["findings"] = [
-        dict(id=k, action=v, executor=plan["assignments"][name]["executor"])
-        for k, v in actions.items()
-    ]
-    if replay:
-        series.recheck(repo, work, plan, result)
-    save(receipt, result)
-    if "workspace" not in result:
-        shutil.rmtree(work, ignore_errors=True)
 
 
 def advance_audit(folder, plan, args, stdin):
@@ -630,7 +544,7 @@ def advance_one(repos, folder, plan, args, stdin):
         if plan["kind"] == "fix" and job["status"] == "completed":
             repo = projects.repository(repos, plan["repository"])
             with lock(folder, wait=True):
-                finish_fix(repo, folder, plan, name, args)
+                repair.finish(repo, folder, plan, name, getattr(args, "branch", None))
         elif job["status"] == "waiting" and len(plan["assignments"]) > 1:
             print(json.dumps(dict(id=plan["id"], task=job["task"])), file=sys.stderr, flush=True)
 

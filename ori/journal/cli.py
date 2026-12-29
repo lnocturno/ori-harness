@@ -38,12 +38,14 @@ def filters(parser):
 
 def add_commands(group):
     from ori.investigation import cli, triage
+    from ori.journal import repair
 
     group.add_argument("--assignment", dest="journal_assignment", type=Path,
                        help="use the assigned private journal")
     actions = group.add_subparsers(dest="action", required=True)
 
     cli.commands(actions.add_parser("triage", help=triage.__doc__), "triage")
+    cli.commands(actions.add_parser("fix", help=repair.__doc__), "fix")
 
     def action(name, help_text):
         parser = command(actions, name, help_text, run_journal)

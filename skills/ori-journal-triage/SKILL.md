@@ -22,4 +22,4 @@ unchanged. Follow each waiting group until completion or interruption.
 Report counts by decision and priority, remaining work and skipped decisions.
 Use `status ID --reports`
 for decision details on request. Keep the triage ID for `status` and `resume`.
-Leave [repair](../ori-audit-fix/SKILL.md) to a separate request.
+Leave [repair](../ori-journal-fix/SKILL.md) to a separate request.

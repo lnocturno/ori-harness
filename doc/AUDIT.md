@@ -32,7 +32,7 @@ Audit, independent assessment and repair each start in a fresh context
 using the [native defaults](CONFIGURATION.md#executors). You can select
 Kimi separately for each workflow. The audit starts assessment once all rounds
 finish unless you request `--triage none`. Starting a repair always requires
-another request.
+another request. See [repair accepted findings](JOURNAL.md#repair-accepted-findings).
 
 ## Preview and run from a shell
 
@@ -194,45 +194,6 @@ skipped IDs, or `--reassess O-42` for an explicit second opinion.
 Mark a repeated claim with `duplicate --duplicate-of O-42` in the same selection.
 Confirming a new observation creates or links a finding. Earlier decisions
 remain in the journal and in the original assessment report.
-
-## Journal repairs
-
-[`$ori-audit-fix`](../skills/ori-audit-fix/SKILL.md) selects only accepted,
-open findings from every source. Both repair and assessment default to the
-current project. Select relative paths, `--project NAME`, `--run AUDIT_ID`, qualified
-IDs or explicitly `--all` across projects. An empty selection costs no call.
-
-Repairs default to high and normal priorities, highest first. Explicit
-finding IDs bypass this default. An explicit `--priority high`, `normal`
-or `low` restricts the whole selection, including IDs. Use `--priority all`
-to include all three levels. The same filters
-work with `ori journal list` and `show`, which default to all levels.
-
-In chat, use `$ori-audit-fix F-48` with the requested finding ID.
-For a shell run with Kimi, inspect the selection and then use the returned
-repair ID for status.
-
-```sh
-ori audit fix plan --project sample
-ori audit fix plan --project sample --priority high
-ori audit fix run --run "$AUDIT_ID" --executor kimi
-ori audit fix status "$FIX_ID" --reports
-```
-
-The editor checks `ori journal --assignment "$FILE" show` against the current registered base
-in a private checkout. It prepares its own commits. The controller transfers
-them unchanged to a new local branch per project. Checks, review, publication
-and integration are separate. Submodule findings in `context_only` stay open.
-
-**Preparing a fix leaves the finding open.** After integration, run repair
-again. Only an issue already resolved, obsolete or incorrect on the unedited
-base qualifies for `ori journal --assignment "$FILE" close F-ID --reason '...'` inside the assignment.
-The successful attempt's closures apply if the base, registration and
-finding still match. Inspect `findings` for actual outcomes.
-
-Use `--branch NAME` for one project. On a name conflict, retry delivery with
-`ori audit fix resume ID --branch FREE_NAME`. This reuses the saved commits.
-Check each group's warnings and retained workspace for undelivered work.
 
 ## Storage and recovery
 
