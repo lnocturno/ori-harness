@@ -360,6 +360,7 @@ def with_target(args, root, out, host, options, *, project, revision=None, timer
           contextlib.ExitStack() as repair):
         tmp = Path(tmp)
         source = select_source(root, args.ref, tmp / "src", revision=revision)
+        say(f"Snapshot {source.commit}")
         meta.update(
             head=source.head,
             snapshot=source.commit,
@@ -424,7 +425,6 @@ def with_target(args, root, out, host, options, *, project, revision=None, timer
                         harness_sha256=hashlib.sha256(runner.read_bytes()).hexdigest())
             dump(out / "input.json", meta)
             dump(out / "progress.json", dict(expected=expected, target=host.target, stages=[]))
-            say(f"Snapshot {meta['snapshot']} | host {host.name} | {host.target}")
             # Let the worker flush partial invocations before closing its workspace.
             with contextlib.ExitStack() as signals:
                 if threading.current_thread() is threading.main_thread():

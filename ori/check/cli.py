@@ -162,6 +162,7 @@ def prior_result(args, root, parent, revision, project, host, options):
 
 def local(args):
     from .controller import resolve_snapshot, with_target
+    from .preview import describe, source_branch, source_label
 
     timer = Timeline()
     # Pin and export only objects already present on the workstation.
@@ -170,12 +171,13 @@ def local(args):
     top = git(checkout, "rev-parse", "--show-toplevel")
     root = Path(os.fsdecode(top).strip()).resolve()
     revision = input_revision(root, args.ref)
-    project = bound_project(root, revision[0])
+    head, dirty = revision
+    project = bound_project(root, head)
     if args.project not in (None, project.name):
         raise ValueError(f"{root} is bound to {project.name}, expected {args.project}")
     if args.osak:
         project = project.for_osak()
-    base = None if args.osak else series_base(root, revision[0], project, args.base)
+    base = None if args.osak else series_base(root, head, project, args.base)
     reject_private_inputs(root, revision, project.private_paths)
     policy = project.checks.plan(project.name)
     policy.validate_selection(args.only, pending=True)
@@ -183,7 +185,6 @@ def local(args):
         with tempfile.TemporaryDirectory(prefix="ori-check-plan-") as tmp:
             source = select_source(root, args.ref, Path(tmp) / "src", revision=revision)
             project.validate_revision(source.repo, source.commit)
-            from .preview import describe
 
             meta = dict(scope=policy.coverage.scope(args.only))
             resolve_snapshot(project, source, Path(tmp), args.only, meta)
@@ -194,10 +195,13 @@ def local(args):
                 display_plan(plan)
             return 0
     args.base = base
-    parent = (args.output or report_directory(project, revision[0])).expanduser().resolve()
+    parent = (args.output or report_directory(project, head)).expanduser().resolve()
     if parent.is_relative_to(root):
         raise ValueError("report directory must be outside the tree being checked")
     host, options = run_settings(args, project)
+    label = source_label(args.ref, source_branch(root, args.ref), head, dirty=dirty)
+    target = host.name if host.name == host.target else f"{host.name}  ·  {host.target}"
+    say(f"Project  {project.name}\nSource   {label}\nHost     {target}\n")
     if args.reuse:
         saved = prior_result(args, root, parent, revision, project, host, options)
         if saved is not None:

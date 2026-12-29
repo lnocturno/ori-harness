@@ -8,6 +8,8 @@ from rich.text import Text
 from ori.ui.console import console, context, text
 from ori.ui.table import grid, grouped
 
+from .preview import revision, source_label
+
 
 def action(row):
     cell = text(row["action"])
@@ -22,26 +24,12 @@ def action(row):
     return cell
 
 
-def revision(ref, commit):
-    if ref and not commit.startswith(ref):
-        return f"{ref}  {commit[:8]}"
-    return commit[:8]
-
-
 def source_details(out, plan):
     view = Table.grid(padding=(0, 2))
     view.add_column(style="muted")
     view.add_column()
-    ref = plan["ref"]
-    if ref in (None, "HEAD"):
-        name = f"{plan['branch'] or 'detached'}  {plan['head'][:8]}"
-        if ref is None:
-            state = "clean" if plan["snapshot"] == plan["head"] else "includes local changes"
-            source = f"Worktree  {name}  ·  {state}"
-        else:
-            source = f"HEAD  {name}"
-    else:
-        source = "Revision  " + revision(ref, plan["head"])
+    source = source_label(plan["ref"], plan["branch"], plan["head"],
+                          dirty=plan["snapshot"] != plan["head"])
     view.add_row("Source", text(source, "label"))
     if "base" in plan:
         base = revision(plan["base_ref"], plan["base"])
