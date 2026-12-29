@@ -475,6 +475,15 @@ class StatusOrderTest(unittest.TestCase):
         row["human"]["open"] = 1
         self.assertEqual(mr_status.decision(row), "feedback")
 
+    def test_rebase_and_failed_checks_prevent_merge_without_requesting_manual_work(self):
+        row = dict(self.row(1, "passed", approved=True), ci=None, synthetic_ci=None,
+                   needs_rebase=False)
+        failed = dict(current=True, state="failed", commit="head", url="ci")
+        for signal in (dict(needs_rebase=True), dict(ci=failed), dict(synthetic_ci=failed)):
+            self.assertEqual(mr_status.decision(dict(row, **signal)), "wait")
+            running = dict(row, **signal, autofix=dict(idle(), state="running"))
+            self.assertEqual(mr_status.decision(running), "fixing")
+
     def test_pending_autofix_retry_defers_merge_advice(self):
         row = dict(self.row(1, "passed", approved=True), ci=None, synthetic_ci=None,
                    needs_rebase=False)
