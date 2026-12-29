@@ -92,4 +92,4 @@ def catalog(args):
             if args.name:
                 shared = []
     return dict(status="INCOMPLETE" if errors else "PASS", project=args.name,
-                skills=shared + extra, errors=errors)
+                skills=shared + extra, extended=args.extended, errors=errors)

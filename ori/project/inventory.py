@@ -71,6 +71,7 @@ def adapter(project):
     if not project:
         return dict(adapter="audit", audit_only=True)
     return dict(adapter="external" if project.directory else "bundled", forge=project.forge,
+                base_branch=project.base_branch,
                 project_dir=str(project.directory or ROOT / "projects" / project.name),
                 supports_review="review" in project.capabilities,
                 supports_autofix=supports_autofix(project))
@@ -91,10 +92,6 @@ def registered(inspect):
 def describe(name, entry):
     root, project = resolve(name, entry)
     return dict(repository=str(root), **adapter(project), **policy(name, entry, project))
-
-
-def list_projects(args):
-    return registered(describe)
 
 
 def origin(root):
