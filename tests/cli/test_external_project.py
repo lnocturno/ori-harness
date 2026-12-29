@@ -126,6 +126,71 @@ class ExternalProject(unittest.TestCase):
         self.assertEqual(result["projects"]["other"]["status"], "UNKNOWN")
         self.assertEqual(result["projects"]["sample"]["readiness"]["dev"], "READY")
 
+    def test_doctor_separates_audit_markers_from_development(self):
+        self.manifest.write_text(MANIFEST + '\n[audit]\nrequired_files = ["AUDIT.md"]\n')
+        self.command(sys.executable, self.install, "setup", "--project", self.directory)
+        row = self.ori("project", "doctor", "sample")["projects"]["sample"]
+        self.assertEqual(row["readiness"]["dev"], "READY")
+
+    def test_setup_checks_configured_primary_before_linking_skills(self):
+        self.manifest.write_text(MANIFEST + '\n[setup]\nskills = ["ori-sample"]\n')
+        skill = self.directory / "skills/ori-sample"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: ori-sample\ndescription: Sample\n---\n")
+        other = self.home / "other"
+        self.git("clone", "-q", self.repo, other)
+        self.git("remote", "set-url", "origin", "git@github.com:other/sample", cwd=other)
+        config = self.home / "config/ori-harness/config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(f'[projects.sample]\nrepository = "{self.repo}"\nref = "trunk"\n')
+        error = self.command(sys.executable, self.install, "setup", "--project", self.directory,
+                             cwd=other, status=1)
+        self.assertIn("another repository", error.stderr)
+        self.assertFalse((self.home / ".agents/skills/ori-sample").is_symlink())
+
+    def test_setup_uses_external_default_for_configured_primary(self):
+        self.git("switch", "--orphan", "main")
+        self.git("commit", "--allow-empty", "-qm", "unrelated")
+        self.git("switch", "trunk")
+        config = self.home / "config/ori-harness/config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(f'[projects.sample]\nrepository = "{self.repo}"\n')
+        self.command(sys.executable, self.install, "setup", "--project", self.directory)
+        row = self.ori("project", "doctor", "sample")["projects"]["sample"]
+        self.assertEqual((row["ref"], row["revision"]), ("trunk", self.base))
+
+    def test_first_origin_survives_removal_of_explicit_configuration(self):
+        config = self.home / "config/ori-harness/config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(f'[projects.sample]\nrepository = "{self.repo}"\nref = "trunk"\n')
+        self.command(sys.executable, self.install, "setup", "--project", self.directory)
+        self.git("remote", "add", "origin", "git@github.com:org/sample.git")
+        self.ori("project", "doctor", "sample")
+        config.unlink()
+        self.ori("project", "unbind", "sample", self.repo)
+        self.ori("project", "bind", self.directory)
+        self.ori("project", "doctor", "sample")
+
+    def test_setup_checks_retained_ref_before_relocation(self):
+        self.command(sys.executable, self.install, "setup", "--project", self.directory)
+        self.git("branch", "-m", "stable")
+        self.ori("project", "register", "sample", self.repo, "--ref", "stable")
+        self.git("switch", "--orphan", "independent")
+        (self.repo / "README.md").touch()
+        self.git("add", ".")
+        self.git("commit", "-qm", "other history")
+        moved = self.repo.rename(self.home / "moved")
+        self.command(sys.executable, self.install, "setup", "--project", self.directory, cwd=moved)
+        row = self.ori("project", "doctor", "sample", cwd=moved)["projects"]["sample"]
+        self.assertEqual((row["repository"], row["ref"]), (str(moved), "stable"))
+
+    def test_doctor_reports_changed_owner_for_bound_project(self):
+        self.git("remote", "add", "origin", "git@git.example:team/sample")
+        self.command(sys.executable, self.install, "setup", "--project", self.directory)
+        self.git("remote", "set-url", "origin", "git@git.example:other/sample")
+        result = self.ori("project", "doctor", "sample", status=1)
+        self.assertIn("another repository", str(result["projects"]["sample"]["issues"]))
+
     def test_doctor_groups_shared_failures_and_counts_blocked_projects(self):
         self.command(sys.executable, self.install, "setup", "--project", self.directory)
         other = self.home / "other"
@@ -173,6 +238,39 @@ class ExternalProject(unittest.TestCase):
         self.assertTrue(result["unregistered"])
         self.assertFalse(result["unbound"])
         self.assertEqual(self.ori("project", "doctor", cwd=self.home)["projects"], {})
+
+    def test_unbind_retains_history_and_rejects_an_unrelated_clone(self):
+        self.command(sys.executable, self.install, "setup")
+        self.ori("project", "bind", self.directory)
+        history = self.home / "state/ori/projects/sample/check"
+        history.mkdir(parents=True)
+        (history / "evidence").write_text("keep")
+        second = self.home / "second"
+        self.git("clone", "-q", self.repo, second)
+        self.ori("project", "unbind", "sample")
+        self.assertEqual(self.ori("project", "config")["projects"], {})
+
+        other = self.home / "other"
+        self.git("init", "-q", "-b", "main", other)
+        (other / "README.md").write_text("unrelated")
+        self.git("add", ".", cwd=other)
+        self.git("-c", "user.name=Test", "-c", "user.email=t@example.org",
+                 "commit", "-qm", "unrelated history", cwd=other)
+        for action, project in (("register", "sample"), ("bind", self.directory)):
+            error = self.ori("project", action, project, other, status=2)
+            self.assertIn("another repository", error["errors"][0])
+        self.manifest.write_text(MANIFEST + '\n[setup]\nskills = ["ori-sample"]\n')
+        skill = self.directory / "skills/ori-sample"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: ori-sample\ndescription: Sample\n---\n")
+        error = self.command(sys.executable, self.install, "setup", "--project", self.directory,
+                             cwd=other, status=1)
+        self.assertIn("another repository", error.stderr)
+        self.assertFalse((self.home / ".agents/skills/ori-sample").is_symlink())
+        self.assertNotIn("harness.", self.git("config", "--local", "--list", cwd=other))
+        self.ori("project", "bind", self.directory, second)
+        self.assertEqual(self.ori("project", "config", "sample")["repository"], str(second))
+        self.assertEqual((history / "evidence").read_text(), "keep")
 
     def test_unbind_one_clone_even_when_adapter_is_gone(self):
         self.command(sys.executable, self.install, "setup")
