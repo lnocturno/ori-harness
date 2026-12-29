@@ -6,9 +6,9 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from contextlib import closing
 from pathlib import Path
 
+from ori.agents import chats as agent_chats
 from ori.common.git import CheckBlocked, CheckError, git, git_predicate
 from ori.mr import chats
 from ori.mr import state as mr_journal
@@ -124,7 +124,7 @@ def read_pinned_mr(api: PublicationForge, iid, plan):
         time.sleep(1)
 
 
-def prepare(api, source, target, head=None):
+def prepare(api, local_project, source, target, head=None):
     repo = api.repo
     source, head = local_source(repo, source, target, head)
     if source == target:
@@ -143,7 +143,8 @@ def prepare(api, source, target, head=None):
     existing = source_mr(api, source, target)
     if existing and not source_tip:
         raise CheckError("the open request has no remote source branch")
-    return dict(host=api.host, project=api.project, project_id=api.project_id,
+    return dict(local_project=local_project, scope=api.scope, host=api.host,
+                project=api.project, project_id=api.project_id,
                 source=source, target=target, base=base, head=head,
                 source_tip=source_tip, target_tip=target_tip,
                 existing=existing["iid"] if existing else None)
@@ -214,8 +215,8 @@ def confirm(api, plan, request, iid, action, *, read_only=False):
         result.update(title_matches=True, description_matches=True)
     if chat := request.get("chat"):
         try:
-            chats.remember(chat, iid)
-        except (OSError, sqlite3.Error) as exc:
+            chats.remember(plan["local_project"], plan["scope"], chat, iid)
+        except (CheckError, OSError, sqlite3.Error) as exc:
             result["chat_warning"] = f"could not save the local chat link: {exc}"
     return result
 
@@ -223,7 +224,7 @@ def confirm(api, plan, request, iid, action, *, read_only=False):
 def verify(api, plan, attempt):
     saved = json.loads(attempt.read_text())
     if (saved["plan"] != plan or plan["host"] != api.host or plan["project"] != api.project
-            or plan["project_id"] != api.project_id):
+            or plan["project_id"] != api.project_id or plan["scope"] != api.scope):
         raise CheckError("publication plan or project changed")
     row = source_mr(api, plan["source"], plan["target"])
     if not row or (plan["existing"] is not None and row["iid"] != plan["existing"]):
@@ -270,9 +271,9 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
 
     repo = api.repo
     source, target, head = plan["source"], plan["target"], plan["head"]
-    current = prepare(api, source, target, head)
-    if any(plan[key] != current[key] for key in ("host", "project", "project_id", "base")):
-        raise CheckError("origin project or merge base changed")
+    current = prepare(api, plan["local_project"], source, target, head)
+    if any(plan[key] != current[key] for key in ("host", "project", "project_id", "scope", "base")):
+        raise CheckError("origin project, account or merge base changed")
     if current["existing"] != plan["existing"]:
         raise CheckError("open request changed since preparation")
     if current["target_tip"] != plan["target_tip"]:
@@ -282,8 +283,8 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
         raise CheckBlocked("remote source branch moved since preparation")
     origin = publication_origin(repo, api.matches_origin)
     verify_remote_gitlinks(repo, plan["base"], head, origin)
-    if chat := chats.publication_chat(api.scope):
-        request["chat"] = chat
+    if chat := agent_chats.current():
+        request["chat"] = dict(provider=chat.provider, thread_id=chat.thread_id)
 
     def ready(expected):
         evidence(api, plan, request)
@@ -323,8 +324,7 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
                 repo, "merge-base", "--is-ancestor", previous, head
             ):
                 raise CheckError("non-fast-forward fix requires --rewrite-from")
-            uri = mr_journal.state_file().as_uri() + "?mode=ro"
-            with closing(sqlite3.connect(uri, uri=True)) as db:
+            with mr_journal.writer(plan["local_project"]) as db:
                 Author(api, db).push(row["iid"], fix_snapshot, plan, send)
         row = ready(head)
     # After an interrupted submission, only verification may use this plan again.
@@ -353,7 +353,7 @@ def run(args):
         project, api = open_forge(selection.checkout(args), "publish")
         if args.command == "prepare":
             target = args.target if args.target is not None else project.base_branch
-            plan = prepare(api, args.source, target, args.head)
+            plan = prepare(api, project.name, args.source, target, args.head)
             return dict(status="PASS", **plan, guide=project.guide("publish"),
                         required_check=project.required_check)
 
@@ -362,6 +362,8 @@ def run(args):
             plan = json.load(stream)
             if plan["status"] != "PASS":
                 raise CheckError("expected a successful ori mr publish prepare --json plan")
+            if plan["local_project"] != project.name or plan["scope"] != api.scope:
+                raise CheckError("publication project or account changed")
             if plan["required_check"] != project.required_check:
                 raise CheckError("publication policy changed")
             attempt = args.plan.with_name(args.plan.name + ".attempt")

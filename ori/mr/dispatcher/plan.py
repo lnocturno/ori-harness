@@ -180,7 +180,7 @@ def evaluate(projects, scan_errors, *, ledger=None):
     reviews, fixes, busy, errors = [], [], set(), list(scan_errors)
     for name, entry, project, data in projects:
         try:
-            with journal.reader() as db:
+            with journal.reader(name) as db:
                 state = journal.ReviewJournal(db, data["scope"])
                 if entry.reviews and not db.execute(
                     "SELECT 1 FROM initialized WHERE scope=?", (data["scope"],)

@@ -5,7 +5,6 @@ import stat
 from ori.check.history import report_root, report_runs
 from ori.delegate.jobs import job_root
 from ori.journal import database
-from ori.mr import chats, state
 from ori.mr.dispatcher import store as dispatcher
 from ori.project import registry
 from ori.storage import paths
@@ -18,13 +17,10 @@ def add_commands(group):
 
 
 def shared_stores():
-    reviews = state.state_file()
     yield "Databases", "Projects", registry.state_file()
-    yield "Databases", "Reviews", reviews
     yield "Databases", "Dispatcher", dispatcher.path()
-    yield "Databases", "MR chats", chats.database()
     yield "Workspaces", "Delegation", job_root()
-    yield "Workspaces", "Review tasks", state.task_root(reviews.parent)
+    yield "Workspaces", "MR locks", paths.state() / "mr-locks"
 
 
 def stores(project):
@@ -35,9 +31,10 @@ def stores(project):
         if not file.is_symlink() and file.is_file():
             yield "Databases", f"Journal ({folder.name})", file
     for folder in paths.projects(project):
-        runs = folder / "runs"
-        if not runs.is_symlink() and runs.is_dir():
-            yield "Workspaces", f"Runs ({folder.name})", runs
+        for name, label in (("runs", "Runs"), ("review-tasks", "Review tasks")):
+            directory = folder / name
+            if not directory.is_symlink() and directory.is_dir():
+                yield "Workspaces", f"{label} ({folder.name})", directory
     for folder in paths.projects(project, cached=True):
         yield "Cache", f"MR inventory ({folder.name})", paths.inventory(folder.name)
 

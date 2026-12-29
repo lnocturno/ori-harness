@@ -135,7 +135,7 @@ def discover(args):
             continue
         root, project, data = result
         try:
-            with mr_journal.reader() as db:
+            with mr_journal.reader(name) as db:
                 state = mr_journal.ReviewJournal(db, data["scope"])
                 assess_requests(state, data)
                 groups = list(assignments(data))

@@ -1,8 +1,6 @@
 """Run the same branch, diff and CI changes through both review adapters."""
 
-import sqlite3
 import unittest
-from contextlib import closing
 from unittest.mock import patch
 
 from ori.common.git import CheckError
@@ -11,6 +9,7 @@ from ori.mr.model import digest
 from ori.mr.publish import read_pinned_mr, source_mr
 from ori.mr.review.plan import classify
 from ori.mr.review.session import Review
+from tests.cli.mr_database import journal
 from tests.cli.test_mr_github import MESSAGES, Fixture
 
 
@@ -124,7 +123,7 @@ class SnapshotTest(unittest.TestCase):
 
     def test_changed_merge_base_waits_for_matching_patch_and_invalidates_claim(self):
         for api in (GitLabFixture(), GitHubFixture()):
-            with closing(sqlite3.connect(":memory:")) as db:
+            with journal() as db:
                 monitor = Review(api, db, MESSAGES)
                 claim = monitor.start(1)
                 api.tip = "diverged"
@@ -154,7 +153,7 @@ class SnapshotTest(unittest.TestCase):
 
     def test_gitlab_diff_refresh_keeps_the_claim_and_completion_identity(self):
         api = GitLabFixture()
-        with closing(sqlite3.connect(":memory:")) as db:
+        with journal() as db:
             monitor = Review(api, db, MESSAGES)
             claim = monitor.start(1)
             api.tip = api.start = "advanced"

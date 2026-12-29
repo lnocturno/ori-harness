@@ -13,7 +13,7 @@ from ori.agents.execution import write_prompt
 from ori.investigation import journal as private
 from ori.mr.model import digest
 from ori.mr.review import journal, passes, plan
-from ori.mr.state import mr_write, task_root
+from ori.mr.state import mr_write
 
 ROOT = Path(__file__).resolve().parents[3]
 TEST_PATH = re.compile(
@@ -133,8 +133,11 @@ def brief(role, item, active, context, assignment, previous):
 
 
 def directory(review, iid, token):
-    if review.state.lock_dir:
-        return task_root(review.state.lock_dir.parent) / digest([review.scope, iid, token])
+    if root := review.state.directory:
+        folder = root / "review-tasks"
+        if folder.is_symlink():
+            raise ValueError("refusing linked review workspace")
+        return folder / digest([review.scope, iid, token])
     raise ValueError("review tasks need a persistent journal")
 
 
@@ -152,10 +155,18 @@ def retain_errors(review, iid, token, active):
 
 
 def cleanup(review, iid, token):
-    if token and review.state.lock_dir:
-        root = directory(review, iid, token)
-        if not any(root.glob("*.errors.json")):
-            shutil.rmtree(root, ignore_errors=True)
+    if token and review.state.directory:
+        try:
+            root = directory(review, iid, token)
+            if root.is_symlink():
+                raise ValueError("refusing linked review workspace")
+            if not any(path.name.endswith(".errors.json") for path in root.iterdir()):
+                shutil.rmtree(root)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as exc:
+            return {"cleanup_warning": str(exc)}
+    return {}
 
 
 @mr_write

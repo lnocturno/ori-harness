@@ -298,7 +298,7 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
             continue
         row.update(target_tip=item.get("target_tip"), ci=None if published else item.get("ci"),
                    synthetic_ci=None if published else item.get("synthetic_ci"))
-        chat = links.get((data["scope"], iid))
+        chat = links.get(iid)
         row["chat_url"] = chat.url if chat else None
         if not args.json:
             row["chat"] = chat
@@ -328,10 +328,9 @@ def status(args):
             raise CheckError(f"{args.project} is not monitored")
     results = list(inventory.collect(entries, refresh=args.refresh, required=bool(args.project),
                                      queue=args.reviews, local=args.watch and not args.refresh))
-    links = {} if args.reviews else chats.links()
     groups = []
     try:
-        with mr_journal.reader() as db, activity.reader() as ledger:
+        with activity.reader() as ledger:
             if args.reviews:
                 latest = activity.last_round(ledger)
                 active_workers = activity.active_workers(ledger)
@@ -347,8 +346,13 @@ def status(args):
                                  kernel_review=project.kernel_review,
                                  report_language=project.chat_language,
                                  review_language=project.review_language, **inventory.age(data))
-                    state = mr_journal.ReviewJournal(db, data["scope"])
-                    fill(group, state, data, entry, project, args, links, ledger)
+                    try:
+                        with mr_journal.reader(name) as db:
+                            state = mr_journal.ReviewJournal(db, data["scope"])
+                            links = {} if args.reviews else chats.links(db, state.scope)
+                            fill(group, state, data, entry, project, args, links, ledger)
+                    except (CheckError, sqlite3.Error, OSError, json.JSONDecodeError) as exc:
+                        group["errors"].append(f"cannot read project journal: {exc}")
     except sqlite3.Error as error:
         raise CheckBlocked(f"cannot read MR state: {error}") from error
     incomplete = any(group["errors"] for group in groups)

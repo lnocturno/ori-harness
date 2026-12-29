@@ -1,4 +1,4 @@
-"""Create the local MR journal. Only the versioned schema is supported."""
+"""Keep project journals separate and serialize writes to the same forge request."""
 
 import fcntl
 import json
@@ -8,100 +8,31 @@ from contextlib import closing, contextmanager
 from functools import wraps
 from pathlib import Path
 
-from ori.mr.model import digest, older
+from ori.common.git import CheckError
+from ori.journal import database
+from ori.mr.model import LINEAGE, digest, older
 from ori.mr.review.passes import completeness
 from ori.storage import paths
 
-SCHEMA = 8
 
-
-def state_file():
-    return paths.state() / "reviews.sqlite3"
-
-
-def task_root(parent):
-    return parent / "review-tasks"
+def writer(project):
+    """Only per-request locks may span remote calls. Each local update commits separately."""
+    return database.session(project, write=True, create=True)
 
 
 @contextmanager
-def reader(path=None):
-    """Read one consistent view without replaying observations or acquiring MR locks."""
-    path = (path or state_file()).resolve()
-    target = path.as_uri() + "?mode=ro" if path.exists() else ":memory:"
-    with closing(sqlite3.connect(target, uri=True)) as db:
-        initialize(db)
-        db.execute("PRAGMA query_only = ON")
-        db.execute("BEGIN")
-        yield db
-
-
-def initialize(db):
-    if db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA:
-        return
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version == SCHEMA:
+def reader(project):
+    """Read a consistent view without creating a project directory or any locks."""
+    with database.connect(project) as db:
+        if db is not None:
+            db.row_factory = None
+            yield db
             return
-        if version:
-            raise ValueError(f"unsupported MR journal version {version}")
-        create_tables(db)
-        db.execute(f"PRAGMA user_version={SCHEMA}")
-
-
-def create_tables(db):
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
-        raise ValueError("unversioned MR journal; keep it separate from the current journal")
-    schema = """
-    CREATE TABLE initialized (scope TEXT PRIMARY KEY);
-    CREATE TABLE checkpoints (
-        scope TEXT, iid INTEGER, kind TEXT, version TEXT, PRIMARY KEY (scope, iid)
-    );
-    CREATE TABLE agent_threads (
-        scope TEXT, iid INTEGER, discussion TEXT, root_note NOT NULL,
-        PRIMARY KEY (scope, iid, discussion)
-    );
-    CREATE TABLE thread_reviews (
-        scope TEXT, iid INTEGER, discussion TEXT, fingerprint TEXT, seen_at TEXT,
-        verdict TEXT, initial_root INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (scope, iid, discussion)
-    );
-    CREATE TABLE claims (
-        scope TEXT, iid INTEGER, token TEXT, expires INTEGER, plan TEXT NOT NULL,
-        PRIMARY KEY (scope, iid)
-    );
-    CREATE TABLE review_samples (
-        id INTEGER PRIMARY KEY, scope TEXT, iid INTEGER, version TEXT, base TEXT, head TEXT,
-        action TEXT, kind TEXT, planned INTEGER, finished INTEGER, files INTEGER, reports TEXT
-    );
-    CREATE TABLE finding_stats (
-        marker TEXT PRIMARY KEY, sample INTEGER, priority TEXT, blocker INTEGER,
-        attribution TEXT, test INTEGER, prepared INTEGER DEFAULT (unixepoch()),
-        roles TEXT, carried TEXT, verdict TEXT
-    ) WITHOUT ROWID;
-    CREATE TABLE review_entries (
-        id INTEGER PRIMARY KEY, scope TEXT NOT NULL, iid INTEGER NOT NULL,
-        sample INTEGER NOT NULL, role TEXT NOT NULL, worker TEXT, agent TEXT,
-        finding TEXT NOT NULL, created INTEGER DEFAULT (unixepoch())
-    );
-    CREATE INDEX by_request ON review_entries(scope,iid);
-    CREATE TABLE review_decisions (
-        entry INTEGER, sample INTEGER, name TEXT, decision TEXT, marker TEXT UNIQUE,
-        PRIMARY KEY (entry,sample), UNIQUE(sample,name)
-    );
-    CREATE TABLE finding_publications (
-        scope TEXT, iid INTEGER, revision TEXT, identity TEXT, payload TEXT, marker TEXT,
-        discussion TEXT, root_note, discarded INTEGER DEFAULT 0,
-        PRIMARY KEY (scope, iid, revision, identity), UNIQUE(marker)
-    );
-    CREATE TABLE followups (
-        scope TEXT, iid INTEGER, revision TEXT, threads TEXT, note_id,
-        PRIMARY KEY (scope, iid, revision)
-    );
-    """
-    for statement in schema.split(";"):
-        if statement.strip():
-            db.execute(statement)
+    with closing(sqlite3.connect(":memory:")) as db:
+        with db:
+            database.initialize(db, project)
+        db.execute("PRAGMA query_only = ON")
+        yield db
 
 
 def mr_write(operation):
@@ -110,7 +41,9 @@ def mr_write(operation):
     def run(self, iid, *args, skip_locked=False, **kwargs):
         if self.state.lock_dir is None:  # Private in-memory journal.
             return operation(self, iid, *args, **kwargs)
-        self.state.lock_dir.mkdir(exist_ok=True)
+        self.state.lock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self.state.lock_dir.is_symlink():
+            raise ValueError("refusing linked MR lock directory")
         with (self.state.lock_dir / digest([self.scope, iid])).open("a") as guard:
             if skip_locked:
                 try:
@@ -139,15 +72,42 @@ class ReviewJournal:
         self.db = db
         self.scope = scope
         path = next(row[2] for row in db.execute("PRAGMA database_list") if row[1] == "main")
-        self.path = Path(path) if path else None
-        self.lock_dir = Path(path + ".locks") if path else None
-        initialize(db)
+        self.directory = Path(path).parent if path else None
+        self.lock_dir = paths.state() / "mr-locks" if path else None
 
     def current_claim(self, iid):
         row = self.db.execute(
             "SELECT expires, plan FROM claims WHERE scope=? AND iid=?", (self.scope, iid)
         ).fetchone()
-        return (row[0], json.loads(row[1])) if row else None
+        if not row:
+            return None
+        try:
+            plan = json.loads(row[1])
+            if (plan["action"] not in ("full_review", "incremental_review", "follow_up")
+                    or "worker" not in plan or not isinstance(plan["started_at"], (int, float))
+                    or not all(plan["version"][k] for k in (*LINEAGE, "id", "base", "head"))
+                    or ("passes" in plan and (not isinstance(plan["passes"], dict)
+                                              or not isinstance(plan["passes"].get("results"),
+                                                                dict)))):
+                raise ValueError("incomplete plan")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise CheckError(f"invalid review claim for request {iid}: {exc}") from exc
+        return row[0], plan
+
+    def active_elsewhere(self, iid):
+        """Another project can hold the same remote review between MR writes."""
+        if self.directory is None:
+            return False
+        for folder in paths.projects():
+            if folder == self.directory:
+                continue
+            with database.connect(folder.name) as db:
+                if db is not None and db.execute(
+                    "SELECT 1 FROM claims WHERE scope=? AND iid=? AND expires>?",
+                    (self.scope, iid, time.time()),
+                ).fetchone():
+                    return True
+        return False
 
     def checkpoint(self, iid):
         row = self.db.execute(
@@ -155,9 +115,16 @@ class ReviewJournal:
         ).fetchone()
         if not row:
             return None
-        data = dict(kind=row[0], **json.loads(row[1]))
-        if data["kind"] == "reviewed":
-            data["completeness"] = completeness(data["passes"])
+        try:
+            data = dict(kind=row[0], **json.loads(row[1]))
+            if not all(data["version"][key] for key in (*LINEAGE, "id", "base", "head")):
+                raise ValueError("incomplete revision")
+            if data["kind"] == "reviewed":
+                if "reviewed_from" not in data:
+                    raise ValueError("missing reviewed_from")
+                data["completeness"] = completeness(data["passes"])
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise CheckError(f"invalid review checkpoint for request {iid}: {exc}") from exc
         return data
 
     def reviewed_revisions(self, iid):
@@ -208,10 +175,6 @@ class ReviewJournal:
             )
 
     def receipt(self, iid, version, worker):
-        if not self.db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_receipts'"
-        ).fetchone():
-            return False
         row = self.db.execute(
             """SELECT summary FROM review_receipts
                WHERE scope=? AND iid=? AND version=? AND worker=?""",
@@ -228,10 +191,6 @@ class ReviewJournal:
         if not deleted.rowcount:
             raise ValueError("review claim changed during completion")
         if plan.get("worker"):
-            self.db.execute("""CREATE TABLE IF NOT EXISTS review_receipts (
-                scope TEXT, iid INTEGER, worker TEXT, version TEXT, summary TEXT, threads_at TEXT,
-                PRIMARY KEY (scope, iid, worker, version)
-            )""")
             self.db.execute(
                 "INSERT OR REPLACE INTO review_receipts VALUES (?,?,?,?,?,?)",
                 (self.scope, iid, plan["worker"], plan["version"]["id"],

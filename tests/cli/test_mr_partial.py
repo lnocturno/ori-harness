@@ -4,18 +4,17 @@ import fcntl
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
 from ori.investigation import journal as private
 from ori.mr.review import publication, tasks, workspace
 from ori.mr.review.session import Review
+from tests.cli.mr_database import journal
 from tests.cli.test_mr_github import INLINE, MESSAGES, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab, note, ori_monitor, register_thread, version
 from tests.fixture_projects import fixture
@@ -38,7 +37,7 @@ class PartialReview(unittest.TestCase):
         self.access = self.issue()
 
     def start(self):
-        self.db = self.enterContext(closing(sqlite3.connect(self.home / "journal")))
+        self.db = self.enterContext(journal(self.home / "journal"))
         self.review = ori_monitor(self.api, self.db)
         claim = self.review.start(1)
         self.token = claim["token"]

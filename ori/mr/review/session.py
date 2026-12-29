@@ -97,8 +97,7 @@ class Claims:
         if errors := plan.get("checkpoint_errors"):
             tasks.retain_errors(self, iid, token, plan)
             return dict(released=True, checkpoint_errors=errors)
-        tasks.cleanup(self, iid, token)
-        return {"released": True}
+        return {"released": True, **tasks.cleanup(self, iid, token)}
 
 
 class Review(Claims):
@@ -617,8 +616,8 @@ class Review(Claims):
                 summary["retry_reason"] = missing_reason(item["missing_agent_threads"])
             tasks.retain_errors(self, iid, token, plan)
             self.state.finish_claim(iid, token, plan, item["threads_at"], summary)
-        tasks.cleanup(self, iid, token)
         return {
+            **tasks.cleanup(self, iid, token),
             "iid": iid,
             "reviewed": item["version"],
             "completeness": summary["completeness"],

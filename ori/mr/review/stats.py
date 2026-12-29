@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 
 from ori.common.git import CheckError
 from ori.mr import activity, inventory, state
+from ori.storage import paths
 
 
 def attempts(db, scope, iid, roles):
@@ -47,14 +48,14 @@ def attempts(db, scope, iid, roles):
     return totals
 
 
-def report(db, ledger, scope=None, iid=None):
+def report(journals, ledger, scope=None, iid=None):
     roles = defaultdict(lambda: Counter(runs=0, blocked=0, errors=0, first_runs=0, first_blocked=0,
                                         reports=0, candidates=0, published=0, blockers=0, solo=0,
                                         solo_blockers=0, rejected=0, metered=0))
     dispatch = attempts(ledger, scope, iid, roles)
     reviews = Counter(plans=0, finished=0, published=0, blockers=0, unattributed=0)
     overlap, verdicts = Counter(), Counter()
-    if db.execute("SELECT 1 FROM sqlite_master WHERE name='review_samples'").fetchone():
+    for db in journals:
         where = "WHERE (? IS NULL OR s.scope=?) AND (? IS NULL OR s.iid=?)"
         params = scope, scope, iid, iid
         for finished, reports in db.execute(
@@ -93,6 +94,12 @@ def report(db, ledger, scope=None, iid=None):
                 overlap=overlap, verdicts=verdicts)
 
 
+def journals(project):
+    for folder in paths.projects(project):
+        with state.reader(folder.name) as db:
+            yield db
+
+
 def run(args):
     scope = None
     if args.iid is not None and (not args.project or args.iid < 1):
@@ -103,5 +110,5 @@ def run(args):
         if not result:
             raise CheckError(error)
         scope = result[2]["scope"]
-    with state.reader() as db, activity.reader() as ledger:
-        return report(db, ledger, scope, args.iid)
+    with activity.reader() as ledger:
+        return report(journals(args.project), ledger, scope, args.iid)

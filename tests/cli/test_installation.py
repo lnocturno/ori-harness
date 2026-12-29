@@ -441,7 +441,7 @@ executables = ["run"]
         self.assertIn("--repo", invalid["errors"][0])
         self.ori("mr", "monitor", "start", "1", status="FAIL")
         self.ori("mr", "review", "start", "1", "--again", status="FAIL")
-        self.assertFalse((self.home / "state/ori/reviews.sqlite3").exists())
+        self.assertFalse(list((self.home / "state/ori/projects").glob("*/journal.sqlite3")))
 
     def test_link_name_cannot_switch_check_modes(self):
         for command, alias, expected, excluded in (
