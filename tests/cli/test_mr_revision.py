@@ -92,9 +92,10 @@ class TwoVersionReview(unittest.TestCase):
         test = dict(location="test.c:check_lag", cause="fixed input", trigger="lag changes",
                     effect="test still passes", evidence=["head:test.c:check_lag assertion trace"])
         results = {
-            "code": {"agent": "private-turn-id", "result": "long verdict", "findings": [code]},
-            "tests": {"findings": [test]},
-            "kernel": {"findings": [kernel]},
+            "code": {"agent": "private-turn-id", "result": "long verdict",
+                     "ids": ["O-1"], "findings": [code]},
+            "tests": {"ids": ["O-2"], "findings": [test]},
+            "kernel": {"ids": ["O-3"], "findings": [kernel]},
         }
         passes = {"required": ["code", "tests", "kernel", "series"], "results": results}
         with tempfile.TemporaryDirectory() as temp:
@@ -105,8 +106,8 @@ class TwoVersionReview(unittest.TestCase):
             )
             self.assertFalse((Path(temp) / "ori").exists())
         self.assertEqual(json.loads(out), {"status": "PASS", "candidates": [
-            {"ids": ["code-1", "kernel-1"], **summary},
-            {"ids": ["tests-1"], **{k: v for k, v in test.items() if k != "evidence"}},
+            {"ids": ["O-1", "O-3"], **summary},
+            {"ids": ["O-2"], **{k: v for k, v in test.items() if k != "evidence"}},
         ]})
 
     def test_amended_fix_and_new_finding(self):
@@ -164,6 +165,7 @@ class TwoVersionReview(unittest.TestCase):
                                         payload=inputs)
                         inputs = {}
                         access = {}
+                        attempts = {}
                         self.assertEqual(tasks["next_action"], "dispatch")
                         self.assertCountEqual([t["role"] for t in tasks["tasks"]],
                                               step["ready_roles"])
@@ -178,6 +180,7 @@ class TwoVersionReview(unittest.TestCase):
                             data = json.loads(evidence.split("\n\n## Expected report")[0])
                             self.assertNotIn(token, text)
                             self.assertTrue({"candidates", "known", "discussions"}.isdisjoint(data))
+                            attempts[task["role"]] = task["attempt"]
                             access[task["role"]] = data["assignment_file"]
                     if role == "series":
                         self.assertNotIn("series_brief", step)
@@ -205,7 +208,7 @@ class TwoVersionReview(unittest.TestCase):
                         paths = plan["assigned_paths"][role]
                         report["coverage"] = {"reviewed": paths}
                     step = monitor(
-                        "record-pass", "1", role, role,
+                        "record-pass", "1", attempts[role], role,
                         "--model", f"model-v{version}", "--token", token,
                         payload=report,
                     )
@@ -332,7 +335,7 @@ class TwoVersionReview(unittest.TestCase):
                              {"retired": [initial["completion_note_id"]]})
             self.assertEqual(monitor("publish-ready", "1", "--token", token), {})
             saved = monitor("decide", "1", "--token", token, payload={
-                "series-1": dict(status="published", discussion=added["discussion"])})
+                "O-2": dict(status="published", discussion=added["discussion"])})
             self.assertEqual(saved["pending_candidates"], [])
             result = finish(current_id, token)
             saved = monitor("show", "1")["checkpoint"]["passes"]["results"]["threads"]

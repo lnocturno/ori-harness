@@ -6,7 +6,7 @@ import tomllib
 from functools import partial
 from pathlib import Path
 
-from ori.common.git import CheckError
+from ori.common.git import CheckError, git
 from ori.common.task_tree import require
 
 from .session import response
@@ -58,6 +58,20 @@ def prepare(root, prompt, folder, settings):
     model = settings["model"]
     validate(home, model, settings["effort"])
     mounts = []
+    if repo := settings.get("review_repository"):
+        # The private /tmp can hide the grant, snapshot and original checkout.
+        # Mount the assignment directory itself to share the coordinator's lock.
+        # Linked worktrees keep their administrative files and objects outside
+        # the checkout. Restore the common directory before its child Git dir.
+        git_dirs = git(Path(repo), "rev-parse", "--path-format=absolute",
+                       "--git-common-dir", "--git-dir").stdout.splitlines()
+        # A reference clone can borrow the pinned commits from another
+        # object database, including through transitive alternates.
+        counts = git(Path(repo), "-c", "core.quotePath=false", "count-objects", "-v")
+        alternates = [line.removeprefix("alternate: ") for line in counts.stdout.splitlines()
+                      if line.startswith("alternate: ")]
+        for path in dict.fromkeys((repo, *git_dirs, *alternates, str(root.parent))):
+            mounts.extend(["--ro-bind", path, path])
     if settings.get("observations"):
         output_dir = str(root.parent / "observations")
         mounts.extend(["--bind", output_dir, output_dir])

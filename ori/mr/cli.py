@@ -146,15 +146,21 @@ def review_commands(monitor, review):
     tasks = add("tasks", "prepare private assignments for the ready reviewer round")
     tasks.add_argument("iid", type=int)
     tasks.add_argument("--token", required=True)
-    tasks.add_argument("--input-stdin", action="store_true", help="read task inputs as JSON")
+    mode = tasks.add_mutually_exclusive_group()
+    mode.add_argument("--input-stdin", action="store_true", help="read task inputs as JSON")
+    mode.add_argument("--run", metavar="ATTEMPT", help="run an assigned CLI reviewer")
     for name in ("plan-passes", "record-pass"):
         passes = add(name, "record reviewer assignments or a returned result")
         passes.add_argument("iid", type=int)
         passes.add_argument("--token", required=True)
         if name == "plan-passes":
             passes.add_argument("scope", choices=("standard", "kernel", "empty"))
+            passes.add_argument(
+                "--extra-reviewer", action="append", default=[], metavar="ROLE=MODEL",
+                help="add an independent native model or kimi (repeatable)",
+            )
         else:
-            passes.add_argument("role")
+            passes.add_argument("attempt")
             passes.add_argument("agent", help="returned subagent UUID or full agent path")
             passes.add_argument(
                 "--model", action="append", help="verified reviewer model ID (repeatable)"
@@ -164,7 +170,7 @@ def review_commands(monitor, review):
     decide.add_argument("--token", required=True)
     interrupt = add("interrupt", "record an issued reviewer that stopped without a report")
     interrupt.add_argument("iid", type=int)
-    interrupt.add_argument("role", choices=mr_tasks.ROLES)
+    interrupt.add_argument("attempt")
     interrupt.add_argument("--token", required=True)
     release = add("release", "release an unfinished review")
     release.add_argument("iid", type=int)
@@ -291,10 +297,13 @@ def review_action(review, project, args):
     if args.command == "promote-full":
         return review.promote_full(args.iid, args.token)
     if args.command == "plan-passes":
-        return review.review_passes(args.iid, args.token, scope=args.scope)
+        return review.review_passes(args.iid, args.token, scope=args.scope,
+                                    extras=args.extra_reviewer)
     if args.command == "journal":
         return review.journal(args.iid)
     if args.command == "tasks":
+        if args.run:
+            return mr_tasks.run_external(review, args.iid, args.token, args.run)
         options = json.load(sys.stdin) if args.input_stdin else {}
         return mr_tasks.prepare(review, args.iid, args.token, project, options)
     if args.command == "record-pass":
@@ -303,7 +312,7 @@ def review_action(review, project, args):
         return review.review_passes(
             args.iid,
             args.token,
-            role=args.role,
+            attempt=args.attempt,
             agent=args.agent,
             models=[model] if model else args.model,
             **report,
@@ -311,7 +320,7 @@ def review_action(review, project, args):
     if args.command == "decide":
         return review.decide(args.iid, args.token, json.load(sys.stdin))
     if args.command == "interrupt":
-        return review.interrupt(args.iid, args.token, args.role)
+        return review.interrupt(args.iid, args.token, args.attempt)
     if args.command == "release":
         return review.release(args.iid, args.token)
     if args.command == "complete":

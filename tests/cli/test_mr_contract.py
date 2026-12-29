@@ -12,7 +12,7 @@ from ori.mr.model import ReviewForge, ReviewMessages, Revision
 from ori.mr.review import publication
 from ori.mr.review.session import Review
 from ori.mr.threads import completion_marker
-from tests.cli.mr_database import journal
+from tests.cli.mr_database import journal, submit
 
 
 class ReviewContractTest(unittest.TestCase):
@@ -89,8 +89,8 @@ class ReviewContractTest(unittest.TestCase):
         with patch("ori.mr.review.passes.changed_files", return_value=[("README.md", "README.md")]):
             plan = self.monitor.review_passes(1, token, scope="standard")
         for role in plan["required"]:
-            self.monitor.review_passes(1, token, role=role, agent=role, findings=[],
-                                       coverage=dict(reviewed=["README.md"]))
+            submit(self.monitor, 1, token, role=role, agent=role, findings=[],
+                   coverage=dict(reviewed=["README.md"]))
         self.at = self.monitor.show(1, token)["discussion_at"]
         return token
 

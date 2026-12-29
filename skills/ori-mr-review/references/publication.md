@@ -164,11 +164,11 @@ finding number, including `series` and `threads`.
 
 ```json
 {
-  "code-1": {"status":"published","discussion":"discussion-id-from-receipt"},
-  "kernel-1": {"status":"duplicate","candidate":"code-1"},
-  "tests-1": {"status":"duplicate","discussion":"existing-discussion-id","discussion_at":"inspected-digest"},
-  "series-1": {"status":"rejected","reason":"The caller already checks lag."},
-  "series-2": {"status":"deferred","reason":"Need the pinned caller contract."}
+  "O-1": {"status":"published","discussion":"discussion-id-from-receipt"},
+  "O-2": {"status":"duplicate","candidate":"O-1"},
+  "O-3": {"status":"duplicate","discussion":"existing-discussion-id","discussion_at":"inspected-digest"},
+  "O-4": {"status":"rejected","reason":"The caller already checks lag."},
+  "O-5": {"status":"deferred","reason":"Need the pinned caller contract."}
 }
 ```
 

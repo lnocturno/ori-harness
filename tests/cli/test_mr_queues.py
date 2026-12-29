@@ -78,6 +78,10 @@ repository = "/missing"
         self.assertEqual(result["status"], status)
         return result
 
+    def issue(self, iid, *args):
+        batch = self.cli("tasks", iid, *args)
+        return {task["slot"]: task["attempt"] for task in batch["tasks"]}
+
     def test_status_separates_same_iid_and_preserves_initial_scan(self):
         self.app.add(2, draft=True)
         status = self.cli("status")
@@ -210,12 +214,12 @@ review_existing = false
             plan = self.cli("plan-passes", "1", "standard", "--token", token, *repo)
         self.assertEqual(plan["required"], ["code", "tests", "series"])
         self.assertEqual(plan["ready_roles"], ["code", "tests"])
-        self.cli("tasks", "1", "--token", token, *repo)
+        attempts = self.issue("1", "--token", token, *repo)
         for role in ("code", "tests"):
             paths = plan["assigned_paths"][role]
             report = json.dumps(dict(ids=[], coverage=dict(reviewed=paths)))
             with patch.object(sys, "stdin", io.StringIO(report)):
-                result = self.cli("record-pass", "1", role, role, "--token", token, *repo)
+                result = self.cli("record-pass", "1", attempts[role], role, "--token", token, *repo)
         self.assertEqual(result["ready_roles"], ["series"])
         self.cli("release", "1", token, *repo)
         resumed = self.cli("start", "1", *repo)
@@ -277,13 +281,14 @@ review_existing = false
         token = first["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("app.c", "app.c")]):
             self.cli("plan-passes", "1", "standard", "--token", token, *repo)
-        self.cli("tasks", "1", "--token", token, *repo)
+        attempts = self.issue("1", "--token", token, *repo)
         # A failed report leaves its role pending. A sibling can still finish.
         with patch.object(sys, "stdin", io.StringIO('{"findings":[]}')):
-            self.cli("record-pass", "1", "tests", "tester", "--token", token, *repo, status="FAIL")
+            self.cli("record-pass", "1", attempts["tests"], "tester", "--token", token,
+                     *repo, status="FAIL")
         report = json.dumps(dict(ids=[], coverage=dict(reviewed=["app.c"])))
         with patch.object(sys, "stdin", io.StringIO(report)):
-            self.cli("record-pass", "1", "code", "prod", "--token", token, *repo)
+            self.cli("record-pass", "1", attempts["code"], "prod", "--token", token, *repo)
         self.assertTrue(self.cli("release", "1", token, *repo)["released"])
 
         other = self.cli("next", "--all", "--cursor", first["cursor"])
@@ -308,7 +313,7 @@ review_existing = false
                 args = ("--token", claim["token"], *repo)
                 with patch("ori.mr.review.passes.changed_files", return_value=[("a.c", "a.c")]):
                     plan = self.cli("plan-passes", iid, "kernel", *args)
-                self.cli("tasks", iid, *args)
+                attempts = self.issue(iid, *args)
 
                 def submit(payload, command, *params, status="PASS"):
                     with patch.object(sys, "stdin", io.StringIO(json.dumps(payload))):
@@ -317,12 +322,12 @@ review_existing = false
                 def record(role):
                     paths = plan["assigned_paths"][role]
                     report = dict(ids=[], coverage=dict(reviewed=paths))
-                    return submit(report, "record-pass", role, role)
+                    return submit(report, "record-pass", attempts[role], role)
 
                 record(reports[0])
-                self.cli("interrupt", iid, reports[0], *args, status="FAIL")
+                self.cli("interrupt", iid, attempts[reports[0]], *args, status="FAIL")
                 self.assertEqual(record(reports[1])["next_action"], "wait")
-                stopped_step = self.cli("interrupt", iid, stopped, *args)
+                stopped_step = self.cli("interrupt", iid, attempts[stopped], *args)
                 self.assertEqual(stopped_step["waived_roles"], [stopped])
                 tasks = self.cli("tasks", iid, *args)["tasks"]
                 self.assertEqual([task["role"] for task in tasks], ["series"])
@@ -332,12 +337,12 @@ review_existing = false
                 self.assertEqual(data["interrupted"], [stopped])
                 self.cli("complete", iid, "20", "--threads-at", claim["threads_at"],
                          *args, status="FAIL")
-                self.cli("interrupt", iid, "series", *args)
+                self.cli("interrupt", iid, tasks[0]["attempt"], *args)
                 self.cli("release", iid, claim["token"], *repo)
                 resumed = self.cli("start", iid, *repo)
                 self.assertEqual(resumed["ready_roles"], ["series"])
                 args = ("--token", resumed["token"], *repo)
-                self.cli("tasks", iid, *args)
+                attempts = self.issue(iid, *args)
                 result = record("series")
                 self.assertEqual(result["next_action"], "reconcile")
                 self.assertEqual(result["pending_roles"], [])
@@ -502,10 +507,10 @@ review_existing = false
         repo = ("--repo", str(self.library.repo))
         first = self.cli("start", "1", *repo)
         token = first["token"]
-        with patch("ori.mr.review.passes.changed_files", return_value=[("lib.c", "lib.c")]):
-            self.cli("plan-passes", "1", "standard", "--token", token, *repo)
         profiles = self.config.with_name("execution.toml")
         profiles.write_text('[review]\nmodel = "selected"\neffort = "high"\n')
+        with patch("ori.mr.review.passes.changed_files", return_value=[("lib.c", "lib.c")]):
+            self.cli("plan-passes", "1", "standard", "--token", token, *repo)
         inputs = dict(instructions="Check reads.\nReport only regressions.",
                       intent="Read the stored format.")
         with patch.object(sys, "stdin", io.StringIO(json.dumps(inputs))):
@@ -566,7 +571,8 @@ review_existing = false
             self.assertEqual(task["dispatch"]["fork_turns"], "none")
         invalid = dict(ids=[], coverage=dict(reviewed=["prod.c"]))
         with patch.object(sys, "stdin", io.StringIO(json.dumps(invalid))):
-            self.cli("record-pass", "1", "code", "a", *args, status="FAIL")
+            self.cli("record-pass", "1", result["tasks"][0]["attempt"], "a", *args,
+                     status="FAIL")
         self.assertEqual(self.cli("tasks", "1", *args)["next_action"], "wait")
         thread["status"] = "open"
         updated = self.cli("tasks", "1", *args)

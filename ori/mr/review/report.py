@@ -3,7 +3,7 @@
 from html import escape
 
 from ori.mr.review import passes as mr_passes
-from ori.mr.review.plan import attempt_limit, batch, exhausted, outcome
+from ori.mr.review.plan import attempt_limit, batch, exhausted, outcome, role_of
 
 
 def link_threads(label, urls):
@@ -52,11 +52,12 @@ class Report:
         yield tr("Ревизия", "Revision"), revision
 
         required = self.passes["required"]
-        first = [self.check(role) for role in required if role in ("code", "tests", "kernel")]
+        first = [self.check(role) for role in required
+                 if role_of(role) in ("code", "tests", "kernel")]
         if first:
             yield tr("Первый проход", "First pass"), " · ".join(first)
         for role in required:
-            if role in ("threads", "series"):
+            if role_of(role) in ("threads", "series"):
                 yield role.title(), self.check(role)
         if not required:
             if reviewed_from:
@@ -74,10 +75,10 @@ class Report:
 
     def check(self, role):
         tr = self.tr
-        compact = role in ("code", "tests", "kernel")
+        compact = role_of(role) in ("code", "tests", "kernel")
         name = role.title()
         if role in self.passes["results"]:
-            if role == "threads":
+            if role_of(role) == "threads":
                 icon = "⚠️" if role in self.gaps else "✅"
                 return f"{icon} {self.thread_summary()}"
             if role in self.gaps:
@@ -105,11 +106,11 @@ class Report:
         limit = attempt_limit(role, self.passes)
         if compact:
             message = f"❌ {name}"
-        elif role == "threads" and not phase and count >= limit:
+        elif role_of(role) == "threads" and not phase and count >= limit:
             message = tr("❌ Исправления не подтверждены", "❌ Fixes not verified")
         else:
             message = tr("❌ Проверка прервана", "❌ Check interrupted")
-        if role == "threads" and (count > limit or (phase and count == limit)):
+        if role_of(role) == "threads" and (count > limit or (phase and count == limit)):
             return message + tr(f" · попыток {count}", f" · attempts {count}")
         if phase or count >= limit:
             return f"{message} ({count}/{limit})"
@@ -172,11 +173,12 @@ class Report:
             reason = tr("Лимит попыток исчерпан.", "Attempt limit reached.")
         else:
             reason = tr("Автоповтора не будет.", "No automatic retry.")
-        if self.gaps == {"series"}:
+        roles_with_gaps = {role_of(slot) for slot in self.gaps}
+        if roles_with_gaps == {"series"}:
             action = tr("Проверьте серию вручную.", "Review the series manually.")
-        elif self.gaps == {"threads"}:
+        elif roles_with_gaps == {"threads"}:
             action = tr("Проверьте исправления вручную.", "Verify the fixes manually.")
-        elif self.gaps == {"threads", "series"}:
+        elif roles_with_gaps == {"threads", "series"}:
             action = tr("Проверьте исправления и изменения вручную.",
                         "Verify the fixes and changes manually.")
         else:

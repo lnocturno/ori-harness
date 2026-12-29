@@ -34,9 +34,9 @@ def review_step(action, plan):
         pending = review_plan.next_step(plan)["pending_roles"]
         if not pending:
             return "reconcile"
-        if pending == ["threads"]:
+        if {review_plan.role_of(s) for s in pending} == {"threads"}:
             return "threads"
-        if "series" in review_plan.batch(pending):
+        if any(review_plan.role_of(s) == "series" for s in review_plan.batch(pending)):
             return "series"
     if action == "follow_up":
         return "follow_up"

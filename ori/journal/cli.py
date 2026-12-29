@@ -69,7 +69,7 @@ def add_commands(group):
         scope.add_argument("--project")
         scope.add_argument("--all", action="store_true", help="include all projects")
         filters(sub)
-        sub.add_argument("--source", choices=("audit", "manual", "mr"))
+        sub.add_argument("--source", choices=("audit", "manual", "mr", "review"))
         sub.add_argument("--closed", action="store_true")
         sub.add_argument("--remaining", action="store_true", help="unassessed assignment items")
         sub.add_argument("selectors", nargs="*", help="IDs or relative paths")

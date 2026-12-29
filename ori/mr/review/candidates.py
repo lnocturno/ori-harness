@@ -6,9 +6,9 @@ from . import evidence
 def candidates(passes):
     for key, entry in passes.get("carried_candidates", {}).items():
         yield key, entry, entry["finding"]
-    for role, result in (passes.get("in_progress", {}) | passes["results"]).items():
-        for index, finding in enumerate(result.get("findings", ()), 1):
-            yield f"{role}-{index}", result, finding
+    for report in (passes.get("in_progress", {}) | passes["results"]).values():
+        for key, finding in zip(report["ids"], report["findings"], strict=True):
+            yield key, report, finding
 
 
 def pending(passes):
@@ -31,22 +31,13 @@ def carry(plan):
             continue
         if key in passes.get("carried_candidates", {}):
             entry = dict(result)
-            name = key
         else:
-            entry = dict(id=passes["ids"][key], version=plan["version"],
-                         source=key, agent=result["agent"],
-                         models=evidence.finding_models(passes, key), finding=finding)
-            name = f"v{plan['version']['id']}-{key}"
-            # A change of scope or target can replace a plan at the same version.
-            if name in saved:
-                prefix = name
-                index = 2
-                while name in saved:
-                    name = f"{prefix}-{index}"
-                    index += 1
+            entry = dict(version=plan["version"], role=result["role"], slot=result["slot"],
+                         agent=result["agent"], models=evidence.finding_models(passes, key),
+                         finding=finding)
         if decision := passes.get("decisions", {}).get(key):
             entry["reason"] = decision["reason"]
-        saved[name] = entry
+        saved[key] = entry
     return saved
 
 

@@ -71,9 +71,7 @@ def candidates(name, entry, project, data, state, *, ledger=None, errors=None):
         if row["reason"] == "unfinished":
             saved = state.current_claim(iid)[1]
             plan_id = saved["plan_id"]
-            if reviewer := saved.get("reviewer"):
-                profile = dict(executor="native", model=reviewer["model"],
-                               effort=reviewer["reasoning_effort"])
+            profile = saved.get("profile")
         key = digest([scope, iid, version, follow_up, checkpoint])
         retry = (missing_reason(row["missing_agent_threads"])
                  if row["reason"] == "missing_threads" else None)
