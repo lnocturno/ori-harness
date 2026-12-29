@@ -243,7 +243,8 @@ def skills(result):
     counts = Counter(item["state"] for item in items)
     context(out, ("Project", result["project"]), ("Skills", str(len(items))),
             *((key.title(), str(counts[key])) for key in ("installed", "missing", "invalid")))
-    groups = {key: [] for key in ("Development", "Merge requests", "Audit", "Delegation")}
+    order = ("Development", "Merge requests", "Audit", "Journal", "Delegation")
+    groups = {key: [] for key in order}
     for item in items:
         name = link(text(item["name"], "link"), Path(item["path"]).as_uri())
         state = item["state"]

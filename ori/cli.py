@@ -15,12 +15,12 @@ COMMANDS = {
     "snapshot": "verify or recover a worktree",
     "storage": "show local databases, workspaces and report sizes",
     "report": "inspect worker evidence",
-    "journal": "manage project observations and findings",
+    "journal": "manage, assess and repair project findings",
     "mr": "manage merge or pull requests",
     "host": "inspect SSH hosts and runs",
     "check": "run lint, builds and tests on one SSH host",
     "osak": "run OSA-K analyzers on a bound project",
-    "audit": "investigate a revision or prepare fixes",
+    "audit": "investigate a revision and assess new observations",
     "delegate": "delegate a task in a private snapshot",
 }
 

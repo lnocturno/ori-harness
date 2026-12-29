@@ -94,8 +94,8 @@ See the [package overview](../ori/README.md) for the other groups.
 | [journal/cli.py](../ori/journal/cli.py), [journal/database.py](../ori/journal/database.py), [journal/store.py](../ori/journal/store.py), [journal/query.py](../ori/journal/query.py) | Project schema, observations, assessments, findings and the `ori journal` commands. |
 | [investigation/commands.py](../ori/investigation/commands.py), [journal.py](../ori/investigation/journal.py), [investigation/records.py](../ori/investigation/records.py) | Assignment-local journal access, independent audit receipts and checkpoints. |
 | [investigation/triage.py](../ori/investigation/triage.py), [selection.py](../ori/investigation/selection.py) | [Independent assessment](AUDIT.md#independent-assessment), private assignment snapshots and saved decisions. |
-| [audit/repair.py](../ori/audit/repair.py) | Select accepted findings for repair on registered branches. |
-| [investigation/workflow.py](../ori/investigation/workflow.py), [series.py](../ori/audit/series.py) | Coordinate independent passes, retain reports and transfer the editor’s Git commits to a new local branch. |
+| [journal/repair.py](../ori/journal/repair.py) | Select accepted findings for repair on registered branches. |
+| [investigation/workflow.py](../ori/investigation/workflow.py), [series.py](../ori/journal/series.py) | Coordinate independent passes, retain reports and transfer the editor’s Git commits to a new local branch. |
 | [common/git.py](../ori/common/git.py) | Shared Git operations. |
 | [project/registry.py](../ori/project/registry.py) | Read the [workstation registry](CONFIGURATION.md#local-project-registry). Share primary checkout resolution with audits. |
 | [harness_lint](../bin/harness_lint) and [harness_lint.py](../ori/harness_lint.py) | [Instruction and link checks](AGENT_WORKFLOW.md#lint-the-harness), including [Codex skill metadata and role checks](../ori/agents/codex/lint.py). |

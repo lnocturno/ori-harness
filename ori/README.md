@@ -15,12 +15,12 @@ package. Each package registers its own arguments and handlers.
 | [report](report/cli.py) | Verify saved evidence against a revision. |
 | [host](host/cli.py) | Inspect configured SSH hosts, availability and load. |
 | [mr](mr/cli.py) | Review, monitor and publish requests. |
-| [journal](journal/cli.py) | Manage observations, independent triage and accepted findings. |
-| [audit](audit/cli.py) | Investigate a snapshot, assess new observations and prepare fixes. |
+| [journal](journal/cli.py) | Manage observations, assess them independently and repair accepted findings. |
+| [audit](audit/cli.py) | Investigate a snapshot and assess new observations. |
 | [delegate](delegate/cli.py) | Run a private agent job. |
 
 [investigation](investigation/runner.py) pins assignments and recovers executor
-attempts for `ori audit`, `ori audit fix` and `ori journal triage`.
+attempts for `ori audit`, `ori journal fix` and `ori journal triage`.
 [common](common/) holds shared Git, SSH and command support.
 [ui](ui/) provides workstation tables, terminal links, colors and status symbols.
 [agents](agents/) contains executor and chat integrations.

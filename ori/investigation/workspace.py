@@ -1,7 +1,19 @@
 """Keep run files alongside the owning project journal."""
 
+import json
+
 from ori.common.task_tree import require
 from ori.storage import paths
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def save(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+    tmp.replace(path)
 
 
 def directory(project, kind, run):
