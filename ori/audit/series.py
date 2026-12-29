@@ -1,6 +1,6 @@
 """Deliver the editor's Git objects without rebuilding commits or touching the caller's index."""
 
-from ori.common.git import CheckBlocked, git, git_predicate
+from ori.common.git import CheckBlocked, git, git_predicate, resolve_revision
 from ori.common.task_tree import require
 from ori.project import sources as projects
 
@@ -39,7 +39,7 @@ def private_warnings(workspace, plan, head, tip):
     for name in plan["context"]:
         companion = workspace / name
         if (
-            projects.revision(companion, "HEAD") != plan["context"][name]
+            resolve_revision(companion, "HEAD") != plan["context"][name]
             or git(companion, *status).stdout
         ):
             warnings.append(f"Changes in read-only context {name} were not delivered.")
@@ -69,7 +69,7 @@ def recheck(repo, workspace, plan, result):
             result.setdefault("warnings", []).append(f"{branch} advanced from {tip} to {current}.")
     if "workspace" not in result:
         try:
-            head = projects.revision(workspace / projects.prefix(plan), "HEAD")
+            head = resolve_revision(workspace / projects.prefix(plan), "HEAD")
             warnings = private_warnings(workspace, plan, head, tip)
         except CheckBlocked as error:
             warnings = [f"Cannot verify the private checkout: {error}"]
@@ -84,7 +84,7 @@ def deliver(repo, workspace, plan, branch):
     base = plan["base"]
     ref = "refs/heads/" + plan["branch"]
     tip = git(source, "show-ref", "--hash", "--verify", ref, check=False).stdout.strip()
-    head = projects.revision(source, "HEAD")
+    head = resolve_revision(source, "HEAD")
     result = dict(changes=[])
     warnings = []
     if not tip:

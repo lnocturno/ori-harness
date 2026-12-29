@@ -1,6 +1,8 @@
 import os
 import subprocess as sp
 
+from ori.common.git import resolve_revision
+
 from .common import Source, git, oid
 from .packs import gitlink_store, module_names, object_store
 
@@ -8,9 +10,8 @@ SNAPSHOT_SUBJECT = "Snapshot working tree for local validation"
 
 
 def series_base(root, head, project, base):
-    if base:
-        revision = git(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}")
-        sha = revision.decode().strip()
+    if base is not None:
+        sha = resolve_revision(root, base)
         git(root, "merge-base", "--is-ancestor", sha, head)
         return sha
     branch = "refs/heads/" + project.base_branch
@@ -62,9 +63,7 @@ def has_untracked(roots):
 
 
 def input_revision(root, ref):
-    revision = ref if ref is not None else "HEAD"
-    head = git(root, "rev-parse", "--verify", "--end-of-options", revision + "^{commit}")
-    head = head.decode().strip()
+    head = resolve_revision(root, "HEAD" if ref is None else ref)
     if ref is not None:
         return head, False
     roots = check_index_flags(root)

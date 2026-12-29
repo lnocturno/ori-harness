@@ -4,6 +4,7 @@ import json
 import re
 from collections import defaultdict
 
+from ori.common.git import resolve_revision
 from ori.common.task_tree import require
 from ori.journal import store as journal
 from ori.project import sources as projects
@@ -35,7 +36,7 @@ def plan(repos, root, args):
         base, context = first["base"], first.get("context", {})
         for owner, sha in {project: base, **context}.items():
             require(
-                projects.revision(projects.repository(repos, owner), sha) == sha,
+                resolve_revision(projects.repository(repos, owner), sha) == sha,
                 f"missing original revision for {owner}",
             )
         origin = records.audit_brief(root, run)

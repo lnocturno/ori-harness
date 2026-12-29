@@ -34,6 +34,14 @@ def git(
         raise CheckBlocked(git_failure(args, detail)) from exc
 
 
+def resolve_revision(repository: Path, ref: str) -> str:
+    """Pin a local Git revision to a commit without fetching missing objects."""
+    return git(
+        repository, "--no-lazy-fetch", "rev-parse", "--verify", "--end-of-options",
+        ref + "^{commit}",
+    ).stdout.strip()
+
+
 def worktrees(path: Path):
     listing = git(path, "worktree", "list", "--porcelain", "-z").stdout
     return [Path(row[9:]) for row in listing.split("\0") if row.startswith("worktree ")]

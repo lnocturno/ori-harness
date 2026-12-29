@@ -5,7 +5,7 @@ from pathlib import Path
 
 import projects as bundled
 from ori.check.snapshot import reject_private_inputs
-from ori.common.git import git, main_checkout
+from ori.common.git import git, main_checkout, resolve_revision
 from ori.common.task_tree import require
 from ori.project import registry as project_registry
 from ori.project.selection import check_binding
@@ -16,18 +16,12 @@ def repository(repos, name):
     return Path(repos[name]["path"])
 
 
-def revision(repo, ref):
-    return git(
-        repo, "--no-lazy-fetch", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"
-    ).stdout.strip()
-
-
 def pin(repos, name, ref=None, *, checkout=None):
     repo = repository(repos, name)
     branch = repos[name]["ref"]
     # An explicit repeat of the registered branch must never select a same-named tag.
     ref = branch if ref is None else ref
-    base = revision(checkout or repo, "refs/heads/" + branch if ref == branch else ref)
+    base = resolve_revision(checkout or repo, "refs/heads/" + branch if ref == branch else ref)
     validate_snapshot(name, repo, base)
     return dict(repository=name, ref=ref, base=base, context={})
 
