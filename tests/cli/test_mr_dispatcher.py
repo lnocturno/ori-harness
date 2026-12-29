@@ -80,14 +80,33 @@ class DispatcherTest(unittest.TestCase):
         with (self.home / thread).open("a") as out:
             print(json.dumps(dict(type="event_msg", payload=payload)), file=out)
 
-    def status(self, *, reviews=False, iid=None, data=None):
+    def status_result(self, *, reviews=False, iid=None, data=None):
         data = data or inventory.fetch(self.lab, everyone=True)
         with patch.object(inventory, "collect",
                           return_value=[("app", (self.home, self.project, data), None)]):
             result = status.status(SimpleNamespace(project="app", reviews=reviews, iid=iid,
                                                    refresh=False, watch=False, json=True))
         self.assertEqual(result["status"], "PASS", result)
-        return result["projects"][0]["merge_requests"]
+        return result
+
+    def status(self, **kwargs):
+        return self.status_result(**kwargs)["projects"][0]["merge_requests"]
+
+    def test_review_slots_count_global_reservations_until_release(self):
+        self.lab.add(1, author=dict(id=1), target_tip="behind")
+        self.lab.add(2)
+        self.lab.add(3)
+        self.review.start(3)
+        launch = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual([(r["kind"], r["iid"]) for r in launch],
+                         [("autofix", 1), ("review", 2)])
+        result = self.status_result(reviews=True, iid=1)
+        row, = result["projects"][0]["merge_requests"]
+        self.assertEqual(row["review"]["waiting_for"], "autofix")
+        self.assertEqual(result["active_reviews"], 1)
+        with self.db:
+            jobs.finish(self.db, store.active(self.db)[1], 2, "launch_timeout")
+        self.assertEqual(self.status_result(reviews=True)["active_reviews"], 0)
 
     def test_review_status_keeps_totals_across_revisions_and_hides_chats(self):
         ident = self.worker()
