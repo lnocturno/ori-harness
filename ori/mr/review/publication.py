@@ -21,13 +21,13 @@ def thread_links(item):
     return links
 
 
-def publish_status(review, reviewed, token, passes, since, *, pending=()):
+def publish_status(review, reviewed, token, passes, since, *, pending=None, automatic=False):
     iid = reviewed["iid"]
     version = reviewed["version"]
     marker = completion_marker(version)
     body = review.messages.review_note(
-        version, since, passes=passes, pending=pending,
-        published=len(review.findings.published_discussions(iid, version)),
+        version, since, passes=passes, pending=pending, automatic=automatic,
+        published=review.findings.published_discussions(iid, version),
         threads=thread_links(reviewed),
     )
     body += "\n\n" + marker
@@ -154,8 +154,11 @@ def publish_ready(review, iid, token, retry=None):
     pending = mr_plan.next_step(plan)["pending_roles"]
     if not passes.get("note_due") or not pending:
         return {}
-    note = publish_status(review, item, token, passes, plan["reviewed_from"], pending=pending)
+    phases = evidence.progress(plan, pending)
+    note = publish_status(review, item, token, passes, plan["reviewed_from"], pending=phases,
+                          automatic=plan["scheduled"])
     with review.db:
+        journal.sample(review, iid, plan)
         del passes["note_due"]
         review.state.save_plan(iid, token, plan)
     return dict(status_note=note)

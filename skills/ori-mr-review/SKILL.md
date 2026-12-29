@@ -87,6 +87,8 @@ Use `--input-stdin` for a JSON object with the following inputs as needed.
   paths in `shared`. Issued assignments are fixed.
 
 Only on `dispatch`, launch every returned `dispatch` unchanged in parallel.
+If tasks return `note_due`, refresh the existing report with authorized
+[`publish-ready`](references/publication.md) after launching the batch.
 Reviewers use local Git and [ori journal review](../../doc/JOURNAL.md#review-assignments)
 with a private assignment file. If access fails, report the error and keep
 the review pending. Never copy peer reports into the assignment.

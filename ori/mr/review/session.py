@@ -132,7 +132,7 @@ class Review(Claims):
             raise StaleReview(f"{ref} is not ready at version {version_id}, scan again")
 
     @mr_write
-    def start(self, iid, version_id=None, *, again=False, worker=None,
+    def start(self, iid, version_id=None, *, again=False, worker=None, scheduled=False,
               include_own=True, review_existing=True):
         """Return one observed snapshot and acquire only a current, eligible MR."""
         item = self.api.review_snapshot(iid)
@@ -144,7 +144,8 @@ class Review(Claims):
             result = dict(claimed=False, reason=self.describe(item)["reason"])
         else:
             result = self.acquire(item, again=again, context=True, worker=worker,
-                                  include_own=include_own, review_existing=review_existing)
+                                  scheduled=scheduled, include_own=include_own,
+                                  review_existing=review_existing)
         if not result["claimed"]:
             return {**self.context(item), **result, "next_action": "stop"}
         return result
@@ -157,7 +158,7 @@ class Review(Claims):
         return self.acquire(item, again, repeat=repeat, token=token, worker=worker)
 
     def acquire(self, item, again=False, *, repeat=False, token=None, context=False,
-                worker=None, review_existing=True, include_own=True):
+                worker=None, scheduled=False, review_existing=True, include_own=True):
         iid = item["iid"]
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -199,6 +200,7 @@ class Review(Claims):
                 reviewed_from=since,
                 version=item["version"],
                 worker=worker or owner.get("worker"),
+                scheduled=scheduled or owner.get("scheduled", False),
                 started_at=owner.get("started_at", now),
             )
             if "order" in item:
