@@ -5,12 +5,11 @@ from collections import defaultdict
 
 from ori.common.git import resolve_revision
 from ori.common.task_tree import require
-from ori.investigation import selection
 from ori.journal import query
 from ori.journal import store as journal
 from ori.project import sources as projects
 
-from . import records
+from . import records, selection
 
 
 def plan(repos, args):

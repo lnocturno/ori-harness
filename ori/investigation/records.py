@@ -1,4 +1,4 @@
-"""Import audit checkpoints and retain one completion receipt per pass."""
+"""Import observations, decisions and closures with their assignment receipts."""
 
 import json
 
@@ -22,7 +22,7 @@ def audit_brief(project, run):
     with database.connect(project) as db:
         row = db.execute(
             """SELECT request,scope FROM runs r JOIN assignments a ON a.run=r.id
-               WHERE r.id=? AND kind='audit' LIMIT 1""", (run,),
+               WHERE r.id=? AND kind='audit' AND role='auditor' LIMIT 1""", (run,),
         ).fetchone()
         require(row is not None, f"missing original audit brief for {run}")
         return dict(request=row["request"], scope=json.loads(row["scope"]))
@@ -133,7 +133,6 @@ def close(db, plan, assignment, actor, closures, current):
 def record(plan, batch, slot, data, *, current=True, partial=False, workspace=None):
     """Import evidence and mark its assignment in one writer transaction."""
     task = assignment(plan, slot, batch)
-    kind = plan["kind"]
     with database.connect(task.run.project, write=True) as db:
         saved = db.execute(
             "SELECT status,imported FROM assignments WHERE id=?", (task.id,)
@@ -141,7 +140,7 @@ def record(plan, batch, slot, data, *, current=True, partial=False, workspace=No
         require(saved and (partial or saved["status"] == "completed"),
                 "missing assignment result")
         if saved["imported"]:
-            if kind == "fix":
+            if task.role == "repair":
                 done = db.execute(
                     "SELECT finding FROM finding_history WHERE assignment=? AND action='close'",
                     (task.id,),
@@ -174,21 +173,21 @@ def record(plan, batch, slot, data, *, current=True, partial=False, workspace=No
         actor = dict(role=task.role, executor=task.executor, model=task.model, effort=task.effort,
                      base=task.base, run=task.run.id, batch=batch, context=task.context,
                      attempt=attempt["id"])
-        if kind == "fix":
+        if task.role == "repair":
             return close(db, plan, task.id, actor, data, current)
-        if kind == "triage":
+        if task.role == "assessor":
             import_decisions(db, plan, task.id, actor, data)
         else:
             import_observations(db, plan, task.id, actor, data)
 
 
 def assessed(plan, reports):
+    slot = next(iter(plan["assignments"]))
+    task = assignment(plan, slot, plan["group"])
     with database.connect(plan["repository"]) as db:
-        row = db.execute(
-            "SELECT id FROM assignments WHERE run=? AND batch=? AND imported",
-            (plan["id"], plan["group"]),
-        ).fetchone()
-        if not row:
+        if not db.execute(
+            "SELECT id FROM assignments WHERE id=? AND imported", (task.id,)
+        ).fetchone():
             return None
         counts = dict.fromkeys(journal.ASSESSMENTS, 0)
         priorities = dict.fromkeys(journal.PRIORITIES, 0)
@@ -196,7 +195,7 @@ def assessed(plan, reports):
         for n, verdict, priority, reason, other, evidence, attribution in db.execute(
             """SELECT observation,verdict,priority,reason,duplicate_of,evidence,attribution
                FROM assessments WHERE assignment=?""",
-            (row["id"],),
+            (task.id,),
         ):
             counts[verdict] += 1
             if priority:
@@ -222,7 +221,7 @@ def recorded_rounds(project, run):
             return {}
         return dict(db.execute(
             """SELECT slot, max(batch) FROM assignments
-               WHERE run=? AND imported GROUP BY slot""", (run,),
+               WHERE run=? AND role='auditor' AND imported GROUP BY slot""", (run,),
         ))
 
 

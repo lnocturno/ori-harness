@@ -1,12 +1,37 @@
 """Pin sources and context for independent static investigations."""
 
+import argparse
 import json
+import re
+import time
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
+from ori.agents import execution
 from ori.common.task_tree import require
 from ori.journal import query
+from ori.project import selection
 from ori.project import sources as projects
+
+
+def duration(value):
+    match = re.fullmatch(r"([1-9][0-9]*)([smh]?)", value)
+    if not match:
+        raise argparse.ArgumentTypeError("expected a positive duration such as 30m or 1h")
+    return int(match[1]) * {"s": 1, "": 1, "m": 60, "h": 3600}[match[2]]
+
+
+def arguments(parser):
+    selection.arguments(parser)
+    parser.add_argument("--ref", default="HEAD", help="local commit (default: HEAD)")
+    parser.add_argument(
+        "--time", type=duration, help="keep investigating for this duration, e.g. 30m or 2h"
+    )
+    parser.add_argument("--blind", action="store_true", help="omit known observations")
+    parser.add_argument(
+        "--triage", choices=(*execution.EXECUTORS, "none"),
+        help="choose the independent assessor or defer assessment with none",
+    )
 
 
 def normalize(path):
@@ -27,6 +52,21 @@ def plan(repos, args, request, checkout):
         blind=args.blind,
         triage=args.triage,
     )
+
+
+def start(plan):
+    """Freeze the index and one investigation budget for all auditor slots."""
+    if plan["time"]:
+        plan["deadline"] = plan["started"] + plan["time"]
+        # Reserve the last minute (less for short runs) for writing up.
+        plan["repeat_until"] = plan["deadline"] - min(60, plan["time"] / 10)
+    known = plan.pop("known")
+    plan["known_ids"] = [item["id"] for item in known]
+    return known
+
+
+def time_left(plan):
+    return "repeat_until" in plan and time.time() < plan["repeat_until"]
 
 
 def assignment(plan):
