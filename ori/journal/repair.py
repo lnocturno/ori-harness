@@ -12,6 +12,7 @@ from ori.investigation import journal as private
 from ori.investigation.workspace import read, save
 from ori.journal import query
 from ori.journal import store as journal
+from ori.project import registry
 from ori.project import sources as projects
 
 from . import series
@@ -95,6 +96,7 @@ def single(repos, project, items, scope):
         scope=scope,
         context_only=context_only,
         known=items,
+        network_identity=registry.network_identity(repo),
         versions=versions,
     )
 
@@ -160,11 +162,6 @@ def assignment(plan):
     return "\n".join(prompt)
 
 
-def delivery_branch(folder, plan):
-    path = folder / "progress.json"
-    return read(path).get("branch", plan["branch"]) if path.is_file() else plan["branch"]
-
-
 def summary(folder, plan, info):
     rows = info["passes"]
     info.update(
@@ -182,8 +179,19 @@ def summary(folder, plan, info):
             info["status"] = "pending"
         info.update(delivery)
     elif info["status"] == "completed":
-        info.update(status="undelivered", requested_branch=delivery_branch(folder, plan))
+        info.update(status="undelivered", requested_branch=plan["branch"],
+                    workspace=str(folder / next(iter(rows)) / "work"))
+        if (folder / "prepared.json").exists():
+            info.update(read(folder / "prepared.json"))
     return info
+
+
+def verify_delivery_owner(plan, repo):
+    revision = registry.branch_revision(repo, plan["ref"])
+    registry.verify_owner(plan["repository"], repo, revision)
+    # The first origin can be adopted between runs, never during a delivery.
+    if registry.network_identity(repo) != plan["network_identity"]:
+        raise ValueError(f"{plan['repository']}: stored history belongs to another repository")
 
 
 def finish(repo, folder, plan, name, branch):
@@ -191,14 +199,22 @@ def finish(repo, folder, plan, name, branch):
     receipt = folder / "delivery.json"
     target = folder / name
     work = target / "work"
-    replay = receipt.exists()
-    if replay:
+    if receipt.exists():
         result = read(receipt)
     else:
+        path = folder / "prepared.json"
+        if path.exists():
+            prepared = read(path)
+        else:
+            prepared = dict(prepared_head=series.prepare(work, plan),
+                            requested_branch=plan["branch"])
         if branch:
-            save(folder / "progress.json", dict(branch=branch))
-        branch = delivery_branch(folder, plan)
-        result = series.deliver(repo, work, plan, branch)
+            prepared["requested_branch"] = branch
+        save(path, prepared)
+        verify_delivery_owner(plan, repo)
+        result = series.deliver(repo, work, plan, prepared["requested_branch"],
+                                prepared["prepared_head"])
+        series.recheck(repo, work, plan, result)
         save(receipt, result)
     if "findings" in result:
         return
@@ -206,8 +222,9 @@ def finish(repo, folder, plan, name, branch):
     if errors:
         result["checkpoint_errors"] = errors
     current = True
-    if requests:
+    if requests or result.get("head"):
         project = plan["repository"]
+        verify_delivery_owner(plan, repo)
         current = (
             projects.registry().get(project) == plan["projects"][project]
             and git(
@@ -220,8 +237,11 @@ def finish(repo, folder, plan, name, branch):
         dict(id=k, action=v, executor=plan["assignments"][name]["executor"])
         for k, v in actions.items()
     ]
-    if replay:
-        series.recheck(repo, work, plan, result)
+    if not current and result.get("head"):
+        result.setdefault("warnings", []).append(
+            "The registered base changed. Check the series before integration."
+        )
+    series.recheck(repo, work, plan, result)
     save(receipt, result)
     if "workspace" not in result:
         shutil.rmtree(work, ignore_errors=True)
