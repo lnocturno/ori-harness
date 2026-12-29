@@ -14,7 +14,7 @@ from unittest.mock import patch
 from ori.mr.review import journal, publication, tasks
 from ori.mr.review.session import Review
 from tests.cli.test_mr_github import INLINE, MESSAGES, Fixture
-from tests.cli.test_mr_monitor import FakeGitLab, note, ori_monitor, version
+from tests.cli.test_mr_monitor import FakeGitLab, note, ori_monitor, reconcile_threads, version
 from tests.fixture_projects import fixture
 
 OBSERVATION = dict(location="a.c:4", cause="lag ignored", trigger="read", effect="stale data",
@@ -137,6 +137,104 @@ class PartialReview(unittest.TestCase):
         receipt = publication.publish_ready(self.review, 1, self.token)
         self.assertTrue(receipt["note_due"])
         return receipt | publication.publish_ready(self.review, 1, self.token)
+
+    def test_interrupted_attempt_keeps_models_and_resumed_checks_replace_retry_icons(self):
+        def observe(owner, path):
+            if path.startswith("/root/code_"):
+                return "running", "model-code"
+            return "interrupted", "model-tests"
+
+        with patch("ori.mr.review.evidence.runs.reviewer_turn", side_effect=observe):
+            self.access["code"].request("add", finding=OBSERVATION)
+            self.review.release(1, self.token, ended_roles=["code", "tests"])
+        entry = self.review.journal(1)["entries"]["R-1"]
+        self.assertEqual(entry["models"], ["model-code"])
+        claim = self.review.start(1, scheduled=True)
+        self.token = claim["token"]
+        self.assertFalse(claim["completed_roles"])
+        self.confirm()
+        status = self.publish_batch()["status_note"]
+        finding, report = [d["notes"][0] for d in self.item["discussions"]]
+        self.assertIn("— LLM Codex · `model-code`", finding["body"])
+        self.assertNotIn("model-tests", finding["body"])
+        self.assertIn("— LLM Codex · `model-code` · `model-tests`", report["body"])
+        self.assertIn("| Первый проход | ❌ Code · ❌ Tests |", report["body"])
+        self.assertIn("| Series | ⏳ Не начата |", report["body"])
+        self.assertIn("| Далее | 🔄 Автоповтор · Code, Tests |", report["body"])
+        self.assertEqual(report["body"].count("🔄"), 1)
+
+        batch = tasks.prepare(self.review, 1, self.token, fixture("app"), {})
+        self.assertTrue(batch["note_due"])
+        with patch("ori.mr.review.evidence.runs.reviewer_turn",
+                   side_effect=[("running", "model-retry"), None]):
+            update = publication.publish_ready(self.review, 1, self.token)
+        self.assertEqual(update["status_note"], status)
+        self.assertIn("| Первый проход | 🔵 Code · ⏳ Tests |", report["body"])
+        self.assertNotIn("🔄", report["body"])
+        self.record("code")
+        self.record("tests")
+        self.issue()
+        self.review.interrupt(1, self.token, "series")
+        publication.publish_ready(self.review, 1, self.token)
+        self.assertIn("| Первый проход | ✅ Code · ✅ Tests |", report["body"])
+        self.assertIn("| Series | ❌ Проверка прервана |", report["body"])
+        self.assertIn("| Далее | 🔄 Автоповтор · Series |", report["body"])
+        self.assertEqual(len(self.item["discussions"]), 2)
+
+    def test_manual_review_does_not_promise_automatic_retry(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.review.release(1, self.token, ended_roles=["code", "tests"])
+        self.token = self.review.start(1, worker="manual")["token"]
+        self.confirm()
+        self.publish_batch()
+        body = self.item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("| Далее | 🔄 Требуется повтор · Code, Tests |", body)
+        self.assertNotIn("Автоповтор", body)
+
+    def test_replaced_revision_retires_only_unedited_owned_progress_on_publication(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.confirm()
+        self.publish_batch()
+        self.review.release(1, self.token)
+        original = self.item["discussions"][1]["notes"][0]
+        before = original["body"]
+        foreign = note(102, 2, body=before)
+        edited = note(103, 1, body="Human edit\n" + before)
+        for row in (foreign, edited):
+            self.item["discussions"].append(dict(id=f"note-{row['id']}", status="comment",
+                                                 notes=[row]))
+        self.item["version"] = version(21, head="later")
+        self.assertTrue(self.start()["publication_due"])
+        self.assertTrue(self.review.show(1, self.token)["publication_due"])
+        self.assertEqual(original["body"], before)
+        result = publication.publish_ready(self.review, 1, self.token)
+        self.assertEqual(result, dict(superseded=[original["id"]]))
+        self.assertIn("| Основное ревью | ⚪ Устарело |", original["body"])
+        self.assertIn("| Ревизия | `b`", original["body"])
+        self.assertNotIn("Продолжается", original["body"])
+        self.assertNotIn("ori-mr-progress:", original["body"])
+        self.assertEqual(foreign["body"], before)
+        self.assertEqual(edited["body"], "Human edit\n" + before)
+        self.assertFalse(self.review.show(1, self.token)["publication_due"])
+        self.assertEqual(len(self.item["discussions"]), 4)
+
+    def test_completion_retires_previous_progress_even_without_an_early_flush(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.confirm()
+        self.publish_batch()
+        self.review.release(1, self.token)
+        self.item["version"] = version(21, head="later")
+        self.start()
+        self.review.review_passes(1, self.token, scope="standard")
+        for role in ("code", "tests", "series"):
+            self.review.review_passes(1, self.token, role=role, agent=role, findings=[],
+                                      coverage=dict(reviewed=["a.c"]))
+        reconcile_threads(self.review, self.token)
+        self.complete()
+        thread, old, current = self.item["discussions"]
+        self.assertIn("⚪ Устарело", old["notes"][0]["body"])
+        self.assertIn("📝 Завершено с замечаниями", current["notes"][0]["body"])
+        self.assertEqual(thread["status"], "open")
 
     def test_resume_delivery_without_crediting_unfinished_passes(self):
         self.access["code"].request("add", finding=OBSERVATION)
@@ -336,7 +434,7 @@ class PartialReview(unittest.TestCase):
         token = review.start(1)["token"]
         review.review_passes(1, token, scope="standard")
         review.review_passes(1, token, role="code", agent="agent", findings=[OBSERVATION],
-                             coverage=dict(reviewed=["a.c"]))
+                             models=["model-code"], coverage=dict(reviewed=["a.c"]))
         snap = review.show(1, token)
         with patch("ori.mr.review.anchors.unique_line", return_value=1):
             publication.confirm(review, 1, token, snap["discussion_at"], "code-1",
@@ -353,7 +451,20 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(len(api.comments), 1)
         self.assertEqual(len(api.issues), 1)
         self.assertIn("| Review | 🟡 In progress |", api.issues[0]["body"])
-        self.assertEqual(len(review.journal(1)["entries"]), 1)
+        entries = review.journal(1)["entries"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries["R-1"]["models"], ["model-code"])
+        for row in (api.comments[0], api.issues[0]):
+            self.assertIn("— LLM Codex · `model-code`", row["body"])
+        review.release(1, token)
+        api.pr["head"]["sha"] = "next"
+        api.parents = ["tip", "next"]
+        claim = review.start(1)
+        self.assertTrue(claim["publication_due"])
+        publication.publish_ready(review, 1, claim["token"])
+        self.assertEqual(len(api.issues), 1)
+        self.assertIn("| Review | ⚪ Superseded |", api.issues[0]["body"])
+        self.assertIn("No automatic retry", api.issues[0]["body"])
 
     def record(self, role, *ids):
         self.review.review_passes(1, self.token, role=role, agent=role, ids=list(ids),
