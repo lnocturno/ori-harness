@@ -163,12 +163,33 @@ class HarnessProject(unittest.TestCase):
         self.assertEqual(self.ori("project", "doctor")["projects"], {})
         self.assertFalse((self.home / "state/ori-harness/journal").exists())
 
+    def test_named_plan_matches_the_project_profile_outside_a_checkout(self):
+        args = ("check", "plan", "--project", "ori-harness", "--ref", "HEAD")
+        profile = self.ori("project", "show", "ori-harness", cwd=self.home)
+        plan = self.ori(*args, "--extended", cwd=self.home)
+        self.assertEqual(plan["snapshot"], self.base)
+        self.assertEqual(plan["plan"], profile["checks"])
+        self.assertEqual(plan["lint"], profile["lint"])
+        self.assertEqual(plan["commands"]["python"], ["make", "test"])
+        self.assertIn("uv", plan["tools"])
+        self.assertNotIn("commands", self.ori(*args))
+        task = self.task("branch")
+        local = self.command("ori", "project", "show", cwd=task)
+        self.assertIn("ori check plan --ref HEAD", local.stdout)
+        named = self.command("ori", "project", "show", "ori-harness", cwd=self.home)
+        self.assertIn("ori check plan --project ori-harness", named.stdout)
+        error = self.command("ori", *args, "--repo", self.root, status=1)
+        self.assertIn("either --repo or --project", error.stderr)
+
     def test_readiness_tracks_live_links_across_checkout_updates(self):
         report = self.ori("project", "doctor", "--extended", status=1)
         self.assertEqual(set(report["projects"]), {"ori-harness"})
         self.assertEqual(report["components"]["ori-harness"]["head"], self.base)
         component = report["components"]["osa-k"]
         self.assertEqual(component["state"], "missing")
+        self.assertEqual(report["installation"]["dependencies"], "BLOCKED")
+        self.assertEqual(report["installation"]["skills"], "BLOCKED")
+        self.assertEqual(report["projects"]["ori-harness"]["checks"]["checkout"], "READY")
         self.assertIsNone(component["head"])
         self.assertEqual(component["pin"], self.git("rev-parse", "HEAD:vendor/osa-k"))
         self.assertEqual(report["skills"]["ori-harness"]["missing"], 1)
