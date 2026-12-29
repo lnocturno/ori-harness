@@ -472,6 +472,25 @@ class StatusOrderTest(unittest.TestCase):
                          "Pending 2 · Disabled 1 · Unknown 1 · Total 4")
         self.assertEqual(mr_table.review_counts([]), "Total 0")
 
+    def test_review_columns_show_accepted_pending_and_unassigned_roles(self):
+        row = dict(self.row(1, "reviewing"), created_at=None, author=dict(id=1, username="alice"))
+        row["agent"].update(started_at=None, attempts=1, last_error=None, roles=[
+            dict(role="tests", complete=True), dict(role="series", complete=False),
+            dict(role="code", complete=True), dict(role="kernel", complete=False),
+        ])
+        out = console()
+        out.width = 120
+        with out.capture() as result:
+            mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
+                                       last_round=None))
+        self.assertRegex(result.get(), r"Code\s+Tests\s+Kernel\s+Series\s+Delta\s+Threads")
+        self.assertRegex(result.get(), r"Reviewing\s+✓\s+✓\s+·\s+·\s+—\s+—")
+        agent = dict(roles=[dict(role="delta", complete=True),
+                            dict(role="threads", complete=False)])
+        self.assertEqual("".join(m.plain for m in mr_table.role_marks(agent)), "————✓·")
+        agent.update(current=False)
+        self.assertEqual("".join(m.plain for m in mr_table.role_marks(agent)), "——————")
+
     def test_request_age_is_independent_of_phase_and_claim_times(self):
         now = 2000000
         row = dict(self.row(1, "series", since=now - 180), created_at=now - 12 * 86400,

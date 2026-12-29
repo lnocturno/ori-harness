@@ -18,6 +18,7 @@ from ori.mr.forge.gitlab import GitLab, discussion_item, note_item
 from ori.mr.forge.origin import project_from_origin
 from ori.mr.inventory import fetch
 from ori.mr.monitor import Monitor
+from ori.mr.review import stats
 from ori.mr.review.messages import Messages
 from ori.mr.review.session import CLAIM_SECONDS, Review
 from ori.mr.state import digest
@@ -1262,6 +1263,63 @@ class InventoryTest(unittest.TestCase):
         fresh.complete(1, 22, token, snap["threads_at"])
         row = Monitor(fresh).scan(summary=True)["merge_requests"][0]
         self.assertNotIn("carried_candidates", row["checkpoint"]["passes"])
+        result = stats.report(self.db, None)
+        self.assertEqual(result["reviews"]["plans"], 2)
+        self.assertEqual(result["reviews"]["finished"], 1)
+        self.assertEqual(result["roles"]["code"]["candidates"], 3)
+        self.assertEqual(result["roles"]["code"]["rejected"], 1)
+
+    def test_stats_keep_one_sample_across_resume_and_group_confirmed_causes(self):
+        item = self.api.add(1)
+        token = self.monitor.claim(1, 20)["token"]
+        plan = self.monitor.review_passes(1, token, scope="kernel")
+        finding = dict(location="a", cause="b", trigger="c", effect="d", evidence=["private"])
+        for role in plan["required"]:
+            count = dict(code=2, kernel=1, tests=0, series=1)[role]
+            self.monitor.review_passes(1, token, role=role, agent=role, findings=[finding] * count,
+                                       coverage={"reviewed": plan["paths"]})
+            if role == "code":
+                self.monitor.release(1, token)
+                partial = stats.report(self.db, None)
+                self.assertEqual(partial["roles"]["code"]["candidates"], 2)
+                self.assertEqual(partial["reviews"]["finished"], 0)
+                token = self.monitor.start(1)["token"]
+        first = dict(finding=dict(priority="high", blocker=True, body="first"))
+        shared = publish(self.monitor, token, first)["discussion"]
+        self.assertEqual(publish(self.monitor, token, first)["discussion"], shared)
+        solo = publish(self.monitor, token, dict(finding=dict(
+            priority="medium", body="second")))["discussion"]
+        self.monitor.decide(1, token, {
+            "kernel-1": dict(status="published", discussion=shared),
+            "code-1": dict(status="duplicate", candidate="kernel-1"),
+            "code-2": dict(status="rejected", reason="guarded"),
+            "series-1": dict(status="published", discussion=solo),
+        })
+        self.monitor.complete(1, 20, token, self.monitor.show(1, token)["threads_at"])
+        result = stats.report(self.db, None)
+        self.assertEqual(result["reviews"], dict(plans=1, finished=1, published=2, blockers=1,
+                                                  unattributed=0))
+        self.assertEqual(result["overlap"], {"code,kernel": 1, "series": 1})
+        self.assertEqual(result["roles"]["code"]["rejected"], 1)
+        self.assertEqual(result["roles"]["code"]["blockers"], 1)
+        self.assertEqual(result["roles"]["series"]["solo"], 1)
+        self.assertEqual(result["roles"]["kernel"]["solo"], 0)
+        self.assertNotIn("private", self.db.execute("SELECT reports FROM review_samples")
+                         .fetchone()[0])
+
+        item["version"] = version(21, head="next")
+        token = self.monitor.start(1)["token"]
+        submit_passes(self.monitor, token)
+        snap = self.monitor.show(1, token)
+        seen = next(d["seen_at"] for d in snap["discussions"] if d["id"] == shared)
+        self.monitor.update_thread(1, token, shared, seen_at=seen,
+                                   verdict=dict(status="fixed", evidence="guard", remaining=None))
+        self.monitor.update_thread(1, token, shared)
+        self.monitor.complete(1, 21, token, self.monitor.show(1, token)["threads_at"])
+        later = stats.report(self.db, None)
+        self.assertEqual(later["reviews"]["finished"], 2)
+        self.assertEqual(later["overlap"], result["overlap"])
+        self.assertEqual(later["verdicts"], {"fixed": 1, "unchanged": 1})
 
     def test_confirmed_publication_disappears_before_candidate_decision(self):
         item = self.api.add(1)
