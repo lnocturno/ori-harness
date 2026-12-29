@@ -30,58 +30,7 @@ def open_threads(item, user_id):
     return agent, human
 
 
-def agent_state(item, enabled, opened):
-    """Coverage and outstanding discussions are independent."""
-    reason = item["reason"]
-    assignment = item["assignment"]
-    observed = item.get("observed_since", {})
-    since = observed.get("revision")
-    if item["draft"]:
-        return "draft", since
-    if not item["version"]:
-        return "unknown", since
-    if reason == "in_progress":
-        if not assignment["current"]:
-            return "waiting", since
-        return "running", assignment["started_at"]
-    if reason in ("syncing", "reviewed"):
-        checkpoint = item["checkpoint"]
-        state = "syncing" if reason == "syncing" else review_plan.outcome(
-            partial=checkpoint["completeness"] == "partial", opened=bool(opened),
-        )
-        return state, int(checkpoint.get("reviewed_at", 0)) or None
-    if not enabled or not item["review_needed"]:
-        return "disabled", since
-    if item["action"] == "follow_up":
-        since = observed.get("discussions")
-    if item.get("missing_agent_threads") and item["action"] == "follow_up":
-        return "retry", since
-    return "queued", since
-
-
-def timestamp(date):
-    return int(datetime.fromisoformat(date).timestamp()) if date else None
-
-
-def summarize(state, item, entry, data, reference, approved):
-    user_id = data["user_id"]
-    mine = item["author"]["id"] == user_id
-    agent, human = open_threads(item, user_id)
-    enabled = plan.monitored(entry, mine)
-    phase, since = agent_state(item, enabled, agent)
-    last = item["checkpoint"]
-    reviewed = last["version"] if last and last["kind"] == "reviewed" else None
-    return dict(
-        iid=item["iid"], reference=reference,
-        title=item["title"], web_url=item["web_url"], author=item["author"], mine=mine,
-        draft=item["draft"], version=item["version"], reviewed_version=reviewed,
-        review=dict(state=phase, stage=None, open=agent, since=since, reason=item["reason"]),
-        approval=dict(approved=approved, open=human),
-        rounds=state.reviewed_revisions(item["iid"]),
-    )
-
-
-def review_stage(action, plan):
+def review_step(action, plan):
     if plan and "passes" in plan:
         pending = review_plan.next_step(plan)["pending_roles"]
         if not pending:
@@ -95,47 +44,127 @@ def review_stage(action, plan):
     return "series" if action == "incremental_review" else "full"
 
 
-def progress(item, state, row, history, waiting, work):
-    """Report the claim, even when it was taken manually or the dispatcher is between rounds."""
-    agent = row["review"]
-    attempts = activity.current(history, row["version"])
-    assignment = item.get("assignment")
+def review_phase(item, enabled, last, queued, work):
+    """Distinguish runnable work, dependencies and confirmed coverage."""
+    reason = item["reason"]
+    assignment = item["assignment"]
+    result = last.get("result")
+    if item["draft"]:
+        return activity.phase()
+    if not item["version"]:
+        if item.get("target_tip"):
+            return activity.phase("waiting", waiting_for="diff")
+        return activity.phase("error", last_error="missing_revision")
+    if reason == "in_progress":
+        if not assignment["current"]:
+            return activity.phase("waiting", waiting_for="release")
+        worker = assignment["worker"] or ""
+        if not last or not worker.startswith(f"dispatcher-{last['id']}@"):
+            return activity.phase("running", since=assignment["started_at"])
+        # A stopped worker may hold its claim until the next round.
+        if result != "interrupted":
+            return activity.phase("running", since=last["created"], last_error=last["reason"])
+    elif reason == "syncing":
+        return activity.phase("waiting", waiting_for="sync")
+    elif reason == "reviewed":
+        checkpoint = item["checkpoint"]
+        since = int(checkpoint.get("reviewed_at", 0))
+        if result == "completed":
+            since = max(last["ended"] or 0, since)
+        return activity.phase(checkpoint["completeness"], since=since or None)
+    elif not enabled or not item["review_needed"]:
+        return activity.phase()
+    if work and work.deferred:
+        return activity.phase("waiting", waiting_for="autofix")
+    if result in ("starting", "running"):
+        return activity.phase("running", since=last["created"], step="start")
+    if reason == "missing_threads":
+        return activity.phase("waiting", waiting_for="discussion", last_error="missing_thread")
+    if result == "interrupted":
+        return activity.phase("pending", since=last["ended"], last_error=last["reason"])
+    key = "discussions" if item["action"] == "follow_up" else "revision"
+    since = item.get("observed_since", {}).get(key)
+    missing = item.get("missing_agent_threads") and item["action"] == "follow_up"
+    return activity.phase("pending", since=queued["since"] if queued else since,
+                          last_error="missing_thread" if missing else None)
+
+
+def timestamp(date):
+    return int(datetime.fromisoformat(date).timestamp()) if date else None
+
+
+def summarize(state, item, entry, data, reference, approved, *,
+              history=(), queued=None, work=None, published=None):
+    user_id = data["user_id"]
+    mine = item["author"]["id"] == user_id
+    version = item.get("version")
     checkpoint = item.get("checkpoint")
+    reviewed = checkpoint["version"] if checkpoint and checkpoint["kind"] == "reviewed" else None
+    attempts = activity.current(history, version)
+    findings = other = None
+    if "error" in item:
+        review = activity.phase("error", last_error=item["error"])
+        reason = "error"
+    elif published:
+        review = activity.phase("waiting", waiting_for="sync")
+        reason = "published"
+    else:
+        findings, other = open_threads(item, user_id)
+        review = review_phase(item, plan.monitored(entry, mine),
+                              attempts[-1] if attempts else {}, queued, work)
+        reason = item["reason"]
+    outcome = None
+    if review["state"] in ("complete", "partial"):
+        outcome = review_plan.outcome(partial=review["state"] == "partial", opened=bool(findings))
+    review.update(reason=reason, open=findings, outcome=outcome, attempts=len(history),
+                  failed=sum(a["result"] == "interrupted" for a in history),
+                  started_at=None, roles=[], previous_roles=[], interruptions={}, action=None)
+    if published or "error" in item:
+        approved = None
+    else:
+        progress(item, state, review, attempts)
+    return dict(
+        iid=item["iid"], reference=reference,
+        title=item["title"], web_url=item["web_url"], author=item["author"], mine=mine,
+        draft=item["draft"], version=version, reviewed_version=reviewed, published_head=published,
+        review=review, approval=dict(approved=approved, open=other),
+        rounds=state.reviewed_revisions(item["iid"]),
+    )
+
+
+def progress(item, state, review, attempts):
+    """Include accepted reports across attempts, even for a manually acquired claim."""
+    assignment = item["assignment"]
+    checkpoint = item["checkpoint"]
     last = attempts[-1] if attempts else {}
-    agent.update(attempts=len(history), failed=sum(a["result"] == "interrupted" for a in history),
-                 last_error=activity.failure(attempts),
-                 started_at=None, roles=[], previous_roles=[], action=item.get("action"))
-    if row.get("published_head"):
-        agent.update(state="syncing", reason="published", since=None, action=None,
-                     open=None, last_error=None, interruptions={})
-        return
+    review["action"] = item["action"]
     plan = None
     passes = {}
     if assignment:
         plan = state.current_claim(item["iid"])[1]
         passes = plan.get("passes", {})
-        agent.update(action=assignment["action"], started_at=assignment["started_at"],
-                     current=assignment["current"], version=assignment["version"],
-                     next_action=assignment["next_action"], expires_at=item["claim_expires_at"])
-        if (assignment["current"] and last.get("result") == "interrupted"
-                and (assignment["worker"] or "").startswith(f"dispatcher-{last['id']}@")):
-            # A stopped worker may still hold its lease until the next round.
-            agent.update(state="retry", started_at=None)
-        if not assignment["current"]:
-            agent.update(stage="releasing")
-        elif agent["state"] != "running":
-            # A resumed claim inherits reports, never the previous owner's active tasks.
+        review.update(action=assignment["action"], current=assignment["current"],
+                      version=assignment["version"], next_action=assignment["next_action"],
+                      expires_at=item["claim_expires_at"])
+        if review["state"] == "running" or not assignment["current"]:
+            review["started_at"] = assignment["started_at"]
+        else:
+            # Resuming inherits reports, never the previous owner's active tasks.
             plan = dict(plan, issued={}, stopped=[])
-    if checkpoint and agent.get("current", True):
-        if agent["action"] == "incremental_review":
-            agent["previous_roles"] = mr_journal.full_review_roles(checkpoint)
-        elif ((agent["action"] == "follow_up" and not passes)
-              or agent["state"] in (*review_plan.FINISHED, "syncing")):
+    if checkpoint and review.get("current", True):
+        if review["action"] == "incremental_review":
+            review["previous_roles"] = mr_journal.full_review_roles(checkpoint)
+        elif ((review["action"] == "follow_up" and not passes)
+              or item["reason"] in ("reviewed", "syncing")):
             passes = checkpoint["passes"] or {}
-            agent["previous_roles"] = checkpoint.get("full_review_roles", [])
+            review["previous_roles"] = checkpoint.get("full_review_roles", [])
+    if review["state"] in ("running", "pending") and not review["step"]:
+        review["step"] = review_step(review["action"], plan)
+    if item.get("missing_agent_threads") and review["state"] in ("waiting", "pending"):
+        review["error_detail"] = missing_reason(item["missing_agent_threads"])
     interruptions = passes.get("interruptions", {})
-    agent["interruptions"] = interruptions
-    agent["first_rounds"] = passes.get("first_rounds", 0)
+    review["interruptions"] = interruptions
+    review["first_rounds"] = passes.get("first_rounds", 0)
     recorded = passes.get("recorded_at", {})
     outcomes = {}
     for attempt in reversed(attempts):
@@ -149,100 +178,60 @@ def progress(item, state, row, history, waiting, work):
     waived = review_plan.waived(dict(plan or {}, passes=passes))
     for role in passes.get("required", ()):
         complete = role in passes["results"]
-        running = (not complete and agent["state"] == "running"
+        running = (not complete and review["state"] == "running"
                    and role in last.get("running_roles", ()))
         interrupted = not (complete or running) and (
             role in interruptions or outcomes.get(role, "idle") != "idle")
-        agent["roles"].append(dict(role=role, complete=complete, running=running,
-                                   limit=review_plan.attempt_limit(role, passes),
-                                   interrupted=interrupted, waived=role in waived,
-                                   partial=complete and role in gaps,
-                                   issued_at=passes.get("issued_at", {}).get(role),
-                                   recorded_at=recorded.get(role)))
-    if agent["state"] in ("queued", "running", "retry"):
-        agent["stage"] = review_stage(agent["action"], plan)
-    if agent["state"] == "running":
-        if agent["stage"] in ("series", "threads", "reconcile"):
-            agent["since"] = max([agent["started_at"], *recorded.values()])
-    elif agent["state"] in ("queued", "retry"):
-        if item.get("missing_agent_threads") and not agent["last_error"]:
-            agent["last_error"] = "missing_thread"
-            agent["error_detail"] = missing_reason(item["missing_agent_threads"])
-        if work and work.deferred:
-            agent.update(state="waiting", stage="autofix",
-                         since=item.get("observed_since", {}).get("dependency"))
-        elif last.get("result") in ("starting", "running"):
-            agent.update(state="running", stage="starting", since=last["created"])
-        elif last.get("result") == "interrupted":
-            agent.update(state="retry", since=last["ended"])
-            if (interruptions.get("threads") and agent["stage"] == "series"
-                    and "threads" not in passes["results"]):
-                agent["stage"] = "threads"
-        elif waiting and agent["since"] is None:
-            agent["since"] = waiting["since"]
-    elif agent["state"] in review_plan.FINISHED and last.get("result") == "completed":
-        agent["since"] = max(last["ended"] or 0, agent["since"] or 0) or None
+        review["roles"].append(dict(role=role, complete=complete, running=running,
+                                    limit=review_plan.attempt_limit(role, passes),
+                                    interrupted=interrupted, waived=role in waived,
+                                    partial=complete and role in gaps,
+                                    issued_at=passes.get("issued_at", {}).get(role),
+                                    recorded_at=recorded.get(role)))
 
 
-def next_step(row):
-    """Show one next step while retaining all blockers in their own columns."""
-    agent = row["review"]["state"]
+def action(row):
+    """Offer one manual action. Automatic work and dependencies have their own cells."""
+    review = row["review"]["state"]
     fix = row["autofix"]["state"]
-    if row["draft"]:
-        return "draft"
-    if row.get("published_head"):
-        return "await_review"
+    if row["draft"] or row.get("published_head"):
+        return None
     if row["approval"]["open"]:
         return "reply"
-    if fix in ("prepared", "interrupted") or agent in ("unknown", "error"):
+    if fix in ("prepared", "error") or review == "error":
         return "inspect"
-    if fix in ("running", "starting"):
-        return "rebasing" if row["needs_rebase"] else "fixing"
-    if agent == "running":
-        return "reviewing"
-    if agent == "waiting" and row["review"]["stage"] == "autofix":
-        return "await_fix"
-    if fix == "wait_review":
-        return "await_review"
-    if fix in ("pending", "retry", "wait_parent"):
-        return "await_fix"
-    if agent == "partial" or row["needs_rebase"] is None:
+    if fix in ("pending", "running", "waiting") or review in ("running", "waiting"):
+        return None
+    if review == "partial" or row["needs_rebase"] is None:
         return "inspect"
 
-    # No automatic repair is outstanding. Stale head checks cannot demand a fix.
-    findings = agent == "findings" or (agent in ("clean", "disabled") and row["review"]["open"])
+    findings = review in ("complete", None) and row["review"]["open"]
     if row["needs_rebase"] or stacks.failed_ci(row) or findings:
-        if fix == "no_changes":
+        if row["autofix"]["result"] == "no_changes":
             return "inspect"
         return "rebase" if row["needs_rebase"] else "fix"
-    if agent == "disabled":
-        return "manual_review"
-    if agent != "clean":
-        return "await_review"
+    if review is None:
+        return "review" if row["review"]["action"] else None
+    if review != "complete":
+        return None
 
-    head, merge = row["ci"], row["synthetic_ci"]
+    head = row["ci"]
     if head and not head["current"]:
-        return "await_ci"
-    for checks in (head, merge):
+        return None
+    for checks in (head, row["synthetic_ci"]):
         if checks and checks["state"] != "passed":
-            return "await_ci" if checks["state"] in ("pending", "running") else "inspect"
+            return None if checks["state"] in ("pending", "running") else "inspect"
     if row["approval"]["approved"] is None:
         return "inspect"
-    return "merge" if row["approval"]["approved"] else "await_approval"
+    return "merge" if row["approval"]["approved"] else None
 
 
-PRIORITY = (
-    "reply", "inspect", "fix", "rebase", "manual_review",
-    "merge",
-    "reviewing", "fixing", "rebasing",
-    "await_review", "await_fix", "await_ci", "await_approval",
-    "draft",
-)
+PRIORITY = ("reply", "inspect", "fix", "rebase", "review", "merge", None)
 
 
 def request_order(row):
     since = row["review"]["since"]
-    return PRIORITY.index(row["next"]), since is None, since, -row["iid"]
+    return PRIORITY.index(row["action"]), row["draft"], since is None, since, -row["iid"]
 
 
 def author(row):
@@ -270,30 +259,20 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
         planned = {iid: w for w in workflow if w.job.kind == "autofix" for iid, *_ in w.job.targets}
     fixes, attempts_by_member = activity.project(ledger, state, "autofix")
     for item in data["requests"]:
-        own = item["author"]["id"] == user
         if args.reviews and item["draft"]:
             continue
         ref = item["reference"]
-        if item.get("warning"):
-            group["errors"].append(f"{ref} {item['warning']}")
-        if "error" in item:
-            group["errors"].append(f"{ref} {item['error']}")
-            since = item.get("observed_since", {}).get("revision")
-            row = dict(item, mine=own, version=None, reviewed_version=None,
-                       rounds=state.reviewed_revisions(item["iid"]),
-                       review=dict(state="error", open=None, since=since,
-                                  stage=None, reason="error"),
-                       approval=dict(approved=None, open=None))
-        else:
-            row = summarize(state, item, entry, data, ref, item["approved"])
-        row["created_at"] = timestamp(item.get("created_at"))
-        iid, version = row["iid"], row["version"]
+        for key in ("warning", "error"):
+            if key in item:
+                group["errors"].append(f"{ref} {item[key]}")
+        iid, version = item["iid"], item.get("version")
         published = activity.unobserved_publication(
             attempts_by_member[iid], version, data.get("observed_at"))
-        if published:
-            row.update(published_head=published, approval=dict(approved=None, open=None))
         queued = waiting.get((iid, version["id"])) if version else None
-        progress(item, state, row, history[iid], queued, review_jobs.get(iid))
+        row = summarize(state, item, entry, data, ref, item.get("approved"),
+                        history=history[iid], queued=queued, work=review_jobs.get(iid),
+                        published=published)
+        row["created_at"] = timestamp(item.get("created_at"))
         if args.reviews:
             if args.iid:
                 row["history"] = history[iid]
@@ -309,7 +288,7 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
         if not args.json:
             row["chat"] = chat
         row["autofix"] = activity.autofix(row, fixes, attempts_by_member, planned.get(iid))
-        row["next"] = next_step(row)
+        row["action"] = action(row)
         if args.iid:
             row["history"] = attempts_by_member[iid]
         rows.append(row)

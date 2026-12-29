@@ -33,42 +33,31 @@ def freshness(groups):
     return f" · oldest sync {label} ago{suffix}"
 
 
-STATUS_STYLES = {
-    "queued": "waiting", "waiting": "waiting", "running": "active",
-    "retry": "warning", "clean": "ready", "findings": "warning", "partial": "partial",
-    "syncing": "muted", "disabled": "muted", "draft": "muted",
-    "unknown": "muted", "error": "blocked",
-    "starting": "active", "pending": "waiting", "published": "ready",
-    "prepared": "warning", "interrupted": "blocked", "no_changes": "muted",
+STATES_BY_ACTIVITY = {
+    "pending": ("◷ Pending", "waiting"),
+    "running": ("↻ Running", "active"),
+    "waiting": ("… Waiting", "waiting"),
+    "complete": ("✓ Complete", "ready"),
+    "partial": ("! Partial", "partial"),
+    "published": ("✓ Published", "ready"),
+    "prepared": ("! Prepared", "warning"),
+    "error": ("✗ Error", "blocked"),
+    None: ("—", "muted"),
 }
 
 
-def status_label(state, stage, *, linked=False):
-    """Keep the state recognizable with or without a worker link."""
-    prefix = {"queued": "◷ ", "waiting": "◷ ", "pending": "◷ ",
-              "running": "↻ ", "starting": "↻ ", "retry": "↻ ",
-              "clean": "✓ ", "findings": "● ", "partial": "! ",
-              "error": "✗ ", "interrupted": "✗ "}.get(state, "")
-    if linked and state != "waiting":
-        prefix = "↗ "
-    name = prefix + title(state)
-    return text(f"{name} {stage}" if stage else name, STATUS_STYLES[state])
+def status_label(activity, *, compact=False):
+    label, style = STATES_BY_ACTIVITY[activity["state"]]
+    if compact and activity["state"] == "waiting":
+        label = "… " + title(activity["waiting_for"])
+    return text(label, style)
 
 
-def status_time(state, since, now):
-    if (since is not None
-            and state in ("queued", "pending", "starting", "running", "retry", "published")):
-        return age(since, now)
-    return ""
-
-
-def review_label(review):
-    state, stage = review["state"], review["stage"]
-    if stage == "starting":
-        state, stage = "starting", None
-    elif stage:
-        stage = title(stage)
-    return status_label(state, stage)
+def status_time(activity, now):
+    since = activity["since"]
+    if since is None or activity["state"] not in ("pending", "running", "published"):
+        return ""
+    return age(since, now)
 
 
 class StatusCell(NamedTuple):
@@ -76,7 +65,6 @@ class StatusCell(NamedTuple):
     clock: str = ""
     count: str = ""
     url: str | None = None
-    marker: str = "●"
 
     def render(self, width=0, digits=0):
         label = Text.assemble(self.status)
@@ -85,7 +73,7 @@ class StatusCell(NamedTuple):
             label.append(text(" " + self.clock, "muted"))
         if self.count:
             label.pad_right(max(0, width - label.cell_len))
-            label.append(text(f" {self.marker} {self.count:>{digits}}", "warning"))
+            label.append(text(f" ● {self.count:>{digits}}", "warning"))
         return link(label, self.url)
 
 
@@ -99,32 +87,27 @@ def status_width(cells):
 
 
 def review_cell(review, now):
-    clock = status_time(review["state"], review["since"], now)
-    marker = " " if review["state"] == "findings" else "●"
-    return StatusCell(review_label(review), clock, str(review["open"] or ""), marker=marker)
+    return StatusCell(status_label(review, compact=True), status_time(review, now),
+                      str(review["open"] or ""))
 
 
-def approval_label(approval):
-    feedback = {True: "✓", False: "", None: "?"}[approval["approved"]]
-    if approval["open"]:
-        feedback = f"{feedback} ● {approval['open']}".strip()
-    return feedback or "—"
+def approval_label(row):
+    decision = row["approval"]
+    count = decision["open"]
+    mark = {True: "✓", False: "◷", None: "?"}[decision["approved"]]
+    if row["draft"]:
+        mark = ""
+    if count:
+        return text(f"{mark} ● {count}".strip(), "warning")
+    style = {True: "ready", False: "waiting", None: "muted"}[decision["approved"]]
+    return text(mark, style) if mark else text("—", "muted")
 
 
 def fix_cell(row, now):
     fix = row["autofix"]
-    state, stage = fix["state"], None
-    if state == "idle":
+    if fix["state"] is None:
         return StatusCell(text("—", "muted"))
-    if state == "wait_review":
-        state, stage = "waiting", "Review"
-    elif state == "wait_parent":
-        state, stage = "waiting", f"{row['reference'][0]}{fix['parent']}"
-    elif state == "retry":
-        stage = f"#{fix['attempts']}"
-    url = fix["chat_url"]
-    label = status_label(state, stage, linked=bool(url))
-    return StatusCell(label, status_time(state, fix["since"], now), url=url)
+    return StatusCell(status_label(fix, compact=True), status_time(fix, now), url=fix["chat_url"])
 
 
 def prefixes(rows):
@@ -144,7 +127,7 @@ class Line(NamedTuple):
     prefix: str
     fix: StatusCell
     review: StatusCell
-    approval: str
+    approval: Text
 
     @property
     def number_width(self):
@@ -157,7 +140,7 @@ def request_lines(groups, now):
         project = group["name"]
         for row, prefix in zip(rows, prefixes(rows)):
             yield Line(project, row, prefix, fix_cell(row, now),
-                       review_cell(row["review"], now), approval_label(row["approval"]))
+                       review_cell(row["review"], now), approval_label(row))
             project = ""
 
 
@@ -173,18 +156,17 @@ def check_label(checks, *, merge=False):
     return web_link(text(("M" if merge else "") + symbol, style), checks["url"])
 
 
-def next_label(step):
-    if step == "draft":
-        style = "muted"
-    elif step == "merge":
-        style = "ready"
-    elif step.startswith("await_"):
-        style = "waiting"
-    elif step in ("reviewing", "fixing", "rebasing"):
-        style = "running"
-    else:
-        style = "warning"
-    return text("Await CI" if step == "await_ci" else title(step), style)
+def action_label(action):
+    if action is None:
+        return text("—", "muted")
+    return text(title(action), "ready" if action == "merge" else "warning")
+
+
+def request_title(row):
+    title = row["title"]
+    if row["draft"] and not title.lower().startswith(("draft:", "[draft]", "(draft)")):
+        return "Draft: " + title
+    return title
 
 
 def requests(out, data):
@@ -193,11 +175,11 @@ def requests(out, data):
     review_width = status_width(line.review for line in data)
     digits = max(len(line.review.count) for line in data)
     review = max(6, review_width + (3 + digits if digits else 0))
-    approval = max(8, *(len(line.approval) for line in data))
+    approval = max(8, *(line.approval.cell_len for line in data))
     ci = 4 if any(line.row.get("synthetic_ci") for line in data) else 2
     # Reserve all status columns before sharing the remaining width with chat.
     fix = max(7, status_width(line.fix for line in data))
-    step = max(4, *(len(line.row["next"]) for line in data))
+    step = max(6, *(len(line.row["action"] or "") for line in data))
     fixed = project + number + review + approval + ci + len("Rebase") + fix + step
     wide = out.is_terminal and out.width >= 120
     gaps = 9
@@ -213,7 +195,7 @@ def requests(out, data):
             chat_width = min(34, 12 + (room - 42) // 2, max(4, 2 + longest))
     title_limit = room - chat_width
     fix_header = "Autofix"
-    no_fixes = all(line.row["autofix"]["state"] == "idle" for line in data)
+    no_fixes = all(line.row["autofix"]["state"] is None for line in data)
     if title_limit < 8 and no_fixes:
         fix_header = "Fix"
         title_limit += 4
@@ -240,12 +222,12 @@ def requests(out, data):
         view.add_column("Approval")
         if not without_empty:
             view.add_column(fix_header)
-        view.add_column("Next")
+        view.add_column("Action")
     for line in data:
         if (line.project or stacked) and view.row_count:
             view.add_section()
         row = line.row
-        style = "warning" if row["approval"]["open"] else STATUS_STYLES[row["review"]["state"]]
+        style = "warning" if row["approval"]["open"] else line.review.status.style
         ref = text(line.prefix, "muted")
         ref.append(web_link(text(row["iid"], style), row["web_url"]))
         chat = row.get("chat")
@@ -255,7 +237,7 @@ def requests(out, data):
         cell.truncate(chat_width, overflow="ellipsis", pad=True)
         if chat:
             link(cell, chat.url)
-        title = text(row["title"])
+        title = text(request_title(row))
         checks = (check_label(row.get("ci")) if row["version"] and not row.get("published_head")
                   else mark("UNKNOWN"))
         if merge := row.get("synthetic_ci"):
@@ -264,16 +246,14 @@ def requests(out, data):
         behind = row.get("needs_rebase")
         rebase = text({True: "↑ Yes", False: "—", None: "?"}[behind],
                       "warning" if behind else "muted")
-        feedback = "warning" if row["approval"]["open"] else (
-            "ready" if row["approval"]["approved"] else "muted")
         values = (checks, rebase, line.review.render(review_width, digits),
-                  text(line.approval, feedback), line.fix.render(fix), next_label(row["next"]))
+                  line.approval, line.fix.render(fix), action_label(row["action"]))
         lead = text(line.project, "label"), ref, cell
         if without_empty:
             lead = lead[:-1]
             values = (*values[:4], values[-1])
         if stacked:
-            fields = ("CI", "Rebase", "Review", "Approval", "Autofix", "Next")
+            fields = ("CI", "Rebase", "Review", "Approval", "Autofix", "Action")
             for i, (name, value) in enumerate(zip(fields, values)):
                 title.append("\n" if i in (0, 2, 3, 4, 5) else "   ")
                 title.append(text(name + " ", "muted"))
@@ -302,7 +282,7 @@ def overview(out, groups, now):
     errors = [f"{g['name']}  {error}" for g in groups for error in g["errors"]]
     empty = [g["name"] for g in groups if not g["merge_requests"] and not g["errors"]]
     drafts = sum(line.row["draft"] for line in data)
-    outcomes = Counter(line.row["review"]["state"] for line in data)
+    outcomes = Counter(line.row["review"]["outcome"] for line in data)
     opened = sum(line.row["review"]["open"] or 0 for line in data)
     count = f"{len(data)} shown · incomplete" if errors else f"{len(data)} open"
     draft_count = "1 draft" if drafts == 1 else f"{drafts} drafts"
@@ -368,8 +348,8 @@ def age(since, now):
 
 def review_counts(groups):
     counts = Counter(row["review"]["state"] for group in groups for row in group["merge_requests"])
-    labels = [text(f"{title(key)} {counts[key]}", style)
-              for key, style in STATUS_STYLES.items() if counts[key]]
+    labels = [text(f"{title(key) if key else '—'} {counts[key]}", style)
+              for key, (_, style) in STATES_BY_ACTIVITY.items() if counts[key]]
     labels.append(text(f"Total {counts.total()}", "heading"))
     return text(" · ", "muted").join(labels)
 
@@ -428,7 +408,7 @@ def role_marks(review):
 def review_grid(out, rows, sections):
     """Keep the stage visible when the checks need to share a column."""
     names = [name.title() for name in ROLES]
-    headers = ["Project", "Author", "MR", "Status", *names,
+    headers = ["Project", "Author", "MR", "Status", "Step", *names,
                "Open", "Failed/Done", "Age", "Last error"]
     checks = slice(headers.index(names[0]), headers.index("Open"))
     status_index = headers.index("Status")
@@ -488,16 +468,18 @@ def reviews(out, result):
             sections.add(len(rows))
         for row in group["merge_requests"]:
             review = row["review"]
-            reason = review["last_error"]
-            error = text(reason or "—", "" if reason else "muted")
             ref = web_link(text(row["reference"], "link"), row["web_url"])
             author = text(status.author(row) if row["author"]["id"] != previous else "")
-            # The first observation of a dependency is not the start of the wait.
             since = None if review["state"] == "waiting" else review["since"]
-            cell = StatusCell(review_label(review), age(since, now) if since is not None else "")
-            rows.append([project, author, ref, cell, *role_marks(review),
-                         open_count(review["open"]), review_totals(review["failed"], row["rounds"]),
-                         age(row["created_at"], now), error])
+            cell = StatusCell(status_label(review), age(since, now) if since is not None else "")
+            step = review["waiting_for"] or review["step"]
+            reason = review["last_error"]
+            rows.append([project, author, ref, cell,
+                         text(title(step), cell.status.style) if step else text("—", "muted"),
+                         *role_marks(review), open_count(review["open"]),
+                         review_totals(review["failed"], row["rounds"]),
+                         age(row["created_at"], now),
+                         text(reason or "—", "" if reason else "muted")])
             project = ""
             previous = row["author"]["id"]
     if rows:
@@ -525,7 +507,8 @@ def details(out, result):
     now, groups = result["observed_at"], result["projects"]
     for group in groups:
         for row in group["merge_requests"]:
-            ref = f"{group['name']} {row['reference']} · {status.author(row)} · {row['title']}"
+            ref = (f"{group['name']} {row['reference']} · {status.author(row)} · "
+                   f"{request_title(row)}")
             out.print(web_link(text(ref, "heading"), row["web_url"]))
             out.print(text(row["web_url"], "muted"))
             created = row["created_at"]
@@ -541,14 +524,16 @@ def details(out, result):
             review = row["review"]
             out.print(text("Review  "), review_cell(review, now).render(),
                       text(f" · {review['reason']} · {row['rounds']} reviewed revisions"), sep="")
+            if step := review["step"]:
+                out.print(text("Step  " + title(step)))
             if review["last_error"]:
                 out.print(text("Last error  " + review["last_error"]))
-                if detail := review.get("error_detail"):
-                    out.print(text(detail))
+            if detail := review.get("error_detail"):
+                out.print(text(detail))
             if result["reviews"]:
                 if review["action"]:
-                    step = review.get("next_action", "queued")
-                    out.print(text(f"Mode  {review['action']} · {step}"))
+                    step = review.get("next_action")
+                    out.print(text(f"Mode  {review['action']}" + (f" · {step}" if step else "")))
                 if review["started_at"]:
                     out.print(text(f"Started  {timestamp(review['started_at'])} · "
                                    f"{age(review['started_at'], now)}"))
@@ -574,9 +559,8 @@ def details(out, result):
             else:
                 fix = row["autofix"]
                 rebase = {True: "yes", False: "no", None: "unknown"}[row["needs_rebase"]]
-                out.print(text("Next  "), next_label(row["next"]),
-                          text(f" · Approval {approval_label(row['approval'])} · Rebase {rebase}"),
-                          sep="")
+                out.print(text("Action  "), action_label(row["action"]), text(" · Approval "),
+                          approval_label(row), text(f" · Rebase {rebase}"), sep="")
                 for key, name in (("ci", "CI"), ("synthetic_ci", "Merge CI")):
                     if checks := row[key]:
                         state = checks["state"] if key == "synthetic_ci" or checks["current"] else (
@@ -585,6 +569,8 @@ def details(out, result):
                         out.print(web_link(label, checks["url"]))
                 out.print(text("Autofix  "), fix_cell(row, now).render(),
                           text(f" · attempts {fix['attempts']}"), sep="")
+                if fix["result"] == "no_changes" or fix["state"] in ("prepared", "error"):
+                    out.print(text(f"  {title(fix['result'])} · {fix['reason'] or '—'}"))
                 for name, url in (("Development", row["chat_url"]), ("Autofix", fix["chat_url"])):
                     if url:
                         out.print(link(text(f"{name}  {url}", "link"), url))

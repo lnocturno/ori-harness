@@ -149,6 +149,11 @@ def project(db, journal, kind):
     return waiting, history
 
 
+def phase(state=None, *, since=None, step=None, waiting_for=None, last_error=None):
+    """Shared display fields for review and author work."""
+    return dict(state=state, since=since, step=step, waiting_for=waiting_for, last_error=last_error)
+
+
 def current(history, version):
     """Only credit publication across revisions when the observed head is its output."""
     if not version:
@@ -169,57 +174,52 @@ def unobserved_publication(history, version, observed_at):
         return last["sha"]
 
 
-def failure(attempts):
-    for attempt in reversed(attempts):
-        if attempt["result"] in ("interrupted", "running") and attempt.get("reason"):
-            return attempt["reason"]
-        if attempt["result"] not in ("running", "starting"):
-            break
-
-
-def autofix(row, waiting, history, work):
-    version = row["version"]
-    current_jobs = current(history[row["iid"]], version)
-    # While the previous author still owns the stack, show its result
-    # instead of the prospective fix that would follow the blocked review.
-    if row.get("published_head"):
-        current_jobs = history[row["iid"]][-1:]
-        work = None
-    elif work and work.deferred and row["review"]["stage"] == "autofix":
-        work = None
-    # A new stack can share the previous head without sharing its findings.
-    # Keep live workers and unpublished commits visible across input changes.
-    if work:
-        current_jobs = [a for a in current_jobs if a["key"] == work.job.key
-                        or a["result"] in ("running", "starting", "prepared")]
-    latest = current_jobs[-1] if current_jobs else {}
+def author_phase(row, waiting, history, work, latest):
     result = latest.get("result")
-    due = work and work.due
-    reason = latest.get("reason")
-    parent = latest.get("parent")
-    since = latest.get("ended")
-    if row["draft"] or not version:
-        state, since = "idle", None
-    elif result in ("running", "starting"):
-        state = result
-        since = latest["started"] or latest["created"]
-        if parent:
+    if row["draft"] or not row["version"]:
+        return phase()
+    if result in ("running", "starting"):
+        since = latest["created"]
+        if parent := latest["parent"]:
             previous = next((a for a in reversed(history[parent])
                              if a["id"] == latest["id"]), None)
             if previous and previous["result"] not in ("published", "no_changes"):
-                state = "wait_parent"
-            elif previous and previous["ended"]:
+                return phase("waiting", waiting_for=f"{row['reference'][0]}{parent}")
+            if previous and previous["ended"]:
                 since = previous["ended"]
-    elif result == "interrupted":
-        state = "retry" if due or not latest["reconciled"] else "interrupted"
-    elif due and result != "prepared":
-        queued = waiting.get((row["iid"], version["id"])) if work.state == "PENDING" else None
-        since = queued["since"] if queued else None
-        parent = next(parent for iid, _, _, parent in work.job.targets if iid == row["iid"])
-        reason = None
-        state = "wait_review" if work.deferred or row["review"]["state"] == "running" else "pending"
-    else:
-        state = result or "idle"
-    return dict(state=state, since=since, reason=reason, parent=parent,
-                attempts=len(current_jobs), last_error=failure(current_jobs),
+        return phase("running", since=since)
+    if result == "prepared":
+        return phase("prepared")
+    if work and work.due:
+        if work.deferred or row["review"]["state"] == "running":
+            return phase("waiting", waiting_for="review")
+        if result != "interrupted":
+            queued = waiting.get((row["iid"], row["version"]["id"]))
+            since = queued["since"] if queued and work.state == "PENDING" else None
+            return phase("pending", since=since)
+    if result == "interrupted":
+        if (work and work.due) or not latest["reconciled"]:
+            return phase("pending", since=latest["ended"], last_error=latest["reason"])
+        return phase("error", last_error=latest["reason"])
+    if result == "published":
+        return phase("published", since=latest["ended"])
+    return phase()
+
+
+def autofix(row, waiting, history, work):
+    jobs = current(history[row["iid"]], row["version"])
+    # Do not show the next fix while a previous author still owns the stack.
+    if row.get("published_head"):
+        jobs = history[row["iid"]][-1:]
+        work = None
+    elif work and work.deferred and row["review"]["waiting_for"] == "autofix":
+        work = None
+    if work:
+        # Keep live workers and unpublished commits visible across input changes.
+        jobs = [a for a in jobs if a["key"] == work.job.key
+                or a["result"] in ("running", "starting", "prepared")]
+    latest = jobs[-1] if jobs else {}
+    status = author_phase(row, waiting, history, work, latest)
+    return dict(status, attempts=len(jobs), result=latest.get("result"),
+                reason=latest.get("reason"), parent=latest.get("parent"),
                 chat_url=latest.get("chat_url"), sha=latest.get("sha"))
