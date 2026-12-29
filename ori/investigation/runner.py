@@ -66,6 +66,19 @@ class Assignment:
         ).fetchone()
         require(tuple(saved) == values, "assignment does not match the pinned snapshot or model")
 
+    def start(self, db, attempt, started):
+        """Issue one external attempt inside the caller's journal transaction."""
+        self.register(db)
+        row = db.execute(
+            """UPDATE assignments SET status='waiting' WHERE id=? AND status IN ('ready','paused')
+               RETURNING id""", (self.id,),
+        ).fetchone()
+        require(row, "assignment already started or completed")
+        number = db.execute(
+            "SELECT count(*)+1 FROM attempts WHERE assignment=?", (self.id,)
+        ).fetchone()[0]
+        save_attempt(db, self.id, number, dict(id=attempt, started=started), "waiting")
+
     def sync(self, job):
         """Reconcile the workspace receipt on resume, including a lost CLI controller."""
         history = job.get("history", [])
@@ -165,6 +178,25 @@ class Assignment:
             self.sync(saved)
             if collect and saved["status"] in ("paused", "completed"):
                 collect(saved)
+
+
+def finish(db, attempt, ended, *, report=None, response=None, usage=None):
+    """Close exactly the outstanding attempt, preserving all earlier receipts."""
+    row = db.execute(
+        "SELECT assignment,number,started,usage FROM attempts WHERE id=? AND status='waiting'",
+        (attempt,),
+    ).fetchone()
+    require(row, "stale or unknown attempt")
+    assignment, number, started, saved = row
+    status = "completed" if report is not None else "paused"
+    result = json.dumps(report) if report is not None else None
+    save_attempt(db, assignment, number, dict(
+        id=attempt, started=started, seconds=max(0, ended - started),
+        result=json.dumps(response) if response is not None else result,
+        usage=usage or json.loads(saved or "{}"),
+    ), status)
+    db.execute("UPDATE assignments SET status=?,report=?,imported=? WHERE id=?",
+               (status, result, report is not None, assignment))
 
 
 def save_attempt(db, assignment, number, attempt, status):
