@@ -7,7 +7,7 @@ description: Prepare a committed branch in a clone bound to ori-harness. Design 
 
 ## Select the history
 
-Run `ori project show --require series --json` in the requested checkout.
+Run `ori project config . --require series --json` in the requested checkout.
 On failure report the diagnostic and stop. Read the returned `guide` and
 applicable `AGENTS.md` files. Run Git commands from the returned `repository`.
 Identify the local branch (`target_ref=refs/heads/BRANCH`) and the last commit to keep

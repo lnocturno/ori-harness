@@ -168,10 +168,10 @@ class OsaKProject(unittest.TestCase):
         self.assertEqual(report["projects"], {"osa-k": setup})
         self.assertEqual(setup["base_branch"], "main")
         for name in ("dev", "series", "publish"):
-            info = self.ori("project", "show", "--require", name, cwd=self.task / "osa_k")
+            info = self.ori("project", "config", ".", "--require", name, cwd=self.task / "osa_k")
             guide = self.harness / "projects/osa-k" / f"{name}.md"
             self.assertEqual(Path(info["guide"]), guide)
-        review = self.ori("project", "show", "--require", "review", cwd=self.task)
+        review = self.ori("project", "config", ".", "--require", "review", cwd=self.task)
         self.assertIs(review["kernel_review"], False)
         self.assertEqual(review["forge"], "github")
         self.assertEqual(review["github_repository"], "lnocturno/osa-k")
@@ -179,7 +179,7 @@ class OsaKProject(unittest.TestCase):
         self.assertEqual(review["review_language"], "en")
         self.assertEqual(review["report_language"], "en")
         self.assertNotIn("kernel references", str(setup["issues"]))
-        self.ori("project", "show", "--require", "check")
+        self.ori("project", "config", ".", "--require", "check")
         registry = json.loads(self.command("ori", "audit", "projects", cwd=self.home))
         self.assertEqual(registry["osa-k"], dict(path=str(self.root), ref="main"))
         plan = self.command("ori", "audit", "plan", "--prompt", "Inspect", cwd=self.task)
@@ -192,7 +192,7 @@ class OsaKProject(unittest.TestCase):
         error = self.ori("project", "doctor", ".", cwd=self.task, status=1)["projects"]["osa-k"]
         self.assertIn("non-executable", str(error["issues"]))
         (self.task / "osa-k").unlink()
-        self.ori("project", "show", cwd=self.task, status=2)
+        self.ori("project", "config", ".", cwd=self.task, status=2)
 
     def test_delivery_does_not_run_ruff_or_project_checks(self):
         with (self.task / "osa-k").open("a") as script:

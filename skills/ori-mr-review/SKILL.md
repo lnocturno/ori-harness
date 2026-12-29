@@ -11,7 +11,7 @@ questions, decisions and scope through delegation, new pushes and retries.
 The coordinator owns external writes. Use the project's `review_language`
 for public feedback and drafts, and `report_language` for reports to the
 user (English for `en`, Russian for `ru`). Read both from the claim,
-`show` or `ori project show --require review --json`. Follow the project's
+`show` or `ori project config . --require review --json`. Follow the project's
 attribution policy. Explicit invocation on a
 current ready request authorizes individual finding threads and a completion
 note when clear. A generic review request produces drafts unless the

@@ -62,8 +62,8 @@ def source_root(args):
     from ori.project import inventory
 
     try:
-        entry = inventory.entries(args.project)[args.project]
-        root, _ = inventory.checkout(entry)
+        target, = inventory.targets(args.project)
+        root = target.checkout()
     except (*inventory.ERRORS, sqlite3.Error) as exc:
         raise ValueError(str(exc)) from exc
     return root
@@ -181,7 +181,7 @@ def local(args):
     root = Path(os.fsdecode(top).strip()).resolve()
     revision = input_revision(root, args.ref)
     project = bound_project(root, revision[0])
-    if args.project and args.project != project.name:
+    if args.project not in (None, ".", project.name):
         raise ValueError(f"{root} is bound to {project.name}, expected {args.project}")
     if args.osak:
         project = project.for_osak()

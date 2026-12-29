@@ -107,19 +107,6 @@ def doctor(result):
         extended(out, result)
 
 
-def tracking(row):
-    if not row["upstream"]:
-        return text("unset", "muted")
-    ahead, behind = row["ahead"], row["behind"]
-    if ahead is None:
-        return text("missing", "warning")
-    if ahead and behind:
-        return text(f"ahead {ahead}, behind {behind}", "warning")
-    if ahead or behind:
-        return text(f"ahead {ahead}" if ahead else f"behind {behind}", "warning")
-    return text("synced", "ready")
-
-
 def section(out, heading, fields):
     out.print(text(heading, "heading"))
     view = Table.grid(padding=(0, 2))
@@ -143,8 +130,15 @@ def automation(row):
             fix if row.get("supports_autofix") or fix == "on" else "—")
 
 
-def show(row, selector=None):
+def config(result, *, current=False):
     out = console()
+    if "projects" in result:
+        overview_config(out, result)
+    else:
+        profile(out, result, current)
+
+
+def profile(out, row, current):
     title = row["project"]
     if row.get("audit_only"):
         title += "  ·  Audit only"
@@ -182,9 +176,16 @@ def show(row, selector=None):
     if any(checks.values()):
         fields = [(key, ", ".join(names)) for key, names in checks.items()]
         if row.get("checks"):
-            target = f" --project {selector}" if selector else ""
+            target = "" if current else f" --project {row['project']}"
             fields.append(("Plan", f"ori check plan{target} --ref HEAD --extended"))
         section(out, "Checks", fields)
+    if "required_files" in row:
+        section(out, "Checkout requirements", [
+            ("Required files", ", ".join(row["required_files"]) or "—"),
+            ("Submodules", ", ".join(row["required_submodules"]) or "—"),
+            ("Executables", ", ".join(row["executables"]) or "—"),
+            ("Local tools", ", ".join(row["tools"]) or "—"),
+        ])
     if "registered" in row:
         review, fix = automation(row)
         if review != "—" or fix != "—":
@@ -203,41 +204,30 @@ def errors(out, projects):
             out.print(text(f"{name}  {row['error']}", "warning"), soft_wrap=True)
 
 
-def list_projects(result):
-    out = console()
+def overview_config(out, result):
     projects = result["projects"]
-    if result["git"]:
-        git_state(out, projects)
-    else:
-        adapters = {"bundled": "Bundled", "external": "External", "audit": "Audit only",
-                    None: "Unavailable"}
-        groups = {title: [] for title in adapters.values()}
-        for name, row in projects.items():
-            settings = ("?", "?") if "error" in row else automation(row)
-            group = groups[adapters[row.get("adapter")]]
-            group.append((name, forge(row), row.get("base_branch", row.get("ref", "—")),
-                          *settings, path(row["repository"])))
-        context(out, ("Registered projects", str(len(projects))),
-                *((key, str(len(rows))) for key, rows in groups.items() if rows))
-        if projects:
-            headers = ("Project", "Forge", "Base", "Auto review", "Autofix", "Repository")
-            out.print(grouped(headers, groups, width=out.width))
-    errors(out, projects)
-
-
-def git_state(out, projects):
-    context(out, ("Projects", str(len(projects))), ("", "Local tracking refs · no fetch"))
-    rows = []
+    adapters = {"bundled": "Bundled", "external": "External", "audit": "Audit only",
+                None: "Unavailable"}
+    groups = {title: [] for title in adapters.values()}
+    details = []
     for name, row in projects.items():
-        if "error" in row:
-            rows.append((name, text("?", "warning"), *["—"] * 5))
-            continue
-        branch = row["branch"] or text("detached", "warning")
-        rows.append((name, branch, (row["head"] or "unborn")[:8], tracking(row),
-                     row["changed"], row["untracked"], row["worktrees"]))
-    if rows:
-        out.print(grid(("Project", "Branch", "HEAD", "Upstream", "Changed", "Untracked",
-                        "Worktrees"), rows, right=(4, 5, 6), width=out.width))
+        settings = ("?", "?") if "error" in row else automation(row)
+        group = groups[adapters[row.get("adapter")]]
+        group.append((name, forge(row), row.get("base_branch", row.get("ref", "—")),
+                      *settings, path(row["repository"])))
+        if result["extended"] and row.get("capabilities"):
+            details.append((name, row["branch_prefix"] or "—", row["report_language"],
+                            row.get("review_language", "—"), ", ".join(row["capabilities"])))
+    context(out, ("Registered projects", str(len(projects))),
+            *((key, str(len(rows))) for key, rows in groups.items() if rows))
+    if projects:
+        headers = ("Project", "Forge", "Base", "Auto review", "Autofix", "Repository")
+        out.print(grouped(headers, groups, width=out.width))
+    if details:
+        out.print()
+        out.print(grid(("Project", "Branch prefix", "Reports", "Reviews", "Workflows"),
+                       details, width=out.width))
+    errors(out, projects)
 
 
 def skills(result):

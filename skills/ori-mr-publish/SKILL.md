@@ -5,7 +5,7 @@ description: Finalize a branch and open or update a GitLab MR or GitHub PR. Draf
 
 # Open or update a request
 
-Run `ori project show --require publish --json`. Use the bound origin,
+Run `ori project config . --require publish --json`. Use the bound origin,
 the requested target (default `base_branch`) and `report_language` for chat.
 
 For text only, follow [publication wording](references/wording.md) and

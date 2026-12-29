@@ -163,24 +163,26 @@ def inspect_projects(args):
     command = Path(sys.argv[0]).absolute()
     station = Workstation(command.parent if command.is_symlink() else Path.home() / ".local/bin")
     rows = {}
-    if args.name == ".":
-        root = inventory.current()
-        project = projects.select(root)
-        rows[project.name] = diagnose(root, project, station)
-    else:
-        for name, entry in sorted(inventory.entries(args.name).items()):
-            try:
-                root, _ = inventory.checkout(entry)
-            except inventory.ERRORS as exc:
-                row = dict(project=name, repository=str(entry.repository))
-                rows[name] = report(row, {"checkout": [failure("checkout", exc)]})
-                continue
-            try:
-                project = inventory.bound_project(root, name, entry)
-                rows[name] = diagnose(root, project, station, entry=entry, name=name)
-            except inventory.ERRORS as exc:
-                row = dict(project=name, repository=str(root))
-                rows[name] = report(row, {"checkout": [], "adapter": [failure("adapter", exc)]})
+    for target in inventory.targets(args.name):
+        name, entry = target.name, target.entry
+        try:
+            root = target.checkout()
+        except inventory.ERRORS as exc:
+            if entry is None:
+                raise
+            row = dict(project=name, repository=str(entry.repository))
+            rows[name] = report(row, {"checkout": [failure("checkout", exc)]})
+            continue
+        try:
+            project = target.project(root)
+            if project:
+                name = project.name
+            rows[name] = diagnose(root, project, station, entry=entry, name=name)
+        except inventory.ERRORS as exc:
+            if entry is None:
+                raise
+            row = dict(project=name, repository=str(root))
+            rows[name] = report(row, {"checkout": [], "adapter": [failure("adapter", exc)]})
     installation = summarize(station.shared)
     issues = [dict(component=key, **asdict(issue))
               for key, items in station.shared.items() for issue in items]

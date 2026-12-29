@@ -106,33 +106,33 @@ head -1 "$3" >> "$CALLS"
         })
 
     def test_personal_reports_leave_public_feedback_in_english(self):
-        info = self.project("show", "--require", "review")
+        info = self.project("config", ".", "--require", "review")
         self.assertEqual(info["report_language"], "en")
         self.assertNotIn("project_dir", info)
         config = self.home / "config/ori-harness/config.toml"
         config.parent.mkdir(parents=True)
         config.write_text('report_language = "ru"\n')
         for action in ("dev", "series", "publish", "review"):
-            info = self.project("show", "--require", action, cwd=self.task)
+            info = self.project("config", ".", "--require", action, cwd=self.task)
             self.assertEqual(info["report_language"], "ru")
         self.assertEqual(info["review_language"], "en")
         self.assertEqual(info["github_repository"], "SCST-project/scst")
 
     def test_project_guides_and_publication_target(self):
         for name in ("dev", "series", "publish"):
-            project = self.project("show", "--require", name, cwd=self.task)
+            project = self.project("config", ".", "--require", name, cwd=self.task)
             self.assertEqual(project["base_branch"], "master")
             self.assertEqual(project["branch_prefix"], "3.11/alice")
             self.assertEqual(Path(project["guide"]), POLICY / (name + ".md"))
         self.assertEqual(set(SCST.capabilities),
                          {"dev", "lint", "series", "check", "review", "publish"})
-        review = self.project("show", "--require", "review")
+        review = self.project("config", ".", "--require", "review")
         self.assertEqual(Path(review["guide"]), POLICY / "review.md")
         self.assertEqual(Path(review["coordinator_guide"]), POLICY / "review-coordinator.md")
         self.assertEqual(review["review_language"], "en")
         self.assertEqual(review["forge"], "github")
         self.assertEqual(review["github_repository"], "SCST-project/scst")
-        publication = self.project("show", "--require", "publish")
+        publication = self.project("config", ".", "--require", "publish")
         self.assertEqual(publication["github_repository"], review["github_repository"])
 
     def worker_source(self):

@@ -64,30 +64,6 @@ class ExternalProject(unittest.TestCase):
     def ori(self, *args, **kwargs):
         return json.loads(self.command("ori", *args, "--json", **kwargs).stdout)
 
-    def test_status_counts_git_paths_and_compares_local_refs_without_fetching(self):
-        self.command(sys.executable, self.install, "setup", "--project", self.directory)
-        self.git("branch", "upstream")
-        self.git("branch", "--set-upstream-to=upstream")
-        self.git("worktree", "add", "-q", "--detach", self.home / "task")
-        (self.repo / "old").write_text("rename me\n")
-        self.git("add", "old")
-        self.git("commit", "-qm", "ahead")
-        self.git("mv", "old", "new")
-        (self.repo / "README.md").write_text("Changed\n")
-        (self.repo / "untracked\n# branch.head wrong").touch()
-        index = (self.repo / ".git/index").read_bytes()
-        row = self.ori("project", "list", "--git", cwd=self.home)["projects"]["sample"]
-        self.assertEqual(row["branch"], "trunk")
-        self.assertEqual(row["head"], self.git("rev-parse", "HEAD"))
-        self.assertEqual((row["upstream"], row["ahead"], row["behind"]), ("upstream", 1, 0))
-        self.assertEqual((row["changed"], row["untracked"], row["worktrees"]), (2, 1, 2))
-        self.assertNotIn("autofix", row)
-        self.assertEqual((self.repo / ".git/index").read_bytes(), index)
-        self.git("switch", "--detach", "-q")
-        row = self.ori("project", "list", "--git")["projects"]["sample"]
-        self.assertIsNone(row["branch"])
-        self.assertIsNone(row["ahead"])
-
     def test_catalog_distinguishes_project_skills_and_broken_links(self):
         self.manifest.write_text(MANIFEST + '\n[setup]\nskills = ["ori-sample"]\n')
         directory = self.directory / "skills/ori-sample"
@@ -129,16 +105,14 @@ class ExternalProject(unittest.TestCase):
         config = self.home / "config/ori-harness/config.toml"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text('[projects.other]\nrepository = "~/other"\n')
-        listed = self.ori("project", "list", status=2)["projects"]
+        listed = self.ori("project", "config", status=2)["projects"]
         self.assertEqual(listed["other"]["repository"], str(self.home / "other"))
         self.assertEqual(listed["sample"]["adapter"], "external")
-        text = self.command("ori", "project", "list", status=2).stdout
+        text = self.command("ori", "project", "config", status=2).stdout
         self.assertIn("External", text)
         self.assertIn("Unavailable", text)
         self.assertEqual(text.count("Repository"), 1)
-        rows = self.ori("project", "list", "--git", status=2)["projects"]
-        self.assertIn("missing checkout", rows["other"]["error"])
-        self.assertEqual(rows["sample"]["head"], self.base)
+        self.assertIn("missing checkout", listed["other"]["error"])
         self.assertEqual(self.ori("project", "doctor", "sample")["status"], "PASS")
         other = self.home / "other"
         other.mkdir()
@@ -204,7 +178,7 @@ class ExternalProject(unittest.TestCase):
         self.git("clone", "-q", str(self.repo), str(second))
         self.ori("project", "unbind", "sample", second, status=2)
         self.ori("project", "bind", self.directory, second)
-        self.assertFalse(self.ori("project", "show", cwd=second)["registered"])
+        self.assertFalse(self.ori("project", "config", ".", cwd=second)["registered"])
         self.assertFalse(self.ori("project", "unbind", "sample", second)["unregistered"])
         row = self.ori("project", "doctor")["projects"]["sample"]
         self.assertEqual(row["repository"], str(self.repo))
@@ -252,7 +226,7 @@ class ExternalProject(unittest.TestCase):
                  str(self.repo), "nested", cwd=parent)
         embedded = parent / "nested"
         self.ori("project", "bind", self.directory, cwd=embedded)
-        self.assertEqual(self.ori("project", "show", cwd=embedded)["project"], "sample")
+        self.assertEqual(self.ori("project", "config", ".", cwd=embedded)["project"], "sample")
         self.assertNotIn("sample", json.loads(self.command("ori", "audit", "projects").stdout))
         result = subprocess.run(["ori", "audit", "plan", "--prompt", "Check title"], cwd=embedded,
                                 env=self.env, capture_output=True, text=True)
@@ -275,10 +249,10 @@ class ExternalProject(unittest.TestCase):
         self.assertEqual(self.git("config", "--local", "harness.projectDir"), str(self.directory))
         self.assertEqual(self.ori("project", "doctor")["status"], "PASS")
         for cwd, capability in ((task, "dev"), (self.repo, "series")):
-            answer = self.ori("project", "show", "--require", capability, cwd=cwd)
+            answer = self.ori("project", "config", ".", "--require", capability, cwd=cwd)
             self.assertEqual(answer["guide"], str(self.directory / f"{capability}.md"))
             self.assertEqual(answer["branch_prefix"], "team")
-        self.ori("project", "show", "--require", "check", status=2)
+        self.ori("project", "config", ".", "--require", "check", status=2)
 
         # Both delivery paths must leave the check suite to series finalization.
         self.manifest.write_text(MANIFEST + '\n[lint.scripts]\nstyle = "style"\n')
@@ -313,11 +287,12 @@ class ExternalProject(unittest.TestCase):
 
     def test_merge_requires_opt_in_and_targets_the_declared_branch(self):
         self.command(sys.executable, self.install, "setup", "--project", self.directory)
-        self.ori("project", "show", "--require", "merge", status=2)
+        self.ori("project", "config", ".", "--require", "merge", status=2)
         stub_check(self.home)
         self.manifest.write_text(MANIFEST.replace('"lint"', '"lint", "merge", "check"')
                                  + '\n[check.commands.python]\nargv=["make", "test"]\n')
-        self.assertEqual(self.ori("project", "show", "--require", "merge")["base_branch"], "trunk")
+        merge = self.ori("project", "config", ".", "--require", "merge")
+        self.assertEqual(merge["base_branch"], "trunk")
         task = self.home / "task"
         self.git("worktree", "add", "-q", "--detach", task)
         (task / "README.md").write_text("New text\n")
@@ -410,7 +385,7 @@ include = ["tools/cli-*"]
         self.git("rm", "-q", "README.md")
         self.git("commit", "-qm", "remove marker")
         self.assertIn("README.md", self.command(*plan, status=1).stderr)
-        self.ori("project", "show", status=2)
+        self.ori("project", "config", ".", status=2)
 
     def test_reject_ambiguous_or_incomplete_external_bindings(self):
         self.command(sys.executable, self.install, "setup")
@@ -460,9 +435,9 @@ include = ["tools/cli-*"]
         self.ori("project", "bind", other, status=2)
         self.ori("project", "bind", "ori-harness", status=2)
         self.manifest.write_text(MANIFEST.replace("sample", "renamed"))
-        self.ori("project", "show", status=2)
+        self.ori("project", "config", ".", status=2)
         self.manifest.unlink()
-        self.ori("project", "show", status=2)
+        self.ori("project", "config", ".", status=2)
         self.assertEqual(self.git("config", "--local", "harness.projectDir"), str(self.directory))
 
     def test_gitlab_guides_are_read_in_place(self):
@@ -484,7 +459,7 @@ include = ["tools/cli-*"]
         guide.write_text("Review the sample application.")
         self.ori("project", "bind", self.directory)
         for capability in ("publish", "review"):
-            result = self.ori("project", "show", "--require", capability)
+            result = self.ori("project", "config", ".", "--require", capability)
             self.assertEqual(result["guide"], str(self.directory / f"{capability}.md"))
 
     def test_no_extension_can_be_bound_from_any_product_worktree(self):
@@ -501,7 +476,7 @@ include = ["tools/cli-*"]
         self.command(sys.executable, self.install, "setup")
         self.git("config", "harness.project", "sample")
         self.git("config", "harness.branchPrefix", "team")
-        self.ori("project", "show", status=2)
+        self.ori("project", "config", ".", status=2)
         self.ori("project", "bind", self.directory)
-        self.assertEqual(self.ori("project", "show")["branch_prefix"], "team")
+        self.assertEqual(self.ori("project", "config", ".")["branch_prefix"], "team")
         self.assertEqual(self.git("config", "harness.projectDir"), str(self.directory))
