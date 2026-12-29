@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 from ori.common.task_tree import require
 from ori.storage import paths
 
-VERSION = 2
+VERSION = 3
 SCHEMA = """
 CREATE TABLE owner (project TEXT PRIMARY KEY);
 CREATE TABLE runs (
@@ -70,6 +70,60 @@ CREATE TABLE finding_history (
     actor TEXT NOT NULL, created REAL NOT NULL, assignment TEXT REFERENCES assignments
 );
 CREATE INDEX by_issue ON finding_history(finding, id);
+
+CREATE TABLE initialized (scope TEXT PRIMARY KEY);
+CREATE TABLE checkpoints (
+    scope TEXT, iid INTEGER, kind TEXT, version TEXT, PRIMARY KEY (scope, iid)
+);
+CREATE TABLE agent_threads (
+    scope TEXT, iid INTEGER, discussion TEXT, root_note NOT NULL,
+    PRIMARY KEY (scope, iid, discussion)
+);
+CREATE TABLE thread_reviews (
+    scope TEXT, iid INTEGER, discussion TEXT, fingerprint TEXT, seen_at TEXT,
+    verdict TEXT, initial_root INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (scope, iid, discussion)
+);
+CREATE TABLE claims (
+    scope TEXT, iid INTEGER, token TEXT, expires INTEGER, plan TEXT NOT NULL,
+    PRIMARY KEY (scope, iid)
+);
+CREATE TABLE review_samples (
+    id INTEGER PRIMARY KEY, scope TEXT, iid INTEGER, version TEXT, base TEXT, head TEXT,
+    action TEXT, kind TEXT, planned INTEGER, finished INTEGER, files INTEGER, reports TEXT
+);
+CREATE TABLE finding_stats (
+    marker TEXT PRIMARY KEY, sample INTEGER, priority TEXT, blocker INTEGER,
+    attribution TEXT, test INTEGER, prepared INTEGER DEFAULT (unixepoch()),
+    roles TEXT, carried TEXT, verdict TEXT
+) WITHOUT ROWID;
+CREATE TABLE review_entries (
+    id INTEGER PRIMARY KEY, scope TEXT NOT NULL, iid INTEGER NOT NULL,
+    sample INTEGER NOT NULL, role TEXT NOT NULL, worker TEXT, agent TEXT,
+    finding TEXT NOT NULL, created INTEGER DEFAULT (unixepoch())
+);
+CREATE INDEX by_request ON review_entries(scope,iid);
+CREATE TABLE review_decisions (
+    entry INTEGER, sample INTEGER, name TEXT, decision TEXT, marker TEXT UNIQUE,
+    PRIMARY KEY (entry,sample), UNIQUE(sample,name)
+);
+CREATE TABLE finding_publications (
+    scope TEXT, iid INTEGER, revision TEXT, identity TEXT, payload TEXT, marker TEXT,
+    discussion TEXT, root_note, discarded INTEGER DEFAULT 0,
+    PRIMARY KEY (scope, iid, revision, identity), UNIQUE(marker)
+);
+CREATE TABLE followups (
+    scope TEXT, iid INTEGER, revision TEXT, threads TEXT, note_id,
+    PRIMARY KEY (scope, iid, revision)
+);
+CREATE TABLE review_receipts (
+    scope TEXT, iid INTEGER, worker TEXT, version TEXT, summary TEXT NOT NULL, threads_at TEXT,
+    PRIMARY KEY (scope, iid, worker, version)
+);
+CREATE TABLE mr_chats (
+    scope TEXT NOT NULL, iid INTEGER NOT NULL, provider TEXT NOT NULL, thread_id TEXT NOT NULL,
+    PRIMARY KEY(scope, iid)
+);
 """
 
 
@@ -77,7 +131,7 @@ def path(project):
     return paths.project(project) / "journal.sqlite3"
 
 
-def initialize(db, file, project):
+def initialize(db, project):
     # executescript would release the writer lock during concurrent first use.
     for statement in SCHEMA.split(";"):
         if statement.strip():
@@ -89,11 +143,26 @@ def initialize(db, file, project):
                            BEGIN SELECT RAISE(ABORT, '{table} are immutable'); END""")
     db.execute("INSERT INTO owner VALUES (?)", (project,))
     db.execute(f"PRAGMA user_version = {VERSION}")
-    file.chmod(0o600)
+
+
+def ensure(db, project, *, create=False):
+    """Validate ownership. Serialize concurrent first use before installing any tables."""
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if create and not version:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+        if not version and not db.execute("SELECT 1 FROM sqlite_schema").fetchone():
+            initialize(db, project)
+            return
+    require(version == VERSION, f"{project}: unsupported journal schema {version}")
+    require(db.execute("SELECT 1 FROM owner WHERE project=?", (project,)).fetchone(),
+            f"journal does not belong to {project}")
 
 
 @contextmanager
-def connect(project, *, write=False, create=False):
+def session(project, *, write=False, create=False):
+    """Open one project journal. The caller owns transaction boundaries between forge calls."""
     file = path(project)
     for part in (file, file.parent, file.parents[1], file.parents[2]):
         require(not part.is_symlink(), f"refusing linked journal path {part}")
@@ -105,20 +174,32 @@ def connect(project, *, write=False, create=False):
         yield None
         return
     mode = "rwc" if create else "rw" if write else "ro"
-    with closing(sqlite3.connect(file.as_uri() + "?mode=" + mode, uri=True)) as db, db:
-        db.row_factory = sqlite3.Row
+    uri = file.as_uri() + "?mode=" + mode
+    with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA recursive_triggers = ON")
-        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if not version and not db.execute("SELECT 1 FROM sqlite_schema").fetchone():
-            if not create:
-                require(not write, f"no journal for {project}")
-                yield None
-                return
-            initialize(db, file, project)
-        else:
-            require(version == VERSION, f"{file}: unsupported journal schema {version}")
-            require(db.execute("SELECT 1 FROM owner WHERE project=?", (project,)).fetchone(),
-                    f"journal does not belong to {project}")
+        if not write:
+            db.execute("PRAGMA query_only = ON")
+        if (not create and not db.execute("PRAGMA user_version").fetchone()[0]
+                and not db.execute("SELECT 1 FROM sqlite_schema").fetchone()):
+            require(not write, f"no journal for {project}")
+            yield None
+            return
+        with db:
+            ensure(db, project, create=create)
+            if db.in_transaction:
+                file.chmod(0o600)
         yield db
+
+
+@contextmanager
+def connect(project, *, write=False, create=False):
+    """Keep one consistent snapshot for the operation."""
+    with session(project, write=write, create=create) as db:
+        if db is None:
+            yield None
+            return
+        db.row_factory = sqlite3.Row
+        with db:
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield db

@@ -278,7 +278,7 @@ class Journal(unittest.TestCase):
         path = database.path("app")
         path.parent.mkdir(parents=True)
         with closing(sqlite3.connect(path)) as db:
-            db.executescript("CREATE TABLE unrelated (id INTEGER); PRAGMA user_version = 3")
+            db.executescript("CREATE TABLE unrelated (id INTEGER); PRAGMA user_version = 99")
         before = path.read_bytes()
         for write in (False, True):
             with self.assertRaisesRegex(CheckError, "unsupported journal schema"):
