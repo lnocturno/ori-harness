@@ -157,7 +157,7 @@ decisions and closures. Routine journal use needs no assignment or executor.
 
 The first write creates `$XDG_STATE_HOME/ori/projects/PROJECT/journal.sqlite3`
 under the [local state directory](DATA.md#local-files). All worktrees share
-the project database. Reads leave absent stores untouched. There is no
-import from the shared journal. Archive any history you need before switching.
-Keep journal data private and preserve the associated audit runs when moving
-workstation state.
+the project database. Reads leave absent stores untouched. The schema
+requires a fresh journal. Archive previous journals and unfinished runs
+before switching. Keep journal data private and preserve the associated
+[audit runs](AUDIT.md#storage-and-recovery) when moving workstation state.

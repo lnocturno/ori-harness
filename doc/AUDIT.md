@@ -55,15 +55,23 @@ ori audit run --executor kimi --prompt - < question.txt
 
 The CLI returns the assessment handoff to the caller. A native run needs
 an active coordinator to dispatch and submit each waiting assignment.
-For parallel investigation select `--executor native,kimi` and qualify
-overrides such as `--model native=MODEL_ID`. Triage and repair each use
-one executor. See the [handoff protocol](../skills/ori-audit/handoff.md)
+To compare two models on the same question, use `--executor native,native`
+with `--model A-2=MODEL_ID`. The first slot keeps the native default.
+Kimi slots using the same model alias share one effort setting.
+To use different efforts, leave the global `[thinking]` effort unset
+and give each alias a `default_effort` matching its slot. A global
+effort overrides every alias default.
+
+You can also mix providers with `--executor native,kimi`. The plan numbers
+slots from `A-1` in command order. Each entry in `passes` has its own
+assignment ID, private checkout and attempt history. Triage and repair
+each use one executor. See the [handoff protocol](../skills/ori-audit/handoff.md)
 for coordination, retries and mixed runs.
 
 ### Time and interruptions
 
-By default each executor investigates once. With `--time 30m` or `--time 2h`
-the executors share a soft deadline starting at preparation. Early completion
+By default each slot investigates once. With `--time 30m` or `--time 2h`
+the slots share a soft deadline starting at preparation. Early completion
 starts another round while time remains. Each model sees a short excerpt
 of its own previous report and its own earlier discoveries. Assessment
 happens once after all rounds, outside the budget. A separate `--timeout`
@@ -76,6 +84,12 @@ Use `ori audit status ID --reports` for answers, timing, available token
 counts and checkpoint errors. For `controller=missing` check that the
 previous executor has stopped. Use `ori audit resume ID` to continue at
 the original revisions with the same question, settings and deadline.
+Waiting tasks keep their attempt IDs. Interrupted tasks start new attempts.
+A completed assignment reuses the saved answer, even if the controller
+stopped before importing it. If a submission loses its acknowledgement,
+repeat the exact command and response for the current attempt. A conflicting
+response or an attempt superseded by a retry is rejected.
+
 Triage and repair each have their own run ID, `status` and `resume`.
 
 ## Audit a standalone Git project
@@ -220,10 +234,12 @@ Check each group's warnings and retained workspace for undelivered work.
 
 The [workstation registry](CONFIGURATION.md#local-project-registry) supplies
 the primary checkout and branch. Plans, reports and unfinished workspaces
-live under `$XDG_STATE_HOME/ori/audit/runs/ID/`. The shared
-[journal](JOURNAL.md#storage) stores the original question, scope and
-receipts alongside findings and decisions.
+live under `$XDG_STATE_HOME/ori/projects/PROJECT/runs/KIND/ID/`.
+For runs spanning projects, the first project holds the plan. Each project
+keeps its own workspaces and [journal](JOURNAL.md#storage). The journal
+records the request, revisions, scope, model, attempt times and available
+usage counters alongside findings and decisions.
 
-Keep both [state directories](DATA.md#local-files) private and together
+Keep these [state files](DATA.md#local-files) private and together
 when moving or restoring work. Resume with the matching stage command and
 run ID from the same workstation state.
