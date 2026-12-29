@@ -171,6 +171,21 @@ class FixPublicationTest(PublicationFixture):
         author.capture(db, 1, [member])
         return db, member
 
+    def test_scheduled_publication_cannot_move_to_another_local_project(self):
+        self.scheduled()
+        with self.assertRaisesRegex(CheckError, "active author assignment"):
+            self.publish(dict(self.plan, local_project="lib"))
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+
+    def test_scheduled_target_change_preserves_the_original_assignment(self):
+        db, member = self.scheduled()
+        self.advance_target()
+        with self.assertRaisesRegex(CheckError, "remote target moved"):
+            self.publish(self.plan)
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+        self.assertEqual(author.guard(self.api, self.plan)[1], member)
+        self.assertIsNone(author.outcomes(db, 1)[0]["result"])
+
     def test_scheduled_submission_cannot_omit_or_replace_the_guard(self):
         db, member = self.scheduled()
         self.start_review()
