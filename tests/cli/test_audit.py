@@ -66,7 +66,7 @@ def commit_series(workspace, *groups):
     return git(primary, "rev-parse", "HEAD").stdout.strip()
 
 
-class Audit(unittest.TestCase):
+class InvestigationFixture(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.repo = self.home / "app"
@@ -209,6 +209,29 @@ class Audit(unittest.TestCase):
             )
         return "Assessment complete."
 
+    def journal(self, root, *args, text="", ok=True):
+        options = []
+        if root != self.repo:
+            work = next((p for p in (root, *root.parents) if p.name == "work"), None)
+            if work:
+                grant, = work.parent.glob("*.grant")
+                options = ["--assignment", grant]
+        result = subprocess.run(
+            [COMMAND, "journal", *options, *args, "--json"],
+            cwd=root,
+            text=True,
+            capture_output=True,
+            input=text,
+        )
+        inactive = not ok and args[0] == "--assignment"
+        self.assertEqual(result.returncode, 0 if ok else 2 if inactive else 1,
+                         (result.stderr, result.stdout))
+        data = json.loads(result.stdout)
+        self.assertEqual(data.pop("status"), "PASS" if ok else "BLOCKED" if inactive else "FAIL")
+        return data if ok else "\n".join(data["errors"])
+
+
+class Audit(InvestigationFixture):
     def test_clean_install_plans_and_dispatches_astra_for_all_stages(self):
         self.config.unlink()
         (self.home / "config.toml").unlink()
@@ -1441,27 +1464,6 @@ class Audit(unittest.TestCase):
         resumed = self.call("resume", job["id"])
         self.assertEqual(self.submit(resumed, "Assessment")["status"], "completed")
 
-    def journal(self, root, *args, text="", ok=True):
-        options = []
-        if root != self.repo:
-            work = next((p for p in (root, *root.parents) if p.name == "work"), None)
-            if work:
-                grant, = work.parent.glob("*.grant")
-                options = ["--assignment", grant]
-        result = subprocess.run(
-            [COMMAND, "journal", *options, *args, "--json"],
-            cwd=root,
-            text=True,
-            capture_output=True,
-            input=text,
-        )
-        inactive = not ok and args[0] == "--assignment"
-        self.assertEqual(result.returncode, 0 if ok else 2 if inactive else 1,
-                         (result.stderr, result.stdout))
-        data = json.loads(result.stdout)
-        self.assertEqual(data.pop("status"), "PASS" if ok else "BLOCKED" if inactive else "FAIL")
-        return data if ok else "\n".join(data["errors"])
-
     def test_direct_findings_feed_repairs_and_skip_audit_assessment(self):
         self.journal(self.repo, "add", TEST, "--title", "Manual", text="Already present")
         self.journal(self.repo, "add", SECOND, "--title", "Deferred", "--priority", "high",
@@ -2133,6 +2135,24 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "replacement"), done["head"])
         self.assertEqual(done["passes"]["A-1"]["attempts"], 1)
 
+    def test_delivery_checks_the_destination_branch_even_when_the_old_base_exists(self):
+        self.accepted(TEST)
+        job = self.fix(*NATIVE, "--branch", "mine")
+        work = Path(job["passes"]["A-1"]["task"]["workspace"])
+        (work / TEST).write_text("fix")
+        self.git("branch", "mine")
+        with self.assertRaisesRegex(CheckError, "exists"):
+            self.commit(job, [TEST])
+        self.git("switch", "--orphan", "other")
+        self.git("commit", "--allow-empty", "-qm", "different root")
+        self.git("branch", "-M", "develop")
+        self.git("switch", "mine")
+        self.assertEqual(self.git("rev-parse", "mine"), self.base)
+        with self.assertRaisesRegex(ValueError, "another repository"):
+            self.call("resume", job["id"], "--branch", "replacement", fix=True)
+        self.assertFalse(self.git("branch", "--list", "replacement"))
+        self.assertEqual((work / TEST).read_text(), "fix")
+
     def test_delivery_refuses_an_unborn_branch_even_after_preparation(self):
         self.accepted(TEST)
         job = self.fix(*NATIVE, "--branch", "unborn")
@@ -2165,6 +2185,19 @@ class Audit(unittest.TestCase):
             done = self.call("resume", job["id"], fix=True)
         self.assertEqual(done["status"], "completed")
         self.assertFalse(work.exists())
+        self.assertEqual([f["id"] for f in self.findings()], ["F-2"])
+
+    def test_journal_retry_verifies_owner_before_applying_closures(self):
+        job, work = self.interrupted_repair()
+        self.git("remote", "add", "origin", "https://git.example/another/repo")
+        with self.assertRaisesRegex(ValueError, "another repository"):
+            self.call("resume", job["id"], fix=True)
+        self.assertTrue(work.exists())
+        self.assertEqual(self.git("rev-parse", job["branch"]), job["head"])
+        self.assertEqual(len(self.findings("--project", "app")), 2)
+        self.git("remote", "remove", "origin")
+        done = self.call("resume", job["id"], fix=True)
+        self.assertEqual(done["status"], "completed")
         self.assertEqual([f["id"] for f in self.findings()], ["F-2"])
 
     def test_journal_retry_retains_private_series_if_branch_disappeared(self):
