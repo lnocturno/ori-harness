@@ -18,6 +18,7 @@ from ori.check.rewrites import directory, record_rewrite
 from ori.check.snapshot import Source
 from ori.cli import parse_args
 from ori.osak import analyzers
+from ori.project import registry
 from tests.check.check_fixtures import KIT, fixture, read_export, read_response
 from tests.check.driver_reports import DriverReports, write_guest
 from tests.check.test_source import init
@@ -103,6 +104,44 @@ class CheckHistory(unittest.TestCase):
         manifest["plan"][0]["executor"] = "scan"
         self.update_settings(path, manifest)
         self.fresh(*args)
+
+    def test_named_checks_and_scans_reuse_primary_head_and_honor_explicit_refs(self):
+        self.enterContext(patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root)))
+        git(self.repo, "branch", "previous", self.reports.base)
+        registry.register("driver", self.repo, "previous")
+        branch = git(self.repo, "branch", "--show-current").decode().strip()
+        (self.repo / "local.c").touch()
+        for command, project, options in (
+            ("check", self.project, ["--base", self.reports.base]),
+            ("osak", self.project.for_osak(), ["--only", "smatch"]),
+        ):
+            self.reports.root = report_directory(project, self.head)
+            self.reports.root.mkdir(parents=True)
+            report = (self.reports.save(only=["smatch"], drivers=self.drivers)
+                      if project.osak_only else self.save())
+            args = [command, "--project", "driver", "--reuse", *options,
+                    "--config", str(self.reports.config)]
+            self.remote_run.reset_mock()
+            with self.subTest(command=command), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(local(parse_args(args)), 0)
+                self.remote_run.assert_not_called()
+                output = out.getvalue()
+                self.assertIn(f"Source   HEAD  {branch}  {self.head[:8]}", output)
+                self.assertLess(output.index("Host     lab"), output.index(str(report)))
+                self.assertEqual(local(parse_args([*args, "--ref", "previous"])), 0)
+                self.remote_run.assert_called_once()
+                call = self.remote_run.call_args
+                self.assertEqual(call.args[1], self.repo)
+                self.assertEqual(call.kwargs["revision"], (self.reports.base, False))
+                self.assertIn(f"Revision  previous  {self.reports.base[:8]}", out.getvalue())
+
+    def test_worktree_edits_are_visible_before_a_fresh_run(self):
+        self.save()
+        (self.repo / "local.c").touch()
+        code, output = self.invoke("--reuse")
+        self.assertEqual(code, 0)
+        self.remote_run.assert_called_once()
+        self.assertLess(output.index("includes local changes"), output.index("Local reports"))
 
     def test_implicit_check_cannot_reuse_a_pass_over_hidden_edits(self):
         full = self.save()
