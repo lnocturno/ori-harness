@@ -5,7 +5,6 @@ import sqlite3
 import sys
 import time
 from contextlib import closing
-from pathlib import Path
 
 import ori.mr.forge.bind as mr_forge
 import ori.mr.stacks as mr_stacks
@@ -18,6 +17,7 @@ from ori.journal import store as journal
 from ori.mr.dispatcher import author
 from ori.mr.model import LINEAGE, digest
 from ori.mr.review.messages import signed_finding
+from ori.project import selection
 from ori.project import sources as project_sources
 
 
@@ -33,7 +33,7 @@ def add_commands(actions, print_payload):
     ):
         parser = command(actions, name, description, run)
         parser.add_argument("iid", type=int)
-        parser.add_argument("--repository", type=Path, default=Path.cwd())
+        selection.arguments(parser)
         parser.set_defaults(display=print_payload)
         if name != "threads":
             parser.add_argument("thread", help="registered discussion ID, pipe the reply on stdin")
@@ -212,7 +212,7 @@ class Author:
 def run(args):
     try:
         require(args.iid > 0, "expected a positive request number")
-        project, api = mr_forge.open_forge(args.repository, "review")
+        project, api = mr_forge.open_forge(selection.checkout(args), "review")
         if args.command == "threads":
             with mr_journal.reader() as db:
                 result = Author(api, db).inspect(args.iid)

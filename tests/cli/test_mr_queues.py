@@ -100,7 +100,7 @@ repository = "/missing"
         self.library.items[1]["author"] = dict(id=2, username="Bob")
         for active in (False, True):
             if active:
-                self.cli("start", "1", "--repository", str(self.app.repo))
+                self.cli("start", "1", "--repo", str(self.app.repo))
             app, lib = self.cli("status")["projects"]
             self.assertEqual([r["iid"] for r in app["merge_requests"]], [6, 8, 2, 5, 1])
             self.assertEqual(lib["name"], "lib")
@@ -199,7 +199,7 @@ review_existing = false
             self.assertIs(claim["kernel_review"], enabled)
             cursor = ["--cursor", claim["cursor"]]
 
-        repo = ("--repository", str(self.kit.repo))
+        repo = ("--repo", str(self.kit.repo))
         token = claim["token"]
         self.assertIs(self.cli("show", "1", *repo)["kernel_review"], False)
         with patch("ori.mr.review.passes.changed_files",
@@ -264,7 +264,7 @@ review_existing = false
             self.assertTrue(result["guide"].endswith(f"/fixtures/{name}/review.md"))
             self.assertEqual(result["review_plan"]["worker"], "only")
             released = self.cli("release", str(iid), result["token"],
-                                "--repository", result["repository"])
+                                "--repo", result["repository"])
             self.assertTrue(released["released"])
             cursor = ["--cursor", result["cursor"]]
         self.assertEqual(self.cli("next", "--all", *cursor)["reason"], "no_work")
@@ -272,7 +272,7 @@ review_existing = false
 
     def test_failed_pass_does_not_repeat_until_the_next_poll(self):
         first = self.cli("next", "--all")
-        repo = ("--repository", first["repository"])
+        repo = ("--repo", first["repository"])
         token = first["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("app.c", "app.c")]):
             self.cli("plan-passes", "1", "standard", "--token", token, *repo)
@@ -287,7 +287,7 @@ review_existing = false
 
         other = self.cli("next", "--all", "--cursor", first["cursor"])
         self.assertEqual((other["project_name"], other["iid"]), ("lib", 1))
-        self.cli("release", "1", other["token"], "--repository", other["repository"])
+        self.cli("release", "1", other["token"], "--repo", other["repository"])
         self.assertEqual(self.cli("next", "--all", "--cursor", other["cursor"])["reason"],
                          "no_work")
 
@@ -298,7 +298,7 @@ review_existing = false
         self.assertNotEqual(resumed["token"], token)
 
     def test_series_after_one_interrupted_production_reviewer(self):
-        repo = ("--repository", str(self.app.repo))
+        repo = ("--repo", str(self.app.repo))
         self.app.add(2)
         for iid, stopped, reports in (("1", "kernel", ("tests", "code")),
                                       ("2", "code", ("kernel", "tests"))):
@@ -380,7 +380,7 @@ review_existing = false
 
     def test_status_requires_a_registered_project_for_details(self):
         for args in (("1",), ("--project", "app", "0"), ("--project", "offline"),
-                     ("--all",), ("--repository", str(self.app.repo))):
+                     ("--all",), ("--repo", str(self.app.repo))):
             self.cli("status", *args, status="FAIL")
         self.forge.assert_not_called()
 
@@ -394,7 +394,7 @@ review_existing = false
         self.assertEqual(self.cli("next", "--all", "--include-own")["iid"], 1)
 
     def test_reject_ambiguous_selection_before_claim(self):
-        for args in (("next", "--repository", str(self.app.repo), "--all"),
+        for args in (("next", "--repo", str(self.app.repo), "--all"),
                      ("next", "--all", "--skip-iid", "1"),
                      ("next", "--cursor", "app:1"),
                      ("next", "--all", "--cursor", "other:1")):
@@ -403,7 +403,7 @@ review_existing = false
         self.forge.assert_not_called()
 
     def test_coordinator_procedures_stay_out_of_reviewer_assignments(self):
-        repo = ("--repository", str(self.library.repo))
+        repo = ("--repo", str(self.library.repo))
         preview = self.cli("show", "1", *repo)
         claim = self.cli("start", "1", *repo)
         guide = Path(preview["guide"])
@@ -423,7 +423,7 @@ review_existing = false
             self.assertNotIn(coordinator.read_text().strip(), assignment)
 
     def test_reacquire_keeps_review_inputs_but_a_fresh_plan_starts_clean(self):
-        repo = ("--repository", str(self.library.repo))
+        repo = ("--repo", str(self.library.repo))
         first = self.cli("start", "1", *repo)
         token = first["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("lib.c", "lib.c")]):
@@ -449,7 +449,7 @@ review_existing = false
         self.assertNotIn("brief", again["review_plan"])
 
     def test_role_files_and_journal_snapshots_are_bound_to_the_claim(self):
-        repo = ("--repository", str(self.app.repo))
+        repo = ("--repo", str(self.app.repo))
         thread = dict(id="old", status="resolved", notes=[
             dict(id=1, author=dict(id=2), body="private explanation")
         ])

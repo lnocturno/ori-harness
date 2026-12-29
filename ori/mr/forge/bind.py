@@ -1,8 +1,5 @@
 """Resolve a bound checkout before accessing a merge request service."""
 
-import subprocess
-from pathlib import Path
-
 import projects
 from ori.mr.forge.github import GitHub
 from ori.mr.forge.gitlab import GitLab
@@ -10,18 +7,11 @@ from ori.mr.model import ReviewMessages
 from ori.mr.review.messages import Messages
 
 
-def checkout_root(path):
-    return Path(subprocess.check_output(
-        ["git", "-C", path, "rev-parse", "--show-toplevel"], text=True
-    ).rstrip("\n"))
-
-
 def review_messages(project) -> ReviewMessages:
     return Messages(project.review_language, allowed_attributions=project.allowed_attributions)
 
 
-def open_forge(path, capability, *, expected=None):
-    root = checkout_root(path)
+def open_forge(root, capability, *, expected=None):
     project = projects.select(root, capability=capability)
     if expected is not None and project.name != expected:
         raise ValueError(f"{root} is bound to {project.name!r}, expected {expected!r}")

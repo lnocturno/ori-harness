@@ -19,12 +19,13 @@ import ori.mr.status as mr_status
 from ori.agents.codex.runs import reviewer_model
 from ori.common.cli import command
 from ori.common.git import CheckBlocked, CheckError
-from ori.mr.forge.bind import checkout_root, open_forge, projects, review_messages
+from ori.mr.forge.bind import open_forge, projects, review_messages
 from ori.mr.inventory import Inventory, sync
 from ori.mr.monitor import Monitor
 from ori.mr.review.findings import render_thread
 from ori.mr.review.session import Review
 from ori.project import registry as project_registry
+from ori.project import selection
 
 
 def print_payload(result):
@@ -69,7 +70,7 @@ def add_commands(group):
 
     prepare = command(publication, "prepare", "Pin a publication plan (save with --json)",
                       mr_publication.run)
-    prepare.add_argument("--source", help="default: checked-out local branch")
+    prepare.add_argument("--source", help="local branch (required with --project)")
     prepare.add_argument("--target", help="default: bound project base branch")
     prepare.add_argument("--head", help="require this exact source SHA")
 
@@ -93,7 +94,7 @@ def add_commands(group):
         parser.add_argument("--plan", type=Path, required=True,
                             help="saved ori mr publish prepare --json")
     for parser in (prepare, publish, verify):
-        parser.add_argument("--repository", type=Path, help="bound checkout (default: cwd)")
+        selection.arguments(parser)
 
 
 def review_commands(monitor, review):
@@ -101,12 +102,10 @@ def review_commands(monitor, review):
         actions = monitor if name in {"scan", "next", "release"} else review
         parser = command(actions, name, description, run)
         parser.set_defaults(display=display)
-        scope = parser
-        if name == "next":
-            scope = parser.add_mutually_exclusive_group()
-            scope.add_argument("--all", action="store_true", help="use all monitored projects")
         if name != "series-brief":
-            scope.add_argument("--repository", type=Path, help="bound checkout (default: cwd)")
+            scope = selection.arguments(parser)
+            if name == "next":
+                scope.add_argument("--all", action="store_true", help="use all monitored projects")
         if journal:
             parser.add_argument("--database", type=Path, help="override the shared review journal")
         return parser
@@ -251,15 +250,15 @@ def dispatch(args):
 
     if args.command == "series-brief":
         return mr_passes.series_brief(json.load(sys.stdin))
-    repo = args.repository or Path.cwd()
+    repo = selection.checkout(args)
     if args.command == "format-finding":
-        project = projects.select(checkout_root(repo), capability="review")
+        project = projects.select(repo, capability="review")
         return dict(body=review_messages(project).format_finding(json.load(sys.stdin)))
     if args.command == "file-coverage":
         reports = json.load(sys.stdin) if args.reports_stdin else []
         if not isinstance(reports, list):
             raise CheckError("expected a list of file reports")
-        paths = mr_passes.changed_paths(checkout_root(repo), args.base, args.head)
+        paths = mr_passes.changed_paths(repo, args.base, args.head)
         return mr_passes.file_coverage(paths, reports)
 
     project, api = open_forge(repo, "review")

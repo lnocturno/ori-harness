@@ -445,7 +445,7 @@ executables = ["run"]
     def test_monitor_is_only_available_under_mr(self):
         self.installer("setup").check_returncode()
         self.assertNotIn("ori-mr-monitor", os.listdir(self.bin))
-        invalid = self.ori("mr", "monitor", "next", "--repo", self.app, status="FAIL")
+        invalid = self.ori("mr", "monitor", "next", "--repo", self.app, "--all", status="FAIL")
         self.assertIn("--repo", invalid["errors"][0])
         self.ori("mr", "monitor", "start", "1", status="FAIL")
         self.ori("mr", "review", "start", "1", "--again", status="FAIL")
