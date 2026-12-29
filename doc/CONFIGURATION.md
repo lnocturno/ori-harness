@@ -99,8 +99,10 @@ For delegation and audits, explicit `--executor`, `--model` and `--effort`
 options take precedence. For multiple audit assignments, use one entry per
 slot in `--executor`, including repeats. With `--executor native,kimi`,
 `--model A-1=MODEL_ID` selects the native model and `--effort A-2=high`
-sets Kimi's effort. Use `--triage native`, `--triage kimi` or
-`--triage none` for the assessment handoff.
+sets Kimi's effort. An audit also pins the independent `[triage]` profile
+at launch. Use `--triage native` or `--triage kimi` to select the assessor,
+or `--triage none` to defer assessment. The same profile supplies defaults
+for a standalone `ori journal triage run`.
 
 Resuming a job reuses its settings. Reviewers keep their selection across
 rounds and interruptions. The dispatcher reuses the worker profile when
