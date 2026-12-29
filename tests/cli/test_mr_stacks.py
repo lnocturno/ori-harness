@@ -84,6 +84,8 @@ class StackTest(unittest.TestCase):
         before = list(self.db.iterdump())
         result = self.discover("--project", "app")
         self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["dispatch"], dict(fork_turns="none", model="gpt-6.3-astra",
+                                                  reasoning_effort="xhigh"))
         first, second = result["stacks"]
         self.assertEqual(first["repository"], str(self.home))
         self.assertEqual(first["account"], 1)
@@ -91,6 +93,13 @@ class StackTest(unittest.TestCase):
                          [(1, None, []), (2, 1, ["one"]), (3, 2, []), (4, 1, ["one"])])
         self.assertEqual([r["iid"] for r in second["requests"]], [5])
         self.assertEqual(list(self.db.iterdump()), before)
+
+    def test_manual_stack_uses_the_autofix_profile(self):
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[autofix]\nmodel = "editor"\neffort = "medium"\n')
+        self.assertEqual(self.discover()["dispatch"],
+                         dict(fork_turns="none", model="editor", reasoning_effort="medium"))
 
     def test_advancing_target_selects_a_reviewed_tree_without_findings(self):
         parent = self.add(1, "parent", clean=True)
