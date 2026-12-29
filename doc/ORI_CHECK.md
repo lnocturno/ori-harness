@@ -475,7 +475,7 @@ when previewing and running.
 ori osak --ref HEAD --host primary --fresh
 ori osak --ref HEAD --only csa,clang-tidy
 ori osak --ref HEAD --only smatch
-ori report verify --require osak --head "$(git rev-parse HEAD)"
+ori report verify --require osak
 ```
 
 To include local edits, omit both `--project` and `--ref`. The default runs all analyzers
@@ -684,16 +684,25 @@ report. Analyzer reports cannot authorize a push.
 The [finalization](../skills/ori-series-finish/SKILL.md) and
 [OSA-K](../skills/ori-series-osak/SKILL.md) skills describe how to handle failures.
 
-To verify a committed PASS locally, supply the final SHA and series base.
-Use `--require osak` for an analyzer report and include `--only` only for
-the original named selection. Use `--host NAME` to require a specific host
-name in the recorded result.
+`ori report verify` checks the latest applicable report for committed HEAD
+in the selected checkout. Local changes are excluded. Supplying a report
+directory selects the evidence and leaves the expected revision unchanged.
+
+Use `--ref REV` for another local commit and `--base REV` to require a
+specific series base for a check. Both accept Git revisions such as a
+branch, tag, SHA or `HEAD~1`. For a prepared series, pass the saved full
+SHAs and `--branch BRANCH` to detect branch movement.
+
+Use `--require osak` for an analyzer report. Repeat the original `--only`
+list for a named selection. Use `--host NAME` to require a specific host
+in the recorded result.
 
 ```sh
-ori report verify DIR --head SHA --base BASE
-ori report verify --project NAME --head SHA --base BASE
-ori report verify DIR --repo PATH --head SHA --base BASE
-ori report verify DIR --head SHA --base BASE --require osak --only csa,clang-tidy
+ori report verify
+ori report verify --project NAME
+ori report verify --repo PATH --ref topic --base main
+ori report verify DIR --ref SHA --base BASE --branch BRANCH
+ori report verify --require osak --only csa,clang-tidy
 ```
 
 For a run with local edits, `input.json` identifies the checked snapshot and

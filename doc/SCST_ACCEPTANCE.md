@@ -49,7 +49,7 @@ all local check stages name the same worker. Verify the saved verdict
 with the exact base and tip.
 
 ```sh
-ori report verify "$report" --branch "$branch" --head "$head" --base "$base"
+ori report verify "$report" --branch "$branch" --ref "$head" --base "$base"
 ori check --reuse --base "$base" --ref "$head" --host "$host"
 ```
 
