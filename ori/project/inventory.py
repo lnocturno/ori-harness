@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import projects
-from ori.common.git import CheckBlocked, CheckError, git, worktrees
+from ori.common.git import CheckBlocked, CheckError, worktrees
 from ori.mr.dispatcher import supports_autofix
 from ori.mr.forge.origin import origin_url, project_from_origin
 
-from . import registry
+from . import registry, selection
 from .installation import ROOT
 
 ERRORS = (CheckBlocked, CheckError, OSError, ValueError, subprocess.SubprocessError)
@@ -24,10 +24,7 @@ class Target:
 
     def checkout(self):
         if self.entry is None:
-            top = git(Path.cwd(), "rev-parse", "--show-toplevel").stdout.rstrip("\n")
-            return Path(top).resolve()
-        if not (self.entry.repository / ".git").exists():
-            raise ValueError(f"missing checkout at {self.entry.repository}")
+            return selection.root(Path.cwd())
         return self.entry.checkout()
 
     def project(self, root, capability=None):

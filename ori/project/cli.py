@@ -5,14 +5,14 @@ from functools import partial
 from pathlib import Path
 
 import projects
-from ori.common.cli import command, root
+from ori.common.cli import command
 from ori.common.git import CheckError
 
-from . import inventory, registry, skills
+from . import inventory, registry, selection, skills
 
 
 def bind(args):
-    repo = root(args)
+    repo = selection.root(args.repository or Path.cwd())
     project = projects.select(repo, args.project)
     projects.validate_options(args, project)
     projects.bind(repo, project, args)
