@@ -88,11 +88,44 @@ class ExternalProject(unittest.TestCase):
         self.assertIsNone(row["branch"])
         self.assertIsNone(row["ahead"])
 
+    def test_catalog_distinguishes_project_skills_and_broken_links(self):
+        self.manifest.write_text(MANIFEST + '\n[setup]\nskills = ["ori-sample"]\n')
+        directory = self.directory / "skills/ori-sample"
+        directory.mkdir(parents=True)
+        guide = directory / "SKILL.md"
+        guide.write_text("---\nname: ori-sample\ndescription: Inspect a sample\n---\n")
+        self.command(sys.executable, self.install, "setup", "--project", self.directory)
+
+        def catalog(*args):
+            items = self.ori("project", "skills", *args)["skills"]
+            return {item["name"]: item for item in items}
+
+        all_skills = catalog()
+        own = all_skills["ori-sample"]
+        self.assertEqual((own["group"], own["description"]), ("sample", "Inspect a sample"))
+        self.assertEqual((own["state"], own["path"]), ("installed", str(guide)))
+        self.assertIn("ori-mr-publish", all_skills)
+        self.assertIn("Inspect a sample", self.command("ori", "project", "skills").stdout)
+        link = Path(own["link"])
+        link.unlink()
+        local = catalog("sample")
+        self.assertNotIn("ori-mr-publish", local)
+        self.assertTrue(local["ori-dev"]["description"])
+        self.assertEqual(local["ori-sample"]["state"], "missing")
+        link.symlink_to(self.home)
+        self.assertEqual(catalog("sample")["ori-sample"]["state"], "invalid")
+        report = self.ori("project", "doctor", "--extended", status=1)
+        self.assertEqual(report["skills"]["sample"]["invalid"], 1)
+        self.assertEqual(report["projects"]["sample"]["readiness"]["dev"], "READY")
+
     def test_unavailable_checkout_leaves_other_registrations_visible(self):
         self.command(sys.executable, self.install, "setup", "--project", self.directory)
         config = self.home / "config/ori-harness/config.toml"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text('[projects.other]\nrepository = "~/other"\n')
+        listed = self.ori("project", "list", status=2)["projects"]
+        self.assertEqual(listed["other"]["repository"], str(self.home / "other"))
+        self.assertEqual(listed["sample"]["adapter"], "external")
         rows = self.ori("project", "status", status=2)["projects"]
         self.assertIn("missing checkout", rows["other"]["error"])
         self.assertEqual(rows["sample"]["head"], self.base)
