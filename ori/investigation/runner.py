@@ -117,7 +117,7 @@ class Assignment:
             primary = self.run.project if self.context else "."
             attempt = saved["history"][-1]["id"]
             prefix = primary + "/" if self.context else ""
-            return journal.issue(folder, self.role, attempt, prefix=prefix)
+            return journal.issue(folder, self.role, attempt, prefix=prefix, base=self.base)
 
         self.sync(job)
         if args.action == "submit":

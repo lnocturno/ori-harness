@@ -5,7 +5,7 @@ import sys
 import uuid
 
 from ori.common.task_tree import require
-from ori.journal import query
+from ori.journal import query, series
 from ori.journal import store as journal
 from ori.journal.cli import PAGE_SIZES, observation, window
 
@@ -124,8 +124,10 @@ def assigned(folder, grant, args, body):
             found = db.execute("SELECT 1 FROM items WHERE id=?", (args.id,)).fetchone()
         require(found, "ID outside this assignment")
         require(journal.text(args.reason), "explain resolution on the unedited base")
-        attempt = grant["attempt"]
-        return private.stage(folder, args.id, dict(id=args.id, reason=args.reason, attempt=attempt))
+        series.verify_base(folder / "work" / grant["prefix"], grant["base"])
+        return private.stage(folder, args.id, dict(
+            id=args.id, reason=args.reason, attempt=grant["attempt"], base=grant["base"],
+        ))
     require(auditor, "only auditors can add findings")
     require(not any(v is not None for v in (
         args.priority, args.reason, args.mr, args.head, args.thread, args.base, args.finding
