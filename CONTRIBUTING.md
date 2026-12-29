@@ -63,7 +63,7 @@ sandbox=$(mktemp -d)
     python3 install.py setup
     ori project bind ori-harness . --branch-prefix alice
     ori project config . --require dev
-    ori check plan --ref HEAD
+    ori check plan
 )
 printf 'Inspect the disposable clone and home under %s\n' "$sandbox"
 ```
@@ -148,5 +148,5 @@ git diff --submodule=log -- vendor/osa-k
 
 Inspect the range and the affected CLI contracts. Stage `vendor/osa-k`
 and commit the gitlink with any required caller updates. Check the harness
-and, for analyzer changes, try `ori osak plan --ref HEAD` in a project
+and, for analyzer changes, try `ori osak plan` in a project
 that exports `OSAK`. This pin is independent of any standalone OSA-K clone.

@@ -246,7 +246,7 @@ and verify that only the chat language changes.
 
 Follow the [adapter guide](PROJECTS.md) to
 add a project. Use `ori project config . --require CAPABILITY` to inspect
-the binding and guide. Confirm planned jobs with `ori check plan --ref HEAD`.
+the binding and guide. Confirm planned jobs with `ori check plan`.
 For a new forge, implement the review and publication interfaces separately
 in [mr/forge/bind.py](../ori/mr/forge/bind.py) and declare support in
 [manifest.py](../projects/manifest.py).

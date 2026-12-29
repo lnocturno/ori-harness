@@ -149,8 +149,8 @@ Binding leaves both automatic workflows off. Run `ori project` for examples.
 | Which workflows and languages does each project use? | `ori project config --extended` |
 | What does this adapter support and how is it configured? | `ori project config NAME` |
 | Which files and tools does this worktree require? | `ori project config . --extended` |
-| What would a full check run on HEAD? | [`ori check plan --project NAME --ref HEAD --extended`](ORI_CHECK.md#run-your-first-check) |
-| Which analyzers and inputs would run? | [`ori osak plan --project NAME --ref HEAD --extended`](ORI_CHECK.md#standalone-osa-k-analysis) |
+| What would a full check run on HEAD? | [`ori check plan --project NAME --extended`](ORI_CHECK.md#run-your-first-check) |
+| Which analyzers and inputs would run? | [`ori osak plan --project NAME --extended`](ORI_CHECK.md#standalone-osa-k-analysis) |
 | Which skills can I use? | `ori project skills [NAME]` |
 | Which local prerequisites are missing? | [`ori project doctor`](INSTALLATION.md#check-the-local-setup) |
 
