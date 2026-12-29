@@ -103,13 +103,28 @@ The clone stores local series rewrite records under `ori-series/` in its
 Git common directory. Each record contains the base, original and final
 commit IDs and their shared tree ID. Reports keep their original paths.
 
-Run `ori storage` to locate managed stores and measure allocated disk space.
-It counts SQLite side files and counts hard links once. It skips symbolic
-links. Report totals include interrupted run folders. **With packs** counts
-runs containing recovery packs, whose size is already included. Use
-`ori storage --project NAME` for one project's journal, runs, reports and MR cache. Use `--json` for
-absolute paths and bytes. The command leaves databases closed. It excludes
-custom output paths, backups and unrelated folders.
+Run `ori storage` to see which projects use the most local disk space.
+The largest project comes first. **Journal** includes SQLite side files.
+**Runs** covers investigation workspaces and private review tasks.
+**Check** and **OSA-K** include interrupted runs and recovery packs in the
+default report locations. **Cache** covers MR inventory. **Shared** combines
+the registry, dispatcher, MR locks and standalone delegation workspaces.
+
+Use `ori storage --project NAME` to measure one project without shared data.
+The command finds projects on disk even after unbinding. Add `--paths` to
+locate the files and directories behind each total. For individual report
+links and timings, use [`ori host stats --runs`](ORI_CHECK.md#compare-runs-over-time).
+
+`--json` returns the sorted `projects` array, optional `shared` object and
+overall `bytes`. Each project has byte counts for `journal`, `runs`, `check`,
+`osak` and `cache` and its own `bytes` total. With `--paths`, each row also
+lists `paths` with the kind, absolute path and allocated bytes.
+
+Storage reads filesystem metadata and leaves databases closed. It skips
+symbolic links, custom output locations and unrelated folders. A hard-linked
+file contributes blocks only at its first location in the selected scan.
+If a location is unreadable, the command returns `INCOMPLETE` and marks
+affected totals with `?` or JSON `null`.
 
 Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 

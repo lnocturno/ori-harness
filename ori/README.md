@@ -11,7 +11,7 @@ package. Each package registers its own arguments and handlers.
 | [snapshot](snapshot/cli.py) | Verify or restore a worktree. |
 | [check](check/cli.py) | Plan or run the full project checks. |
 | [osak](osak/cli.py) | Select and run standalone OSA-K scans. |
-| [storage](storage/cli.py) | Locate local stores and measure report space by project. |
+| [storage](storage/cli.py) | Summarize local disk usage by project and locate managed stores. |
 | [report](report/cli.py) | Verify saved evidence against a revision. |
 | [host](host/cli.py) | Inspect configured SSH hosts, availability and load. |
 | [mr](mr/cli.py) | Review, monitor and publish requests. |
