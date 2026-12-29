@@ -104,3 +104,12 @@ class Messages:
         lines = [f"| {label} | {value} |" for label, value in report.rows(version, reviewed_from)]
         lines.insert(1, "|---|---|")
         return "\n".join([*lines, "", signature(mr_passes.reviewer_models(passes))])
+
+    def superseded(self, body):
+        """Keep the original revision, attribution and identity of a verified progress note."""
+        lines = body.splitlines()
+        status = self.phrase("⚪ Устарело", "⚪ Superseded")
+        title = lines[0].split("|")[1].strip()
+        outcome = self.phrase("| Далее | Ревизия сменилась. Автоповтора не будет. |",
+                              "| Next | Revision replaced. No automatic retry. |")
+        return "\n".join([f"| {title} | {status} |", *lines[1:3], outcome, *lines[-4:]])

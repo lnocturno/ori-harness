@@ -438,6 +438,7 @@ class Review(Claims):
                 if thread["id"] in snapshots:
                     thread["discussion_at"] = snapshots[thread["id"]]
             item["recheck_threads"] = self.threads.threads_to_recheck(item, item["review_plan"])
+            item["publication_due"] = any(publication.obsolete_progress(self, item))
             if passes := item["review_plan"].get("passes"):
                 if not item["review_plan"].get("finished") and mr_candidates.refresh_duplicates(
                     passes, snapshots
@@ -445,7 +446,7 @@ class Review(Claims):
                     journal.save(self.db, self.scope, iid, item["review_plan"])
                     self.state.save_plan(iid, token, item["review_plan"])
                 item["pending_candidates"] = mr_candidates.pending(passes)
-                item["publication_due"] = bool(passes.get("ready") or passes.get("note_due"))
+                item["publication_due"] |= bool(passes.get("ready") or passes.get("note_due"))
         record = item.get("review_plan", {})
         if not record or record["action"] == "follow_up":
             record = item.get("checkpoint") or {}
