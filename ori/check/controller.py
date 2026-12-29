@@ -20,14 +20,14 @@ from ori.osak import analyzers, inventory
 
 from . import telemetry
 from .bundle import build_runner
-from .common import dump, git, read_object, say
+from .common import Source, dump, git, read_object, say
 from .history import verify_collected
 from .hosts import Host
 from .packs import write_packs
 from .plan import RunPlan
 from .project import assignment_key
 from .report import SCHEMA, input_id, outcome, overview, runner_digest, stage_artifacts
-from .snapshot import Source, select_source
+from .snapshot import select_source
 from .timing import Timeline, collected_bytes, statistics
 from .transport import (
     SETUP_TIMEOUT,

@@ -13,9 +13,9 @@ from unittest.mock import Mock, patch
 
 from ori.check import capabilities, controller, kunit, resources
 from ori.check.checks import check_pools
+from ori.check.common import Source
 from ori.check.hosts import Host, load_config, run_settings
 from ori.check.plan import Coverage, RunPlan
-from ori.check.snapshot import Source
 from ori.cli import parse_args
 from ori.osak import analyzers
 from tests.check.check_fixtures import fixture, validation
