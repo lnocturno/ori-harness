@@ -107,10 +107,10 @@ def doctor(result):
         extended(out, result)
 
 
-def section(out, heading, fields):
+def section(out, heading, fields, width=16):
     out.print(text(heading, "heading"))
     view = Table.grid(padding=(0, 2))
-    view.add_column(min_width=16)
+    view.add_column(min_width=width)
     view.add_column()
     for key, value in fields:
         if value:
@@ -139,6 +139,13 @@ def config(result, *, current=False):
 
 
 def profile(out, row, current):
+    groups = list(profile_sections(row, current))
+    width = max(len(key) for _, fields in groups for key, value in fields if value)
+    for heading, fields in groups:
+        section(out, heading, fields, width)
+
+
+def profile_sections(row, current):
     title = row["project"]
     if row.get("audit_only"):
         title += "  ·  Audit only"
@@ -155,47 +162,47 @@ def profile(out, row, current):
         location.append(("Registered ref", row.get("ref")))
     if row.get("guide"):
         location.append(("Guide", path(row["guide"])))
-    section(out, title, location)
+    yield title, location
     if row.get("audit_only"):
         return
-    section(out, "Development", [
+    yield "Development", [
         ("Base branch", row["base_branch"]), ("Branch prefix", row["branch_prefix"]),
         ("Workflows", ", ".join(row["capabilities"])),
         ("Report language", row["report_language"]),
         ("Review language", row.get("review_language")),
         ("Project skills", ", ".join(row.get("skills", []))),
-    ])
+    ]
     checks = {"Lint": row.get("lint", [])}
     for step in row.get("checks", []):
         if step["executor"] == "lint":
             continue
         key = "Checkpatch" if step["executor"] == "checkpatch" else step["component"].title()
         checks.setdefault(key, []).append(step["name"])
-    if row.get("osak"):
-        checks["OSA-K"] = ["Available separately"]
     if any(checks.values()):
-        fields = [(key, ", ".join(names)) for key, names in checks.items()]
-        if row.get("checks"):
-            target = "" if current else f" --project {row['project']}"
-            fields.append(("Plan", f"ori check plan{target} --ref HEAD --extended"))
-        section(out, "Checks", fields)
+        yield "Checks", [(key, ", ".join(names)) for key, names in checks.items()]
+    if row.get("checks"):
+        target = "" if current else f" --project {row['project']}"
+        plans = [("Project checks", f"ori check plan{target} --ref HEAD")]
+        if row.get("osak"):
+            plans.append(("Static analysis", f"ori osak plan{target} --ref HEAD"))
+        yield "Execution plans", plans
     if "required_files" in row:
-        section(out, "Checkout requirements", [
+        yield "Checkout requirements", [
             ("Required files", ", ".join(row["required_files"]) or "—"),
             ("Submodules", ", ".join(row["required_submodules"]) or "—"),
             ("Executables", ", ".join(row["executables"]) or "—"),
             ("Local tools", ", ".join(row["tools"]) or "—"),
-        ])
+        ]
     if "registered" in row:
         review, fix = automation(row)
         if review != "—" or fix != "—":
             scope = {"all": "All requests, including mine", "others": "Other authors", "off": "Off"}
             backlog = "Include" if row.get("review_existing") else "Skip"
-            section(out, "Automation", [
+            yield "Automation", [
                 ("Auto review", scope.get(review)),
                 ("Existing requests", backlog if review in ("all", "others") else None),
                 ("Autofix", fix.title() if fix != "—" else None),
-            ])
+            ]
 
 
 def errors(out, projects):
