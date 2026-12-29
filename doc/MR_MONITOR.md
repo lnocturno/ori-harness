@@ -211,8 +211,12 @@ Claims and `show` expose `review_language` for public feedback and drafts
 and `report_language` for chat reports. The project entries in
 `ori mr review status --json` also expose both settings. See
 [language and attribution policy](PROJECTS.md#choose-the-language-for-each-audience).
-If a supplementary `review.md` exists, the claim and `show` include its
-absolute path in `guide`. The path stays out of the journal.
+Every review adapter supplies a [project guide](PROJECTS.md#5-review-changes).
+Claims and `show` return its absolute path in `guide` and any separate
+coordination procedures in `coordinator_guide`. The coordinator reads both
+for claimed reviews and drafts. Each private assignment starts with the
+current `guide` text. Coordinator procedures stay out of assignments.
+Guide paths and text stay out of the journal.
 
 The coordinator [chooses reviewers](../skills/ori-mr-review/SKILL.md#choose-the-assignment-from-the-claim)
 using `kernel_review` and the pinned changes. With `kernel_review=false`,
@@ -534,7 +538,13 @@ structured findings and marker retries.
 For a claimed code review, `plan-passes` selects roles and suggests paths.
 At each round boundary [prepare the tasks](../skills/ori-mr-review/SKILL.md#shared-reviewer-brief)
 with `ori mr review tasks IID --token TOKEN --json`. Supply path corrections,
-caller instructions and summaries of changed discussions with `--input-stdin`.
+the user's applicable instructions verbatim in `instructions`, the author's
+intent in `intent` and changed discussion summaries with `--input-stdin`.
+Resuming an unfinished plan on the same revision keeps those inputs and
+completed passes. A fresh plan needs fresh inputs. Keep claim tokens and
+publication permissions with the coordinator. Assigned paths specify what
+to account for in coverage. Reviewers can trace dependencies beyond them.
+
 The journal reuses summaries only for matching discussions in the same project,
 account and request. Every new revision still needs current verdicts. Completion
 and release remove the claim's private prompt files.

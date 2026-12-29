@@ -499,8 +499,9 @@ Use `ori journal list --all` for accepted open issues across projects.
 removes a matching binding and registration.
 
 `ori project show --require CAPABILITY` checks the clone binding and
-the named capability. `dev`, `series` and `publish` return the corresponding
-guide path. `review` can work without a supplementary guide. Use
+the named capability. `dev`, `series`, `publish` and `review` return the
+corresponding guide path. See [review guides](PROJECTS.md#5-review-changes)
+for the coordinator's optional instructions. Use
 `ori project doctor` for [prerequisite diagnostics](INSTALLATION.md#check-the-local-setup).
 
 `ori snapshot verify` checks a candidate against its base and expected HEAD.
