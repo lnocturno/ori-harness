@@ -456,7 +456,8 @@ def reviews(out, result):
     opened = sum(row["review"]["open"] or 0 for g in groups for row in g["merge_requests"])
     if latest := result["last_round"]:
         out.print(text(f"Dispatch #{latest['id']} · {age(latest['created'], now)} ago · "
-                       f"{latest['status']} · Review limit {result['limits']['review']} · "
+                       f"{latest['status']} · "
+                       f"Review slots {result['active_reviews']}/{result['limits']['review']} · "
                        "Open findings ", "muted"), open_count(opened), sep="")
     rows = []
     sections = set()

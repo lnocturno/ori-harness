@@ -327,7 +327,9 @@ def status(args):
     groups = []
     try:
         with mr_journal.reader() as db, activity.reader() as ledger:
-            latest = activity.last_round(ledger)
+            if args.reviews:
+                latest = activity.last_round(ledger)
+                active_reviews = activity.active_reviews(ledger)
             for name, result, error in results:
                 entry = entries[name]
                 group = dict(name=name, review=entry.review, autofix=entry.autofix,
@@ -349,7 +351,7 @@ def status(args):
                   reviews=args.reviews, watch=args.watch, detail=args.iid,
                   observed_at=int(time.time()))
     if args.reviews:
-        result.update(last_round=latest, limits=queue.limits())
+        result.update(last_round=latest, active_reviews=active_reviews, limits=queue.limits())
     return result
 
 
