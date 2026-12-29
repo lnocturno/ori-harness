@@ -90,6 +90,19 @@ def review_outcome(row, receipt, report):
                 role_outcomes=outcomes)
 
 
+def wait_clocks(db):
+    """A read-only view can precede the first scheduling turn that records waits."""
+    if db is None or not db.execute("SELECT 1 FROM sqlite_master WHERE name='waits'").fetchone():
+        return {}
+    return {(key, iid, dependency): since for key, iid, dependency, since in db.execute(
+        "SELECT task_key,iid,dependency,since FROM waits")}
+
+
+def apply_wait_clock(clocks, work, iid, phase):
+    if work and phase["state"] == "waiting" and phase["since"] is None:
+        phase["since"] = clocks.get((work.job.key, iid, phase["waiting_for"]))
+
+
 def project(db, journal, kind):
     """Expand stack attempts using each member's pin, including pre-start failures."""
     waiting, history = {}, defaultdict(list)

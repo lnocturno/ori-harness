@@ -246,6 +246,7 @@ def review_order(row):
 
 def fill(group, state, data, entry, project, args, links, ledger=None):
     rows = []
+    clocks = activity.wait_clocks(ledger)
     user = data["user_id"]
     waiting, history = activity.project(ledger, state, "review")
     if not args.reviews:
@@ -272,6 +273,7 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
         row = summarize(state, item, entry, data, ref, item.get("approved"),
                         history=history[iid], queued=queued, work=review_jobs.get(iid),
                         published=published)
+        activity.apply_wait_clock(clocks, review_jobs.get(iid), iid, row["review"])
         row["created_at"] = timestamp(item.get("created_at"))
         if args.reviews:
             if args.iid:
@@ -288,6 +290,7 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
         if not args.json:
             row["chat"] = chat
         row["autofix"] = activity.autofix(row, fixes, attempts_by_member, planned.get(iid))
+        activity.apply_wait_clock(clocks, planned.get(iid), iid, row["autofix"])
         row["action"] = action(row)
         if args.iid:
             row["history"] = attempts_by_member[iid]
