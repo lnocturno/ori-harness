@@ -91,29 +91,37 @@ def recheck(repo, workspace, plan, result):
             result.setdefault("warnings", []).extend(warnings)
 
 
-def deliver(repo, workspace, plan, branch):
-    """Import an existing series. Leave the private checkout intact on any interruption."""
+def prepare(workspace, plan):
+    """Pin only the requested private branch before attempting local delivery."""
     source = workspace / projects.prefix(plan)
-    base = plan["base"]
     ref = "refs/heads/" + plan["branch"]
-    tip = git(source, "show-ref", "--hash", "--verify", ref, check=False).stdout.strip()
-    head = resolve_revision(source, "HEAD")
-    result = dict(changes=[])
-    warnings = []
-    if not tip:
-        tip = head
-        if tip != base:
-            warnings.append("Requested branch missing. Imported the editor's HEAD.")
-    warnings.extend(private_warnings(workspace, plan, head, tip))
-    if warnings:
-        result.update(workspace=str(workspace), warnings=warnings)
+    pinned = "refs/ori/prepared"
+    prior = git_predicate(source, "show-ref", "--verify", "--quiet", pinned)
+    if prior:
+        # The controller may have stopped before it could save prepared.json.
+        tip = resolve_revision(source, pinned)
+    elif git_predicate(source, "show-ref", "--verify", "--quiet", ref):
+        tip = resolve_revision(source, ref)
+    else:
+        return None
+    base = plan["base"]
     if tip == base:
-        return result
-
+        return None
     require(
-        git(source, "merge-base", "--is-ancestor", base, tip, check=False).returncode == 0,
+        git_predicate(source, "merge-base", "--is-ancestor", base, tip),
         f"private series does not descend from {base}, retained at {source}",
     )
+    # A branch name conflict can outlive subsequent edits in the private checkout.
+    if not prior:
+        git(source, "update-ref", "--no-deref", pinned, tip, "")
+    return tip
+
+
+def deliver(repo, workspace, plan, branch, tip):
+    """Import the pinned commits without resolving the editor's branch again."""
+    if not tip:
+        return dict(changes=[])
+    source = workspace / projects.prefix(plan)
     destination = "refs/heads/" + branch
     current = git(repo, "show-ref", "--hash", "--verify", destination, check=False)
     if current.stdout.strip() != tip:
@@ -129,6 +137,5 @@ def deliver(repo, workspace, plan, branch):
             tip,
         )
         git(repo, "update-ref", "--no-deref", destination, tip, "")
-    paths = git(repo, "diff", "--name-only", "-z", "--no-renames", base, tip).stdout
-    result.update(branch=branch, head=tip, changes=sorted(filter(None, paths.split("\0"))))
-    return result
+    paths = git(repo, "diff", "--name-only", "-z", "--no-renames", plan["base"], tip).stdout
+    return dict(branch=branch, head=tip, changes=sorted(filter(None, paths.split("\0"))))
