@@ -32,7 +32,7 @@ def remaining(names, cursor):
 def walk(db, registry, *, database=None, cursor=None, worker=None,
          include_own=False, review_existing=False):
     """Keep decisions and reservations in each project's existing monitor."""
-    enabled = [name for name, entry in registry.projects.items() if entry.monitor]
+    enabled = [name for name, entry in registry.projects.items() if entry.reviews]
     errors = []
     visited = [cursor] if cursor else []
     for name, skipped in remaining(enabled, cursor).items():

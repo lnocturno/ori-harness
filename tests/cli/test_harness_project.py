@@ -70,24 +70,24 @@ class HarnessProject(unittest.TestCase):
     def test_monitor_policy_is_clone_specific_and_independent_of_autofix(self):
         config = self.home / "config/ori-harness/config.toml"
         config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text('[monitor]\ninclude_own = true\nreview_existing = true\n'
-                          '[projects.ori-harness]\nrepository = "~/ori-harness"\n'
-                          'monitor = true\nreview_existing = false\n')
+        config.write_text('[projects.ori-harness]\nrepository = "~/ori-harness"\n'
+                          'review = "all"\n')
         task = self.task("topic")
         here = self.ori("project", "show", cwd=task)
         named = self.ori("project", "show", "ori-harness", cwd=self.home)
         self.assertEqual(here["repository"], str(task))
         self.assertEqual(named["repository"], str(self.root))
         for item in (here, named):
-            self.assertTrue(item["monitor"] and item["include_own"] and item["autofix"])
+            self.assertEqual(item["review"], "all")
+            self.assertFalse(item["autofix"])
             self.assertFalse(item["review_existing"])
             self.assertEqual(item["ref"], "main")
         config.write_text(config.read_text().replace("~/ori-harness", "~/topic"))
-        self.assertTrue(self.ori("project", "show")["monitor"])
+        self.assertEqual(self.ori("project", "show")["review"], "all")
         config.unlink()
         row = self.ori("project", "show")
-        self.assertFalse(row["monitor"])
-        self.assertTrue(row["autofix"])
+        self.assertEqual(row["review"], "off")
+        self.assertFalse(row["autofix"])
 
     def test_installed_ori_reports_the_same_project_in_text_and_json(self):
         text = self.command("ori", "project", "show", "--require", "dev").stdout
@@ -148,7 +148,7 @@ class HarnessProject(unittest.TestCase):
         self.assertEqual(report["checkout"]["harness"], self.base)
         harness = report["projects"]["ori-harness"]
         self.assertEqual(harness["readiness"]["check"], "BLOCKED")
-        self.assertFalse(harness["monitor"])
+        self.assertEqual(harness["review"], "off")
         (self.root / "example").touch()
         updated = self.commit(self.root)
         current = self.ori("project", "doctor", "--extended", status=1)

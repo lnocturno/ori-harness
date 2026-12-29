@@ -125,7 +125,7 @@ class TwoVersionReview(unittest.TestCase):
             fixture("create")
             config = Path(temp) / "ori-harness/config.toml"
             config.parent.mkdir()
-            config.write_text(f'[projects.app]\nrepository = "{root}/app"\nmonitor = true\n')
+            config.write_text(f'[projects.app]\nrepository = "{root}/app"\nreview = "others"\n')
             env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
                        XDG_CONFIG_HOME=temp, XDG_STATE_HOME=str(root / "state"))
 

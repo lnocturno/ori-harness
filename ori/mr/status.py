@@ -68,7 +68,7 @@ def summarize(state, item, entry, data, reference, approved):
     mine = item["author"]["id"] == user_id
     assess(state, item, data, review_existing=entry.review_existing)
     agent, human = open_threads(item, user_id)
-    enabled = entry.monitor and (entry.include_own or not mine)
+    enabled = entry.reviews and (entry.include_own or not mine)
     phase, since = agent_state(item, agent, enabled)
     last = item["checkpoint"]
     reviewed = last["version"] if last and last["kind"] == "reviewed" else None
@@ -247,7 +247,7 @@ def status(args):
         raise CheckError("a positive request number requires --project NAME")
     entries = inventory.registered(args.project)
     if args.reviews:
-        entries = {name: entry for name, entry in entries.items() if entry.monitor}
+        entries = {name: entry for name, entry in entries.items() if entry.reviews}
         if args.project and not entries:
             raise CheckError(f"{args.project} is not monitored")
     results = list(inventory.collect(entries, refresh=args.refresh, required=bool(args.project),
@@ -259,7 +259,8 @@ def status(args):
             latest = activity.last_round(ledger)
             for name, result, error in results:
                 entry = entries[name]
-                group = dict(name=name, monitor=entry.monitor, merge_requests=[],
+                group = dict(name=name, review=entry.review, autofix=entry.autofix,
+                             merge_requests=[],
                              errors=[error] if error else [])
                 groups.append(group)
                 if result:

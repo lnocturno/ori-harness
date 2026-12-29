@@ -34,7 +34,7 @@ def ori_monitor(api, db):
 
 def queue_view(review):
     group = dict(errors=[])
-    entry = LocalProject(Path.cwd(), monitor=True, include_own=True)
+    entry = LocalProject(Path.cwd(), review="all")
     fill(group, review.state, fetch(review.api, everyone=True), entry,
          Mock(reviews=True, iid=1), {})
     return group["merge_requests"][0]["agent"]

@@ -8,6 +8,7 @@ from pathlib import Path
 import projects
 from ori.check.readiness import Finding
 from ori.common.git import CheckBlocked, CheckError, git
+from ori.mr.dispatcher import supports_autofix
 from ori.mr.forge.origin import github_project, origin_url, project_from_origin, publication_origin
 
 from . import inventory
@@ -139,8 +140,10 @@ def diagnose(root, project, station, *, entry=None, name=None):
         row = dict(**projects.info(root, project), details=[])
         findings.extend(requirements(root, project, station, row["details"]))
     if entry:
-        if entry.monitor and "review" not in row["capabilities"]:
-            findings.append(Finding("monitor", "review", f"{name} does not support review"))
+        if entry.reviews and "review" not in row["capabilities"]:
+            findings.append(Finding("automation", "review", f"{name} does not support review"))
+        if entry.autofix and (not project or not supports_autofix(project)):
+            findings.append(Finding("automation", "autofix", f"{name} does not support autofix"))
         try:
             registration(root, name, project, entry, row)
         except inventory.ERRORS as exc:
