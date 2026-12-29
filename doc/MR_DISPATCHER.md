@@ -64,11 +64,15 @@ SHA. Use [`ori mr dispatcher result`](../skills/ori-mr-autofix/SKILL.md)
 for each other eligible member. Only confirmed publication and verified
 no-change results complete a stack. Keep prepared work for the next turn.
 
-After a successful start, report interruptions with
-`ori mr dispatcher finish ID --reason CODE [--detail TEXT]`. Use
-`cyber_policy` for a confirmed policy stop. Other worker codes are
+## Interruption codes
+
+Only for an interrupted assignment, run
+`ori mr dispatcher finish ID --reason CODE [--detail TEXT] --json` in the
+scheduling directory. Skip this step if `start` failed or returned `claimed=false`.
+
+Use `cyber_policy` for a confirmed policy stop. Other worker codes are
 `turn_aborted`, `system_error`, `forge_error`, `revision_changed`,
-`claim_lost` and `interrupted`. Keep secrets and quoted forge content
+`claim_lost` and `interrupted`. Keep secrets and forge text
 out of the optional detail. A worker cannot declare success or free a slot.
 
 ## Queue and recovery
