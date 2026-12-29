@@ -23,7 +23,7 @@ def run(args):
         if args.action == "bind":
             jobs.owner(db, args.id, args.thread)
         else:
-            jobs.report(db, args.id, args.reason)
+            jobs.report(db, args.id, args.reason, args.detail)
         return dict(status="PASS", id=args.id)
 
 
@@ -50,4 +50,5 @@ def add_commands(group):
     for parser in (bind, start, finish):
         parser.add_argument("id", type=int)
     bind.add_argument("thread")
-    finish.add_argument("--reason", required=True)
+    finish.add_argument("--reason", required=True, choices=jobs.WORKER_REASONS)
+    finish.add_argument("--detail", help="brief explanation without secrets or forge text")
