@@ -17,8 +17,8 @@ current ready request authorizes individual finding threads and a completion
 note when clear. A generic review request produces drafts unless the
 caller requests publication. Follow the caller's limits on scheduled work.
 Honor drafts-only requests throughout. Replies and resolutions each require
-separate or standing authorization for agent-owned threads. Approval and
-merging stay with humans.
+separate or standing authorization for agent-owned threads. Leave code
+unchanged. Only humans approve, merge or close the MR or PR.
 
 Use static analysis only throughout the review, including coordinator
 verification, repeat reviews and thread follow-up. Read the pinned source,
@@ -145,7 +145,9 @@ Stop outstanding reviewers and run `ori mr monitor release IID TOKEN`.
 Report the revision, reason, saved results and remaining work, including any
 failure to save or release. Leave uncertain writes for reconciliation.
 
-For a [dispatcher job](../../doc/MR_DISPATCHER.md), report the outcome and stop.
+For a dispatcher claim, run `ori mr dispatcher finish ID --reason CODE --json`
+in the scheduling directory with the assignment ID and
+[interruption code](../../doc/MR_DISPATCHER.md#interruption-codes), then stop.
 For a `next` assignment, [continue the poll](../../doc/MR_MONITOR.md#scheduled-monitoring-chat)
 even when a command for this request failed. Skip this MR for the rest of the poll.
 For a manual latest-version request superseded by a push or retarget, claim
@@ -210,6 +212,7 @@ using that inventory. If completion reports `recheck` IDs, inspect those open
 threads and record a current verdict for each. The `threads` pass result and
 claimed `show` also list them under `recheck_threads`. Retry completion with
 the refreshed inventory. Reuse the saved reviewer passes.
+For dispatcher jobs, `complete` also records the outcome.
 On both platforms `complete` publishes a status only when no registered
 finding remains outstanding. Draft-only and incomplete reviews stay pending.
 

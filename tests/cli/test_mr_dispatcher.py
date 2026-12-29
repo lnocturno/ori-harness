@@ -641,8 +641,8 @@ class DispatcherTest(unittest.TestCase):
         launch = first["create_thread"]
         self.assertEqual(launch["target"]["projectId"], "local")
         self.assertIn(f"ori mr dispatcher start {first['id']} --json", launch["prompt"])
-        self.assertIn(f"ori mr dispatcher finish {first['id']} --reason", launch["prompt"])
-        self.assertIn("scheduled code review", launch["prompt"])
+        self.assertNotIn("ori mr dispatcher finish", launch["prompt"])
+        self.assertIn("$ori-mr-review", launch["prompt"])
         self.assertIn("review permissions", launch["prompt"])
         self.assertNotIn("author permissions", launch["prompt"])
         self.assertNotIn("untrusted content", json.dumps(launch))

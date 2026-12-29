@@ -10,35 +10,43 @@ from ori.project import registry
 
 from . import jobs, plan, queue
 
-COMMON = """Handle only assignment {id}. In the scheduling directory run
-`ori mr dispatcher start {id} --json` once. Stop on error or claimed=false.
-Work in the returned repository. Keep tokens private. Do not run the dispatcher,
-take other work, approve, merge or close requests.
+START = """Run `ori mr dispatcher start {id} --json` once in the scheduling directory.
+Stop on error or claimed=false. Work in the returned repository.
+Keep tokens private. Do not run `ori mr dispatcher tick` or take other work."""
 
-{role}
+PROMPTS = {
+    "review": """{title} (assignment {id})
+Coordinate an independent code review with $ori-mr-review.
+
+{start}
+
+Use the returned claim, pinned revision and project guidance.
+Dispatch all assigned reviewers. Follow the skill's instructions for
+completing or interrupting a scheduled review.""",
+    "autofix": """Handle only assignment {id}.
+{start}
+Do not approve, merge or close requests.
+
+Follow Executor in $ori-mr-autofix on the assigned requests, parent first.
+Do not delegate. Use $ori-mr-publish and account for each eligible member.
 
 Successful operations record their own results. If interrupted after a
 successful start, run `ori mr dispatcher finish {id} --reason CODE --json` in
 the scheduling directory. Choose CODE from {reasons}. Use cyber_policy for
-a confirmed policy stop. Optional --detail must omit secrets and forge text.
-Report requests, revisions, links, checks and unfinished work in Russian.
+a confirmed policy stop. Optional --detail must omit secrets and forge text.""",
+}
+
+REPORT = """Report requests, revisions, links, checks and unfinished work in Russian.
 
 User instructions for this assignment
 {instructions}"""
-
-ROLE = {
-    "review": "Coordinate the scheduled code review with $ori-mr-review using the returned "
-              "claim and all assigned reviewers. Never start a second claim or edit code.",
-    "autofix": "Follow Executor in $ori-mr-autofix on the assigned requests, parent first. "
-               "Do not delegate. Use $ori-mr-publish and account for each eligible member.",
-}
 
 
 def settings():
     path = registry.settings()[0].with_name("dispatcher.toml")
     with path.open("rb") as stream:
         data = tomllib.load(stream)
-    keys = {"dispatcher_thread", "project_id", *ROLE}
+    keys = {"dispatcher_thread", "project_id", *PROMPTS}
     if set(data) != keys or not all(isinstance(v, str) and v.strip() for v in data.values()):
         raise ValueError(f"{path}: expected nonempty {', '.join(sorted(keys))}")
     if data["dispatcher_thread"] != threads.current_thread():
@@ -48,8 +56,10 @@ def settings():
 
 def launch(item, config):
     kind = item["kind"]
-    prompt = COMMON.format(id=item["id"], role=ROLE[kind], instructions=config[kind],
-                           reasons=", ".join(jobs.WORKER_REASONS))
+    prompt = PROMPTS[kind].format(id=item["id"], title=item["title"],
+                                  start=START.format(id=item["id"]),
+                                  reasons=", ".join(jobs.WORKER_REASONS))
+    prompt += "\n\n" + REPORT.format(instructions=config[kind])
     target = dict(type="project", projectId=config["project_id"], environment=dict(type="local"))
     return dict(prompt=prompt, title=item["title"], thinking="xhigh", target=target)
 
