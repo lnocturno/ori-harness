@@ -15,7 +15,8 @@ from ori import cli
 class LocalStorage(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home)))
+        self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(self.home / "cache"),
+                                     XDG_STATE_HOME=str(self.home)))
 
     def inspect(self, *args):
         with redirect_stdout(io.StringIO()) as out:

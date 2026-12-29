@@ -26,8 +26,10 @@ from tests.fixture_projects import fixture
 class InventoryTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict("os.environ", XDG_CACHE_HOME=str(self.home / "cache"),
+                                     XDG_STATE_HOME=str(self.home / "state")))
         git(self.home, "init", "-q")
-        self.cache = Inventory(self.home, fixture("app"), self.home / "journal")
+        self.cache = Inventory(self.home, fixture("app"))
         self.api = FakeGitLab()
         self.item = self.api.add(1)
         self.client = self.enterContext(patch("ori.mr.forge.bind.client", return_value=self.api))
@@ -42,7 +44,7 @@ class InventoryTest(unittest.TestCase):
         current = self.cache.load(everyone=True, refresh=True)
         self.assertEqual(len(current["requests"]), 2)
         self.assertFalse(age(current)["stale"])
-        self.assertFalse((self.home / "journal").exists())
+        self.assertFalse((self.home / "state").exists())
 
     def test_failed_refresh_retains_the_original_time_and_recovers(self):
         before = self.cache.load(everyone=True)
@@ -65,7 +67,7 @@ class InventoryTest(unittest.TestCase):
             self.cache.load(everyone=True, refresh=True)
         self.assertEqual(self.cache.load(everyone=True, worker=self.api)["user_id"], 42)
         git(self.home, "remote", "add", "origin", "host:other")
-        other = Inventory(self.home, fixture("app"), self.home / "journal")
+        other = Inventory(self.home, fixture("app"))
         self.assertIsNone(other.read())
 
     def test_concurrent_refreshes_share_one_remote_read(self):

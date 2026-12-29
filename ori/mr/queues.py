@@ -29,7 +29,7 @@ def remaining(names, cursor):
     return {key: skipped[key] for key in order[start:] + order[:start]}
 
 
-def walk(db, registry, *, database=None, cursor=None, worker=None,
+def walk(db, registry, *, cursor=None, worker=None,
          include_own=False, review_existing=False):
     """Keep decisions and reservations in each project's existing monitor."""
     enabled = [name for name, entry in registry.projects.items() if entry.reviews]
@@ -47,7 +47,7 @@ def walk(db, registry, *, database=None, cursor=None, worker=None,
             review = project.review_context()
             result = Monitor(reviewer).take_next(
                 worker=worker, skip_iids=skipped,
-                cache=inventory.Inventory(root, project, database),
+                cache=inventory.Inventory(root, project),
                 include_own=include_own or entry.include_own,
                 review_existing=review_existing or entry.review_existing,
             )

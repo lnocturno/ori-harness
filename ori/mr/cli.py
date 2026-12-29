@@ -244,7 +244,7 @@ def dispatch(args):
         registry = project_registry.load()
         with journal(args) as db:
             return mr_queues.walk(
-                db, registry, database=args.database, cursor=args.cursor, worker=args.worker,
+                db, registry, cursor=args.cursor, worker=args.worker,
                 include_own=args.include_own, review_existing=args.review_existing,
             )
 
@@ -288,7 +288,7 @@ def review_action(review, project, args):
     if args.command == "next":
         return Monitor(review).take_next(review_existing=args.review_existing,
                                          include_own=args.include_own, worker=args.worker,
-                                         cache=Inventory(review.api.repo, project, args.database),
+                                         cache=Inventory(review.api.repo, project),
                                          skip_iids=set(args.skip_iid))
     if args.command == "start":
         return review.start(args.iid, args.version, again=args.again, worker=args.worker)

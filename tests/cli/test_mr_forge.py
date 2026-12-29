@@ -21,7 +21,9 @@ from tests.fixture_projects import FIXTURES, bind_fixture, fixture
 class BoundMRTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.dict("os.environ", XDG_CONFIG_HOME=str(self.root)))
+        self.enterContext(patch.dict("os.environ", XDG_CACHE_HOME=str(self.root / "cache"),
+                                     XDG_STATE_HOME=str(self.root / "state"),
+                                     XDG_CONFIG_HOME=str(self.root)))
         self.checkout = self.root / "app"
         self.checkout.mkdir()
         (self.checkout / "Makefile").touch()

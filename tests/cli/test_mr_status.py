@@ -69,7 +69,8 @@ def chat_provider(test):
 class PersonalStatusTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home),
+        self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(self.home / "cache"),
+                                     XDG_STATE_HOME=str(self.home),
                                      XDG_CONFIG_HOME=str(self.home)))
         self.entry = LocalProject(self.home, review="others")
         self.api = GitLabFixture()
