@@ -208,6 +208,7 @@ class PersonalStatusTest(unittest.TestCase):
         with mr_journal.reader("app") as db:
             monitor = Review(self.api, db, MESSAGES)
             self.assertEqual(monitor.state.reviewed_revisions(1), 1)
+            self.assertFalse(monitor.state.lock_dir.exists())
             with self.assertRaises(sqlite3.OperationalError):
                 db.execute("DELETE FROM followups")
         self.assertEqual(path.read_bytes(), before)

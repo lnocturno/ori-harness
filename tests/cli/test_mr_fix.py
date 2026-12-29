@@ -111,6 +111,9 @@ class AuthorTest(unittest.TestCase):
                 db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, ?)",
                            (self.author.scope, json.dumps(plan)))
             self.assertTrue(self.cli("threads")["review_active"])
+            with mr_journal.reader("empty") as empty:
+                self.assertTrue(mr_journal.ReviewJournal(empty, self.author.scope)
+                                .active_elsewhere(1))
             result = self.cli("decline", *args, status="FAIL")
             self.assertIn("reviewer is active", result["errors"][0])
             self.assertEqual(len(self.notes), 1)

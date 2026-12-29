@@ -21,6 +21,7 @@ from ori.mr.dispatcher import author, plan, queue, store
 from ori.mr.fix import Author
 from ori.mr.forge.gitlab import GitLab
 from ori.mr.publish import prepare, publish, verify, verify_commit_gitlinks
+from ori.project import registry
 from tests.fixture_projects import bind_fixture
 
 
@@ -170,6 +171,21 @@ class FixPublicationTest(PublicationFixture):
         author.pin_stack(self.author, [member], {1: self.api.discussion_snapshot(1)})
         author.capture(db, 1, [member])
         return db, member
+
+    def test_scheduled_publication_cannot_move_to_another_local_project(self):
+        self.scheduled()
+        with self.assertRaisesRegex(CheckError, "active author assignment"):
+            self.publish(dict(self.plan, local_project="lib"))
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+
+    def test_scheduled_target_change_preserves_the_original_assignment(self):
+        db, member = self.scheduled()
+        self.advance_target()
+        with self.assertRaisesRegex(CheckError, "remote target moved"):
+            self.publish(self.plan)
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+        self.assertEqual(author.guard(self.api, self.plan)[1], member)
+        self.assertIsNone(author.outcomes(db, 1)[0]["result"])
 
     def test_scheduled_submission_cannot_omit_or_replace_the_guard(self):
         db, member = self.scheduled()
@@ -596,6 +612,13 @@ class PublicationTest(PublicationFixture):
             with self.assertRaisesRegex(CheckError, "mr/1: expected"):
                 self.publish(prepare(self.api, "app", "topic", "develop"))
         self.assertEqual(self.api.rows[0]["description"], "body")
+
+    def test_changed_origin_cannot_enter_the_bound_publication_journal(self):
+        git(self.repo, "remote", "set-url", "origin", "https://git.example/team/app")
+        registry.register("app", self.repo, "develop")
+        git(self.repo, "remote", "set-url", "origin", "https://git.example/other/repo")
+        with self.assertRaisesRegex(registry.OwnerMismatch, "another repository"):
+            prepare(self.api, "app", "topic", "develop")
 
     def test_prepare_requires_the_checked_sha_even_when_the_tree_is_unchanged(self):
         checked = self.plan["head"]

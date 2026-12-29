@@ -956,6 +956,18 @@ class PartialReview(unittest.TestCase):
         entry, = self.cli(series, "show", "R-1")["items"]
         self.assertEqual(entry["finding"], OBSERVATION)
 
+    def test_release_returns_checkpoint_errors_when_diagnostics_cannot_be_saved(self):
+        root = self.review.state.directory / "review-tasks"
+        root.rename(self.home / "saved")
+        target = self.home / "untouched"
+        target.mkdir()
+        root.symlink_to(target)
+        released = self.review.release(1, self.token)
+        self.assertTrue(released["released"])
+        self.assertIn("tests", released["checkpoint_errors"])
+        self.assertIn("linked review workspace", released["cleanup_warning"])
+        self.assertFalse(list(target.iterdir()))
+
     def test_release_recovers_intact_peer_when_one_directory_is_missing(self):
         self.cli(self.access["code"], "add", finding=OBSERVATION)
         shutil.rmtree(self.access["tests"].parent)
