@@ -322,16 +322,30 @@ class ReviewNoteTest(unittest.TestCase):
         self.assertNotIn("Новых замечаний нет", note)
 
     def test_unverified_threads_use_the_latest_verdict_and_link_the_open_root(self):
-        passes = dict(required=["threads"], paths=[], thread_ids=["a"], results={
+        passes = dict(required=["threads", "threads2"], paths=[], thread_ids=["a"], results={
             "threads": dict(thread_verdicts={"a": dict(status="unverified")}),
+            "threads2": dict(thread_verdicts={"a": dict(status="unverified")}),
         })
         note = Messages("en").review_note(version(21), "old", passes=passes, published=set(),
                                           threads={"a": "root"})
         self.assertIn("| Threads | ⚠️ 1 unverified |", note)
+        self.assertIn("| Threads2 | ⚠️ 1 unverified |", note)
         self.assertIn("| Findings | [1 open](root) |", note)
         self.assertIn("Verify the fixes manually", note)
         passes["rechecked"] = {"a": "unchanged"}
         self.assertEqual(mr_passes.completeness(passes), "complete")
+
+    def test_follow_up_replaces_all_thread_slots_and_preserves_untouched_verdicts(self):
+        for tid in ("a", "b"):
+            old = dict(thread_verdicts={"a": dict(status="unchanged", seen_at="old")})
+            previous = dict(required=["threads", "threads2"], paths=[], thread_ids=["a"],
+                            results={"threads": old, "threads2": old})
+            new = dict(thread_verdicts={tid: dict(status="unchanged", seen_at="new")})
+            current = dict(required=["threads"], thread_ids=[tid], results={"threads": new})
+            merged = mr_passes.follow_up(previous, current)
+            self.assertEqual(merged["required"], ["threads"])
+            self.assertEqual(merged["results"], current["results"])
+            self.assertEqual(mr_passes.completeness(merged), "complete")
 
     def test_series_leaves_counts_to_findings_and_lists_each_open_thread_once(self):
         passes = dict(required=["threads", "series"], paths=["a"], series_base=version(20),

@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from ori.agents.kimi import session
+from ori.common.git import CheckError
 from ori.investigation import journal as private
 from ori.mr.review import publication, tasks, workspace
 from ori.mr.review.session import Review
@@ -52,13 +54,13 @@ class PartialReview(unittest.TestCase):
             prompt = Path(task["prompt"]).read_text()
             data = json.loads(prompt.split("## Review evidence\n\n")[1].split("\n\n## Expected")[0])
             path = Path(data["assignment_file"])
-            self.files[task["role"]] = path
+            self.files[task["slot"]] = path
             assignment = json.loads(path.read_text())
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(assignment["role"], "reviewer")
             self.assertNotIn("database", assignment)
             self.assertNotIn(self.token, path.read_text())
-            result[task["role"]] = path
+            result[task["slot"]] = path
         return result
 
     def request(self, path, *args, **kwargs):
@@ -565,7 +567,7 @@ class PartialReview(unittest.TestCase):
         snap = self.review.show(1, self.token)
         return self.review.complete(1, snap["version"]["id"], self.token, snap["threads_at"])
 
-    def repeat(self, with_threads=True):
+    def repeat(self, with_threads=True, extras=()):
         ids = []
         if with_threads:
             ids.append(self.request(self.access["code"], "add", finding=OBSERVATION)["id"])
@@ -579,8 +581,48 @@ class PartialReview(unittest.TestCase):
         self.complete()
         self.item["version"] = version(21, head="second")
         self.start()
-        self.review.review_passes(1, self.token, scope="standard")
+        self.review.review_passes(1, self.token, scope="standard", extras=extras)
         return self.issue()
+
+    def test_incremental_series_retry_cannot_read_parallel_thread_observations(self):
+        access = self.repeat(extras=["threads=other", "series=other"])
+        self.request(access["threads2"], "add", finding=dict(OBSERVATION, cause="private"))
+        for slot in ("threads2", "series2"):
+            self.review.interrupt(1, self.token, access[slot].stem)
+        self.review.release(1, self.token)
+        self.start()
+        rows = self.request(self.issue()["series2"], "list")
+        self.assertNotIn("private", [row.get("cause") for row in rows])
+
+    def test_missing_replica_carries_the_series_even_with_full_peer_coverage(self):
+        self.repeat(with_threads=False, extras=["series=other"])
+        self.record("series")
+        self.exhaust("series2")
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.assertNotEqual(self.review.state.checkpoint(1)["series_base"], self.item["version"])
+        self.verify_carried_gap()
+
+    def test_disagreeing_threads_reviewers_need_an_independent_recheck(self):
+        access = self.repeat(extras=["threads=other"])
+        self.assertEqual(set(access), {"threads", "threads2", "series"})
+        self.record("series")
+        snap = self.review.show(1, self.token)
+        thread = snap["discussions"][0]
+        tid = thread["id"]
+        fixed = dict(status="fixed", evidence="guard restored", remaining=None,
+                     seen_at=thread["seen_at"])
+        first = submit(self.review, 1, self.token, role="threads", agent="t1", ids=[],
+                       thread_verdicts={tid: fixed})
+        self.assertEqual(first["pending_roles"], ["threads2"])
+        self.assertFalse(self.review.show(1, self.token)["pending_resolutions"])
+        partial = dict(fixed, status="partial", remaining="reads still affected")
+        step = submit(self.review, 1, self.token, role="threads2", agent="t2", ids=[],
+                      thread_verdicts={tid: partial})
+        self.assertEqual(step["recheck_threads"], [tid])
+        with self.assertRaisesRegex(ValueError, "recheck"):
+            self.complete()
+        self.review.update_thread(1, self.token, tid, seen_at=thread["seen_at"], verdict=partial)
+        self.assertEqual(self.complete()["completeness"], "complete")
 
     def test_series_can_succeed_on_attempt_six_after_retrying_standard_code(self):
         self.record("tests")
@@ -937,6 +979,199 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(snap["ready_roles"], ["threads"])
         self.assertEqual(snap["first_rounds"], 1)
 
+    def test_numbered_code_pass_counts_when_a_push_arrives_before_series(self):
+        self.review.release(1, self.token)
+        self.token = self.review.start(1, 20, again=True)["token"]
+        self.review.review_passes(1, self.token, scope="standard", extras=["code=other"])
+        access = self.issue()
+        self.record("tests")
+        self.record("code2")
+        self.review.interrupt(1, self.token, access["code"].stem)
+        self.review.release(1, self.token)
+        self.item["version"] = version(21, head="next")
+        self.assertEqual(self.start()["review_plan"]["initial_roles"], ["code", "tests"])
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["review_plan"]["initial_roles"], ["code", "tests"])
+
+    def test_empty_codex_state_does_not_prevent_native_submission(self):
+        with patch.dict(os.environ, CODEX_THREAD_ID="00000000-0000-0000-0000-000000000001",
+                        CODEX_SQLITE_HOME=str(self.home)):
+            self.review.release(1, self.token)
+            self.start()
+            self.issue()
+            self.record("code")
+
+    def test_blank_external_answer_retains_verified_usage_without_coverage(self):
+        self.review.release(1, self.token)
+        self.token = self.review.claim(1, 20, again=True)["token"]
+        with patch("ori.agents.kimi.cli.latest_model", return_value="kimi-code/k2"):
+            self.review.review_passes(1, self.token, scope="standard", extras=["code=kimi"])
+        path = self.issue()["code2"]
+        self.request(path, "add", finding=OBSERVATION)
+        model = "kimi-code/k2"
+        wire = self.home / "sessions/example/session_test/agents/main/wire.jsonl"
+        wire.parent.mkdir(parents=True)
+        wire.write_text(
+            json.dumps(dict(type="profile.bind", modelAlias=model, thinkingEffort="high")) + "\n"
+            + json.dumps(dict(type="usage.record", model=model, usage=dict(output=7))) + "\n"
+        )
+        events = [dict(role="assistant", content=""), dict(role="assistant", content=[]),
+                  dict(type="session.resume_hint", session_id="session_test")]
+        stream = "".join(json.dumps(event) + "\n" for event in events)
+        with (
+            patch("ori.agents.kimi.cli.prepare", return_value=(
+                ["cat"], stream, lambda log: session.response(log, self.home, model, "high")
+            )),
+            self.assertRaisesRegex(CheckError, "missing task response"),
+        ):
+            tasks.run_external(self.review, 1, self.token, path.stem)
+        self.review.interrupt(1, self.token, path.stem)
+        self.review.release(1, self.token)
+        self.assertNotIn("code2", self.start()["completed_roles"])
+        saved, = self.db.execute("SELECT usage FROM attempts WHERE id=?", (path.stem,)).fetchone()
+        usage = json.loads(saved)
+        self.assertEqual((usage["model"], usage["session"]), (model, "session_test"))
+        self.assertEqual(usage["tokens"], {"output": 7})
+        self.assertEqual(self.review.journal(1)["entries"]["O-1"]["models"], [model])
+
+    def test_release_recovers_receipt_after_launcher_stops_before_recording_usage(self):
+        self.review.release(1, self.token)
+        self.token = self.review.claim(1, 20, again=True)["token"]
+        with patch("ori.agents.kimi.cli.latest_model", return_value="kimi-code/k2"):
+            self.review.review_passes(1, self.token, scope="standard", extras=["code=kimi"])
+        checkout = self.home / "linked"
+        with patch.object(self.api, "repo", checkout):
+            path = self.issue()["code2"]
+        self.request(path, "add", finding=OBSERVATION)
+        usage = dict(model="kimi-code/k2", effort="high", session="session_test",
+                     execution_seconds=3, tokens={"output": 7})
+        with (
+            patch("ori.agents.kimi.cli.prepare", return_value=(
+                ["cat"], "output", lambda log: ("report", usage)
+            )) as prepare,
+            patch.object(tasks, "record_usage", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            tasks.run_external(self.review, 1, self.token, path.stem)
+        self.assertEqual(prepare.call_args.args[-1]["review_repository"], str(checkout))
+        self.review.release(1, self.token)
+        self.assertNotIn("code2", self.start()["completed_roles"])
+        status, saved = self.db.execute(
+            "SELECT status,usage FROM attempts WHERE id=?", (path.stem,)
+        ).fetchone()
+        self.assertEqual((status, json.loads(saved)), ("paused", usage))
+        self.assertEqual(self.review.journal(1)["entries"]["O-1"]["models"], [usage["model"]])
+
+    def test_invalid_external_report_retains_the_usage_and_only_credits_the_retry(self):
+        self.review.release(1, self.token)
+        self.token = self.review.start(1, 20, again=True)["token"]
+        with patch("ori.agents.kimi.cli.latest_model", return_value="kimi-code/k2"):
+            self.review.review_passes(1, self.token, scope="standard", extras=["code=kimi"])
+        path = self.issue()["code2"]
+        self.request(path, "add", finding=OBSERVATION)
+        usage = dict(model="kimi-code/k2", session="one", execution_seconds=3, tokens={"input": 7})
+        with patch.object(tasks.execution, "invoke", return_value=("bad", usage)):
+            with self.assertRaises(json.JSONDecodeError):
+                tasks.run_external(self.review, 1, self.token, path.stem)
+        self.review.interrupt(1, self.token, path.stem)
+        self.review.release(1, self.token)
+        claim = self.start()
+        self.assertNotIn("code2", claim["completed_roles"])
+        retry = self.issue()["code2"]
+        report = json.dumps(dict(ids=[], coverage=dict(reviewed=["a.c"])))
+        retry_usage = dict(usage, session="two")
+        with patch.object(tasks.execution, "invoke", return_value=(report, retry_usage)):
+            tasks.run_external(self.review, 1, self.token, retry.stem)
+        status, saved, seconds = self.db.execute(
+            "SELECT status,usage,execution_seconds FROM attempts WHERE id=?", (path.stem,)
+        ).fetchone()
+        self.assertEqual((status, json.loads(saved), seconds), ("paused", usage, 3))
+        self.assertEqual(self.review.journal(1)["entries"]["O-1"]["models"], [usage["model"]])
+
+    def test_recover_one_replica_without_leaking_peer_evidence(self):
+        self.review.release(1, self.token)
+        self.token = self.review.start(1, 20, again=True)["token"]
+        self.review.review_passes(1, self.token, scope="standard", extras=["code=other"])
+        inputs = dict(instructions="Verify ordering.\nKeep this wording.", intent="Order reads.")
+        project = fixture("app")
+        batch = tasks.prepare(self.review, 1, self.token, project, inputs)
+        issued = {t["slot"]: t for t in batch["tasks"]}
+        self.assertEqual(set(issued), {"code", "tests", "code2"})
+        first, second = issued["code"], issued["code2"]
+        self.assertEqual(first["role"], second["role"])
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(first["dispatch"]["reasoning_effort"], "xhigh")
+        self.assertEqual(second["dispatch"]["model"], "other")
+        self.assertEqual(batch["assigned_paths"]["code2"], ["a.c"])
+        receipt = self.request(Path(first["assignment"]), "add", finding=OBSERVATION)
+        other = dict(OBSERVATION, cause="second cause")
+        self.request(Path(second["assignment"]), "add", finding=other)
+        self.review.interrupt(1, self.token, second["attempt"])
+        self.review.review_passes(1, self.token, attempt=first["attempt"], agent="first",
+                                  ids=[receipt["id"]], coverage=dict(reviewed=["a.c"]))
+        self.record("tests")
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["ready_roles"], ["code2"])
+        with self.assertRaisesRegex(ValueError, "cannot change"):
+            tasks.prepare(self.review, 1, self.token, project, dict(instructions="Different"))
+        fresh, = tasks.prepare(self.review, 1, self.token, project, {})["tasks"]
+        self.assertEqual(fresh["id"], second["id"])
+        self.assertNotEqual(fresh["attempt"], second["attempt"])
+        self.assertEqual(fresh["dispatch"]["model"], "other")
+        self.assertIn(inputs["instructions"], Path(fresh["prompt"]).read_text())
+        visible, = self.request(Path(fresh["assignment"]), "list")
+        self.assertEqual(visible["cause"], "second cause")
+        with self.assertRaisesRegex(ValueError, "stale"):
+            self.review.review_passes(1, self.token, attempt=second["attempt"], agent="late",
+                                      ids=[], coverage=dict(reviewed=["a.c"]))
+        with self.assertRaisesRegex(ValueError, "stale"):
+            self.review.interrupt(1, self.token, second["attempt"])
+        step = self.review.review_passes(1, self.token, attempt=fresh["attempt"], agent="fresh",
+                                         ids=[], coverage=dict(reviewed=["a.c"]))
+        self.assertEqual(step["ready_roles"], ["series"])
+        self.assertEqual(step["file_coverage"]["reviewed"], 1)
+        self.assertCountEqual(step["pending_candidates"], ["O-1", "O-2"])
+        response, report = self.db.execute("""
+            SELECT a.response,s.report FROM attempts a JOIN assignments s ON s.id=a.assignment
+            WHERE a.id=?
+        """, (fresh["attempt"],)).fetchone()
+        self.assertEqual(json.loads(response)["ids"], [])
+        self.assertEqual(json.loads(response)["findings"], [])
+        self.assertEqual(len(json.loads(report)["ids"]), 1)
+        self.assertEqual(len(self.request(self.issue()["series"], "list")), 2)
+        self.assertEqual(self.db.execute(
+            "SELECT number,status FROM attempts WHERE assignment=? ORDER BY number",
+            (second["id"],),
+        ).fetchall(), [(1, "paused"), (2, "completed")])
+        self.assertEqual(self.db.execute("""
+            SELECT r.request,a.model,o.source,json_extract(o.provenance, '$.attempt')
+            FROM observations o JOIN assignments a ON a.id=o.assignment
+            JOIN runs r ON r.id=a.run WHERE a.slot='code2'
+        """).fetchone(), (inputs["instructions"], "other", "review", second["attempt"]))
+
+    def test_push_carries_unreported_observation_and_original_instructions(self):
+        self.review.release(1, self.token)
+        self.token = self.review.start(1, 20, again=True)["token"]
+        self.review.review_passes(1, self.token, scope="standard")
+        project = fixture("app")
+        inputs = dict(instructions="Only ordering.", intent="first version")
+        task = tasks.prepare(self.review, 1, self.token, project, inputs)["tasks"][0]
+        self.request(Path(task["assignment"]), "add", finding=OBSERVATION)
+        self.item["version"] = version(21, head="replacement")
+        self.review.release(1, self.token)
+        self.start()
+        step = self.review.review_passes(1, self.token, scope="standard")
+        self.assertEqual(step["pending_candidates"], ["O-1"])
+        self.assertEqual(step["completed_roles"], [])
+        self.assertEqual(step["carried_candidates"]["O-1"]["version"], version(20))
+        fresh = tasks.prepare(self.review, 1, self.token, project, dict(intent="amended"))
+        text = Path(fresh["tasks"][0]["prompt"]).read_text()
+        self.assertIn(inputs["instructions"], text)
+        self.assertNotIn(inputs["intent"], text)
+        self.assertIn("amended", text)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM observations").fetchone()[0], 1)
+        self.assertEqual(len(self.review.journal(1)["entries"]["O-1"]["history"]), 2)
+
     def test_controller_imports_once_and_only_the_next_round_sees_peers(self):
         code, tests = self.access["code"], self.access["tests"]
         with self.db:
@@ -1084,7 +1319,7 @@ class PartialReview(unittest.TestCase):
         path = self.access["tests"]
         with patch("time.time", return_value=json.loads(path.read_text())["expires"] - 5):
             with self.assertRaisesRegex(ValueError, "issued reviewer"):
-                self.review.interrupt(1, self.token, "code")
+                self.review.interrupt(1, self.token, self.access["code"].stem)
         expires, _ = self.review.state.current_claim(1)
         self.assertLessEqual(json.loads(path.read_text())["expires"], expires)
 
@@ -1102,7 +1337,7 @@ class PartialReview(unittest.TestCase):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             finally:
                 os.close(fd)
-            self.review.interrupt(1, self.token, "code")
+            self.review.interrupt(1, self.token, self.access["code"].stem)
             return json.dumps(OBSERVATION)
 
         with patch("sys.stdin.read", side_effect=read):
