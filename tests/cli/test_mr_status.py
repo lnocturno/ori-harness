@@ -556,6 +556,7 @@ class StatusOrderTest(unittest.TestCase):
     def test_review_colors_and_packed_checks_keep_the_thread_limit_separate(self):
         self.assertEqual([mr_table.open_count(n).style for n in (None, 0, 7)],
                          ["muted", "ready", "warning"])
+        self.assertEqual(mr_table.attempt_count(dict(attempts=0, failed=0)).plain, "—")
         for failed, color in [(0, "muted"), (1, "warning"), (3, "warning"), (4, "blocked")]:
             count = mr_table.attempt_count(dict(attempts=9, failed=failed))
             self.assertEqual(count.plain, f"{failed}/9")
@@ -663,7 +664,63 @@ class StatusOrderTest(unittest.TestCase):
             mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
         self.assertIn("!1 ↻ Running Series — — — — — — 0 1/2 12d 3m cyber_policy",
                       " ".join(result.get().split()))
+        row["version"]["base"] = "base"
+        row.update(history=[])
+        row["agent"].update(action="full_review", reason="in_progress")
+        with out.capture() as result:
+            mr_table.details(out, dict(observed_at=now, projects=groups, reviews=True))
+        self.assertIn("Age 12d", result.get())
+        self.assertIn("HEAD  a12345678b", result.get())
+        self.assertRegex(result.get(), r"Started  .* · 20m")
         self.assertEqual(row["agent"]["last_error"], reason)
+
+    def test_personal_clocks_and_findings_do_not_depend_on_terminal_width(self):
+        for state, label in [("draft", "Draft"), ("disabled", "Disabled"),
+                             ("complete", "✓ Complete"), ("partial", "Partial"),
+                             ("queued", "◷ Queued 4m"), ("retry", "↻ Retry 4m")]:
+            row = self.row(1, state, since=1)
+            self.assertEqual(mr_table.agent_label(row["agent"], 241).plain, label)
+        row = self.row(482, "running", since=1)
+        row["agent"].update(stage="full", open=7)
+        row["autofix"].update(state="wait_review", since=1)
+        groups = [self.group("scst", row)]
+        for width in (80, 110, 180):
+            plain = render(groups, width=width, now=241, color=False, links=False)
+            self.assertIn("↻ Running Full 4m ● 7", plain)
+            self.assertIn("◷ Waiting Review", plain)
+            self.assertEqual(plain.count("4m"), 1)
+        rich = render(groups, width=180, now=241, color=True, links=True)
+        self.assertIn("\033[1;34m↻ Running\033[0m Full", rich)
+        self.assertIn("\033[33m ● 7", rich)
+        self.assertIn("\033[36m◷ Waiting\033[0m Review", rich)
+
+    def test_dependency_age_is_not_a_wait_timer(self):
+        row = dict(self.row(483, "waiting", since=1), created_at=None,
+                   author=dict(id=1, username="alice"))
+        row["agent"].update(stage="autofix", open=1, attempts=3, failed=3,
+                            roles=[], last_error="cyber_policy")
+        row["autofix"].update(state="running", since=781)
+        groups = [self.group("app", row)]
+        personal = render(groups, width=180, now=1021, color=False, links=False)
+        self.assertIn("◷ Waiting Autofix ● 1", personal)
+        self.assertIn("↻ Running 4m", personal)
+        out = console()
+        out.width = 180
+        with out.capture() as result:
+            mr_table.reviews(out, dict(observed_at=1021, projects=groups, last_round=None))
+        self.assertIn("!483 ◷ Waiting Autofix — — — — — — 1 3/3 — — cyber_policy",
+                      " ".join(result.get().split()))
+
+    def test_autofix_waits_show_the_native_parent_and_keep_the_worker_link(self):
+        url = "codex://threads/worker"
+        for prefix in ("#", "!"):
+            row = dict(self.row(483, "complete"), reference=prefix + "483")
+            row["autofix"].update(state="wait_parent", parent=482, since=1, chat_url=url)
+            groups = [self.group("app", row)]
+            term = render(groups, width=150, now=241, color=False, links=True)
+            self.assertEqual("".join(labels(term, url)), f"◷ Waiting {prefix}482")
+        row["autofix"].update(state="published")
+        self.assertEqual(mr_table.fix_label(row, 241).plain, "↗ Published 4m")
 
     def test_ci_links_and_rebase_labels_keep_unknown_and_absent_results_distinct(self):
         url = "https://example.org/pipeline"
