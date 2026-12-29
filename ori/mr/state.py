@@ -188,6 +188,21 @@ class ReviewJournal:
         )
         return True
 
+    def record_report(self, iid, version, note_id):
+        """An intentionally absent report is different from an interrupted publication."""
+        if note_id is None:
+            self.db.execute(
+                """UPDATE checkpoints
+                   SET version=json_set(version, '$.report_omitted', json('true'))
+                   WHERE scope=? AND iid=?""", (self.scope, iid),
+            )
+        else:
+            self.db.execute(
+                """UPDATE followups SET note_id=?
+                   WHERE scope=? AND iid=? AND revision=?""",
+                (note_id, self.scope, iid, digest(version)),
+            )
+
     def receipt(self, iid, version, worker):
         if not self.db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_receipts'"

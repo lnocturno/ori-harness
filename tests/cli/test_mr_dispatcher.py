@@ -660,17 +660,21 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(row["agent"]["last_error"], "missing_thread")
         self.assertIn(receipt["discussion"], row["agent"]["error_detail"])
 
-    def test_done_worker_cannot_hide_a_missing_report_with_open_findings(self):
+    def test_done_worker_cannot_hide_a_missing_partial_report(self):
         self.entry = LocalProject(self.home, review="all")
         item = self.lab.add(1, author=dict(id=1), target_tip="a")
         token = self.review.start(1)["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
-            submit_passes(self.review, token)
+            self.review.review_passes(1, token, scope="standard")
+        for role, coverage in (("code", dict(reviewed=[], skipped={"f": "not read"})),
+                               ("tests", dict(reviewed=[])), ("series", dict(reviewed=["f"]))):
+            self.review.review_passes(1, token, role=role, agent=role, findings=[],
+                                      coverage=coverage)
         finding = dict(priority="high", attribution="introduced", body="finding")
         publish(self.review, token, {"finding": finding})
         snap = self.review.show(1, token)
-        self.review.complete(1, 20, token, snap["threads_at"])
-        item["discussions"].pop()
+        done = self.review.complete(1, 20, token, snap["threads_at"])
+        self.assertEqual(item["discussions"].pop()["notes"][0]["id"], done["completion_note_id"])
         (job,), _, _, _ = plan.evaluate(*self.candidates())
         with self.db:
             task = queue.observe(self.db, job, 1)
@@ -692,10 +696,10 @@ class DispatcherTest(unittest.TestCase):
             row, = self.status(reviews=reviews)
             agent = row["agent"]
             self.assertEqual((agent["state"], agent["stage"], agent["open"]),
-                             ("complete", None, 1))
+                             ("partial", None, 1))
             self.assertEqual(row["rounds"], 1)  # Manual review and follow-up on the same head.
             if not reviews:
-                self.assertEqual(row["next"], "fix")
+                self.assertEqual(row["next"], "inspect")
 
     def test_missing_thread_retries_in_inventory_until_follow_up_has_work(self):
         ident = self.worker()

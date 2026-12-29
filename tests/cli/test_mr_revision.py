@@ -249,7 +249,9 @@ class TwoVersionReview(unittest.TestCase):
             stale = publish(first["token"], {
                 "finding": {"priority": "medium", "body": "Both read paths can serve a stale copy."}
             })["discussion"]
-            previous = finish(refs["id"], first["token"])["reviewed"]
+            initial = finish(refs["id"], first["token"])
+            self.assertEqual(initial["completeness"], "partial")
+            previous = initial["reviewed"]
             old = previous["head"]
             fixture(update)
             skipped = monitor("next", "--include-own", "--review-existing",
@@ -324,6 +326,8 @@ class TwoVersionReview(unittest.TestCase):
             self.assertEqual(draft["position"]["head"], head)
             record_passes("2", token)
             added = publish(token, payload)
+            self.assertEqual(monitor("publish-ready", "1", "--token", token),
+                             {"retired": [initial["completion_note_id"]]})
             self.assertEqual(monitor("publish-ready", "1", "--token", token), {})
             saved = monitor("decide", "1", "--token", token, payload={
                 "delta-1": dict(status="published", discussion=added["discussion"])})
@@ -332,7 +336,7 @@ class TwoVersionReview(unittest.TestCase):
             saved = monitor("show", "1")["checkpoint"]["passes"]["results"]["threads"]
             self.assertEqual(saved["thread_verdicts"][stale]["status"], "partial")
             self.assertEqual(set(result["outstanding_agent_threads"]), {stale, added["discussion"]})
-            self.assertIsNotNone(result["completion_note_id"])
+            self.assertIsNone(result["completion_note_id"])
             threads = [d for d in monitor("show", "1")["discussions"] if d["status"] != "comment"]
             self.assertEqual(threads[-1]["notes"][0]["position"], draft["position"])
             self.assertEqual(threads[-1]["notes"][0]["body"].rsplit("\n\n", 1)[0], draft["body"])
@@ -359,5 +363,5 @@ class TwoVersionReview(unittest.TestCase):
             self.assertIsNotNone(finish(current_id, follow["token"])["completion_note_id"])
             body = monitor("show", "1")["discussions"][-1]["notes"][0]["body"]
             self.assertIn(f"`{old[:9]}` → `{head[:9]}`", body)
-            self.assertEqual(body.splitlines()[-3], "— LLM Codex · `model-v2`")
+            self.assertEqual(body.splitlines()[-4], "— LLM Codex · `model-v2`")
             self.assertFalse(monitor("scan", "--summary")["merge_requests"][0]["review_needed"])

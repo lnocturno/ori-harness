@@ -64,6 +64,11 @@ class FakeGitLab(GitLab):
 
     def __init__(self):
         self.items = {}
+        self.last_note = 99
+
+    def next_id(self, discussions):
+        self.last_note = max(self.last_note + 1, 100 + len(discussions))
+        return self.last_note
 
     def add(self, iid, *, target_branch="develop", **changes):
         item = dict(
@@ -101,11 +106,17 @@ class FakeGitLab(GitLab):
 
     def post_note(self, iid, body):
         discussions = self.items[iid]["discussions"]
-        row = note(100 + len(discussions), self.user_id, body=body)
+        row = note(self.next_id(discussions), self.user_id, body=body)
         discussions.append({"id": f"note-{row['id']}", "status": "comment", "notes": [row]})
         return row
 
     def post(self, path, payload, *, method="POST"):
+        if method == "DELETE" and "/notes/" in path:
+            _, iid, _, nid = path.rsplit("/", 3)
+            thread = self.discussion(int(iid), f"note-{nid}")
+            assert len(thread["notes"]) == 1 and thread["status"] == "comment"
+            self.items[int(iid)]["discussions"].remove(thread)
+            return
         if method == "PUT" and "/notes/" in path:
             _, iid, _, nid = path.rsplit("/", 3)
             row = self.discussion(int(iid), f"note-{nid}")["notes"][0]
@@ -125,7 +136,7 @@ class FakeGitLab(GitLab):
             return reply
         iid = int(path.split("/")[-2])
         discussions = self.items[iid]["discussions"]
-        root = note(100 + len(discussions), self.user_id, resolvable=True, resolved=False,
+        root = note(self.next_id(discussions), self.user_id, resolvable=True, resolved=False,
                     **payload)
         discussion = {"id": f"d-{root['id']}", "status": "open", "notes": [root]}
         discussions.append(discussion)
@@ -323,13 +334,20 @@ class ReviewNoteTest(unittest.TestCase):
             version(21), "old", passes=passes, published={"d", "carried"},
             threads=dict(old="old-root", d="delta-root", carried="previous-root"),
         )
-        self.assertIn("📝 Completed with findings", note)
+        self.assertIsNone(note)
+        passes["results"].pop("threads")
+        note = Messages("en").review_note(
+            version(21), "old", passes=passes, published={"d", "carried"},
+            threads=dict(old="old-root", d="delta-root", carried="previous-root"),
+            pending={"threads": "running"},
+        )
+        self.assertIn("🟡 In progress", note)
         self.assertIn("| Delta | ✅ Changes reviewed · 1 published |", note)
         self.assertIn("| Findings | 2 published this revision · 3 open · ", note)
         for url in ("old-root", "delta-root", "previous-root"):
             self.assertEqual(note.count(f"]({url})"), 1)
         self.assertEqual(note.count("[1]"), 1)
-        self.assertNotIn("Next", note)
+        self.assertIn("| Next | Awaiting result · Threads |", note)
 
     def test_partial_report_requires_explicit_closure_for_a_published_thread(self):
         def render(threads):
@@ -356,7 +374,7 @@ class ReviewNoteTest(unittest.TestCase):
         passes = dict(required=["threads", "delta"], paths=["a"], thread_ids=["t"],
                       results={}, interruptions=dict(delta=1))
         note = Messages("en").review_note(
-            version(21), "old", passes=passes, published=set(), threads={"t": "root"},
+            version(21), "old", passes=passes, published={"t"}, threads={"t": "root"},
             pending=dict(threads="running", delta="retry"), automatic=True,
         )
         self.assertIn("| Delta | ❌ Check interrupted |", note)
@@ -647,8 +665,8 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pending fixed"):
             self.monitor.complete(1, 21, token, snap["threads_at"], keep_open=["outdated"])
         self.monitor.complete(1, 21, token, snap["threads_at"], keep_open=["same"])
-        body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("Открыто 2 · [1](mr/1#note_2) [2](mr/1#note_1)", body)
+        self.assertEqual(len(item["discussions"]), 2)
+        self.assertEqual(self.summary()["outstanding_agent_threads"], ["outdated", "same"])
         self.assertEqual(self.monitor.state.checkpoint(1)["version"]["id"], 21)
         self.assertFalse(self.summary()["review_needed"])
         rows[0]["notes"].append(note(4, 2, body="What about retries?"))
@@ -791,8 +809,8 @@ class InventoryTest(unittest.TestCase):
         row = self.queue.scan()["merge_requests"][0]
         self.assertEqual(row["reason"], "reviewed")
         self.assertEqual([d["agent_created"] for d in row["discussions"]],
-                         [True, False, False, False])
-        self.assertEqual(row["discussions"][-1]["status"], "comment")
+                         [True, False, False])
+        self.assertTrue(row["checkpoint"]["report_omitted"])
         self.api.scope = "host/11/1"
         other = Monitor(ori_monitor(self.api, self.db)).scan()["merge_requests"][0]
         self.assertEqual(other["reason"], "baseline")
@@ -1379,7 +1397,7 @@ class InventoryTest(unittest.TestCase):
             self.monitor.state.checkpoint(1)["passes"]["results"]["code"]["agent"], "a"
         )
         body = self.api.discussions(1)[0]["notes"][0]["body"]
-        self.assertEqual(body.splitlines()[-3], "— LLM Codex · `model-a` · `model-b` · `model-c`")
+        self.assertEqual(body.splitlines()[-4], "— LLM Codex · `model-a` · `model-b` · `model-c`")
 
     def test_candidate_evidence_survives_release_and_replay(self):
         self.api.add(1)
@@ -2298,7 +2316,7 @@ class InventoryTest(unittest.TestCase):
             self.monitor.complete(1, 20, token, snap["threads_at"])
         reconcile_threads(self.monitor, token)
         self.monitor.complete(1, 20, token, snap["threads_at"])
-        self.assertEqual([d["status"] for d in item["discussions"]], ["open", "comment"])
+        self.assertEqual([d["status"] for d in item["discussions"]], ["open"])
 
     @patch("ori.mr.review.anchors.unique_line", return_value=4)
     def test_interrupted_publication_recovers_ownership_before_completion(self, unique):
@@ -2326,10 +2344,10 @@ class InventoryTest(unittest.TestCase):
         receipt = publish(monitor, token, payload)
         self.assertEqual(len(item["discussions"]), 1)
         self.assertEqual(receipt["discussion"], item["discussions"][0]["id"])
-        self.assertIsNotNone(
+        self.assertIsNone(
             monitor.complete(1, 20, token, inspected["threads_at"])["completion_note_id"]
         )
-        self.assertEqual([d["status"] for d in item["discussions"]], ["open", "comment"])
+        self.assertEqual([d["status"] for d in item["discussions"]], ["open"])
 
     def test_unclaimed_show_recovers_observations_without_recording_a_review(self):
         item = self.api.add(1)
@@ -2519,7 +2537,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(self.monitor.show(1, token)["review_plan"]["reviewed_from"], "b")
         submit_passes(self.monitor, token)
         result = self.monitor.complete(1, 22, token, threads)
-        self.assertIsNotNone(result["completion_note_id"])
+        self.assertIsNone(result["completion_note_id"])
         ours["status"] = "resolved"
         self.finish("follow_up")
         self.assertIn("`b` → `latest`", item["discussions"][-1]["notes"][0]["body"])
@@ -2549,7 +2567,7 @@ class InventoryTest(unittest.TestCase):
         with patch.object(self.api, "post", side_effect=AssertionError):
             self.assertEqual(self.finish("follow_up")["completion_note_id"], existing)
         self.assertIn("| Основное ревью | 🟢 Завершено |", row["body"])
-        self.assertEqual(len(item["discussions"]), 2)
+        self.assertEqual(len(item["discussions"]), 1)
 
     def test_explicit_full_repeat_and_promotion_record_full_coverage(self):
         ours = {"id": "ours", "status": "open", "notes": [note(1, 1)]}
@@ -2679,7 +2697,7 @@ class InventoryTest(unittest.TestCase):
         manual = {"id": "manual", "status": "open", "notes": [note(2, 1)]}
         item = self.api.add(1, discussions=[ours, manual])
         register_thread(self.monitor, 1, "ours", 1)
-        self.assertIsNotNone(self.finish()["completion_note_id"])
+        self.assertIsNone(self.finish()["completion_note_id"])
         manual["notes"].append(note(3, 2))
         ours["notes"].append(note(4, 2, system=True))
         self.assertFalse(self.summary()["review_needed"])
@@ -2711,7 +2729,7 @@ class InventoryTest(unittest.TestCase):
         ours["status"] = "open"
         self.assertEqual(self.finish("follow_up")["outstanding_agent_threads"], ["ours"])
         ours["status"] = "resolved"
-        self.assertEqual(self.finish("follow_up")["completion_note_id"], posted)
+        self.assertNotEqual(self.finish("follow_up")["completion_note_id"], posted)
         self.assertEqual(len(item["discussions"]), 3)
 
     def test_observed_close_then_reopen_requires_follow_up_with_unchanged_text(self):
@@ -2788,13 +2806,12 @@ class InventoryTest(unittest.TestCase):
         self.assertIsNone(self.monitor.show(1)["completion_note_id"])
         second = self.finish()["completion_note_id"]
         self.assertNotEqual(first, second)
-        bodies = [d["notes"][0]["body"] for d in item["discussions"]]
-        self.assertIn("develop", bodies[0])
-        self.assertIn("release/stable", bodies[1])
-        self.assertNotEqual(bodies[0].splitlines()[-1], bodies[1].splitlines()[-1])
+        current, = item["discussions"]
+        self.assertIn("release/stable", current["notes"][0]["body"])
         item["version"]["target_branch"] = "develop"
-        self.assertEqual(self.finish()["completion_note_id"], first)
-        self.assertEqual(len(item["discussions"]), 2)
+        self.assertNotIn(self.finish()["completion_note_id"], (None, first, second))
+        current, = item["discussions"]
+        self.assertIn("develop", current["notes"][0]["body"])
 
     def test_missing_registered_thread_is_not_a_resolution(self):
         item = self.api.add(1, discussions=[{"id": "d", "status": "open", "notes": [note(1, 1)]}])
@@ -2859,6 +2876,9 @@ class InventoryTest(unittest.TestCase):
                 self.monitor.complete(1, 20, token, inspected)
         self.monitor.release(1, token)
         self.assertEqual(self.summary()["action"], "follow_up")
+        self.assertIsNone(self.finish("follow_up")["completion_note_id"])
+        self.assertFalse(self.summary()["review_needed"])
+        ours["status"] = "resolved"
         self.assertIsNotNone(self.finish("follow_up")["completion_note_id"])
 
 

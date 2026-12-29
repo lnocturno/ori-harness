@@ -38,6 +38,7 @@ class Fixture(GitHub):
         )
         self.reviews, self.comments, self.issues, self.writes = [], [], [], []
         self.resolved = self.outdated = self.lose_response = False
+        self.next_issue = 20
         self.tip = "tip"
         self.parents = ["tip", "head"]
         super().__init__(repo, project)
@@ -90,15 +91,21 @@ class Fixture(GitHub):
             return self.comments[-1]
         if path == "issues/1/comments":
             assert method == "POST"
-            row = dict(id=20, node_id="clean", user=VIEWER, html_url="note", **payload)
+            row = dict(id=self.next_issue, node_id=f"issue-{self.next_issue}", user=VIEWER,
+                       html_url="note", **payload)
+            self.next_issue += 1
             self.issues.append(row)
             if self.lose_response:
                 raise TimeoutError
             return self.issues[-1]
-        if path == "issues/comments/20":
+        if path.startswith("issues/comments/"):
+            row = next(r for r in self.issues if r["id"] == int(path.split("/")[-1]))
+            if method == "DELETE":
+                self.issues.remove(row)
+                return
             assert method == "PATCH"
-            self.issues[-1].update(payload)
-            return self.issues[-1]
+            row.update(payload)
+            return row
         if path == "pulls/1/comments/10/replies":
             row = dict(self.comments[0], id=11, node_id="reply", in_reply_to_id=10, **payload)
             self.comments.append(row)
@@ -344,19 +351,19 @@ class GitHubReviewTest(unittest.TestCase):
         self.assertEqual((first["root_note"], second["root_note"]), (10, 11))
         done = self.finish()
         self.assertEqual(done["outstanding_agent_threads"], ["t", "t1"])
-        self.assertEqual(done["completion_note_id"], 20)
+        self.assertIsNone(done["completion_note_id"])
         self.assertEqual([path for path, _ in self.api.writes],
-                         ["pulls/1/comments"] * 2 + ["issues/1/comments"])
+                         ["pulls/1/comments"] * 2)
         for (_, payload), side in zip(self.api.writes[:2], ("LEFT", "RIGHT"), strict=True):
             self.assertEqual(payload["side"], side)
             self.assertTrue(payload["body"].startswith("**High priority · Issue introduced"))
             self.assertEqual(payload["body"].count("— LLM Codex · `model`"), 1)
 
-    def test_status_counts_open_findings_and_updates_in_place(self):
+    def test_status_appears_after_closure_and_updates_in_place(self):
         self.ready()
         self.publish()
         self.finish()
-        self.assertIn("| Findings | [1 open](comment) |", self.api.issues[0]["body"])
+        self.assertEqual(self.api.issues, [])
         self.api.resolved = True
         follow = self.monitor.start(1)
         self.assertEqual(follow["action"], "follow_up")
@@ -365,7 +372,7 @@ class GitHubReviewTest(unittest.TestCase):
         self.ready(repeat=True, model="next")
         self.assertEqual(self.finish()["completion_note_id"], 20)
         self.assertEqual([path for path, _ in self.api.writes], [
-            "pulls/1/comments", "issues/1/comments", "issues/comments/20", "issues/comments/20",
+            "pulls/1/comments", "issues/1/comments", "issues/comments/20",
         ])
         self.assertEqual(len(self.api.issues), 1)
         self.assertIn("— LLM Codex · `next`", self.api.issues[0]["body"])
@@ -404,10 +411,9 @@ class GitHubReviewTest(unittest.TestCase):
         self.assertEqual(receipt["discussion"], "t")
         self.api.lose_response = False
         result = self.finish()
-        self.assertEqual(result["completion_note_id"], 20)
+        self.assertIsNone(result["completion_note_id"])
         self.assertEqual(result["outstanding_agent_threads"], ["t"])
-        [(path, comment), (summary, _)] = self.api.writes
-        self.assertEqual(summary, "issues/1/comments")
+        [(path, comment)] = self.api.writes
         self.assertEqual((path, comment["commit_id"]), ("pulls/1/comments", "head"))
         self.assertEqual((comment["path"], comment["side"], comment["line"]), ("new.c", "LEFT", 1))
         self.assertIn("— LLM Codex · `model`", comment["body"])
@@ -438,8 +444,8 @@ class GitHubReviewTest(unittest.TestCase):
         self.assertNotIn("line", payload)
         self.assertNotIn("side", payload)
         self.assertIn("Location — <code>old.c</code>", payload["body"])
-        self.assertEqual(self.finish()["completion_note_id"], 20)
-        self.assertIn("| Findings | [1 open](comment) |", self.api.issues[0]["body"])
+        self.assertIsNone(self.finish()["completion_note_id"])
+        self.assertEqual(self.api.issues, [])
 
     def test_missing_clean_status_schedules_follow_up(self):
         self.ready()

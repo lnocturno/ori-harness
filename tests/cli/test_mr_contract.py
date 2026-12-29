@@ -58,8 +58,11 @@ class ReviewContractTest(unittest.TestCase):
         snap = self.monitor.show(1, token)
         result = self.monitor.complete(1, "revision-z", token, snap["threads_at"])
         self.assertEqual(result["completion_note_id"], "007")
-        self.forge.post_note.assert_called_once_with(
-            1, "Project summary\n\n" + completion_marker(self.version))
+        self.forge.post_note.assert_called_once()
+        iid, body = self.forge.post_note.call_args.args
+        self.assertEqual(iid, 1)
+        self.assertTrue(body.startswith("Project summary\n\n<!-- ori-mr-report:"))
+        self.assertTrue(body.endswith(completion_marker(self.version)))
         resumed = Review(self.forge, self.db, self.messages)
         self.assertEqual(resumed.show(1)["reason"], "reviewed")
         self.item["version"] = dict(self.version, id="revision-a", head="next")
