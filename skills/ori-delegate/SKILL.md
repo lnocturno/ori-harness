@@ -24,8 +24,10 @@ If the invocation names `native` or `kimi`, add the matching `--executor`.
 - For a supplied task file use `ori delegate run --compact < FILE`.
   For an authorized excerpt pass just the excerpt to `run --compact`.
 
-Never guess missing text. Use `--no-repo` for standalone work. Repository tasks include the
-history and submodules of HEAD or `--ref REF`. Use `--mode edit` only for
+Never guess missing text. Use `--no-repo` for standalone work. Otherwise use the
+current worktree, `--repo PATH` for another worktree or `--project NAME` for the
+registered primary checkout. Include the history and submodules of committed
+HEAD or the requested `--ref REF`. Use `--mode edit` only for
 requested edits. Submodule edits need a task rooted in that repository.
 
 ## Select a model

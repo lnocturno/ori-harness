@@ -16,6 +16,7 @@ from pathlib import Path
 from ori.agents import execution
 from ori.common.git import CheckError, git
 from ori.common.task_tree import manifest, require, snapshot
+from ori.project import selection, sources
 
 # Bound the job index and the context sent on a retry, never the delivered answer.
 SAVED_PREFIX = 2000
@@ -165,20 +166,9 @@ def overview(directory, include_completed):
     return sorted(jobs, key=lambda item: item.get("updated", ""), reverse=True)
 
 
-def start(folder, args, text, settings):
+def start(folder, args, text, settings, repo, base):
     read_only = args.mode == "read-only"
     settings["read_only"] = read_only
-    repo = base = None
-    if not args.no_repo:
-        repo = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").stdout.rstrip("\n"))
-        base = git(
-            repo,
-            "--no-lazy-fetch",
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            args.ref + "^{commit}",
-        ).stdout.strip()
     boundary = (
         "Do not modify files."
         if read_only
@@ -371,6 +361,7 @@ def job_root():
 
 def dispatch(args, stdin):
     if args.action == "run":
+        require(not args.no_repo or args.ref is None, "--no-repo excludes --ref")
         execution.configure(args, "delegate")
     directory = job_root()
     if args.action == "status" and args.id is None:
@@ -387,6 +378,10 @@ def dispatch(args, stdin):
         require(text.strip(), "provide a task on stdin")
         require("\x00" not in text, "expected a text task without NUL characters")
         settings = execution.settings(args)
+        repo = base = None
+        if not args.no_repo:
+            repo = selection.checkout(args)
+            base = sources.revision(repo, "HEAD" if args.ref is None else args.ref)
         folder.mkdir(parents=True, mode=0o700)
     if args.action == "status":
         return report(saved_job(folder / "job.json"))
@@ -396,7 +391,7 @@ def dispatch(args, stdin):
         except BlockingIOError:
             raise CheckError(f"delegation {identity} is already running") from None
         if args.action == "run":
-            job = start(folder, args, text, settings)
+            job = start(folder, args, text, settings, repo, base)
         else:
             job = json.loads((folder / "job.json").read_text())
         submit = ["ori", "delegate", "submit", identity, "--compact"]
