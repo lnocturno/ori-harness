@@ -81,7 +81,7 @@ class ExternalProject(unittest.TestCase):
         self.assertEqual(row["head"], self.git("rev-parse", "HEAD"))
         self.assertEqual((row["upstream"], row["ahead"], row["behind"]), ("upstream", 1, 0))
         self.assertEqual((row["changed"], row["untracked"], row["worktrees"]), (2, 1, 2))
-        self.assertFalse(row["autofix"])
+        self.assertNotIn("autofix", row)
         self.assertEqual((self.repo / ".git/index").read_bytes(), index)
         self.git("switch", "--detach", "-q")
         row = self.ori("project", "status")["projects"]["sample"]

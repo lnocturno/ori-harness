@@ -104,40 +104,31 @@ def tracking(row):
     if ahead is None:
         return text("missing", "warning")
     if ahead and behind:
-        return text(f"↑{ahead} ↓{behind}", "warning")
+        return text(f"ahead {ahead}, behind {behind}", "warning")
     if ahead or behind:
         return text(f"ahead {ahead}" if ahead else f"behind {behind}", "warning")
     return text("synced", "ready")
 
 
-def status(result):
-    out = console()
-    projects = result["projects"]
-    context(out, ("Projects", str(len(projects))),
-            ("Monitored", str(sum(p["monitor"] for p in projects.values()))),
-            ("Autofix capable", str(sum(p.get("autofix", False) for p in projects.values()))))
-    rows = []
-    for name, row in projects.items():
-        if "error" in row:
-            rows.append((name, text("?", "warning"), *["—"] * 6))
-            continue
-        review = "—"
-        if row.get("review"):
-            review = ("all" if row["include_own"] else "others") if row["monitor"] else "off"
-        changes = []
-        if row["changed"]:
-            changes.append(f"M{row['changed']}")
-        if row["untracked"]:
-            changes.append(f"?{row['untracked']}")
-        branch = row["branch"] or f"@{(row['head'] or 'unknown')[:8]}"
-        if branch != row.get("base_branch", row["ref"]):
-            branch = text(branch + "*", "warning")
-        rows.append((name, row.get("forge", "audit"), branch, tracking(row),
-                     " ".join(changes) or "—", row["worktrees"], review,
-                     "yes" if row.get("autofix") else "—"))
-    if rows:
-        out.print(grid(("Project", "Forge", "Branch", "Upstream", "Changes", "WT",
-                        "Review", "Autofix"), rows, right=(4, 5), width=out.width))
+def errors(out, projects):
     for name, row in projects.items():
         if "error" in row:
             out.print(text(f"{name}  {row['error']}", "warning"), soft_wrap=True)
+
+
+def status(result):
+    out = console()
+    projects = result["projects"]
+    context(out, ("Projects", str(len(projects))), ("", "Local tracking refs · no fetch"))
+    rows = []
+    for name, row in projects.items():
+        if "error" in row:
+            rows.append((name, text("?", "warning"), *["—"] * 5))
+            continue
+        branch = row["branch"] or text("detached", "warning")
+        rows.append((name, branch, (row["head"] or "unborn")[:8], tracking(row),
+                     row["changed"], row["untracked"], row["worktrees"]))
+    if rows:
+        out.print(grid(("Project", "Branch", "HEAD", "Upstream", "Changed", "Untracked",
+                        "Worktrees"), rows, right=(4, 5, 6), width=out.width))
+    errors(out, projects)

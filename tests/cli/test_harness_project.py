@@ -78,16 +78,14 @@ class HarnessProject(unittest.TestCase):
         named = self.ori("project", "show", "ori-harness", cwd=self.home)
         self.assertEqual(here["repository"], str(task))
         self.assertEqual(named["repository"], str(self.root))
-        row = self.ori("project", "status", cwd=task)["projects"]["ori-harness"]
-        for item in (here, named, row):
+        for item in (here, named):
             self.assertTrue(item["monitor"] and item["include_own"] and item["autofix"])
             self.assertFalse(item["review_existing"])
             self.assertEqual(item["ref"], "main")
-        self.assertIn("all", self.command("ori", "project", "status").stdout.split())
         config.write_text(config.read_text().replace("~/ori-harness", "~/topic"))
         self.assertTrue(self.ori("project", "show")["monitor"])
         config.unlink()
-        row = self.ori("project", "status")["projects"]["ori-harness"]
+        row = self.ori("project", "show")
         self.assertFalse(row["monitor"])
         self.assertTrue(row["autofix"])
 
@@ -129,7 +127,6 @@ class HarnessProject(unittest.TestCase):
         self.assertTrue(row["audit_only"])
         self.assertTrue(self.ori("project", "show", "sample")["audit_only"])
         self.ori("project", "show", "sample", "--require", "dev", status=2)
-        self.assertTrue(self.ori("project", "status")["projects"]["sample"]["audit_only"])
         self.assertEqual(row["capabilities"], [])
         self.assertEqual(row["revision"], self.git("rev-parse", "HEAD", cwd=repo))
         self.ori("project", "doctor", ".", cwd=repo, status=2)
