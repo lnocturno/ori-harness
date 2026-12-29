@@ -6,7 +6,7 @@ from pathlib import Path
 import projects
 from ori.common.cli import command, root
 
-from . import inventory, registry
+from . import inventory, registry, status
 
 
 def bind(args):
@@ -35,6 +35,9 @@ def doctor(args):
 
 def add_commands(group):
     actions = group.add_subparsers(dest="command", required=True)
+    overview = command(actions, "status", "Show Git state and automation across projects",
+                       status.status)
+    overview.set_defaults(view="ori.project.table.status")
     info = command(actions, "show", "Describe the current worktree or a registered project",
                    inventory.show)
     info.add_argument("name", nargs="?", help="registered project name")

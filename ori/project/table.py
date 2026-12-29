@@ -37,3 +37,49 @@ def display(result):
     out.print(grid(("Capability", "Status"), entries, width=out.width))
     for error in result["errors"]:
         out.print(text(error, "warning"))
+
+
+def tracking(row):
+    if not row["upstream"]:
+        return text("unset", "muted")
+    ahead, behind = row["ahead"], row["behind"]
+    if ahead is None:
+        return text("missing", "warning")
+    if ahead and behind:
+        return text(f"↑{ahead} ↓{behind}", "warning")
+    if ahead or behind:
+        return text(f"ahead {ahead}" if ahead else f"behind {behind}", "warning")
+    return text("synced", "ready")
+
+
+def status(result):
+    out = console()
+    projects = result["projects"]
+    context(out, ("Projects", str(len(projects))),
+            ("Monitored", str(sum(p["monitor"] for p in projects.values()))),
+            ("Autofix capable", str(sum(p.get("autofix", False) for p in projects.values()))))
+    rows = []
+    for name, row in projects.items():
+        if "error" in row:
+            rows.append((name, text("?", "warning"), *["—"] * 6))
+            continue
+        review = "—"
+        if row.get("review"):
+            review = ("all" if row["include_own"] else "others") if row["monitor"] else "off"
+        changes = []
+        if row["changed"]:
+            changes.append(f"M{row['changed']}")
+        if row["untracked"]:
+            changes.append(f"?{row['untracked']}")
+        branch = row["branch"] or f"@{(row['head'] or 'unknown')[:8]}"
+        if branch != row.get("base_branch", row["ref"]):
+            branch = text(branch + "*", "warning")
+        rows.append((name, row.get("forge", "audit"), branch, tracking(row),
+                     " ".join(changes) or "—", row["worktrees"], review,
+                     "yes" if row.get("autofix") else "—"))
+    if rows:
+        out.print(grid(("Project", "Forge", "Branch", "Upstream", "Changes", "WT",
+                        "Review", "Autofix"), rows, right=(4, 5), width=out.width))
+    for name, row in projects.items():
+        if "error" in row:
+            out.print(text(f"{name}  {row['error']}", "warning"), soft_wrap=True)
