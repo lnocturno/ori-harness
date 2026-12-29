@@ -33,9 +33,10 @@ def grant_path(folder, attempt):
     return folder / f"{attempt}.grant"
 
 
-def issue(folder, role, attempt, *, expires=None, prefix=""):
+def issue(folder, role, attempt, *, expires=None, prefix="", base=None):
     path = grant_path(folder, attempt)
-    write(path, dict(path=str(path), role=role, attempt=attempt, expires=expires, prefix=prefix))
+    write(path, dict(path=str(path), role=role, attempt=attempt, expires=expires,
+                     prefix=prefix, base=base))
     return path
 
 
@@ -56,6 +57,7 @@ def access(path):
             or grant.get("attempt") != path.stem
             or not isinstance(grant.get("role"), str)
             or not isinstance(grant.get("prefix"), str)
+            or (grant["role"] == "repair" and not isinstance(grant.get("base"), str))
             or "expires" not in grant
             or (grant["expires"] is not None and type(grant["expires"]) not in (int, float))
         ):
