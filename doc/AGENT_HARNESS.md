@@ -104,6 +104,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/snapshot.py](../ori/mr/snapshot.py) | Checks the target ref, diff, discussion inventory and CI evidence for both forges. |
 | [ori/mr/review/messages.py](../ori/mr/review/messages.py) | Renders headers, findings and completion notes in the project's public language. Adds verified model IDs to the [Codex signature](../ori/agents/codex/__init__.py). |
 | [ori/mr/state.py](../ori/mr/state.py) | Owns the versioned SQLite schema, per-MR locks, checkpoints and saved plans. |
+| [Review reports](../ori/mr/review/report.py) | Separates accepted coverage, current [reviewer evidence](../ori/mr/review/evidence.py), publication receipts and the next action. |
 | [ori/mr/review/plan.py](../ori/mr/review/plan.py) | Selects review actions and exposes the next dispatchable roles. |
 | [ori/mr/status.py](../ori/mr/status.py), [ori/mr/table.py](../ori/mr/table.py) | Show review progress and [dispatcher activity](../ori/mr/activity.py). Both status views use the [dispatcher plan](../ori/mr/dispatcher/plan.py) and [queue](../ori/mr/dispatcher/queue.py) to show the next step. |
 | [Review history](../ori/mr/review/history.py) and [statistics](../ori/mr/review/stats.py) | Retain compact pass and publication evidence and summarize it with dispatcher outcomes for [`ori mr review stats`](MR_MONITOR.md#review-statistics). |
