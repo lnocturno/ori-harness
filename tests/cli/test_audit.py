@@ -1398,7 +1398,10 @@ class Audit(unittest.TestCase):
             (job,) = self.call("status", fix=True)["runs"]
             self.assertEqual(job["status"], "undelivered")
             self.assertEqual(job["active"], "ori-harness")
-            self.assertTrue((Path(job["folder"]) / "ori-harness/kimi/work").exists())
+            group = self.call("status", job["id"], fix=True)["groups"]["ori-harness"]
+            root = self.home / "ori/projects/ori-harness/runs/fix" / job["id"]
+            self.assertEqual(Path(group["folder"]), root / "ori-harness")
+            self.assertTrue((Path(group["folder"]) / "kimi/work").exists())
             job = self.call("resume", job["id"], "--branch", "replacement", fix=True)
             self.assertEqual(job["status"], "completed")
             self.assertEqual(job["groups"]["ori-harness"]["branch"], "replacement")
