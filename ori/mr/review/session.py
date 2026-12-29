@@ -180,6 +180,8 @@ class Review(Claims):
             resume = not again and (status["reason"] == "unfinished" or token)
             if resume and saved.get("action") == action and "passes" in saved:
                 plan["passes"] = saved["passes"]
+                if status["reason"] == "unfinished" and "brief" in saved:
+                    plan["brief"] = saved["brief"]
                 history.sample(self, iid, plan)
             elif carried := mr_candidates.carry(saved):
                 plan["carried_candidates"] = carried
