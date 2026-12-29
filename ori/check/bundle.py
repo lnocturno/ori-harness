@@ -32,7 +32,8 @@ def runtime_files():
                      "snapshot", "table", "transport"):
             digest.update(hashlib.sha256(resources.pop(f"ori/check/{name}.py")).digest())
         digest.update(hashlib.sha256(resources.pop("ori/osak/cli.py")).digest())
-        digest.update((files("ori.common") / "ssh.py").read_bytes())
+        for name in ("git.py", "ssh.py"):
+            digest.update((files("ori.common") / name).read_bytes())
         resources[identity] = digest.hexdigest().encode()
     resources.update(sources(files("integrations"), "integrations"))
     shared = files("projects")

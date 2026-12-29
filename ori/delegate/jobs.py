@@ -14,9 +14,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ori.agents import execution
-from ori.common.git import CheckError, git
+from ori.common.git import CheckError, git, resolve_revision
 from ori.common.task_tree import manifest, require, snapshot
-from ori.project import selection, sources
+from ori.project import selection
 
 # Bound the job index and the context sent on a retry, never the delivered answer.
 SAVED_PREFIX = 2000
@@ -381,7 +381,7 @@ def dispatch(args, stdin):
         repo = base = None
         if not args.no_repo:
             repo = selection.checkout(args)
-            base = sources.revision(repo, "HEAD" if args.ref is None else args.ref)
+            base = resolve_revision(repo, "HEAD" if args.ref is None else args.ref)
         folder.mkdir(parents=True, mode=0o700)
     if args.action == "status":
         return report(saved_job(folder / "job.json"))
