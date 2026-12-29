@@ -19,8 +19,9 @@ from ori.common.git import CheckBlocked, CheckError, git
 from ori.investigation import cli, records
 from ori.investigation import workflow as runner
 from ori.investigation.runner import Assignment
+from ori.investigation.workspace import read, save
 from ori.journal import cli as journal_cli
-from ori.journal import database
+from ori.journal import database, repair
 from ori.project import sources as projects
 from tests.fixture_projects import FIXTURES, bind_fixture
 
@@ -42,9 +43,9 @@ COMMAND = Path(__file__).resolve().parents[2] / "bin/ori"
 def record_findings(workspace, *items):
     """Stand in for an auditor saving observations separately from the report."""
     for i, item in enumerate(items):
-        attempt = runner.read(workspace.parent / "job.json")["history"][-1]["id"]
-        runner.save(workspace.parent / "observations" / f"{i:04d}.json",
-                    dict(item, attempt=attempt))
+        attempt = read(workspace.parent / "job.json")["history"][-1]["id"]
+        save(workspace.parent / "observations" / f"{i:04d}.json",
+             dict(item, attempt=attempt))
 
 
 def issue(path, title="Simplify setup"):
@@ -125,7 +126,7 @@ class Audit(unittest.TestCase):
 
     def call(self, *args, text="", repo=None, fix=False, kind="audit"):
         kind = "fix" if fix else kind
-        prefix = {"audit": ["audit"], "fix": ["audit", "fix"],
+        prefix = {"audit": ["audit"], "fix": ["journal", "fix"],
                   "triage": ["journal", "triage"]}[kind]
         options = ori_cli.parse_args([*prefix, *args])
         return cli.dispatch(repo or self.repo, options, io.StringIO(text))
@@ -591,11 +592,11 @@ class Audit(unittest.TestCase):
     def test_incomplete_plan_cannot_resume_against_the_current_registry(self):
         run = self.call("run", *TASK, *NATIVE)
         path = Path(run["folder"]) / "run.json"
-        plan = runner.read(path)
+        plan = read(path)
         for key in ("projects", "request", "triage"):
             with self.subTest(key=key):
-                runner.save(path, {k: v for k, v in plan.items() if k != key})
-                with self.assertRaisesRegex(CheckError, "invalid audit plan"):
+                save(path, {k: v for k, v in plan.items() if k != key})
+                with self.assertRaisesRegex(CheckError, "invalid investigation plan"):
                     self.call("resume", run["id"])
 
     def test_observation_keeps_its_brief_through_repair_and_reopening(self):
@@ -673,14 +674,14 @@ class Audit(unittest.TestCase):
         self.assertEqual([r["path"] for r in index], [SECOND, TEST])
         self.assertEqual([r["id"] for r in index], ["O-1", "O-2"])
         path = Path(second["folder"]) / "A-1-2/snapshot.json"
-        rows = runner.read(path)
+        rows = read(path)
         for i in (0, 1):
             broken = [dict(row) for row in rows]
             del broken[i]["id"]
-            runner.save(path, broken)
+            save(path, broken)
             error = self.journal(Path(task["workspace"]), "list", ok=False)
             self.assertIn("invalid audit snapshot", error)
-            runner.save(path, rows)
+            save(path, rows)
         self.assertEqual(self.journal(Path(task["workspace"]), "list")["items"], index)
         self.assertEqual(len(self.discoveries()), 2)
         with patch("time.time", return_value=deadline - 60):
@@ -741,7 +742,7 @@ class Audit(unittest.TestCase):
             self.assertNotIn("triage", job)
             self.assertEqual(done["triage"]["selected"], 2)
             self.assertEqual(done["triage"]["slot"], "A-3")
-            stage = runner.read(Path(done["folder"]) / "A-3/job.json")
+            stage = read(Path(done["folder"]) / "A-3/job.json")
             self.assertIsNone(stage["settings"]["deadline"])
             final = self.submit(done, self.decisions(done, "confirmed", "rejected"))
             self.assertEqual(final["status"], "completed")
@@ -1084,7 +1085,7 @@ class Audit(unittest.TestCase):
         work = Path(fix["passes"]["A-1"]["task"]["workspace"])
         (work / script).write_text("repaired")
         done = self.commit(fix, [script])
-        self.assertEqual(done["branch"], "alice/audit-lib-" + fix["id"])
+        self.assertEqual(done["branch"], "alice/fix-lib-" + fix["id"])
         self.assertEqual(self.git("show", done["branch"] + ":" + script), "repaired")
         self.assertEqual(git(harness, "rev-parse", "main").stdout.strip(), context)
         self.assertFalse(git(harness, "branch", "--list", done["branch"]).stdout)
@@ -1148,7 +1149,7 @@ class Audit(unittest.TestCase):
         (workspace / path).write_text("repaired")
         result = self.commit(fix, [path])
         branch = result["branch"]
-        self.assertEqual(branch, "release/alice/audit-driver-" + fix["id"])
+        self.assertEqual(branch, "release/alice/fix-driver-" + fix["id"])
         self.assertEqual(self.git("show", branch + ":" + path), "repaired")
         self.assertEqual(self.git("rev-parse", "master"), current)
         self.assertEqual((linked / path).read_text(), "local edits")
@@ -1200,7 +1201,7 @@ class Audit(unittest.TestCase):
         work = Path(fix["passes"]["A-1"]["task"]["workspace"])
         (work / "script").write_text("repaired")
         done = self.commit(fix, ["script"])
-        self.assertEqual(done["branch"], "audit-library-" + fix["id"])
+        self.assertEqual(done["branch"], "fix-library-" + fix["id"])
         self.assertEqual(self.git("show", done["branch"] + ":script"), "repaired")
         self.assertEqual(self.git("show", "main:script"), "committed")
         self.assertEqual(projects.registry(), registered)
@@ -1381,9 +1382,9 @@ class Audit(unittest.TestCase):
             repo = harness if project == "ori-harness" else self.repo
             self.assertEqual(row["passes"]["A-1"]["answer"], "Prepared changes")
             self.assertEqual(git(repo, "rev-parse", row["branch"]).stdout.strip(), row["head"])
-            self.assertFalse(git(repo, "for-each-ref", "refs/ori-audit/").stdout)
+            self.assertFalse(git(repo, "for-each-ref", "refs/ori/").stdout)
             owner = "bob" if repo == harness else "alice"
-            self.assertTrue(row["branch"].startswith(f"{owner}/audit-{project}-"))
+            self.assertTrue(row["branch"].startswith(f"{owner}/fix-{project}-"))
             self.assertEqual(len(row["selected"]), 4 if project == "app" else 1)
 
     def test_all_empty_and_conflicting_selection(self):
@@ -1405,7 +1406,7 @@ class Audit(unittest.TestCase):
         def editor(root, prompt, folder, settings):
             self.assertEqual(settings["executor"], "kimi")
             if (root / "script").is_file():
-                git(harness, "branch", "audit-ori-harness-" + root.parents[2].name)
+                git(harness, "branch", "fix-ori-harness-" + root.parents[2].name)
                 calls.append("harness")
                 (root / "script").write_text("patched")
                 commit_series(root, ["script"])
@@ -1428,7 +1429,7 @@ class Audit(unittest.TestCase):
             job = self.call("resume", job["id"], "--branch", "replacement", fix=True)
             self.assertEqual(job["status"], "completed")
             self.assertEqual(job["groups"]["ori-harness"]["branch"], "replacement")
-            self.assertFalse(git(harness, "for-each-ref", "refs/ori-audit/").stdout)
+            self.assertFalse(git(harness, "for-each-ref", "refs/ori/").stdout)
         self.assertEqual(calls, ["app", "harness"])
 
     def test_pre_dispatch_interruption_does_not_block_resume(self):
@@ -1565,9 +1566,9 @@ class Audit(unittest.TestCase):
         saved = Path(a["folder"]) / "A-1/observations"
         record_findings(saved.parent / "work", issue(TEST))
         (saved / "broken.json").write_text("{")
-        attempt = runner.read(saved.parent / "job.json")["history"][-1]["id"]
-        runner.save(saved / "bad.json", dict(issue("../outside"), attempt=attempt))
-        runner.save(saved / "evidence.json", dict(issue(SECOND), evidence=[], attempt=attempt))
+        attempt = read(saved.parent / "job.json")["history"][-1]["id"]
+        save(saved / "bad.json", dict(issue("../outside"), attempt=attempt))
+        save(saved / "evidence.json", dict(issue(SECOND), evidence=[], attempt=attempt))
         pause = self.submit(a, "partial", "--paused")
         errors = pause["passes"]["A-1"]["checkpoint_errors"]
         self.assertEqual(len(errors), 3)
@@ -1579,8 +1580,8 @@ class Audit(unittest.TestCase):
             self.submit(resume, "Done")
         (saved / "broken.json").unlink()
         (saved / "evidence.json").unlink()
-        attempt = runner.read(saved.parent / "job.json")["history"][-1]["id"]
-        runner.save(saved / "bad.json", dict(issue(SECOND), attempt=attempt))
+        attempt = read(saved.parent / "job.json")["history"][-1]["id"]
+        save(saved / "bad.json", dict(issue(SECOND), attempt=attempt))
         self.submit(self.call("resume", a["id"]), "Done")
         items = self.discoveries()
         self.assertEqual(len(items), 2)
@@ -1600,19 +1601,19 @@ class Audit(unittest.TestCase):
         a = self.call("run", *DEFER, *TASK, *NATIVE)
         target = Path(a["folder"]) / "A-1"
         record_findings(target / "work", issue(TEST))
-        job = runner.read(target / "job.json")
+        job = read(target / "job.json")
         job["status"] = "running"
-        runner.save(target / "job.json", job)
+        save(target / "job.json", job)
         attempt = target / job["history"][-1]["id"]
         response = attempt / "response.txt"
         response.write_text("First attempt")
         usage = dict(execution_seconds=3, tokens=dict(input=4))
-        runner.save(attempt / "executor/usage.json", usage)
+        save(attempt / "executor/usage.json", usage)
         state = self.call("status", a["id"])
         self.assertEqual(state["passes"]["A-1"]["controller"], "missing")
         resumed = self.call("resume", a["id"])
         self.assertFalse(self.discoveries()[0]["complete"])
-        started = runner.read(target / "job.json")["history"][-1]["started"]
+        started = read(target / "job.json")["history"][-1]["started"]
         with patch("ori.agents.tasks.time.time", return_value=started + 5):
             self.submit(resumed, "Finished", "--execution-seconds", "4")
         row = self.call("status", a["id"])["passes"]["A-1"]
@@ -1674,7 +1675,7 @@ class Audit(unittest.TestCase):
         folder = Path(job["folder"])
         self.assertFalse((folder / "known").exists())
         self.assertEqual(
-            runner.read(folder / "known.json"),
+            read(folder / "known.json"),
             [
                 dict(id=f"O-{i}", path=p, title=issue(p)["title"])
                 for i, p in enumerate((TEST, SECOND), 1)
@@ -1710,8 +1711,8 @@ class Audit(unittest.TestCase):
         job = self.call("run", *TASK, TEST, *NATIVE)
         update = dict(id="O-1", evidence="another path")
         path = Path(job["folder"]) / "A-1/observations/old.json"
-        attempt = runner.read(path.parent.parent / "job.json")["history"][-1]["id"]
-        runner.save(path, dict(update, attempt=attempt))
+        attempt = read(path.parent.parent / "job.json")["history"][-1]["id"]
+        save(path, dict(update, attempt=attempt))
         with self.assertRaisesRegex(CheckError, "only new observations"):
             self.submit(job, "Assessment")
         path.unlink()
@@ -1920,7 +1921,7 @@ class Audit(unittest.TestCase):
         self.git("branch", "-f", "develop", "HEAD")
         done = self.commit(job, [TEST], [SECOND])
         branch = done["branch"]
-        self.assertTrue(branch.startswith("alice/audit-app-"))
+        self.assertTrue(branch.startswith("alice/fix-app-"))
         self.assertEqual(self.git("rev-parse", branch + "~2"), self.base)
         self.assertEqual(self.git("show", branch + "~:" + SECOND), SECOND)
         self.assertEqual(self.git("show", branch + ":" + SECOND), "second")
@@ -2118,9 +2119,8 @@ class Audit(unittest.TestCase):
                 raise OSError("interrupted")
             save(path, data)
 
-        save = runner.save
         with (
-            patch.object(runner, "save", interrupt),
+            patch.object(repair, "save", interrupt),
             self.assertRaisesRegex(OSError, "interrupted"),
         ):
             self.call("resume", a["id"], "--branch", "replacement", fix=True)
@@ -2597,14 +2597,14 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         first = folder / "A-1"
         record_findings(first / "work", issue(TEST))
         path = first / "job.json"
-        own = runner.read(path)
-        runner.save(path, runner.read(folder / "A-2/job.json"))
+        own = read(path)
+        save(path, read(folder / "A-2/job.json"))
         with self.assertRaisesRegex(CheckError, "pinned assignment"):
             self.call("status", job["id"])
         self.assertFalse(self.discoveries())
         for key in ("stale", None, ""):
             own["history"][-1]["id"] = key
-            runner.save(path, own)
+            save(path, own)
             with self.assertRaisesRegex(CheckError, "stale assignment"):
                 self.call("status", job["id"])
             self.assertFalse(self.discoveries())
@@ -2638,38 +2638,38 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         job = self.call("run", *TASK, *NATIVE)
         self.audit_reply(job, [issue(TEST)], "--paused")
         path = Path(job["folder"]) / "A-1/job.json"
-        saved = runner.read(path)
+        saved = read(path)
         saved["history"].append(dict(id="new", started=time.time()))
         saved["status"] = "running"
-        runner.save(path, saved)
+        save(path, saved)
         state = self.call("status", job["id"])
         self.assertEqual(state["passes"]["A-1"]["controller"], "missing")
         self.assertEqual(len(self.discoveries()), 1)
         saved["history"][0]["id"] = "changed"
-        runner.save(path, saved)
+        save(path, saved)
         with self.assertRaisesRegex(CheckError, "stale assignment"):
             self.call("status", job["id"])
 
     def test_stale_workspace_cannot_replace_a_completed_assignment(self):
         job = self.call("run", *TASK, *NATIVE)
         path = Path(job["folder"]) / "A-1/job.json"
-        waiting = runner.read(path)
+        waiting = read(path)
         self.submit(job, "completed")
-        runner.save(path, waiting)
+        save(path, waiting)
         with self.assertRaisesRegex(CheckError, "finished attempt"):
             self.call("resume", job["id"])
         waiting["settings"]["model"] = "another"
-        runner.save(path, waiting)
+        save(path, waiting)
         with self.assertRaisesRegex(CheckError, "pinned assignment"):
             self.call("resume", job["id"])
 
     def test_resume_rejects_restored_auditor_while_assessor_waits(self):
         job = self.call("run", *TASK, *NATIVE)
         path = Path(job["folder"]) / "A-1/job.json"
-        waiting = runner.read(path)
+        waiting = read(path)
         active = self.audit_reply(job, [issue(TEST)])
         self.assertEqual(active["triage"]["status"], "waiting")
-        runner.save(path, waiting)
+        save(path, waiting)
         with self.assertRaisesRegex(CheckError, "finished attempt"):
             self.call("resume", job["id"])
 

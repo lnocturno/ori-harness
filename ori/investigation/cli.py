@@ -11,9 +11,10 @@ import uuid
 from pathlib import Path
 
 from ori.agents import execution, profiles
-from ori.audit import investigation, repair
+from ori.audit import investigation
 from ori.common.git import CheckBlocked, CheckError, main_checkout
 from ori.common.task_tree import require
+from ori.journal import repair
 from ori.journal import store as journal
 from ori.project import registry
 from ori.project import selection as checkout_selection
@@ -43,11 +44,7 @@ def commands(parser, kind):
                     "--reassess", action="store_true", help="include previous decisions by ID"
                 )
             else:
-                sub.add_argument("--branch", help="new local branch for the resulting series")
-                sub.add_argument(
-                    "--priority", choices=(*journal.PRIORITIES, "all"),
-                    help="default: high and normal, plus explicitly named IDs",
-                )
+                repair.arguments(sub)
         else:
             investigation.arguments(sub)
         sub.add_argument(
@@ -79,7 +76,6 @@ def commands(parser, kind):
     submit.add_argument("id")
     submit.add_argument("--assignment", required=True)
     execution.submission(submit)
-    return actions
 
 
 def assignments(args, assessor=None):
@@ -155,7 +151,7 @@ def recent_runs(kind, page):
     )
     runs = []
     for path in paths:
-        plan = workflow.read(path)
+        plan = workspace.read(path)
         if kind != plan.get("kind"):
             continue
         if skip:
@@ -239,17 +235,17 @@ def dispatch(repo, args, stdin):
         if args.kind == "audit":
             known = investigation.start(plan)
             if known:
-                workflow.save(folder / "known.json", known)
+                workspace.save(folder / "known.json", known)
         else:
             slot = next(iter(plan["assignments"]))
             for name, part in plan.get("plans", {"": plan}).items():
                 target = workspace.directory(part["repository"], args.kind, identity)
                 selection.create(target / name / slot, part.pop("known"))
-        workflow.save(folder / "run.json", plan)
+        workspace.save(folder / "run.json", plan)
     else:
         require(re.fullmatch(r"[a-f0-9]{12}", args.id), "invalid run ID")
         folder = workspace.locate(args.id)
-        plan = workflow.read(folder / "run.json")
+        plan = workspace.read(folder / "run.json")
         require(args.kind == plan.get("kind"), "use the original audit, triage or fix command")
         if args.action == "status":
             return workflow.status(folder, reports=args.reports, plan=plan)

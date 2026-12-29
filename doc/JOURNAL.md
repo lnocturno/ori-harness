@@ -149,7 +149,7 @@ the existing priority intact. Confirming a linked observation again sets
 the priority. Assessments can include `--evidence` and `--attribution`.
 Each decision remains in the observation history. A changed assessment
 does not close or reopen the finding. Use `close` or `reopen` explicitly.
-A [local repair](AUDIT.md#journal-repairs) leaves new fixes open until
+A [local repair](#repair-accepted-findings) leaves new fixes open until
 the result is verified on the registered branch. Repairs skip open findings
 without a currently confirmed observation.
 
@@ -163,6 +163,44 @@ opinion on that verdict use `ori journal triage run --reassess O-43`.
 Inside an [audit assignment](AUDIT.md#findings), commands operate on the
 assigned snapshot. The controller checks and imports staged observations,
 decisions and closures. Routine journal use needs no assignment or executor.
+
+## Repair accepted findings
+
+[`$ori-journal-fix`](../skills/ori-journal-fix/SKILL.md) selects only accepted,
+open findings from every source. Repair defaults to the current project. Select relative paths, `--project NAME`, `--run AUDIT_ID`, qualified
+IDs or explicitly `--all` across projects. An empty selection costs no call.
+
+Repairs default to high and normal priorities, highest first. Explicit
+finding IDs bypass this default. An explicit `--priority high`, `normal`
+or `low` restricts the whole selection, including IDs. Use `--priority all`
+to include all three levels. The same filters
+work with `ori journal list` and `show`, which default to all levels.
+
+In chat, use `$ori-journal-fix F-48` with the requested finding ID.
+For a shell run with Kimi, inspect the selection and then use the returned
+repair ID for status.
+
+```sh
+ori journal fix plan --project sample
+ori journal fix plan --project sample --priority high
+ori journal fix run --run "$AUDIT_ID" --executor kimi
+ori journal fix status "$FIX_ID" --reports
+```
+
+The editor uses the private assignment file supplied as `$FILE`. It checks `ori journal --assignment "$FILE" show` against the current registered base
+in a private checkout. It prepares its own commits. The controller transfers
+them unchanged to a new local branch per project. Checks, review, publication
+and integration are separate. Submodule findings in `context_only` stay open.
+
+**Preparing a fix leaves the finding open.** After integration, run repair
+again. Only an issue already resolved, obsolete or incorrect on the unedited
+base qualifies for `ori journal --assignment "$FILE" close F-ID --reason '...'` inside the assignment.
+The successful attempt's closures apply if the base, registration and
+finding still match. Inspect `findings` for actual outcomes.
+
+Use `--branch NAME` for one project. On a name conflict, retry delivery with
+`ori journal fix resume ID --branch FREE_NAME`. This reuses the saved commits.
+Check each group's warnings and retained workspace for undelivered work.
 
 ## Storage
 

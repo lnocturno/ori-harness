@@ -93,7 +93,7 @@ Uncommitted files stay in the user's checkout.
 
 Assessment uses the original audit SHA. A requested repair starts from the
 current registered branch, including when the audit used `--ref`. With
-prefix `3.11/alice` the default result is `3.11/alice/audit-scst-RUN_ID`.
+prefix `3.11/alice` the default result is `3.11/alice/fix-scst-RUN_ID`.
 The journal keeps a locally repaired finding open until a later editor
 confirms the resolution on the registered base.
 

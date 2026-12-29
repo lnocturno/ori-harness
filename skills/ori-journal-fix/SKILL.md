@@ -1,11 +1,11 @@
 ---
-name: ori-audit-fix
+name: ori-journal-fix
 description: Coordinate local repairs of accepted ORI findings by project, run or ID.
 ---
 
 # Repair journal findings
 
-Use `ori audit fix run` for accepted open findings in the current project.
+Use `ori journal fix run` for accepted open findings in the current project.
 By default select high and normal priorities plus explicitly named IDs.
 Use `--priority high|normal|low` for a single level or `--priority all`
 to include all three levels.
@@ -25,4 +25,4 @@ head, changes, unresolved issues and actual closures from `findings`.
 Flag `context_only` IDs, skipped closures, warnings and retained work.
 Local fixes stay open until a later run confirms resolution on the base.
 Leave review, checks, push and integration to separate requests.
-See [journal repairs](../../doc/AUDIT.md#journal-repairs).
+See [journal repairs](../../doc/JOURNAL.md#repair-accepted-findings).

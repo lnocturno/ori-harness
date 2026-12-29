@@ -26,5 +26,5 @@ Summarize what was examined, limits, round count and counts by decision and prio
 Link the reports. For incomplete work give the run ID, pending count and
 recovery command. For requested details use `ori journal show PROJECT:O-ID`
 with the run’s `repository` as `PROJECT` or page through
-`ori journal show --run AUDIT_ID --assessment all --page 1`. Reopen or [repair](../ori-audit-fix/SKILL.md)
+`ori journal show --run AUDIT_ID --assessment all --page 1`. Reopen or [repair](../ori-journal-fix/SKILL.md)
 only on request.

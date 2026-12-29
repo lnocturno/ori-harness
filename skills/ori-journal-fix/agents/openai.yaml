@@ -1,7 +1,7 @@
 interface:
-  display_name: "ori-audit-fix"
+  display_name: "ori-journal-fix"
   short_description: "Prepare local repairs for accepted journal findings"
-  default_prompt: "$ori-audit-fix"
+  default_prompt: "$ori-journal-fix"
 
 policy:
   allow_implicit_invocation: false

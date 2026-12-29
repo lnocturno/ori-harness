@@ -29,15 +29,15 @@ def applicable(name, project):
         return {"dev", "review"}.issubset(capabilities)
     if name == "ori-mr-dispatcher":
         return "review" in capabilities
-    if name == "ori-audit-fix":
-        return "dev" in capabilities
     return True
 
 
 def group(name):
     if name.startswith("ori-mr-"):
         return "Merge requests"
-    if name.startswith("ori-audit") or name == "ori-journal-triage":
+    if name.startswith("ori-journal-"):
+        return "Journal"
+    if name == "ori-audit":
         return "Audit"
     return "Delegation" if name == "ori-delegate" else "Development"
 
