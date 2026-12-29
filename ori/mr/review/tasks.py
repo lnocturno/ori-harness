@@ -147,7 +147,8 @@ def retain_errors(review, iid, token, active):
     root = directory(review, iid, token)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     for role, messages in errors.items():
-        grant = Path(active["issued"][role]["assignment"])
+        grant = Path(active["triage_checkpoint"] if role == "triage"
+                     else active["issued"][role]["assignment"])
         private.write(root / f"{grant.stem}.errors.json",
                       dict(role=role, assignment=str(grant), errors=messages))
 
@@ -167,6 +168,17 @@ def cleanup(review, iid, token):
     return {}
 
 
+def pin_brief(active, options):
+    context = active.setdefault("brief", {})
+    inputs = {key: options[key] for key in ("intent", "instructions") if key in options}
+    for key, value in inputs.items():
+        if ("assigned_paths" in active["passes"] or key in context) and value != context.get(key):
+            raise ValueError("cannot change issued assignments")
+    context.update(inputs)
+    context.setdefault("instructions", "")
+    return context
+
+
 @mr_write
 def prepare(review, iid, token, project, options):
     if (not isinstance(options, dict) or options.keys() - {
@@ -176,6 +188,8 @@ def prepare(review, iid, token, project, options):
     item = review.api.discussion_snapshot(iid)
     active, _ = review.observe_claimed_threads(item, token)
     step = plan.next_step(active)
+    if active.get("assessor"):
+        raise ValueError("triage already in progress")
     ready = step["ready_roles"]
     if not ready and step["next_action"] != "wait":
         raise ValueError("no reviewer tasks ready")
@@ -186,11 +200,7 @@ def prepare(review, iid, token, project, options):
         paths = paths_for(saved, options)
         if saved.get("assigned_paths", paths) != paths:
             raise ValueError("cannot change issued assignments")
-    context = active.setdefault("brief", {})
-    inputs = {key: options[key] for key in ("intent", "instructions") if key in options}
-    for key, value in inputs.items():
-        if ("assigned_paths" in saved or key in context) and value != context.get(key):
-            raise ValueError("cannot change issued assignments")
+    context = pin_brief(active, options)
     if step["next_action"] == "wait":
         running = [task for role, task in active["issued"].items()
                    if role in step["pending_roles"] and role not in active.get("stopped", ())]
@@ -200,7 +210,6 @@ def prepare(review, iid, token, project, options):
     if active["action"] == "incremental_review":
         previous = (active.get("initial_version") or saved["series_base"]
                     or review.state.checkpoint(iid)["version"])
-    context.update(inputs)
     saved["assigned_paths"] = paths
     records = journal.snapshot(review, item)
     folder = directory(review, iid, token)

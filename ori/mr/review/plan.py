@@ -1,6 +1,7 @@
 """Decide the MR action and the next reviewer round without I/O."""
 
 from ori.mr.model import LINEAGE, older
+from ori.mr.review import candidates
 
 FINISHED = ("clean", "findings", "partial")
 FIRST = {"code", "tests", "kernel"}
@@ -235,6 +236,11 @@ def next_step(plan):
             action = "wait"
         else:
             action, ready = "dispatch", waiting
+    if not plan.get("finished") and passes and plan["action"] != "follow_up":
+        if plan.get("assessor"):
+            action, ready = "wait", []
+        elif action in ("reconcile", "stop") and candidates.unassessed(passes):
+            action = "triage"
     return dict(next_action=action, completed_roles=completed, pending_roles=pending,
                 ready_roles=ready, waived_roles=sorted(skipped),
                 first_rounds=passes.get("first_rounds", 0),

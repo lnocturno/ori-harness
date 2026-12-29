@@ -217,7 +217,8 @@ def review_turns(results):
         else:
             parent, _, name = path.rpartition("/")
             name = name.partition("_")[0]
-            role = name if parent == "/root" and role_of(name) in ROLES else "other"
+            known = name == "triage" or role_of(name) in ROLES
+            role = name if parent == "/root" and known else "other"
         turns.append(dict(role=role, **result))
     return turns
 

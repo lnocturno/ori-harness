@@ -12,7 +12,7 @@ from ori.mr.forge.github import GitHub
 from ori.mr.forge.github_threads import REPLIES, RESOLVE, THREADS
 from ori.mr.review import publication
 from ori.mr.review.session import Review
-from tests.cli.mr_database import journal, submit
+from tests.cli.mr_database import journal, submit, transport
 from tests.fixture_projects import fixture
 
 MESSAGES = review_messages(fixture("driver"))
@@ -231,7 +231,7 @@ class GitHubReviewTest(unittest.TestCase):
         self.at = self.monitor.show(1, self.token)["discussion_at"]
 
     def publish(self, payload=INLINE):
-        return publication.deliver(self.monitor, 1, self.token, self.at, payload)
+        return transport(self.monitor, 1, self.token, self.at, payload)
 
     def finish(self):
         snap = self.monitor.show(1, self.token)
@@ -324,7 +324,7 @@ class GitHubReviewTest(unittest.TestCase):
     def test_publication_requires_completed_passes_and_a_verified_file(self):
         claim = self.monitor.start(1)
         with self.assertRaisesRegex(ValueError, "plan-passes"):
-            publication.deliver(self.monitor, 1, claim["token"], claim["discussion_at"], INLINE)
+            transport(self.monitor, 1, claim["token"], claim["discussion_at"], INLINE)
         self.monitor.release(1, claim["token"])
         self.ready()
         for request in (

@@ -5,11 +5,13 @@ import tempfile
 import time
 from contextlib import closing, contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 from ori.investigation import journal as private
-from ori.investigation import runner
+from ori.investigation import runner, selection
 from ori.journal import database
-from ori.mr.review import passes, planner, workspace
+from ori.mr.review import passes, planner, publication, triage, workspace
+from tests.fixture_projects import fixture
 
 
 @contextmanager
@@ -49,3 +51,30 @@ def submit(review, iid, token, *, role, findings=None, ids=None, **report):
                 runner.finish(review.db, attempt, time.time())
                 review.state.save_plan(iid, token, saved)
             raise
+
+
+def transport(review, iid, token, inspected, payload):
+    """Isolate forge transport from the approval tested by the workflow suite."""
+    with patch.object(publication, "authorize"):
+        return publication._deliver(review, iid, token, inspected, payload)
+
+
+def assess(review, token, decisions=None):
+    """Run a fresh independent assignment with scripted observation verdicts."""
+    with tempfile.TemporaryDirectory() as tmp, patch.object(
+        review.state, "directory", review.state.directory or Path(tmp)
+    ):
+        prepared = triage.prepare(review, 1, token, fixture("app"))
+        if "task" not in prepared:
+            return prepared
+        task = prepared["task"]
+        folder = Path(task["assignment"]).parent
+        for key in task["versions"]:
+            row = (decisions or {}).get(key, {})
+            verdict = row.get("verdict", "confirmed")
+            attribution = row.get("attribution", "introduced") if verdict == "confirmed" else None
+            selection.assess(folder, [(
+                key, verdict, None, row.get("reason", "checked the caller"),
+                row.get("duplicate_of"), attribution, "head:a.c:4",
+            )], task["attempt"], review=True, discussion=row.get("discussion"))
+        return triage.record(review, 1, token, task["attempt"], "agent-" + task["attempt"])

@@ -343,7 +343,7 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
         if any(previous.get(key) != value for key, value in entry.items()):
             raise ValueError("a different result was already recorded for this pass")
         return
-    if any(row["agent"] == agent for row in results.values()):
+    if agent in passes.get("assessors", ()) or any(r["agent"] == agent for r in results.values()):
         raise ValueError("each pass needs a fresh reviewer")
     first = review_plan.first_slots(passes["required"])
     if role_of(role) == "series" and first - results.keys() - set(waived):

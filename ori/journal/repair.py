@@ -30,8 +30,8 @@ def finding(item):
     """Keep each confirmed claim with its own sources and latest assessment."""
     observations = []
     for obs in item["observations"]:
-        decision = obs["assessments"][-1]
-        if decision["verdict"] != "confirmed":
+        decision = query.repair_decision(obs)
+        if decision.get("verdict") != "confirmed":
             continue
         keys = ("id", "source", "base", "path", "title", "description", "cause", "trigger",
                 "effect", "evidence", "mr", "thread", "head")

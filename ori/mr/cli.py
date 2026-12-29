@@ -13,6 +13,7 @@ import ori.mr.review.passes as mr_passes
 import ori.mr.review.publication as review_publication
 import ori.mr.review.stats as mr_stats
 import ori.mr.review.tasks as mr_tasks
+import ori.mr.review.triage as mr_triage
 import ori.mr.state as mr_journal
 import ori.mr.status as mr_status
 from ori.agents.codex.runs import reviewer_model
@@ -165,7 +166,16 @@ def review_commands(monitor, review):
             passes.add_argument(
                 "--model", action="append", help="verified reviewer model ID (repeatable)"
             )
-    decide = add("decide", "save candidate decisions from JSON on stdin")
+    triage = add("triage", "prepare independent review of outstanding observations")
+    triage.add_argument("iid", type=int)
+    triage.add_argument("--token", required=True)
+    triage.add_argument("--input-stdin", action="store_true", help="pin the review brief as JSON")
+    record = add("record-triage", "accept a completed independent assessment")
+    record.add_argument("iid", type=int)
+    record.add_argument("attempt")
+    record.add_argument("agent")
+    record.add_argument("--token", required=True)
+    decide = add("decide", "keep a confirmed defect private or link an existing discussion")
     decide.add_argument("iid", type=int)
     decide.add_argument("--token", required=True)
     interrupt = add("interrupt", "record an issued reviewer that stopped without a report")
@@ -317,6 +327,11 @@ def review_action(review, project, args):
             models=[model] if model else args.model,
             **report,
         )
+    if args.command == "triage":
+        options = json.load(sys.stdin) if args.input_stdin else {}
+        return mr_triage.prepare(review, args.iid, args.token, project, options)
+    if args.command == "record-triage":
+        return mr_triage.record(review, args.iid, args.token, args.attempt, args.agent)
     if args.command == "decide":
         return review.decide(args.iid, args.token, json.load(sys.stdin))
     if args.command == "interrupt":

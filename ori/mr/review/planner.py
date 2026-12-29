@@ -79,26 +79,33 @@ def create(review, iid, item, plan, threads, scope, extras):
 def start(db, plan, slot):
     """Pin the request, scope and executor before making a private grant visible."""
     passes = plan["passes"]
-    version = plan["version"]
     selected = passes["assignments"][slot]
     role = selected["role"]
-    project, = db.execute("SELECT project FROM owner").fetchone()
-    run = runner.Run(project, f"review-{passes['sample']}", "review",
-                     plan.get("brief", {}).get("instructions", ""), passes["planned_at"])
     paths = passes.get("assigned_paths", {}).get(slot, passes["paths"])
     batch = 2 if role == "series" else 1
     if role == "threads":
+        paths = passes["thread_ids"]
         batch = passes.get("thread_batch", 1)
+    task = issue(db, plan, slot, batch, role, paths, selected)
+    passes.setdefault("issued_at", {}).setdefault(slot, int(time.time()))
+    return task
+
+
+def issue(db, plan, slot, batch, role, scope, selected, **context):
+    passes = plan["passes"]
+    version = plan["version"]
+    project, = db.execute("SELECT project FROM owner").fetchone()
+    run = runner.Run(project, f"review-{passes['sample']}", "review",
+                     plan.get("brief", {}).get("instructions", ""), passes["planned_at"])
     assignment = runner.Assignment(
         run, slot, batch, role, version["head"],
         dict(version=version, previous=plan["reviewed_from"],
-             intent=plan.get("brief", {}).get("intent", "")),
-        passes["thread_ids"] if role == "threads" else paths,
+             intent=plan.get("brief", {}).get("intent", ""), **context),
+        scope,
         selected["executor"], selected["model"], selected["effort"], selected.get("timeout"),
     )
     attempt = uuid.uuid4().hex
     assignment.start(db, attempt, time.time())
-    passes.setdefault("issued_at", {}).setdefault(slot, int(time.time()))
     return dict(id=assignment.id, slot=slot, role=role, attempt=attempt,
                 executor=assignment.executor)
 

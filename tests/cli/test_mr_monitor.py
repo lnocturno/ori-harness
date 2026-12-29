@@ -25,7 +25,7 @@ from ori.mr.review.session import CLAIM_SECONDS, Review
 from ori.mr.state import digest
 from ori.mr.status import fill
 from ori.project.registry import LocalProject
-from tests.cli.mr_database import journal, submit
+from tests.cli.mr_database import assess, journal, submit, transport
 from tests.fixture_projects import fixture
 
 MESSAGES = Messages("ru")
@@ -184,7 +184,7 @@ def reconcile_threads(monitor, token):
 
 def publish(monitor, token, payload):
     inspected = monitor.show(1, token)["discussion_at"]
-    return publication.deliver(monitor, 1, token, inspected, payload)
+    return transport(monitor, 1, token, inspected, payload)
 
 
 def submit_passes(monitor, token, *, reconcile=True, models=None, scope="standard"):
@@ -552,7 +552,7 @@ class InventoryTest(unittest.TestCase):
                         publication.discard(self.monitor, 1, token, "unknown")
                 elif action == "publish":
                     with self.assertRaisesRegex(ValueError, "refresh discussions"):
-                        publication.deliver(self.monitor, 1, token, "stale", {
+                        transport(self.monitor, 1, token, "stale", {
                             "finding": {"priority": "low", "body": "Other issue"},
                         })
                 elif action == "promote":
@@ -1484,7 +1484,7 @@ class InventoryTest(unittest.TestCase):
                 fresh.decide(1, token, invalid)
         with self.assertRaisesRegex(ValueError, "O-1"):
             fresh.complete(1, 20, token, fresh.show(1, token)["threads_at"])
-        fresh.decide(1, token, {"O-1": {"status": "deferred", "reason": "trace caller"}})
+        assess(fresh, token, {"O-1": dict(verdict="pending", reason="trace caller")})
         fresh.release(1, token)
         token = fresh.claim(1, 20)["token"]
         with self.assertRaisesRegex(ValueError, "O-1"):
@@ -1492,8 +1492,7 @@ class InventoryTest(unittest.TestCase):
         self.assertIsNone(fresh.state.checkpoint(1))
         self.assertEqual(self.api.discussions(1), [])
         decision = {"O-1": {"status": "rejected", "reason": "caller checks lag"}}
-        fresh.decide(1, token, decision)
-        fresh.decide(1, token, decision)
+        assess(fresh, token, {"O-1": dict(verdict="rejected", reason="caller checks lag")})
         fresh.complete(1, 20, token, fresh.show(1, token)["threads_at"])
         self.assertEqual(fresh.state.checkpoint(1)["passes"]["decisions"], decision)
         results = fresh.state.checkpoint(1)["passes"]["results"]
@@ -1529,9 +1528,9 @@ class InventoryTest(unittest.TestCase):
                models=["model"],
                findings=[finding, dict(finding, cause="second"), dict(finding, cause="third")],
                coverage={"reviewed": ["replica.c"]})
-        self.monitor.decide(1, old, {
-            "O-2": dict(status="rejected", reason="guarded"),
-            "O-3": dict(status="deferred", reason="missing trace"),
+        assess(self.monitor, old, {
+            "O-2": dict(verdict="rejected", reason="guarded"),
+            "O-3": dict(verdict="pending", reason="missing trace"),
         })
         item["version"] = version(21, head="next")
         self.monitor.release(1, old)
@@ -1546,13 +1545,13 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(set(carried), {"O-1", "O-3"})
         self.assertEqual(carried["O-1"], dict(
             role="code", slot="code", agent="worker", models=["model"], version=version(20),
-            finding=finding))
+            finding=finding, reason="checked the caller"))
         self.assertEqual(carried["O-3"]["reason"], "missing trace")
         submit_passes(fresh, token)
         snap = fresh.show(1, token)
         with self.assertRaisesRegex(ValueError, "O-1"):
             fresh.complete(1, 22, token, snap["threads_at"])
-        fresh.decide(1, token, {k: dict(status="rejected", reason="fixed on v22") for k in carried})
+        assess(fresh, token, {k: dict(verdict="rejected", reason="fixed on v22") for k in carried})
         fresh.complete(1, 22, token, snap["threads_at"])
         row = Monitor(fresh).scan(summary=True)["merge_requests"][0]
         self.assertNotIn("carried_candidates", row["checkpoint"]["passes"])
@@ -1578,17 +1577,13 @@ class InventoryTest(unittest.TestCase):
                 self.assertEqual(partial["roles"]["code"]["candidates"], 2)
                 self.assertEqual(partial["reviews"]["finished"], 0)
                 token = self.monitor.start(1)["token"]
-        first = dict(finding=dict(priority="high", blocker=True, body="first"))
-        shared = publish(self.monitor, token, first)["discussion"]
-        self.assertEqual(publish(self.monitor, token, first)["discussion"], shared)
-        solo = publish(self.monitor, token, dict(finding=dict(
-            priority="medium", body="second")))["discussion"]
-        self.monitor.decide(1, token, {
-            "O-3": dict(status="published", discussion=shared),
-            "O-1": dict(status="duplicate", candidate="O-3"),
-            "O-2": dict(status="rejected", reason="guarded"),
-            "O-4": dict(status="published", discussion=solo),
+        assess(self.monitor, token, {
+            "O-1": dict(verdict="duplicate", duplicate_of="O-3"),
+            "O-2": dict(verdict="rejected", reason="guarded"),
         })
+        first = dict(finding=dict(priority="high", blocker=True, body="first"))
+        shared = self.approve(token, "O-3", first)["discussion"]
+        self.approve(token, "O-4", dict(finding=dict(priority="medium", body="second")))
         self.monitor.complete(1, 20, token, self.monitor.show(1, token)["threads_at"])
         result = stats.report([self.db], None)
         self.assertEqual(result["reviews"], dict(plans=1, finished=1, published=2, blockers=1,
@@ -1615,7 +1610,12 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(later["overlap"], result["overlap"])
         self.assertEqual(later["verdicts"], {"fixed": 1, "unchanged": 1})
 
-    def test_confirmed_publication_disappears_before_candidate_decision(self):
+    def approve(self, token, key, payload):
+        inspected = self.monitor.show(1, token)["discussion_at"]
+        publication.confirm(self.monitor, 1, token, inspected, key, "Allowed by policy", payload)
+        return publication.publish_ready(self.monitor, 1, token)
+
+    def test_confirmed_publication_disappears_before_completion(self):
         item = self.api.add(1)
         token = self.monitor.claim(1, 20)["token"]
         plan = self.monitor.review_passes(1, token, scope="standard")
@@ -1625,13 +1625,14 @@ class InventoryTest(unittest.TestCase):
                    findings=[finding] if role == "code" else [],
                    coverage={"reviewed": plan["paths"]})
         payload = {"finding": {"priority": "high", "body": "confirmed finding"}}
-        tid = publish(self.monitor, token, payload)["discussion"]
+        assess(self.monitor, token)
+        tid = self.approve(token, "O-1", payload)["discussion"]
         item["discussions"].clear()
         with self.assertRaisesRegex(ValueError, "duplicate"):
             self.monitor.decide(1, token, {"O-1": dict(status="duplicate", discussion=tid)})
-        decision = {"O-1": dict(status="published", discussion=tid)}
-        self.assertEqual(self.monitor.decide(1, token, decision)["pending_candidates"], [])
-        self.assertEqual(publish(self.monitor, token, payload)["discussion"], tid)
+        with self.assertRaises(ValueError):
+            self.monitor.decide(1, token, {"O-1": dict(status="published", discussion=tid)})
+        self.assertEqual(publication.publish_ready(self.monitor, 1, token), {})
         snap = self.monitor.show(1, token)
         result = self.monitor.complete(1, 20, token, snap["threads_at"])
         self.assertEqual(result["missing_agent_threads"], [tid])
@@ -1647,6 +1648,7 @@ class InventoryTest(unittest.TestCase):
         finding = dict(location="a", cause="b", trigger="c", effect="d", evidence=["e"])
         submit(self.monitor, 1, token, role="code", agent="e",
                findings=[finding], coverage={"reviewed": ["replica.c"]})
+        assess(self.monitor, token)
         row = dict(status="duplicate", discussion="human")
         decisions = {"O-1": row}
         with self.assertRaisesRegex(ValueError, "discussion_at"):
@@ -1661,7 +1663,7 @@ class InventoryTest(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(self.monitor.decide(1, token, decisions)["pending_candidates"], [])
         thread["notes"].append(note(2, 2))
-        with self.assertRaisesRegex(ValueError, "discussion_at"):
+        with self.assertRaisesRegex(ValueError, "independent"):
             self.monitor.decide(1, token, decisions)
         self.assertEqual(self.monitor.show(1, token)["pending_candidates"], ["O-1"])
 
@@ -1674,6 +1676,7 @@ class InventoryTest(unittest.TestCase):
         submit(self.monitor, 1, token, role="code", agent="e",
                findings=[finding], coverage={"reviewed": ["replica.c"]})
         for state in ("resolved", "open"):
+            assess(self.monitor, token)
             inspected = self.monitor.show(1, token)["discussions"][0]
             decision = dict(status="duplicate", discussion="human",
                             discussion_at=inspected["discussion_at"])
@@ -1691,14 +1694,16 @@ class InventoryTest(unittest.TestCase):
             submit(self.monitor, 1, token, role=role, agent=role,
                    findings=[finding, dict(finding, cause="second")] if role == "code" else [],
                    coverage={"reviewed": plan["paths"]})
-        decisions = {"O-1": dict(status="duplicate", discussion="human"),
-                     "O-2": dict(status="duplicate", candidate="O-1")}
+        decisions = {"O-1": dict(discussion="human"),
+                     "O-2": dict(verdict="duplicate", duplicate_of="O-1")}
+        assess(self.monitor, token, {"O-2": decisions["O-2"]})
+        link = {"O-1": dict(status="duplicate", discussion="human")}
         with self.assertRaisesRegex(ValueError, "confirmed duplicate"):
-            self.monitor.decide(1, token, decisions)
+            self.monitor.decide(1, token, link)
         thread["notes"].append(note(2, 2))
         current = self.monitor.show(1, token)
-        decisions["O-1"]["discussion_at"] = current["discussions"][0]["discussion_at"]
-        self.monitor.decide(1, token, decisions)
+        link["O-1"]["discussion_at"] = current["discussions"][0]["discussion_at"]
+        self.monitor.decide(1, token, link)
         thread["notes"].append(note(3, 2, system=True))
         snap = self.monitor.show(1, token)
         self.assertEqual(snap["pending_candidates"], [])
@@ -1707,13 +1712,11 @@ class InventoryTest(unittest.TestCase):
             self.monitor.complete(1, 20, token, snap["threads_at"])
         current = self.monitor.show(1, token)
         self.assertEqual(current["pending_candidates"], list(decisions))
-        decisions["O-1"]["discussion_at"] = current["discussions"][0]["discussion_at"]
-        self.monitor.decide(1, token, decisions)
+        assess(self.monitor, token, decisions)
         self.monitor.release(1, token)
         item["discussions"].clear()
         token = self.monitor.claim(1, 20)["token"]
-        rejected = {key: dict(status="rejected", reason="unreachable") for key in decisions}
-        self.monitor.decide(1, token, rejected)
+        assess(self.monitor, token, {key: dict(verdict="rejected") for key in decisions})
         self.monitor.complete(1, 20, token, snap["threads_at"])
 
     def test_changed_duplicate_is_carried_after_push(self):
@@ -1723,9 +1726,7 @@ class InventoryTest(unittest.TestCase):
         finding = dict(location="a", cause="b", trigger="c", effect="d", evidence=["e"])
         submit(self.monitor, 1, token, role="code", agent="e",
                findings=[finding], coverage={"reviewed": ["replica.c"]})
-        stamp = self.monitor.show(1, token)["discussions"][0]["discussion_at"]
-        self.monitor.decide(1, token, {"O-1": dict(status="duplicate", discussion="human",
-                                                        discussion_at=stamp)})
+        assess(self.monitor, token, {"O-1": dict(discussion="human")})
         item["version"] = version(21, head="c")
         item["discussions"][0]["notes"].append(note(2, 3))
         self.monitor.release(1, token)
@@ -1734,6 +1735,7 @@ class InventoryTest(unittest.TestCase):
         self.assertIn("O-1", plan["carried_candidates"])
 
     def test_candidate_batch_checks_receipts_and_rejects_cycles(self):
+        self.monitor.state.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.api.add(1, discussions=[dict(id="human", status="resolved", notes=[note(1, 2)])])
         token = self.monitor.claim(1, 20)["token"]
         self.monitor.review_passes(1, token, scope="standard")
@@ -1742,21 +1744,21 @@ class InventoryTest(unittest.TestCase):
                findings=[finding, dict(finding, cause="second"),
                          dict(finding, cause="third")],
                coverage={"reviewed": ["replica.c"]})
-        stamp = self.monitor.show(1, token)["discussions"][0]["discussion_at"]
-        decisions = {"O-1": dict(status="duplicate", candidate="O-2"),
-                     "O-2": dict(status="duplicate", candidate="O-1"),
-                     "O-3": dict(status="duplicate", discussion="human", discussion_at=stamp)}
+        rows = {"O-1": dict(verdict="duplicate", duplicate_of="O-2"),
+                "O-2": dict(verdict="duplicate", duplicate_of="O-1"),
+                "O-3": dict(discussion="human")}
         with self.assertRaisesRegex(ValueError, "primary"):
-            self.monitor.decide(1, token, decisions)
-        decisions["O-2"] = dict(status="published", discussion="human")
-        with self.assertRaisesRegex(ValueError, "confirmed"):
-            self.monitor.decide(1, token, decisions)
+            assess(self.monitor, token, rows)
+        current = self.monitor.state.current_claim(1)[1]
+        self.monitor.interrupt(1, token, current["assessor"]["attempt"])
+        with self.assertRaisesRegex(ValueError, "confirmed|confirmation"):
+            self.monitor.decide(1, token, {"O-2": dict(status="published", discussion="human")})
         for role in ("tests", "series"):
             submit(self.monitor, 1, token, role=role, agent=role, findings=[],
                    coverage={"reviewed": ["replica.c", "notes.md"]})
-        result = publish(self.monitor, token, {"finding": dict(priority="high", body="bug")})
-        decisions["O-2"]["discussion"] = result["discussion"]
-        self.assertEqual(self.monitor.decide(1, token, decisions)["pending_candidates"], [])
+        assess(self.monitor, token, {"O-1": rows["O-1"]})
+        self.approve(token, "O-2", {"finding": dict(priority="high", body="bug")})
+        self.assertEqual(self.monitor.show(1, token)["pending_candidates"], [])
 
     def test_pass_receipts_use_the_journal_and_require_a_coverage_or_thread_report(self):
         passes = {"required": ["code"], "results": {}, "paths": ["file"]}
@@ -2082,7 +2084,7 @@ class InventoryTest(unittest.TestCase):
         refreshed = self.api.pin_revision(1)
         pins = [dict(refreshed, diff=refs), refreshed]
         with patch.object(self.api, "pin_revision", side_effect=pins):
-            receipt = publication.deliver(self.monitor, 1, token, inspected, {
+            receipt = transport(self.monitor, 1, token, inspected, {
                 "finding": finding, "anchor": {"path": "old.c", "quote": "old", "side": "old"},
             })
         thread = item["discussions"][-1]
@@ -2109,7 +2111,7 @@ class InventoryTest(unittest.TestCase):
         after = dict(before, diff=dict(before["diff"], id=21))
         with patch.object(self.api, "pin_revision", side_effect=[before, after]):
             with self.assertRaisesRegex(ValueError, "diff changed"):
-                publication.deliver(self.monitor, 1, token, inspected, {
+                transport(self.monitor, 1, token, inspected, {
                     "finding": {"priority": "medium", "body": "Finding"},
                 })
         self.assertFalse(item["discussions"])

@@ -213,6 +213,16 @@ class TwoVersionReview(unittest.TestCase):
                         payload=report,
                     )
                     self.assertNotIn("results", step)
+                self.assertEqual(step["next_action"], "triage")
+                task = monitor("triage", "1", "--token", token)["task"]
+                command = [*MR_CLI[:-1], "journal", "--assignment", task["assignment"]]
+                entry, = run([*command, "show", "--remaining", "--json"])["items"]
+                run([*command, "assess", entry["id"], "confirmed", "--attribution",
+                     "introduced", "--reason", "Missing guard", "--evidence",
+                     "head:replica.c", "--json"])
+                result = monitor("record-triage", "1", task["attempt"], "assessor",
+                                 "--token", token)
+                self.assertEqual(result["next_action"], "reconcile")
                 self.assertEqual(monitor("show", "1", "--token", token)["file_coverage"],
                                  {"total": 1, "reviewed": 1, "unreviewed": {}})
 
@@ -325,7 +335,8 @@ class TwoVersionReview(unittest.TestCase):
                 "anchor": {"path": "replica.c", "quote": "    r->reads_completed += sectors;"},
             }
             draft = monitor("preview-thread", "1", str(snap["diff"]["id"]), payload={
-                **payload, "finding": dict(payload["finding"], models=["model-v2"])
+                **payload, "finding": dict(payload["finding"], attribution="introduced",
+                                           models=["model-v2"])
             })
             self.assertIn("new_line", draft["position"])
             self.assertEqual(draft["position"]["head"], head)
@@ -334,8 +345,7 @@ class TwoVersionReview(unittest.TestCase):
             self.assertEqual(monitor("publish-ready", "1", "--token", token),
                              {"retired": [initial["completion_note_id"]]})
             self.assertEqual(monitor("publish-ready", "1", "--token", token), {})
-            saved = monitor("decide", "1", "--token", token, payload={
-                "O-2": dict(status="published", discussion=added["discussion"])})
+            saved = monitor("show", "1", "--token", token)
             self.assertEqual(saved["pending_candidates"], [])
             result = finish(current_id, token)
             saved = monitor("show", "1")["checkpoint"]["passes"]["results"]["threads"]
