@@ -563,6 +563,21 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual(mr_table.review_counts([group]).plain,
                          "Clean 1 · Findings 1 · Partial 1 · Total 3")
 
+    def test_role_counters_distinguish_success_waiver_and_exhaustion(self):
+        check = dict(role="series", complete=False, running=False, interrupted=True)
+        for count, state, label, style in [
+            (2, {}, "✗2/6", "warning"), (5, {}, "✗5/6", "partial"),
+            (6, {}, "✗6/6", "blocked"), (2, dict(running=True), "↻2/6", "running"),
+            (1, dict(role="series", waived=True), "✗1", "blocked"),
+            (3, dict(role="threads", waived=True), "✗3/3", "blocked"),
+            (3, dict(role="threads"), "✗3", "warning"),
+            (5, dict(role="threads", waived=True), "✗5", "blocked"),
+            (5, dict(complete=True), "✓5", "ready"),
+        ]:
+            with self.subTest(label=label):
+                mark = mr_table.role_mark(check | state, count)
+                self.assertEqual((mark.plain, mark.style), (label, style))
+
     def test_review_totals_color_each_number_independently(self):
         self.assertEqual(mr_table.review_totals(0, 0).plain, "—")
         for failed, done, left, right in [
@@ -593,6 +608,11 @@ class StatusOrderTest(unittest.TestCase):
         self.assertIn("!1 ↻ Retry Threads ———✓✗ 0 5/1", " ".join(result.get().split()))
         self.assertIn("cyber_policy", result.get())
         self.assertLessEqual(max(map(len, result.get().splitlines())), 80)
+        out.width = 160
+        with out.capture() as result:
+            mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
+                                       last_round=None))
+        self.assertIn("!1 ↻ Retry Threads — — — ✓ ✗2/3 0 5/1", " ".join(result.get().split()))
 
     def test_every_review_counts_once_including_syncing_and_unavailable(self):
         states = ["running"] * 5

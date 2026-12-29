@@ -14,7 +14,7 @@ from unittest.mock import patch
 from ori.mr.review import journal, publication, tasks
 from ori.mr.review.session import Review
 from tests.cli.test_mr_github import INLINE, MESSAGES, Fixture
-from tests.cli.test_mr_monitor import FakeGitLab, note, ori_monitor, version
+from tests.cli.test_mr_monitor import FakeGitLab, note, ori_monitor, register_thread, version
 from tests.fixture_projects import fixture
 
 OBSERVATION = dict(location="a.c:4", cause="lag ignored", trigger="read", effect="stale data",
@@ -589,6 +589,83 @@ class PartialReview(unittest.TestCase):
         self.record("series")
         self.assertEqual(self.complete()["completeness"], "complete")
 
+    def exhaust(self, *roles, limit=6):
+        for attempt in range(1, limit + 1):
+            for role in roles:
+                for _ in range(2):
+                    step = self.review.interrupt(1, self.token, role)
+                    self.assertEqual(step["interruptions"][role], attempt)
+            if attempt < limit:
+                self.assertEqual(step["next_action"], "stop")
+                self.review.release(1, self.token)
+                self.assertCountEqual(self.start()["ready_roles"], roles)
+                self.issue()
+        return step
+
+    def test_series_runs_after_every_first_round_role_exhausts_its_budget(self):
+        self.review.release(1, self.token)
+        self.token = self.review.start(1, 20, again=True)["token"]
+        self.review.review_passes(1, self.token, scope="kernel")
+        self.issue()
+        first = ["code", "tests", "kernel"]
+        step = self.exhaust(*first, limit=3)
+        self.assertCountEqual(step["waived_roles"], first)
+        self.assertEqual(step["ready_roles"], ["series"])
+        batch = tasks.prepare(self.review, 1, self.token, fixture("app"), {})
+        prompt = Path(batch["tasks"][0]["prompt"]).read_text()
+        payload = json.loads(prompt.split("## Review evidence\n\n")[1].split("\n\n## Expected")[0])
+        self.assertCountEqual(payload["interrupted"], first)
+        self.assertEqual(list(payload["unreviewed"]), ["a.c"])
+        self.record("series")
+        self.assertEqual(self.complete()["outcome"], "partial")
+        body = self.item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("❌ Code (3/3) · ❌ Tests (3/3) · ❌ Kernel (3/3)", body)
+        self.assertIn("Лимит попыток исчерпан", body)
+
+    def verify_carried_gap(self):
+        self.assertFalse(self.review.start(1)["claimed"])
+        self.item["version"] = version(22, head="amended")
+        self.start()
+        with patch("ori.mr.review.passes.changed_files", side_effect=[[], [("a.c", "a.c")]]):
+            step = self.review.review_passes(1, self.token, scope="standard")
+        self.assertEqual(step["interruptions"], {})
+        self.assertEqual(step["ready_roles"], ["series"])
+        self.assertEqual(list(step["carried_paths"]), ["a.c"])
+        self.assertEqual(step["assigned_paths"]["series"], ["a.c"])
+
+    def test_exhausted_series_survives_release_and_carries_the_independent_pass(self):
+        self.record("code")
+        self.record("tests")
+        self.issue()
+        step = self.exhaust("series", limit=5)
+        self.assertEqual(step["next_action"], "reconcile")
+        self.assertEqual(step["waived_roles"], ["series"])
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["next_action"], "reconcile")
+        result = self.complete()
+        self.assertEqual(result["outcome"], "partial")
+        self.assertEqual(result["file_coverage"]["reviewed"], 1)
+        body = self.item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("Series | ❌ Проверка прервана (5/5)", body)
+        self.assertIn("Лимит попыток исчерпан. Проверьте серию вручную.", body)
+        self.verify_carried_gap()
+
+    def test_solo_series_exhaustion_preserves_candidates_and_carries_the_gap(self):
+        access = self.repeat(with_threads=False)
+        access["series"].request("add", finding=OBSERVATION)
+        step = self.exhaust("series")
+        self.assertEqual(step["next_action"], "reconcile")
+        with self.assertRaisesRegex(ValueError, "pending candidate decisions"):
+            self.complete()
+        self.review.decide(1, self.token, {
+            "series-1": dict(status="rejected", reason="caller already checks lag"),
+        })
+        self.assertEqual(self.complete()["outcome"], "partial")
+        body = self.item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("Series | ❌ Проверка прервана (6/6)", body)
+        self.assertIn("Лимит попыток исчерпан. Проверьте серию вручную.", body)
+        self.verify_carried_gap()
+
     def test_failed_series_finishes_only_with_threads_and_carries_unreviewed_paths(self):
         self.repeat()
         snap = self.review.show(1, self.token)
@@ -678,6 +755,47 @@ class PartialReview(unittest.TestCase):
         self.review.decide(1, self.token, {"series-1": decision})
         self.assertEqual(self.complete()["completeness"], "partial")
 
+    def test_three_failed_first_batches_reserve_three_series_attempts(self):
+        for n in range(1, 4):
+            self.review.interrupt(1, self.token, "code")
+            step = self.review.interrupt(1, self.token, "tests")
+            self.assertEqual(step["first_rounds"], n)
+            self.review.release(1, self.token)
+            expected = ["code", "tests"] if n < 3 else ["series"]
+            self.assertEqual(self.start()["ready_roles"], expected)
+            self.issue()
+        step = self.exhaust("series", limit=3)
+        self.assertEqual(step["next_action"], "reconcile")
+        self.assertEqual(self.complete()["outcome"], "partial")
+        body = self.item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("Series | ❌ Проверка прервана (3/3)", body)
+
+    def test_resume_after_unstarted_batch_charges_only_terminal_results(self):
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["first_rounds"], 0)
+        self.issue()
+        self.record("code")
+        self.review.release(1, self.token, ended_roles=["code", "tests"])
+        next_batch = self.start()
+        self.assertEqual(next_batch["first_rounds"], 1)
+        self.assertEqual(next_batch["ready_roles"], ["tests"])
+
+    def test_threads_stop_after_four_when_series_finishes_on_fourth_try(self):
+        self.repeat()
+        for attempt in range(1, 5):
+            step = self.review.interrupt(1, self.token, "threads")
+            self.assertEqual(step["next_action"], "wait")
+            if attempt < 4:
+                self.review.interrupt(1, self.token, "series")
+                self.review.release(1, self.token)
+                self.assertCountEqual(self.start()["ready_roles"], ["series", "threads"])
+                self.issue()
+        self.record("series")
+        self.assertEqual(self.complete()["outcome"], "partial")
+        body = self.item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("Исправления не подтверждены · попыток 4", body)
+        self.assertNotIn("4/3", body)
+
     def record_threads(self):
         snap = self.review.show(1, self.token)
         ids = snap["review_plan"]["passes"]["thread_ids"]
@@ -686,3 +804,107 @@ class PartialReview(unittest.TestCase):
                    for d in snap["discussions"] if d["id"] in ids}
         return self.review.review_passes(1, self.token, role="threads", agent="worker",
                                          ids=[], thread_verdicts=reports)
+
+    def test_push_after_publishing_before_first_series_still_owes_full_series(self):
+        identity = self.access["code"].request("add", finding=OBSERVATION)["id"]
+        self.record("code", identity)
+        self.record("tests")
+        self.issue()
+        self.review.interrupt(1, self.token, "series")
+        self.confirm()
+        self.publish_batch()
+        self.review.release(1, self.token)
+        self.item["version"] = version(21, head="fix")
+        start = self.start()
+        self.assertEqual(start["previous_version"], version(20))
+        with patch("ori.mr.review.passes.changed_files", side_effect=[
+            [("a.c", "a.c"), ("stable.c", "stable.c")], [("a.c", "a.c")],
+        ]):
+            plan = self.review.review_passes(1, self.token, scope="standard")
+        self.assertEqual(plan["assigned_paths"]["series"], ["a.c", "stable.c"])
+        self.assertCountEqual(self.issue(), ["series", "threads"])
+        self.record_threads()
+        self.review.interrupt(1, self.token, "series")
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["ready_roles"], ["series"])
+
+    def test_two_partial_updates_preserve_the_last_accepted_series_base(self):
+        self.repeat()
+        for n in (21, 22):
+            self.review.interrupt(1, self.token, "series")
+            self.record_threads()
+            self.assertEqual(self.complete()["outcome"], "partial")
+            self.item["version"] = version(n + 1, head=f"new{n}")
+            start = self.start()
+            self.assertEqual(start["previous_version"], version(20))
+            self.review.review_passes(1, self.token, scope="standard")
+            self.issue()
+        self.record("series")
+        self.record_threads()
+        self.complete()
+        self.assertEqual(self.review.state.checkpoint(1)["series_base"], self.item["version"])
+
+    def test_reply_only_follow_up_preserves_series_and_limits_threads(self):
+        self.repeat()
+        self.record("series")
+        self.record_threads()
+        self.complete()
+        thread = self.item["discussions"][0]
+        thread["notes"].append(note(300, 2, body="Check again"))
+        start = self.start()
+        self.assertEqual(start["ready_roles"], ["threads"])
+        self.issue()
+        step = self.exhaust("threads", limit=3)
+        self.assertEqual(step["next_action"], "reconcile")
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.assertFalse(self.review.start(1)["claimed"])
+        self.assertEqual(self.review.state.checkpoint(1)["series_base"], self.item["version"])
+        thread["notes"].append(note(301, 2, body="Does this explain the guard?"))
+        self.assertEqual(self.start()["interruptions"], {})
+        self.issue()
+        self.record_threads()
+        self.assertEqual(self.complete()["outcome"], "findings")
+
+    def test_new_reply_resets_only_its_own_standalone_budget(self):
+        self.record("code")
+        self.record("tests")
+        self.issue()
+        self.record("series")
+        self.complete()
+        for i, tid in enumerate(("a", "b"), 400):
+            self.item["discussions"].append(dict(id=tid, status="open",
+                                                  notes=[note(i, 1), note(i + 10, 2)]))
+            register_thread(self.review, 1, tid, i)
+        for n in range(3):
+            if n == 2:
+                self.item["discussions"][-1]["notes"].append(note(500, 2, body="Another reply"))
+            self.assertEqual(self.start()["ready_roles"], ["threads"])
+            self.issue()
+            self.review.interrupt(1, self.token, "threads")
+            self.review.release(1, self.token)
+        snap = self.start()
+        self.assertEqual(snap["review_plan"]["passes"]["thread_ids"], ["b"])
+        self.assertEqual(snap["interruptions"], {"threads": 1})
+        self.issue()
+        self.record_threads()
+        self.assertEqual(self.complete()["outcome"], "partial")
+
+    def test_threads_share_the_first_batch_on_a_push_before_the_gate(self):
+        self.access["code"].request("add", finding=OBSERVATION)
+        self.confirm()
+        self.publish_batch()
+        self.review.release(1, self.token)
+        self.item["version"] = version(21, head="fix")
+        self.start()
+        self.review.review_passes(1, self.token, scope="kernel")
+        self.assertCountEqual(self.issue(), ["code", "tests", "kernel", "threads"])
+        self.record("code")
+        self.review.interrupt(1, self.token, "kernel")
+        self.review.interrupt(1, self.token, "threads")
+        self.record("tests")
+        self.assertEqual(list(self.issue()), ["series"])
+        self.record("series")
+        self.review.release(1, self.token)
+        snap = self.start()
+        self.assertEqual(snap["ready_roles"], ["threads"])
+        self.assertEqual(snap["first_rounds"], 1)
