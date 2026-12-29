@@ -14,10 +14,9 @@ from ori.agents import execution
 from ori.common.git import CheckBlocked, CheckError
 from ori.common.task_tree import require
 from ori.journal import store as journal
-from ori.project import registry as project_registry
 from ori.project import sources as projects
 
-from . import investigation, repair, runner, selection, triage
+from . import investigation, records, repair, runner, selection, triage
 
 RUN_PAGE_SIZE = 10
 
@@ -188,7 +187,7 @@ def dispatch(repo, args, stdin):
     if args.action in ("plan", "run"):
         execution.configure(args, args.kind)
     root = journal.directory()
-    run_dir = project_registry.state_file().parent / "audit/runs"
+    run_dir = records.run_root()
     if not run_dir.is_dir():
         run_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         run_dir.mkdir(mode=0o700, exist_ok=True)
