@@ -75,7 +75,8 @@ def reviewer(job):
     if api.scope != job.scope:
         raise ValueError("project or account changed")
     with closing(sqlite3.connect(journal.state_file(), timeout=30)) as db:
-        review = Review(api, db, bind.review_messages(project), kernel_review=project.kernel_review)
+        review = Review(api, db, bind.review_messages(project),
+                        kernel_review=project.kernel_review, profile=job.profile)
         yield review, root, project, entry
 
 

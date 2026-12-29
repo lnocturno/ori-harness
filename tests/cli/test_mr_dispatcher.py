@@ -1176,12 +1176,14 @@ class DispatcherTest(unittest.TestCase):
                 tick.run(self.db)
 
     def test_autofix_keeps_its_own_executor_and_interruption_instructions(self):
-        item = dict(kind="autofix", id=9, title="AUTOFIX app #17")
+        self.lab.add(17, author=dict(id=1), target_tip="moved")
+        item, = tick.schedule(self.db, self.candidates())["launch"]
         config = dict(project_id="local", review="review permissions", autofix="author permissions")
-        prompt = tick.launch(item, config)["prompt"]
+        launch = tick.launch(item, config)
+        prompt = launch["prompt"]
         self.assertIn("$ori-mr-autofix", prompt)
-        self.assertIn("ori mr dispatcher start 9 --json", prompt)
-        self.assertIn("ori mr dispatcher finish 9 --reason", prompt)
+        self.assertIn(f"ori mr dispatcher start {item['id']} --json", prompt)
+        self.assertIn(f"ori mr dispatcher finish {item['id']} --reason", prompt)
         self.assertIn(", ".join(jobs.WORKER_REASONS), prompt)
         self.assertTrue(prompt.endswith("author permissions"))
         self.assertNotIn("review permissions", prompt)

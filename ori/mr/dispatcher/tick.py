@@ -4,7 +4,9 @@ import json
 import tomllib
 from pathlib import Path
 
+from ori.agents import profiles
 from ori.agents.codex import state, threads
+from ori.common.git import CheckError
 from ori.mr import inventory
 from ori.project import registry
 
@@ -62,7 +64,9 @@ def launch(item, config):
                                   reasons=", ".join(jobs.WORKER_REASONS))
     prompt += "\n\n" + REPORT.format(instructions=config[kind])
     target = dict(type="project", projectId=config["project_id"], environment=dict(type="local"))
-    return dict(prompt=prompt, title=item["title"], thinking="xhigh", target=target)
+    profile = item["profile"]
+    return dict(prompt=prompt, title=item["title"], target=target,
+                model=profile["model"], thinking=profile["effort"])
 
 
 def schedule(db, observed, local=None):
@@ -71,7 +75,16 @@ def schedule(db, observed, local=None):
         db.execute("BEGIN IMMEDIATE")
         turn = db.execute("INSERT INTO rounds DEFAULT VALUES").lastrowid
         result = jobs.reconcile(db, local, turn) if local is not None else None
-        work = queue.schedule(db, plan.evaluate(*observed, ledger=db), turn)
+        try:
+            settings = profiles.load()
+            for kind in PROMPTS:
+                if settings[kind]["effort"] not in queue.DESKTOP_EFFORTS:
+                    raise CheckError(f"unsupported Desktop effort for [{kind}]")
+        except (CheckError, OSError, ValueError) as exc:
+            # Commit recovery even if no new worker can be launched this round.
+            work = queue.schedule(db, ([], [], set(), [*observed[1], str(exc)]), turn, {})
+        else:
+            work = queue.schedule(db, plan.evaluate(*observed, ledger=db), turn, settings)
         if local is None:
             db.rollback()
             return dict(work, status="INCOMPLETE" if work["errors"] else "PASS")
