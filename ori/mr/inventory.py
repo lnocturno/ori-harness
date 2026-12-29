@@ -20,14 +20,27 @@ ERRORS = (CheckBlocked, CheckError, OSError, ValueError, KeyError, TypeError, sq
 MAX_AGE = 60
 
 
+def observation_times(row, previous, now):
+    """Keep the first observation of each queue input across inventory refreshes."""
+    clocks = {}
+    same = previous and all(row.get(k) == previous.get(k) for k in ("version", "draft", "error"))
+    for name, fields in (("revision", ()), ("discussions", ("discussions",)),
+                         ("dependency", ("ci", "synthetic_ci", "target_tip"))):
+        unchanged = same and all(row.get(k) == previous.get(k) for k in fields)
+        clocks[name] = previous.get("observed_since", {}).get(name, now) if unchanged else now
+    return clocks
+
+
 def fetch(api: InventoryForge, *, everyone, previous=None):
     rows = api.list_open()
     # The listing authenticates the account. Preserve broader coverage only
     # when refreshing that same account and project.
     bases = {}
+    prior = {}
     if previous and previous["scope"] == api.scope:
         everyone = everyone or previous["everyone"]
         for row in previous["requests"]:
+            prior[row["iid"]] = row
             if (version := row.get("version")) and row.get("target_tip"):
                 bases[row["target_tip"], version["head"]] = version["base"]
     requests = [r for r in rows if everyone or r["author"]["id"] == api.user_id]
@@ -56,6 +69,8 @@ def fetch(api: InventoryForge, *, everyone, previous=None):
                     record["warning"] = f"approvals: {error}"
             except ERRORS as error:
                 record["error"] = str(error)
+            record["observed_since"] = observation_times(record, prior.get(record["iid"]),
+                                                         int(observed_at))
             records.append(record)
     return dict(project=api.project, scope=api.scope, user_id=api.user_id, requests=records,
                 everyone=everyone, observed_at=observed_at, updated_at=time.time())
