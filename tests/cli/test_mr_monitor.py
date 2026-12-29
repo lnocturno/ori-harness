@@ -385,6 +385,10 @@ class ReviewNoteTest(unittest.TestCase):
     def test_wait_for_sibling_before_announcing_a_retry(self):
         passes = dict(required=["threads", "series"], paths=["a"], thread_ids=["t"],
                       results={}, interruptions=dict(series=1))
+        self.assertIsNone(Messages("en").review_note(
+            version(21), "old", passes=passes, published=set(), threads={"t": "root"},
+            pending=dict(threads="running", series="retry"), automatic=True,
+        ))
         note = Messages("en").review_note(
             version(21), "old", passes=passes, published={"t"}, threads={"t": "root"},
             pending=dict(threads="running", series="retry"), automatic=True,
@@ -2702,6 +2706,25 @@ class InventoryTest(unittest.TestCase):
         changed = self.monitor.show(1)
         self.assertEqual(changed["action"], "follow_up")
         self.assertIsNone(changed["discussions"][0]["verdict"])
+
+    def test_signed_root_affects_the_report_without_granting_write_access(self):
+        signed = dict(id="external", status="open",
+                      notes=[note(1, 1, body="Finding\n\n— LLM Codex · `model`")])
+        item = self.api.add(1, discussions=[signed])
+        self.assertEqual(self.finish()["outcome"], "findings")
+        self.assertEqual(item["discussions"], [signed])
+        self.assertFalse(self.monitor.show(1)["discussions"][0]["agent_created"])
+        self.assertEqual(queue_view(self.monitor)["state"], "findings")
+        signed["status"] = "resolved"
+        self.assertEqual(self.finish("follow_up")["outcome"], "clean")
+        report = item["discussions"][-1]
+        report["status"] = "open"
+        report["notes"].append(note(8, 2, body="Thanks"))
+        self.assertEqual(queue_view(self.monitor)["state"], "clean")
+        signed["status"] = "open"
+        self.assertEqual(self.finish("follow_up")["outcome"], "findings")
+        self.assertIn("⚪ Устарело", report["notes"][0]["body"])
+        self.assertEqual(queue_view(self.monitor)["open"], 1)
 
     def test_follow_up_only_for_changes_in_registered_agent_threads(self):
         ours = {"id": "ours", "status": "open", "notes": [note(1, 1)]}

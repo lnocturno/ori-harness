@@ -554,6 +554,15 @@ class StatusOrderTest(unittest.TestCase):
         row["agent"]["open"] = 0
         self.assertEqual(mr_status.next_step(row), "merge")
 
+    def test_findings_count_has_one_dot_and_its_own_summary_bucket(self):
+        row = self.row(1, "findings", approved=True)
+        row["agent"]["open"] = 3
+        cell = mr_table.agent_cell(row["agent"], 0).render().plain
+        self.assertEqual(" ".join(cell.split()), "● Findings 3")
+        group = self.group("app", row, self.row(2, "clean"), self.row(3, "partial"))
+        self.assertEqual(mr_table.review_counts([group]).plain,
+                         "Clean 1 · Findings 1 · Partial 1 · Total 3")
+
     def test_review_totals_color_each_number_independently(self):
         self.assertEqual(mr_table.review_totals(0, 0).plain, "—")
         for failed, done, left, right in [
