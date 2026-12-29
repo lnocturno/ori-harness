@@ -48,8 +48,8 @@ def check_report(
             filters["compatible"] = lambda path, manifest: (
                 matches(path, manifest) and same_run_settings(pinned, manifest)
             )
-            result = lookup(repository, history, head, required, additional_parent=folder.parent,
-                            **filters)
+            filters["additional_parent"] = folder.parent
+            result = lookup(repository, history, head, required, **filters)
             # Verify a different explicitly supplied report too. In the common
             # case the latest receipt already covered every pinned artifact.
             if (result and result["status"] == "PASS"
