@@ -67,6 +67,20 @@ class HarnessProject(unittest.TestCase):
             "--base", self.base, "--head", head, status=status,
         )
 
+    def test_verify_uses_the_named_primary_or_selected_worktree(self):
+        task = self.task("topic")
+        (task / "change").write_text("committed")
+        head = self.commit(task)
+        args = ("snapshot", "verify", "--base", self.base, "--head")
+        primary = self.ori(*args, self.base, "--allow-empty", "--project", "ori-harness", cwd=task)
+        linked = self.ori(*args, head, "--repo", task, cwd=self.home)
+        self.assertEqual((primary["head"], linked["head"]), (self.base, head))
+        report = ("report", "verify", "--project", "ori-harness", "--head", head)
+        missing = self.ori(*report, cwd=self.home, status=1)
+        self.assertIn("no matching check report", missing["errors"][0])
+        moved = self.ori(*report, "--branch", "main", cwd=self.home, status=1)
+        self.assertIn("local branch moved", moved["errors"][0])
+
     def test_monitor_policy_is_clone_specific_and_independent_of_autofix(self):
         config = self.home / "config/ori-harness/config.toml"
         config.parent.mkdir(parents=True, exist_ok=True)

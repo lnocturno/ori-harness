@@ -2,7 +2,7 @@
 
 import unittest
 
-from ori.cli import parse_args
+from ori.cli import execute, parse_args
 from ori.common.git import CheckError
 from ori.ui.console import console, text
 from ori.ui.table import grid
@@ -37,6 +37,31 @@ class Commands(unittest.TestCase):
             for mode in ([], ["plan"]):
                 with self.subTest(command=command, mode=mode), self.assertRaises(CheckError):
                     parse_args([command, *mode, "--project", "demo", "--repo", "."])
+
+    def test_checkout_selection_is_exclusive_across_workflows(self):
+        for command in (
+            "report verify --head sha", "snapshot restore report --worktree task",
+            "branch deliver --worktree task --base a --head b --branch topic",
+            "mr review show 3", "mr monitor next", "mr publish prepare --source topic",
+            "delegate run", "audit plan --prompt question", "audit run --prompt question",
+        ):
+            with self.subTest(command=command):
+                args = command.split()
+                self.assertEqual(parse_args([*args, "--project", "app"]).project, "app")
+                self.assertEqual(str(parse_args([*args, "--repo", "tree"]).repo), "tree")
+                with self.assertRaises(CheckError):
+                    parse_args([*args, "--project", "app", "--repo", "tree"])
+
+    def test_ambiguous_or_removed_sources_are_rejected(self):
+        for command in (
+            "delegate run --no-repo --project app", "mr monitor next --all --project app",
+            "mr review show 3 --repository tree", "report verify --project app",
+            "audit register app tree", "audit projects",
+        ):
+            with self.subTest(command=command), self.assertRaises(CheckError):
+                parse_args(command.split())
+        result = execute(parse_args(["mr", "publish", "prepare", "--project", "app"]))
+        self.assertIn("--source", result["errors"][0])
 
     def test_only_config_selects_project_settings(self):
         for action in (["list"], ["show", "app"], ["config", "--git"]):
