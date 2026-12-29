@@ -202,22 +202,25 @@ class ReviewNoteTest(unittest.TestCase):
 
         def render(pending):
             return MESSAGES.review_note(pinned, None, passes=passes, published=3,
-                                        outstanding=3, pending=pending).splitlines()
+                                        threads=dict(a="one", b="two", c="three"),
+                                        pending=pending).splitlines()
 
         expected = [
             "| Основное ревью | 🟡 Продолжается |",
             "|---|---|",
             "| Ревизия | `a5032815f` · база <code>develop</code> (`e97110d83`) |",
-            "| Первый проход | ✅ Code · ✅ Tests · ❌ Kernel · 4/4 файлов |",
-            "| Series | 🔄 Ожидает повтора |",
-            "| Замечания | 3 новых · 3 открытых |",
+            "| Первый проход | ✅ Code · ✅ Tests · ❌ Kernel |",
+            "| Series | 🔄 Запланирован автоповтор |",
+            "| Замечания | 3 новых · Открыто 3 · [1](one) [2](two) [3](three) |",
             "",
             "— LLM Codex · `model-v1`",
         ]
         self.assertEqual(render(["series"]), expected)
         passes["results"]["series"] = dict(coverage={"reviewed": files}, models=["model-v2"])
-        expected[0] = "| Основное ревью | 🟠 Завершено без Kernel |"
-        expected[4] = "| Series | ✅ Проверено 4 из 4 файлов |"
+        expected[0] = "| Основное ревью | 🟠 Завершено частично |"
+        expected[4] = "| Series | ✅ Серия проверена |"
+        expected.insert(6, "| Итог | Автоматическое ревью завершено. Нужна ручная "
+                           "проверка (Kernel). |")
         expected[-1] += " · `model-v2`"
         self.assertEqual(render([]), expected)
 
@@ -230,14 +233,15 @@ class ReviewNoteTest(unittest.TestCase):
                 "c": dict(status="withdrawn"), "d": dict(status="partial"),
             }, models=["model-v3"])},
         )
-        note = MESSAGES.review_note(version(21), "old", passes=passes, published=0, outstanding=1)
+        note = MESSAGES.review_note(version(21), "old", passes=passes, published=0,
+                                    threads=dict(a=None, b=None, c=None, d="open"))
         self.assertEqual(note.splitlines(), [
-            "| Повторное ревью | 🟠 Завершено без Delta |",
+            "| Повторное ревью | 🟠 Завершено частично |",
             "|---|---|",
             "| Ревизия | `old` → `b` · база <code>develop</code> (`a`) |",
-            "| Threads | ✅ Подтверждено 2 исправления · 1 замечание актуально · Отозвано 1 |",
-            "| Delta | ❌ Прервана · 0/1 файл |",
-            "| Замечания | 0 новых · 1 открыто |",
+            "| Threads | ✅ Закрыто 3 · [Осталось 1](open) |",
+            "| Delta | ❌ Проверка прервана |",
+            "| Итог | Автоповтора не будет. Проверьте изменения вручную. |",
             "",
             "— LLM Codex · `model-v3`",
         ])
@@ -249,21 +253,22 @@ class ReviewNoteTest(unittest.TestCase):
 
         def render(pending):
             return messages.review_note(version(21), "old", passes=passes, published=1,
-                                        outstanding=3, pending=pending)
+                                        threads=dict(a="one", b="two", c="three"),
+                                        pending=pending)
 
         progress = render(["threads", "delta"])
-        self.assertIn("| Threads | 🔄 Retry pending (3/4) · 2 unverified |", progress)
+        self.assertIn("| Threads | 🔄 Automatic retry scheduled (3/4) |", progress)
         passes["interruptions"]["threads"] = 4
         final = render([])
-        self.assertIn("| Follow-up review | 🟠 Completed without Threads, Delta |", final)
-        self.assertIn("| Threads | ❌ Attempt limit reached (4/4) · 2 unverified |", final)
-        self.assertIn("| Delta | ❌ Interrupted · 0/2 files |", final)
+        self.assertIn("| Follow-up review | 🟠 Partially completed |", final)
+        self.assertIn("| Threads | ❌ Fixes not verified (4/4) |", final)
+        self.assertIn("| Delta | ❌ Check interrupted |", final)
         self.assertTrue(final.endswith("— LLM Codex"))
 
     def test_empty_diff_with_markdown_in_target_keeps_two_columns(self):
         pinned = version(21, target="topic|a`b")
         passes = dict(paths=[], required=[], results={})
-        note = MESSAGES.review_note(pinned, None, passes=passes, published=0, outstanding=0)
+        note = MESSAGES.review_note(pinned, None, passes=passes, published=0, threads={})
         self.assertIn("<code>topic&#124;a&#96;b</code>", note)
         self.assertEqual([line.count("|") for line in note.splitlines() if line], [3, 3, 3, 3, 0])
 
@@ -544,7 +549,7 @@ class InventoryTest(unittest.TestCase):
             self.monitor.complete(1, 21, token, snap["threads_at"], keep_open=["outdated"])
         self.monitor.complete(1, 21, token, snap["threads_at"], keep_open=["same"])
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("✅ Подтверждено 1 исправление · 1 замечание актуально", body)
+        self.assertIn("✅ Осталось 2 · [1](mr/1#note_2) [2](mr/1#note_1)", body)
         self.assertEqual(self.monitor.state.checkpoint(1)["version"]["id"], 21)
         self.assertFalse(self.summary()["review_needed"])
         rows[0]["notes"].append(note(4, 2, body="What about retries?"))
@@ -1646,10 +1651,11 @@ class InventoryTest(unittest.TestCase):
         )
         expected = [dict(role="kernel", path="replica.c", reason="no kernel tree")]
         self.assertEqual(mr_passes.coverage_summary(passes)["first_round_covered_skips"], expected)
-        body = MESSAGES.review_note(version(20), None, passes=passes, published=0, outstanding=0)
+        body = MESSAGES.review_note(version(20), None, passes=passes, published=0, threads={})
         self.assertNotIn("replica.c", body)
         self.assertNotIn("no kernel tree", body)
-        self.assertIn("| Первый проход | ✅ Code · ✅ Tests · ✅ Kernel · 1/1 файл |", body)
+        self.assertIn("| Первый проход | ✅ Code · ✅ Tests · ⚠️ Kernel · "
+                      "Есть пропущенные файлы |", body)
         with patch("ori.mr.review.passes.changed_files", return_value=[]):
             inventory = mr_passes.incremental_inventory(
                 "repo", dict(version=version(20), passes=passes), version(21)
@@ -1697,10 +1703,11 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(report["series_coverage"]["reviewed"], 2)
             self.assertEqual(report["first_round_coverage"]["reviewed"], 0)
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Первый проход | ✅ Code · ✅ Tests · ✅ Kernel · 0/2 файлов |", body)
+        self.assertIn("| Первый проход | ⚠️ Code · ⚠️ Tests · ⚠️ Kernel · "
+                      "Есть пропущенные файлы |", body)
         self.assertNotIn("notes.md", body)
         self.assertNotIn("unavailable", body)
-        self.assertIn("| Series | ✅ Проверено 2 из 2 файлов |", body)
+        self.assertIn("| Series | ✅ Серия проверена |", body)
 
         item["version"] = version(21, head="amended")
         token = self.monitor.claim(1, 21)["token"]
@@ -1758,8 +1765,8 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(result["file_coverage"]["unreviewed"], {"notes.md": "binary"})
         self.assertEqual(self.monitor.show(1)["file_coverage"], result["file_coverage"])
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Первый проход | ✅ Code · ✅ Tests · 1/2 файлов |", body)
-        self.assertIn("| Series | ✅ Проверено 0 из 2 файлов |", body)
+        self.assertIn("| Первый проход | ✅ Code · ✅ Tests |", body)
+        self.assertIn("| Series | ⚠️ Часть файлов пропущена |", body)
         self.assertEqual(result["series_coverage"]["unreviewed"]["replica.c"], "source unavailable")
         self.assertNotIn("notes.md", body)
         self.assertNotIn("binary", body)
@@ -1784,7 +1791,7 @@ class InventoryTest(unittest.TestCase):
                                    coverage={"reviewed": [], "skipped": {"notes.md": "binary"}})
         self.monitor.complete(1, 21, token, self.monitor.show(1, token)["threads_at"])
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Delta | ✅ Проверено 0 из 1 файла |", body)
+        self.assertIn("| Delta | ⚠️ Часть файлов пропущена |", body)
         self.assertNotIn("notes.md", body)
 
         item["version"] = version(22, head="updated")
