@@ -19,8 +19,8 @@ Install Rich with your package manager or install [requirements.txt](../requirem
 in the Python environment used by `ori`. Host and MR tables, project diagnostics,
 journal listings and text plans use this environment. Use `NO_COLOR=1` to disable
 colors. Supported terminals retain clickable links. Redirected output contains
-plain text without terminal controls. Use `--json` for structured command results
-or `--format json` for plans.
+plain text without terminal controls. Use `--json` for structured results,
+including plans.
 
 ## Choose an agent
 
@@ -218,18 +218,25 @@ Select a name for one primary checkout, or use `.` to inspect the binding
 and files of the current worktree independently of the registry.
 The checks stay local. They do not run lint, test logins or contact hosts.
 
-Read each column as ready (✓), blocked (✗), unknown (?) or unsupported (—).
-The summary counts projects. Ready means the local requirements passed.
-A problem can affect the installation alone, such as a missing optional
-skill. The table below the matrix identifies affected workflows. For example, a missing host configuration
+The installation section covers the command, runtime, shared skills,
+pinned submodules and any required reviewer or host configuration.
+A missing or mismatched pin fails the installation check.
+
+The project table checks the checkout and adapter, guides, lint configuration,
+forge tools, project skills and automation settings. Read the marks as
+ready (✓), blocked (✗), unknown (?) or unchecked (—). The summary counts
+projects with their required shared dependencies. A missing optional
+skill can affect only the installation. The problems table identifies the
+affected workflows. For example, a missing host configuration
 blocks `check`, `merge` and `publish` where supported. You can still use
 `dev`. See [host configuration](ORI_CHECK.md#install-on-the-workstation).
 Add `--extended` for installation paths, tool versions, skill counts and a
 comparison of the installed submodules with the gitlinks in HEAD.
-The comparison is informational. Use `ori project show NAME` for configured
+Use `ori project show NAME` for configured
 lint and adapter paths and `ori project skills NAME` to identify broken links.
 
-With `--json`, read `projects.NAME.readiness` for the state of each supported
+With `--json`, read `installation` and `projects.NAME.checks` for component
+results, `issues` for installation problems, `projects.NAME.readiness` for the state of each supported
 workflow and `projects.NAME.issues` for each requirement, detail, state and
 affected workflows. A confirmed problem returns `FAIL` (1). An incomplete
 inspection returns `INCOMPLETE` (2) and retains the other results.

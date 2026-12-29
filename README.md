@@ -40,9 +40,11 @@ account or external adapter.
 
 Use `ori --help` to explore [local commands](doc/AGENT_WORKFLOW.md#local-workflow-commands).
 Run [`ori project list`](doc/CONFIGURATION.md#local-project-registry) for paths
-and automation settings, `ori project status` for Git state and `ori project show NAME`
-for one registration. Browse `ori project skills` or compare local readiness
+and automation settings, `ori project list --git` for Git state and `ori project show NAME`
+for the configured checks. Browse `ori project skills` or compare local readiness
 with [`ori project doctor`](doc/INSTALLATION.md#check-the-local-setup).
+Use [`ori host stats --runs`](doc/ORI_CHECK.md#compare-runs-over-time) for
+check history and [`ori storage`](doc/DATA.md#local-files) for disk usage.
 Each command accepts `--json`.
 
 Open this checkout in your coding agent. Codex is the primary client

@@ -102,6 +102,14 @@ The clone stores local series rewrite records under `ori-series/` in its
 Git common directory. Each record contains the base, original and final
 commit IDs and their shared tree ID. Reports keep their original paths.
 
+Run `ori storage` to locate managed stores and measure allocated disk space.
+It counts SQLite side files and counts hard links once. It skips symbolic
+links. Report totals include interrupted run folders. **With packs** counts
+runs containing recovery packs, whose size is already included. Use
+`ori storage --project NAME` for one project's reports and `--json` for
+absolute paths and bytes. The command leaves databases closed. It excludes
+custom output paths, backups and unrelated folders.
+
 Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 
 | Path | Contents |
@@ -112,6 +120,8 @@ Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 | `ori-harness/journal/journal.sqlite3` | Findings, evidence, decisions, review references, audit questions and receipts |
 | `ori-harness/audit/runs/` | Audit, assessment and repair plans, reports and unfinished workspaces |
 | `ori-mr-monitor/` | `reviews.sqlite3`, locks, assignments and publication receipts |
+| `ori-mr-monitor/queue.sqlite3` | Dispatcher tasks and their outcomes |
+| `ori-mr-monitor/reviews.sqlite3.inventory/cache.sqlite3` | Cached forge observations |
 | `ori-check/PROJECT/SHA/` | Project check reports, logs and possible source packs for recovery |
 | `ori-osak/PROJECT/SHA/` | Analyzer reports and invocation archives |
 

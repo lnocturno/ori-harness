@@ -146,8 +146,9 @@ Binding leaves both automatic workflows off. Run `ori project` for examples.
 | Question | Command |
 | --- | --- |
 | Where are my checkouts and which jobs are enabled? | `ori project list` |
-| Which branches have local changes or diverge from their upstream? | `ori project status` |
+| Which branches have local changes or diverge from their upstream? | `ori project list --git` |
 | What does this adapter support and how is it configured? | `ori project show [NAME]` |
+| What would a full check run on HEAD? | [`ori check plan --project NAME --ref HEAD --extended`](ORI_CHECK.md#run-your-first-check) |
 | Which skills can I use? | `ori project skills [NAME]` |
 | Which local prerequisites are missing? | [`ori project doctor`](INSTALLATION.md#check-the-local-setup) |
 
@@ -157,18 +158,19 @@ use `~` for the home directory. Add `--json` for absolute paths, full
 revisions and machine-readable settings. An unavailable checkout leaves
 other rows visible and returns `INCOMPLETE`.
 
-`list` takes the forge from the adapter. `show` also shows the host and path
+`list` groups adapters by source and reads the forge from each adapter. `show` also shows the host and path
 of a recognized origin. The automation columns show the configured policy.
 A dash indicates an unsupported operation. Doctor reports unsupported grants.
 
-`status` compares the current HEAD with locally stored upstream refs
+`list --git` compares the current HEAD with locally stored upstream refs
 without fetching. Changed counts tracked paths, including staged changes.
 Worktrees includes the primary checkout.
 
 `skills` lists public harness skills and those declared by registered
 adapters. Supply a project name to filter shared skills by capability.
 Names link to the skill instructions. Missing links and invalid targets
-are visible even when the skill cannot be invoked.
+are visible even when the skill cannot be invoked. Use `--extended` to see
+all installed links and their expected sources.
 
 Use `ori-harness/config.toml` for explicit locations and queue policy.
 This example assumes you have already bound a review-capable project
