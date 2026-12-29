@@ -278,7 +278,12 @@ the same order. Status transitions leave rows in place during `--watch`.
 The last dispatch timestamp and result describe the whole round. The
 summary counts each visible request once and omits empty categories.
 The dispatch result describes scheduling. Individual attempts may still
-fail. Open findings counts outstanding agent threads across visible requests.
+fail. **Review slots** shows occupied dispatcher review slots and the
+configured maximum across all projects, even with `--project`. A reservation
+counts from scheduling until the dispatcher releases it. Manual reviews
+and Autofix use no review slots. JSON exposes `active_reviews` and
+`limits.review`. **Open findings** totals outstanding agent threads across
+visible requests.
 
 - **Status** reports review activity independently of open findings.
   `◷ Pending` awaits launch, including retries. `↻ Running` includes startup.
@@ -298,8 +303,10 @@ fail. Open findings counts outstanding agent threads across visible requests.
   Pending uses the interruption time, queue entry or first observation
   of the revision or discussion. Complete and Partial show time since
   completion.
-- **Open** counts outstanding agent threads. Zero is green, positive
-  counts are yellow and a dash indicates unavailable data.
+- **Open** beside Status counts outstanding agent threads. Zero is green,
+  positive counts are yellow and a dash indicates unavailable data.
+  **Threads** reports the discussion check. A successful check can leave
+  findings open.
 - **Code**, **Tests**, **Kernel**, **Series** and **Threads** show
   a green ✓ for a complete report, an orange ! for gaps, a blue ↻ for a
   confirmed live reviewer, · for a pending report and — for an unassigned
