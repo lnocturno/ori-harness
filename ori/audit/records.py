@@ -65,8 +65,11 @@ def import_observations(db, plan, assignment, actor, data):
             for m in journal.matching(db, item)
         ):
             continue
-        journal.observe(db, "audit", plan["base"], item, actor, assignment=assignment,
-                        checkpoint=item["checkpoint"])
+        attempt = item["attempt"]
+        require(db.execute("SELECT 1 FROM attempts WHERE assignment=? AND id=?",
+                           (assignment, attempt)).fetchone(), "unknown audit attempt")
+        journal.observe(db, "audit", plan["base"], item, dict(actor, attempt=attempt),
+                        assignment=assignment, checkpoint=item["checkpoint"])
 
 
 def import_decisions(db, plan, assignment, actor, data):
@@ -127,7 +130,7 @@ def close(db, plan, assignment, actor, closures, current):
     return status
 
 
-def record(plan, batch, slot, data, *, current=True, partial=False):
+def record(plan, batch, slot, data, *, current=True, partial=False, workspace=None):
     """Import evidence and mark its assignment in one writer transaction."""
     task = assignment(plan, slot, batch)
     kind = plan["kind"]
@@ -151,6 +154,23 @@ def record(plan, batch, slot, data, *, current=True, partial=False):
         attempt = db.execute(
             "SELECT id FROM attempts WHERE assignment=? ORDER BY number DESC LIMIT 1", (task.id,)
         ).fetchone()
+        if workspace is not None:
+            # Load the workspace under the writer lock so a concurrent resume
+            # cannot commit a newer attempt between this read and comparison.
+            job = json.loads((workspace / "job.json").read_bytes())
+            task.verify_workspace(workspace, job)
+            task.register(db)
+            history = [row.get("id") for row in job.get("history", [])]
+            recorded = [row[0] for row in db.execute(
+                "SELECT id FROM attempts WHERE assignment=? ORDER BY number", (task.id,)
+            )]
+            require(history and all(map(journal.text, history))
+                    and history[:len(recorded)] == recorded, "stale assignment history")
+            # begin() saves the workspace before sync() appends the new attempt.
+            if (job["status"] == "running" and saved["status"] != "completed"
+                    and len(history) == len(recorded) + 1):
+                return
+            require(history == recorded, "stale assignment history")
         actor = dict(role=task.role, executor=task.executor, model=task.model, effort=task.effort,
                      base=task.base, run=task.run.id, batch=batch, context=task.context,
                      attempt=attempt["id"])
