@@ -38,7 +38,7 @@ def read_turn(path, inode, size, modified):
                     continue
                 msg = event["payload"]
                 if msg["type"] == "task_started":
-                    start, end = msg, None
+                    start, end, tokens = msg, None, {}
                 elif msg["type"] == "token_count":
                     info = msg.get("info")
                     if isinstance(info, dict) and isinstance(info.get("total_token_usage"), dict):
@@ -179,10 +179,10 @@ def dispatched_child(owner, agent, task_name, *, verify=False):
     return matches[0][0]
 
 
-def reviewer_turn(owner, agent):
+def _reviewer(owner, agent):
     """Require one exact child under the coordinator that issued the assignment."""
     if not owner:
-        return None
+        return None, None
     try:
         with state.reader() as db:
             if agent is None:
@@ -196,12 +196,34 @@ def reviewer_turn(owner, agent):
                 """, (owner, agent, agent))
             matches = rows.fetchmany(2)
         if len(matches) == 1:
-            return turn_evidence(matches[0][0])
+            path = matches[0][0]
+            return path, turn_evidence(path)
     except (OSError, sqlite3.Error, KeyError, TypeError, ValueError, AttributeError):
-        return None
+        pass
+    return None, None
+
+
+def reviewer_turn(owner, agent):
+    return _reviewer(owner, agent)[1]
+
+
+def reviewer_evidence(agent=None):
+    """Use only the current chat or a completed child of this coordinator."""
+    return turn_usage(threads.current_thread(), agent)
+
+
+def turn_usage(owner, agent):
+    path, turn = _reviewer(owner, agent)
+    if not turn or turn[0] != ("completed" if agent is not None else "running"):
+        return {}
+    usage = dict(model=turn[1]) if turn[1] else {}
+    if agent and (last := last_turn(path)) and last["outcome"] == "idle":
+        usage["execution_seconds"] = last["seconds"]
+        counts = {k: v for k, v in last.items() if k.endswith("_tokens")}
+        if counts:
+            usage["tokens"] = counts
+    return usage
 
 
 def reviewer_model(agent=None):
-    turn = reviewer_turn(threads.current_thread(), agent)
-    if turn and turn[0] == ("completed" if agent is not None else "running"):
-        return turn[1]
+    return reviewer_evidence(agent).get("model")

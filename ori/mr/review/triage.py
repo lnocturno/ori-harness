@@ -139,17 +139,22 @@ def checkpoints(folder, task, saved, complete):
     return [row for row in rows if not row["duplicate_of"] or row["duplicate_of"] in confirmed]
 
 
-def issued_model(task, agent=None):
+def issued_usage(task, agent=None):
     """Use the issuing coordinator even if another shell records the result."""
+    usage = runs.turn_usage(task["coordinator"], agent) if agent else {}
     expected = task["dispatch"]["model"]
     prior = task.get("unverified_model")
     if prior and prior != expected:
-        return prior
+        return dict(usage, model=prior)
+    if usage.get("model"):
+        return usage
     path = "/root/" + task["dispatch"]["task_name"]
     turn = runs.reviewer_turn(task["coordinator"], agent or path)
     if agent and agent != path and not (turn and turn[1]):
         turn = runs.reviewer_turn(task["coordinator"], path)
-    return (turn and turn[1]) or prior
+    if model := (turn and turn[1]) or prior:
+        usage["model"] = model
+    return usage
 
 
 def retain_failure(plan, task, error):
@@ -162,13 +167,14 @@ def retain_failure(plan, task, error):
     plan["triage_checkpoint"] = task["assignment"]
 
 
-def collect(review, iid, token, plan, *, agent=None, model=None):
+def collect(review, iid, token, plan, *, agent=None, usage=None):
     """Seal the private grant under the MR lock, retaining partial work on retirement."""
     task = plan["assessor"]
     saved = plan["passes"]
     grant = Path(task["assignment"])
     if agent is None:
-        model = issued_model(task)
+        usage = issued_usage(task)
+    model = usage.get("model")
     try:
         with private.lock(grant.parent):
             # Retirement always seals the grant. An incomplete explicit report can retry.
@@ -222,7 +228,7 @@ def collect(review, iid, token, plan, *, agent=None, model=None):
     if plan.get("checkpoint_errors", {}).get("triage"):
         tasks.retain_errors(review, iid, token, plan)
     runner.finish(review.db, task["attempt"], time.time(), report=report,
-                  usage=dict(agent=agent, model=model))
+                  usage=dict(usage, agent=agent))
     del plan["assessor"]
     history.sample(review, iid, plan)
 
@@ -236,7 +242,8 @@ def record(review, iid, token, attempt, agent):
     saved = plan["passes"]
     task = plan["assessor"]
     agent = agent.strip()
-    model = issued_model(task, agent)
+    usage = issued_usage(task, agent)
+    model = usage.get("model")
     try:
         agent = runs.dispatched_child(task["coordinator"], agent, task["dispatch"]["task_name"],
                                       verify=True)
@@ -257,11 +264,13 @@ def record(review, iid, token, attempt, agent):
         # A later release must never import a known ineligible assessor's checkpoints.
         with review.db:
             private.revoke(Path(plan.pop("assessor")["assignment"]))
-            runner.finish(review.db, attempt, time.time(), usage=dict(agent=agent, model=model))
+            # A reused child has already been charged for the completed turn.
+            failed = {"model": model} if reused else usage
+            runner.finish(review.db, attempt, time.time(), usage=dict(failed, agent=agent))
             review.state.save_plan(iid, token, plan)
         raise ValueError("triage requires an independent agent using the assigned model")
     with review.db:
-        collect(review, iid, token, plan, agent=agent, model=model)
+        collect(review, iid, token, plan, agent=agent, usage=usage)
         if candidates.refresh_duplicates(saved, discussion_evidence(item)):
             history.sample(review, iid, plan)
         review.state.save_plan(iid, token, plan)
