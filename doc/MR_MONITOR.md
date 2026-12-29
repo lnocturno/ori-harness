@@ -114,6 +114,10 @@ poll. A new eligible discussion on the same commit puts a fix back in
 the plan. The earlier `No changes` remains in the attempt history.
 A changed revision waits for review first unless its stack needs a rebase
 or has failing checks. An active review keeps its slot until it finishes.
+After a push, both status views can show the next review before the
+next dispatcher poll. This requires confirmed results for the whole
+Autofix stack and evidence that the worker and its children have stopped.
+Only the dispatcher releases the reservation.
 
 Merge advice requires a complete review, human approval, no open agent or human
 threads, an up-to-date branch, passing reported checks and no outstanding
