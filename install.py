@@ -126,6 +126,14 @@ def main():
             from ori.project.workstation import Workstation
 
             return print_setup(diagnose(root, project, Workstation(bindir)))
+        if project is not None:
+            from ori.project import registry
+
+            primary = registry.main_checkout(root)
+            ref = registry.binding_ref(project.name, primary, project.base_branch)
+            revision = registry.branch_revision(primary, ref)
+            registry.verify_owner(project.name, primary, revision,
+                                  binding_default=project.base_branch)
         links = list(project_links(home, project))
         install_personal(home, bindir)
         install_links(links)

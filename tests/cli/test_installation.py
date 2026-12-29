@@ -164,7 +164,7 @@ class LocalWorkflowTest(unittest.TestCase):
         self.assertEqual(self.ori("project", "config", ".", cwd=self.app)["branch_prefix"], "alice")
         config = self.git("-C", self.app, "config", "--local", "--list")
         self.assertEqual(config.count("harness.project=app"), 1)
-        self.assertTrue((self.home / "state/ori-harness/projects.sqlite3").is_file())
+        self.assertTrue((self.home / "state/ori/registry.sqlite3").is_file())
         self.assertFalse((self.home / "state/ori/audit").exists())
         self.assertEqual(role.read_text(), "custom")
         self.assertEqual(self.git("-C", self.worktree, "status", "--porcelain"), "")
@@ -344,7 +344,7 @@ executables = ["run"]
         # Bind the same manifest outside the harness to a second clone.
         external = directory.rename(self.home / "notes")
         other = self.home / "other"
-        self.git("init", "-q", other)
+        self.git("clone", "-q", sample, other)
         (other / "README.md").touch()
         self.ori("project", "bind", external, cwd=other)
         row = self.ori("project", "doctor", ".", cwd=other, status="FAIL")["projects"]["sample"]

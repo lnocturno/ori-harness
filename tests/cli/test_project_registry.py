@@ -19,8 +19,14 @@ class LocalRegistryTest(unittest.TestCase):
                                      XDG_CONFIG_HOME=str(self.home / "config"),
                                      XDG_STATE_HOME=str(self.home / "state")))
 
+    def checkout(self, name):
+        path = self.home / name
+        git(self.home, "init", "-q", str(path))
+        git(path, "remote", "add", "origin", "https://git.example/team/driver.git")
+        return path
+
     def test_binding_and_monitor_policy_resolve_the_same_project(self):
-        path = self.home / "driver"
+        path = self.checkout("driver")
         project_registry.register("sample-kit", path, "main")
         registered = project_registry.load().projects["sample-kit"]
         self.assertEqual((registered.repository, registered.ref), (path, "main"))
@@ -35,9 +41,10 @@ class LocalRegistryTest(unittest.TestCase):
 
     def test_binding_supplies_the_branch_after_monitor_configuration(self):
         self.config.write_text('[projects.app]\nrepository = "~/app"\nreview = "others"\n')
-        project_registry.register("app", self.home / "other", "main")
+        primary = self.checkout("app")
+        project_registry.register("app", self.checkout("other"), "main")
         self.assertIsNone(project_registry.load().projects["app"].ref)
-        project_registry.register("app", self.home / "app", "develop")
+        project_registry.register("app", primary, "develop")
         project = project_registry.load().projects["app"]
         self.assertEqual(project.ref, "develop")
         self.assertTrue(project.reviews)

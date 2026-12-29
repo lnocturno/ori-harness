@@ -11,7 +11,7 @@ from ori.common.git import CheckBlocked, CheckError, git
 from ori.mr.dispatcher import supports_autofix
 from ori.mr.forge.origin import github_project, origin_url, project_from_origin, publication_origin
 
-from . import inventory
+from . import inventory, registry
 from .installation import ROOT
 from .sources import validate_snapshot
 from .workstation import Workstation
@@ -99,7 +99,9 @@ def registration(root, name, project, entry, row):
     if result.returncode:
         raise CheckBlocked(result.stderr.strip())
     row["revision"] = result.stdout.strip()
-    if not project:
+    if project:
+        registry.verify_owner(name, root, row["revision"])
+    else:
         validate_snapshot(name, root, row["revision"])
 
 

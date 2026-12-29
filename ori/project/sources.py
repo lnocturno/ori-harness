@@ -50,6 +50,7 @@ def project_description(name, repo):
 
 def validate_snapshot(name, repo, revision):
     """Check project markers on the pinned commit, independent of the working tree."""
+    project_registry.verify_owner(name, repo, revision)
     project = project_description(name, repo)
     if project is None:
         return

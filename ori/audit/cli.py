@@ -14,6 +14,7 @@ from ori.agents import execution
 from ori.common.git import CheckBlocked, CheckError, main_checkout
 from ori.common.task_tree import require
 from ori.journal import store as journal
+from ori.project import registry
 from ori.project import selection as checkout_selection
 from ori.project import sources as projects
 
@@ -222,6 +223,10 @@ def dispatch(repo, args, stdin):
             if args.full:
                 return {k: v for k, v in plan.items() if k != "request"}
             return preview(plan)
+        if args.kind == "audit":
+            with registry.writable() as db:
+                registry.check_owner(db, args.project, main_checkout(repo), plan["base"],
+                                     claim=True)
         identity = uuid.uuid4().hex[:12]
         if args.kind == "fix":
             repair.branches(repos, plan, identity, args.branch)
