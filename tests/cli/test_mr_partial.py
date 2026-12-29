@@ -1,7 +1,9 @@
 """Private observations, publication recovery and completion across review workers."""
 
+import fcntl
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -679,7 +681,9 @@ class PartialReview(unittest.TestCase):
         self.verify_carried_gap()
 
     def test_failed_series_finishes_only_with_threads_and_carries_unreviewed_paths(self):
-        self.repeat()
+        series = self.repeat()["series"]
+        broken = series.parent / "observations/broken.json"
+        broken.write_text("{")
         snap = self.review.show(1, self.token)
         root = self.item["discussions"][0]
         tid = root["id"]
@@ -695,9 +699,21 @@ class PartialReview(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "resolve fixed threads"):
             self.complete()
         self.review.update_thread(1, self.token, tid)
-        result = self.complete()
+        publish = publication.publish_status
+
+        def check_diagnostic(*args):
+            diagnostic, = series.parent.parent.glob("*.errors.json")
+            self.assertIn("broken.json", diagnostic.read_text())
+            return publish(*args)
+
+        with patch.object(publication, "publish_status", side_effect=check_diagnostic) as post:
+            result = self.complete()
+        post.assert_called_once()
         self.assertEqual(result["completeness"], "partial")
         self.assertEqual(result["file_coverage"]["reviewed"], 0)
+        self.assertEqual(broken.read_text(), "{")
+        diagnostic, = series.parent.parent.glob("*.errors.json")
+        self.assertIn("broken.json", diagnostic.read_text())
         self.assertFalse(self.review.start(1)["claimed"])
         body = self.item["discussions"][-1]["notes"][0]["body"]
         self.assertIn("| Повторное ревью | 🟠 Завершено частично |", body)
@@ -920,3 +936,189 @@ class PartialReview(unittest.TestCase):
         snap = self.start()
         self.assertEqual(snap["ready_roles"], ["threads"])
         self.assertEqual(snap["first_rounds"], 1)
+
+    def test_controller_imports_once_and_only_the_next_round_sees_peers(self):
+        code, tests = self.access["code"], self.access["tests"]
+        with self.db:
+            self.db.execute("BEGIN EXCLUSIVE")
+            key = self.cli(code, "add", finding=OBSERVATION)["id"]
+            self.assertIsNone(self.db.execute("SELECT 1 FROM review_entries").fetchone())
+        for _ in range(2):
+            self.assertEqual(list(self.review.journal(1)["entries"]), ["R-1"])
+        self.assertEqual(self.cli(tests, "list")["items"], [])
+        self.cli(tests, "assess", "R-1", "rejected", "--reason", "mine", expected=1)
+        self.cli(tests, "close", "F-1", "--reason", "mine", expected=1)
+        self.cli(tests, "show", "R-1", expected=2)
+        self.record("code", key)
+        self.assertFalse(code.exists())
+        self.record("tests")
+        series = self.issue()["series"]
+        entry, = self.cli(series, "show", "R-1")["items"]
+        self.assertEqual(entry["finding"], OBSERVATION)
+
+    def test_release_recovers_intact_peer_when_one_directory_is_missing(self):
+        self.cli(self.access["code"], "add", finding=OBSERVATION)
+        shutil.rmtree(self.access["tests"].parent)
+        released = self.review.release(1, self.token)
+        self.assertTrue(released["released"])
+        self.assertIn("tests", released["checkpoint_errors"])
+        claim = self.start()
+        self.assertFalse(claim["completed_roles"])
+        self.assertEqual(len(claim["pending_candidates"]), 1)
+
+    def test_release_preserves_damaged_path_and_recovers_intact_peer(self):
+        self.cli(self.access["code"], "add", finding=OBSERVATION)
+        path = self.access["tests"].parent
+        shutil.rmtree(path)
+        path.write_text("damaged")
+        released = self.review.release(1, self.token)
+        self.assertIn("tests", released["checkpoint_errors"])
+        claim = self.start()
+        self.assertFalse(claim["completed_roles"])
+        self.assertEqual(len(claim["pending_candidates"]), 1)
+        warning, = claim["review_plan"]["recovery_warnings"]
+        self.assertEqual(warning["role"], "tests")
+        self.assertEqual(path.read_text(), "damaged")
+
+    def test_repeat_with_same_token_keeps_damaged_full_review_checkpoint(self):
+        self.repeat(with_threads=False)
+        self.review.promote_full(1, self.token)
+        self.review.review_passes(1, self.token, scope="standard")
+        code = self.issue()["code"]
+        broken = code.parent / "observations/broken.json"
+        broken.write_text("{")
+        self.review.claim(1, 21, repeat=True, token=self.token)
+        self.review.release(1, self.token)
+        self.assertEqual(broken.read_text(), "{")
+        diagnostic, = code.parent.parent.glob("*.errors.json")
+        self.assertIn("broken.json", diagnostic.read_text())
+
+    def test_promotion_keeps_the_damaged_series_checkpoint(self):
+        series = self.repeat()["series"]
+        broken = series.parent / "observations/broken.json"
+        broken.write_text("{")
+        self.review.promote_full(1, self.token)
+        self.review.release(1, self.token)
+        self.assertEqual(broken.read_text(), "{")
+        diagnostic, = series.parent.parent.glob("*.errors.json")
+        self.assertIn("broken.json", diagnostic.read_text())
+
+    def test_checkpoint_scan_rejects_a_link_and_preserves_a_peer(self):
+        path = self.access["tests"].parent / "observations"
+        path.rmdir()
+        path.symlink_to(self.home)
+        self.cli(self.access["code"], "add", finding=OBSERVATION)
+        released = self.review.release(1, self.token)
+        self.assertIn("tests", released["checkpoint_errors"])
+        self.assertTrue(path.is_symlink())
+        self.assertEqual(len(self.start()["pending_candidates"]), 1)
+
+    def test_regular_file_in_place_of_observations_survives_release(self):
+        path = self.access["tests"].parent / "observations"
+        path.rmdir()
+        path.write_text("damaged")
+        self.cli(self.access["code"], "add", finding=OBSERVATION)
+        released = self.review.release(1, self.token)
+        self.assertIn("tests", released["checkpoint_errors"])
+        self.assertEqual(len(self.start()["pending_candidates"]), 1)
+        self.assertEqual(path.read_text(), "damaged")
+
+    def test_progress_preserves_model_for_an_existing_peer_receipt(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        self.request(self.access["tests"], "add", finding=dict(OBSERVATION, cause="peer"))
+        self.confirm()
+        self.assertTrue(publication.publish_ready(self.review, 1, self.token)["note_due"])
+        with patch("ori.mr.review.evidence.runs.reviewer_turn",
+                   return_value=("running", "progress-model")):
+            publication.publish_ready(self.review, 1, self.token)
+        self.confirm("tests-1", dict(finding=dict(priority="low", body="Missing test.")))
+        passes = self.review.state.current_claim(1)[1]["passes"]
+        self.assertEqual(passes["ready"]["models"], ["progress-model"])
+
+    def test_progress_note_keeps_a_peer_receipt_from_refresh(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        self.confirm()
+        self.assertTrue(publication.publish_ready(self.review, 1, self.token)["note_due"])
+        refresh = publication.notes.refresh
+
+        def add_during_refresh(*args):
+            self.request(self.access["tests"], "add", finding=dict(OBSERVATION, cause="peer"))
+            return refresh(*args)
+
+        with patch.object(publication.notes, "refresh", side_effect=add_during_refresh):
+            publication.publish_ready(self.review, 1, self.token)
+        self.assertEqual(self.review.show(1, self.token)["pending_candidates"], ["tests-1"])
+        self.assertTrue(self.review.release(1, self.token)["released"])
+        self.assertEqual(len(self.review.journal(1)["entries"]), 2)
+
+    def test_takeover_retains_checkpoint_diagnostics_separately(self):
+        code = self.access["code"]
+        self.cli(code, "add", finding=OBSERVATION)
+        broken = code.parent / "observations/broken.json"
+        broken.write_text("{")
+        with self.db:
+            self.db.execute("UPDATE claims SET expires=0")
+        claim = self.start()
+        self.assertEqual(len(claim["pending_candidates"]), 1)
+        plan = claim["review_plan"]
+        self.assertNotIn("checkpoint_errors", plan)
+        warning, = plan["recovery_warnings"]
+        self.assertEqual(warning["assignment"], str(code))
+        self.assertIn("broken.json", warning["errors"][0])
+        self.assertTrue(broken.exists())
+
+    def test_rejected_interruption_never_extends_a_grant_past_the_claim(self):
+        self.record("code")
+        path = self.access["tests"]
+        with patch("time.time", return_value=json.loads(path.read_text())["expires"] - 5):
+            with self.assertRaisesRegex(ValueError, "issued reviewer"):
+                self.review.interrupt(1, self.token, "code")
+        expires, _ = self.review.state.current_claim(1)
+        self.assertLessEqual(json.loads(path.read_text())["expires"], expires)
+
+    def test_late_input_checks_the_grant_after_reading(self):
+        from argparse import Namespace
+
+        from ori.investigation import commands
+
+        path = self.access["code"]
+        args = Namespace(action="add", assignment=path)
+
+        def read():
+            fd = os.open(path.parent, os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+            self.review.interrupt(1, self.token, "code")
+            return json.dumps(OBSERVATION)
+
+        with patch("sys.stdin.read", side_effect=read):
+            with self.assertRaisesRegex(ValueError, "inactive"):
+                commands.dispatch(args)
+
+    def test_release_drains_unreported_evidence_and_revokes_access(self):
+        code = self.access["code"]
+        self.cli(code, "add", finding=OBSERVATION)
+        self.assertTrue(self.review.release(1, self.token)["released"])
+        self.cli(code, "list", expected=2)
+        claim = self.start()
+        self.assertEqual(claim["completed_roles"], [])
+        self.assertEqual(claim["pending_candidates"], ["code-1"])
+        fresh = self.issue()
+        self.assertEqual(self.cli(fresh["tests"], "list")["items"], [])
+        self.assertEqual(self.cli(fresh["code"], "list")["items"][0]["id"], "R-1")
+
+    def test_invalid_checkpoint_is_diagnosed_alongside_valid_evidence(self):
+        code = self.access["code"]
+        key = self.cli(code, "add", finding=OBSERVATION)["id"]
+        broken = code.parent / "observations/broken.json"
+        broken.write_text("{")
+        state = self.review.journal(1)
+        self.assertIn("broken.json", state["checkpoint_errors"]["code"][0])
+        self.assertEqual(list(state["entries"]), ["R-1"])
+        with self.assertRaisesRegex(ValueError, "invalid checkpoints"):
+            self.record("code", key)
+        broken.unlink()
+        self.record("code", key)
+        self.assertEqual(list(self.review.journal(1)["entries"]), ["R-1"])
