@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from ori.agents import chats
 from ori.mr import activity, status
+from ori.mr.review.tasks import ROLES
 from ori.ui.console import clean, console, link, text
 from ori.ui.status import STATES, mark
 from ori.ui.table import grid, table
@@ -299,6 +300,17 @@ def review_counts(groups):
     return " · ".join([*labels, f"Total {counts.total()}"])
 
 
+def role_marks(agent):
+    complete = {r["role"]: r["complete"] for r in agent["roles"] if agent.get("current", True)}
+    for role in ROLES:
+        if role not in complete:
+            yield text("—", "muted")
+        elif complete[role]:
+            yield mark("PASSED")
+        else:
+            yield text("·", "warning")
+
+
 def reviews(out, result):
     now, groups = result["observed_at"], result["projects"]
     out.print(text(review_counts(groups), "heading"))
@@ -314,26 +326,27 @@ def reviews(out, result):
             sections.add(len(rows))
         for row in group["merge_requests"]:
             agent = row["agent"]
-            roles = agent["roles"]
-            count = sum(r["complete"] for r in roles)
-            passes = f"{count}/{len(roles)}" if roles else "—"
             state = agent["state"]
             color = labels(row, now)[1]
             name = f"{agent['open']} open" if state == "findings" else title(state)
             reason = agent["last_error"]
             error = text(reason or "—", "warning" if reason else "muted")
-            error.truncate(min(30, max(12, out.width - 80)), overflow="ellipsis")
+            error.truncate(min(30, max(12, out.width - 98)), overflow="ellipsis")
             ref = web_link(text(row["reference"], "link"), row["web_url"])
             author = status.author(row) if row["author"]["id"] != previous else ""
             rows.append((project, author, ref, age(row["created_at"], now), text(name, color),
-                         passes, agent["attempts"] or "—", age(agent["since"], now),
+                         *role_marks(agent), agent["attempts"] or "—", age(agent["since"], now),
                          age(agent["started_at"], now), error))
             project = ""
             previous = row["author"]["id"]
     if rows:
-        out.print(grid(("Project", "Author", "MR", "Age", "Status", "Passes", "Try", "State",
-                        "Run", "Last error"), rows, right=(3, 5, 6, 7, 8), width=out.width,
-                       sections=sections))
+        names = [role.title() for role in ROLES]
+        if out.width < 100:
+            names = [name[:3] for name in names]
+        start = 5 + len(names)
+        out.print(grid(("Project", "Author", "MR", "Age", "Status", *names, "Try", "State",
+                        "Run", "Last error"), rows, right=(3, start, start + 1, start + 2),
+                       width=out.width, sections=sections))
     elif not groups:
         out.print(text("No monitored projects.", "muted"))
     footer(out, groups)
