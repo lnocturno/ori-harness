@@ -184,7 +184,7 @@ def unobserved_publication(history, version, observed_at):
     if (last["result"] == "published" and last["head"] == version["head"]
             and last["sha"] != version["head"] and last["ended"] is not None
             and int(observed_at) <= last["ended"]):
-        return last["sha"]
+        return last
 
 
 def author_phase(row, waiting, history, work, latest):
@@ -197,7 +197,7 @@ def author_phase(row, waiting, history, work, latest):
             previous = next((a for a in reversed(history[parent])
                              if a["id"] == latest["id"]), None)
             if previous and previous["result"] not in ("published", "no_changes"):
-                return phase("waiting", waiting_for=f"{row['reference'][0]}{parent}")
+                return phase("waiting", since=since, waiting_for=f"{row['reference'][0]}{parent}")
             if previous and previous["ended"]:
                 since = previous["ended"]
         return phase("running", since=since)

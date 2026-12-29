@@ -140,12 +140,12 @@ class PersonalStatusTest(unittest.TestCase):
         with patch("ori.mr.inventory.time.time", return_value=200):
             second = fetch(api, everyone=True, previous=first)
         self.assertEqual(second["requests"][0]["observed_since"],
-                         dict(revision=100, discussions=100, dependency=200))
+                         dict(revision=100, discussions=100))
         item["version"] = dict(item["version"], id=21, head="next")
         with patch("ori.mr.inventory.time.time", return_value=300):
             third = fetch(api, everyone=True, previous=second)
         self.assertEqual(third["requests"][0]["observed_since"],
-                         dict(revision=300, discussions=300, dependency=300))
+                         dict(revision=300, discussions=300))
 
     def test_changes_to_registered_discussions_need_follow_up(self):
         self.complete()

@@ -24,8 +24,10 @@ def observation_times(row, previous, now):
     """Keep the first observation of each queue input across inventory refreshes."""
     clocks = {}
     same = previous and all(row.get(k) == previous.get(k) for k in ("version", "draft", "error"))
-    for name, fields in (("revision", ()), ("discussions", ("discussions",)),
-                         ("dependency", ("ci", "synthetic_ci", "target_tip"))):
+    fields_by_clock = {"revision": (), "discussions": ("discussions",)}
+    if not row.get("version") and row.get("target_tip"):
+        fields_by_clock["diff"] = ("target_tip",)
+    for name, fields in fields_by_clock.items():
         unchanged = same and all(row.get(k) == previous.get(k) for k in fields)
         clocks[name] = previous.get("observed_since", {}).get(name, now) if unchanged else now
     return clocks

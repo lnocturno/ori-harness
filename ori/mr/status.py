@@ -49,15 +49,20 @@ def review_phase(item, enabled, last, queued, work):
     reason = item["reason"]
     assignment = item["assignment"]
     result = last.get("result")
+    observed = item.get("observed_since", {})
     if item["draft"]:
         return activity.phase()
     if not item["version"]:
         if item.get("target_tip"):
-            return activity.phase("waiting", waiting_for="diff")
+            return activity.phase("waiting", waiting_for="diff", since=observed.get("diff"))
         return activity.phase("error", last_error="missing_revision")
     if reason == "in_progress":
         if not assignment["current"]:
-            return activity.phase("waiting", waiting_for="release")
+            # A new revision superseded an older claim that still holds the slot.
+            since = observed.get("revision")
+            if since is not None and since < assignment["started_at"]:
+                since = None
+            return activity.phase("waiting", waiting_for="release", since=since)
         worker = assignment["worker"] or ""
         if not last or not worker.startswith(f"dispatcher-{last['id']}@"):
             return activity.phase("running", since=assignment["started_at"])
@@ -65,7 +70,8 @@ def review_phase(item, enabled, last, queued, work):
         if result != "interrupted":
             return activity.phase("running", since=last["created"], last_error=last["reason"])
     elif reason == "syncing":
-        return activity.phase("waiting", waiting_for="sync")
+        since = int(item["checkpoint"].get("reviewed_at", 0)) or None
+        return activity.phase("waiting", waiting_for="sync", since=since)
     elif reason == "reviewed":
         checkpoint = item["checkpoint"]
         since = int(checkpoint.get("reviewed_at", 0))
@@ -83,7 +89,7 @@ def review_phase(item, enabled, last, queued, work):
     if result == "interrupted":
         return activity.phase("pending", since=last["ended"], last_error=last["reason"])
     key = "discussions" if item["action"] == "follow_up" else "revision"
-    since = item.get("observed_since", {}).get(key)
+    since = observed.get(key)
     missing = item.get("missing_agent_threads") and item["action"] == "follow_up"
     return activity.phase("pending", since=queued["since"] if queued else since,
                           last_error="missing_thread" if missing else None)
@@ -106,7 +112,7 @@ def summarize(state, item, entry, data, reference, approved, *,
         review = activity.phase("error", last_error=item["error"])
         reason = "error"
     elif published:
-        review = activity.phase("waiting", waiting_for="sync")
+        review = activity.phase("waiting", waiting_for="sync", since=published["ended"])
         reason = "published"
     else:
         findings, other = open_threads(item, user_id)
@@ -126,7 +132,8 @@ def summarize(state, item, entry, data, reference, approved, *,
     return dict(
         iid=item["iid"], reference=reference,
         title=item["title"], web_url=item["web_url"], author=item["author"], mine=mine,
-        draft=item["draft"], version=version, reviewed_version=reviewed, published_head=published,
+        draft=item["draft"], version=version, reviewed_version=reviewed,
+        published_head=published["sha"] if published else None,
         review=review, approval=dict(approved=approved, open=other),
         rounds=state.reviewed_revisions(item["iid"]),
     )
