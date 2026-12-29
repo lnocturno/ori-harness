@@ -16,7 +16,7 @@ picker in the desktop app or the equivalent invocation in
 | A title and description, or a published request | [Open a merge request or pull request](#open-a-merge-request-or-pull-request) |
 | Draft feedback or published findings | [Review a change](#review-a-change) |
 | Local fixes or replies to agent findings | [Respond to an agent finding](#respond-to-an-agent-finding) |
-| Checked updates during or after review | [Fix stacks autonomously](#fix-stacks-autonomously) |
+| Checked rebases, CI fixes and review follow-up | [Fix stacks autonomously](#fix-stacks-autonomously) |
 | An overview of your open MRs and PRs | [View personal status](MR_MONITOR.md#view-personal-status) |
 | A single answer or an unapplied patch | [Delegate a task](#delegate-a-task) |
 | A persistent set of findings and decisions | [Audit, assess and repair](AUDIT.md) |
@@ -333,11 +333,11 @@ rebase when its merge base differs from its direct target tip, even if
 it merges cleanly.
 
 The assignment includes all your open, non-draft requests in that tree in
-the bound repository. Work can start once a review has begun, including on
-an earlier revision. A registered open agent finding also qualifies. Requests
-with `review_started=false` provide dependency information only. Drafts, forks
-and other authors' branches are outside the assignment.
-The author scope is independent of review scheduling.
+the bound repository. Rebases and CI fixes can start before the first
+review. Each member with work and its descendants have `actionable=true`.
+Update descendants when a parent moves. Other members provide dependency
+information only. Drafts, forks and other authors' branches are outside
+the assignment.
 
 Each entry in `stacks` includes the bound checkout, account and parent-first
 `requests` with their revisions, target tips, initial `needs_rebase` flags,
@@ -362,8 +362,8 @@ the complete workflow. Replace “all registered projects” with specific names
 to narrow the scope.
 
 ```text
-Run one $ori-mr-autofix pass during or after review in all registered
-projects. Decide and apply fixes, objections and deferrals, including journal
+Run one $ori-mr-autofix pass in all registered projects.
+Decide and apply fixes, objections and deferrals, including journal
 entries, replies and deferral resolutions. Fix all project CI failures.
 Rebase outdated branches, resolve conflicts and publish checked updates through
 $ori-mr-publish. I authorize rewriting these existing source branches with
