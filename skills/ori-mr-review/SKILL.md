@@ -12,8 +12,8 @@ or trigger checks locally or elsewhere. Cite existing CI with its matching
 SHA, state and URL. Report what the evidence cannot establish.
 
 Keep tokens, tasks and keys private. Only the coordinator contacts the forge.
-Explicit invocation on a ready request authorizes finding threads and a
-completion report when clear. For generic reviews default to drafts. Honor scheduled limits and
+Explicit invocation on a ready request authorizes threads and one report per
+revision. For generic reviews default to drafts. Honor scheduled limits and
 drafts-only requests. Replies and resolutions each require authorization
 and apply only to agent-owned threads. Never approve, merge or close a request.
 

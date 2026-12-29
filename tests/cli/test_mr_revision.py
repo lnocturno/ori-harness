@@ -326,8 +326,8 @@ class TwoVersionReview(unittest.TestCase):
             saved = monitor("show", "1")["checkpoint"]["passes"]["results"]["threads"]
             self.assertEqual(saved["thread_verdicts"][stale]["status"], "partial")
             self.assertEqual(set(result["outstanding_agent_threads"]), {stale, added["discussion"]})
-            self.assertIsNone(result["completion_note_id"])
-            threads = monitor("show", "1")["discussions"]
+            self.assertIsNotNone(result["completion_note_id"])
+            threads = [d for d in monitor("show", "1")["discussions"] if d["status"] != "comment"]
             self.assertEqual(threads[-1]["notes"][0]["position"], draft["position"])
             self.assertEqual(threads[-1]["notes"][0]["body"].rsplit("\n\n", 1)[0], draft["body"])
             self.assertEqual(
@@ -352,6 +352,6 @@ class TwoVersionReview(unittest.TestCase):
             monitor("resolve", "1", inspected["id"], "--token", follow["token"])
             self.assertIsNotNone(finish(current_id, follow["token"])["completion_note_id"])
             body = monitor("show", "1")["discussions"][-1]["notes"][0]["body"]
-            self.assertIn(f"от `{old[:12]}` до `{head[:12]}`", body)
+            self.assertIn(f"`{old[:9]}` → `{head[:9]}`", body)
             self.assertEqual(body.splitlines()[-3], "— LLM Codex · `model-v2`")
             self.assertFalse(monitor("scan", "--summary")["merge_requests"][0]["review_needed"])

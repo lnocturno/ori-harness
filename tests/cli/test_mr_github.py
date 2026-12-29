@@ -343,18 +343,19 @@ class GitHubReviewTest(unittest.TestCase):
         self.assertEqual((first["root_note"], second["root_note"]), (10, 11))
         done = self.finish()
         self.assertEqual(done["outstanding_agent_threads"], ["t", "t1"])
-        self.assertIsNone(done["completion_note_id"])
-        self.assertEqual([path for path, _ in self.api.writes], ["pulls/1/comments"] * 2)
-        for (_, payload), side in zip(self.api.writes, ("LEFT", "RIGHT"), strict=True):
+        self.assertEqual(done["completion_note_id"], 20)
+        self.assertEqual([path for path, _ in self.api.writes],
+                         ["pulls/1/comments"] * 2 + ["issues/1/comments"])
+        for (_, payload), side in zip(self.api.writes[:2], ("LEFT", "RIGHT"), strict=True):
             self.assertEqual(payload["side"], side)
             self.assertTrue(payload["body"].startswith("**High priority · Issue introduced"))
             self.assertEqual(payload["body"].count("— LLM Codex · `model`"), 1)
 
-    def test_clean_status_waits_for_resolution_and_is_updated_in_place(self):
+    def test_status_counts_open_findings_and_updates_in_place(self):
         self.ready()
         self.publish()
         self.finish()
-        self.assertFalse(self.api.issues)
+        self.assertIn("| Findings | 1 new · 1 open |", self.api.issues[0]["body"])
         self.api.resolved = True
         follow = self.monitor.start(1)
         self.assertEqual(follow["action"], "follow_up")
@@ -363,7 +364,7 @@ class GitHubReviewTest(unittest.TestCase):
         self.ready(repeat=True, model="next")
         self.assertEqual(self.finish()["completion_note_id"], 20)
         self.assertEqual([path for path, _ in self.api.writes], [
-            "pulls/1/comments", "issues/1/comments", "issues/comments/20",
+            "pulls/1/comments", "issues/1/comments", "issues/comments/20", "issues/comments/20",
         ])
         self.assertEqual(len(self.api.issues), 1)
         self.assertIn("— LLM Codex · `next`", self.api.issues[0]["body"])
@@ -400,10 +401,12 @@ class GitHubReviewTest(unittest.TestCase):
         self.token = self.monitor.start(1)["token"]
         receipt = self.publish()
         self.assertEqual(receipt["discussion"], "t")
+        self.api.lose_response = False
         result = self.finish()
-        self.assertIsNone(result["completion_note_id"])
+        self.assertEqual(result["completion_note_id"], 20)
         self.assertEqual(result["outstanding_agent_threads"], ["t"])
-        [(path, comment)] = self.api.writes
+        [(path, comment), (summary, _)] = self.api.writes
+        self.assertEqual(summary, "issues/1/comments")
         self.assertEqual((path, comment["commit_id"]), ("pulls/1/comments", "head"))
         self.assertEqual((comment["path"], comment["side"], comment["line"]), ("new.c", "LEFT", 1))
         self.assertIn("— LLM Codex · `model`", comment["body"])
@@ -416,11 +419,11 @@ class GitHubReviewTest(unittest.TestCase):
         self.assertEqual(self.finish()["completion_note_id"], 20)
         [(path, payload)] = self.api.writes
         self.assertEqual(path, "issues/1/comments")
-        self.assertIn("commit `head` (base `base`", payload["body"])
+        self.assertIn("| Revision | `head` · base <code>master</code> (`base`) |", payload["body"])
         self.assertNotIn(self.version, payload["body"])
-        self.assertIn("The first pass covered 1 of 1 files.", payload["body"])
-        self.assertIn("The second pass covered 1 of 1 files.", payload["body"])
-        self.assertIn("No agent findings remain open", payload["body"])
+        self.assertIn("| First pass | ✅ Code · ✅ Tests · 1/1 file |", payload["body"])
+        self.assertIn("| Series | ✅ Reviewed 1 of 1 file |", payload["body"])
+        self.assertIn("| Findings | 0 new · 0 open |", payload["body"])
         self.assertEqual(self.monitor.show(1)["reason"], "reviewed")
 
     def test_unmatched_quote_opens_a_file_thread(self):
@@ -434,8 +437,8 @@ class GitHubReviewTest(unittest.TestCase):
         self.assertNotIn("line", payload)
         self.assertNotIn("side", payload)
         self.assertIn("Location — <code>old.c</code>", payload["body"])
-        self.assertIsNone(self.finish()["completion_note_id"])
-        self.assertFalse(self.api.issues)
+        self.assertEqual(self.finish()["completion_note_id"], 20)
+        self.assertIn("| Findings | 1 new · 1 open |", self.api.issues[0]["body"])
 
     def test_missing_clean_status_schedules_follow_up(self):
         self.ready()

@@ -65,6 +65,10 @@ else:
             result = note
         else:
             sys.exit(f"Unknown fixture POST: {path}")
+    elif args.method == "PUT" and path.startswith(mr + "/notes/"):
+        target = int(path.split("/")[-1])
+        result = next(n for d in discussions for n in d["notes"] if n["id"] == target)
+        result["body"] = data["body"]
     elif args.method == "PUT" and path.startswith(mr + "/discussions/"):
         result = next(d for d in discussions if d["id"] == path.split("/")[-1])
         for note in result["notes"]:
