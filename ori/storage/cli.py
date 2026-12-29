@@ -1,50 +1,46 @@
-"""Measure current local state without opening or creating any stores."""
+"""Measure managed disk space without opening databases or reading reports."""
 
 import stat
+from collections import defaultdict
 
 from ori.check.history import report_root, report_runs
+from ori.common.git import CheckError
 from ori.delegate.jobs import job_root
 from ori.journal import database
 from ori.mr.dispatcher import store as dispatcher
 from ori.project import registry
 from ori.storage import paths
 
+STATE = ("journal", "runs", "check", "osak")
+CATEGORIES = (*STATE, "cache")
+
 
 def add_commands(group):
     group.add_argument("--json", action="store_true", help="print a machine-readable result")
-    group.add_argument("--project", help="limit project storage to one project")
+    group.add_argument("--project", help="measure only this project, excluding shared storage")
+    group.add_argument("--paths", action="store_true", help="show measured files and directories")
     group.set_defaults(handler=inspect, view="ori.storage.table.display")
 
 
-def shared_stores():
-    yield "Databases", "Projects", registry.state_file()
-    yield "Databases", "Dispatcher", dispatcher.path()
-    yield "Workspaces", "Delegation", job_root()
-    yield "Workspaces", "MR locks", paths.state() / "mr-locks"
+def stores(folder, cached):
+    if cached:
+        yield "cache", paths.inventory(folder.name)
+        return
+    yield "journal", database.path(folder.name)
+    for name in ("runs", "review-tasks"):
+        yield "runs", folder / name
+    yield "check", report_root(folder.name, False)
+    yield "osak", report_root(folder.name, True)
 
 
-def stores(project):
-    if project is None:
-        yield from shared_stores()
-    for folder in paths.projects(project):
-        file = database.path(folder.name)
-        if not file.is_symlink() and file.is_file():
-            yield "Databases", f"Journal ({folder.name})", file
-    for folder in paths.projects(project):
-        for name, label in (("runs", "Runs"), ("review-tasks", "Review tasks")):
-            directory = folder / name
-            if not directory.is_symlink() and directory.is_dir():
-                yield "Workspaces", f"{label} ({folder.name})", directory
-    for folder in paths.projects(project, cached=True):
-        yield "Cache", f"MR inventory ({folder.name})", paths.inventory(folder.name)
-
-
-def allocated(path, seen):
+def allocated(path, seen, *, expected=None):
     """Count allocated blocks once, including directories but never following links."""
     try:
         info = path.lstat()
     except FileNotFoundError:
-        return 0
+        return None if expected else 0
+    if expected and not expected(info.st_mode):
+        return None
     if stat.S_ISLNK(info.st_mode):
         return 0
     if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
@@ -58,47 +54,90 @@ def allocated(path, seen):
     return size
 
 
+def measure(kind, path, seen):
+    """Omit absent stores. Only managed run directories belong to a report total."""
+    if kind in ("check", "osak"):
+        size = None
+        for run in report_runs(path):
+            size = (size or 0) + allocated(run, seen)
+        return size
+    expected = stat.S_ISDIR if kind in ("runs", "delegate", "mr-locks") else stat.S_ISREG
+    return allocated(path, seen, expected=expected)
+
+
+def total(items, kind=None):
+    sizes = [item["bytes"] for item in items if kind is None or item["kind"] == kind]
+    return None if None in sizes else sum(sizes)
+
+
 def inspect(args):
-    rows, reports, errors = [], [], []
-    seen = set()
+    if args.project is not None and not paths.PROJECT.fullmatch(args.project):
+        raise CheckError(f"invalid project name: {args.project!r}")
+    seen, errors = set(), []
+    projects = defaultdict(list)
+    shared = []
 
-    def measure(path):
+    def record(items, kind, path):
+        suffixes = ("", "-wal", "-shm", "-journal") if path.suffix == ".sqlite3" else ("",)
+        for suffix in suffixes:
+            target = path.with_name(path.name + suffix)
+            try:
+                size = measure(kind, target, seen)
+                if size is None:
+                    continue
+            except OSError as error:
+                errors.append(str(error))
+                size = None
+            items.append(dict(kind=kind, path=str(target), bytes=size))
+
+    if args.project is None:
         try:
-            return allocated(path, seen)
+            if paths.directory(paths.state()):
+                record(shared, "registry", registry.state_file())
+                record(shared, "dispatcher", dispatcher.path())
+                record(shared, "delegate", job_root())
+                record(shared, "mr-locks", paths.state() / "mr-locks")
         except OSError as error:
             errors.append(str(error))
-            return None
+            shared.append(dict(kind="shared", path=str(paths.state()), bytes=None))
 
-    try:
-        for group, name, path in stores(args.project):
-            files = [path]
-            if path.suffix == ".sqlite3":
-                files.extend(path.with_name(path.name + s) for s in ("-wal", "-shm", "-journal"))
-            sizes = [measure(p) for p in files]
-            size = None if None in sizes else sum(sizes)
-            rows.append(dict(group=group, name=name, path=str(path), bytes=size))
-    except OSError as error:
-        errors.append(str(error))
-    for osak in (False, True):
-        projects = {}
+    incomplete = {}
+    for cached, categories in ((False, STATE), (True, ("cache",))):
+        visited = set()
+
+        def unreadable(folder, error, cached=cached):
+            errors.append(f"{folder}: {error}")
+            for kind, path in stores(folder, cached):
+                projects[folder.name].append(dict(kind=kind, path=str(path), bytes=None))
+
         try:
-            for name, run in report_runs(osak, args.project):
-                item = projects.setdefault(name, dict(
-                    project=name, scope="osak" if osak else "check",
-                    path=str(report_root(name, osak)),
-                    bytes=0, runs=0, repair_packs=0, latest=run.name[:8],
-                ))
-                item["runs"] += 1
-                item["latest"] = max(item["latest"], run.name[:8])
-                packs = run / "repair-packs"
-                if not packs.is_symlink() and packs.is_dir():
-                    item["repair_packs"] += 1
-                size = measure(run)
-                if item["bytes"] is not None:
-                    item["bytes"] = None if size is None else item["bytes"] + size
+            for folder in paths.projects(args.project, cached=cached, on_error=unreadable):
+                visited.add(folder.name)
+                for kind, path in stores(folder, cached):
+                    record(projects[folder.name], kind, path)
         except OSError as error:
             errors.append(str(error))
-        reports.extend(projects[name] for name in sorted(projects))
-    total = None if errors else sum(item["bytes"] for item in rows + reports)
-    return dict(status="INCOMPLETE" if errors else "PASS", project=args.project,
-                bytes=total, stores=rows, reports=reports, errors=errors)
+            # A project discovered under the other root may own more data here.
+            incomplete.update(dict.fromkeys(categories, visited))
+
+    rows = []
+    for name, items in projects.items():
+        if items:
+            row = dict(project=name, bytes=total(items))
+            row.update({kind: total(items, kind) for kind in CATEGORIES})
+            for kind, visited in incomplete.items():
+                if name not in visited:
+                    row[kind] = row["bytes"] = None
+            if args.paths:
+                row["paths"] = items
+            rows.append(row)
+    rows.sort(key=lambda row: (row["bytes"] is None, -(row["bytes"] or 0), row["project"]))
+    result = dict(status="INCOMPLETE" if errors else "PASS", project=args.project,
+                  projects=rows, errors=errors, bytes=None)
+    if args.project is None:
+        result["shared"] = dict(bytes=total(shared))
+        if args.paths:
+            result["shared"]["paths"] = shared
+    if not errors:
+        result["bytes"] = total(rows) + total(shared)
+    return result
