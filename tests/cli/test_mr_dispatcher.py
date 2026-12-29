@@ -14,6 +14,7 @@ from unittest.mock import call, patch
 from ori.agents.codex import runs
 from ori.mr import inventory, state, status
 from ori.mr.dispatcher import author, jobs, plan, queue, report, store, tick
+from ori.mr.review import stats
 from ori.mr.review.session import Review
 from ori.project.registry import LocalProject, Registry
 from tests.cli.test_mr_github import MESSAGES
@@ -264,10 +265,14 @@ class DispatcherTest(unittest.TestCase):
         self.event(THREAD, "task_complete")
         with self.codex:
             self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?, 'child')", (THREAD,))
-            self.codex.execute("INSERT INTO threads (id,rollout_path) VALUES ('child', ?)",
+            self.codex.execute("INSERT INTO threads (id,rollout_path,agent_path) "
+                               "VALUES ('child', ?, '/root/kernel_1234567890')",
                                (str(self.home / "child"),))
         self.assertIsNone(runs.terminal(self.codex, THREAD))
         self.event("child", "task_started")
+        usage = dict(input_tokens=1200, cached_input_tokens=900, output_tokens=80)
+        self.event("child", "token_count", info=dict(total_token_usage=usage))
+        self.event("child", "token_count", info=dict(total_token_usage=usage))
         self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["finished"])
         expires, saved = self.review.state.current_claim(1)
         self.assertGreater(expires, time.time())
@@ -282,6 +287,39 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(retry["task"], result["finished"][0]["task"])
         self.assertEqual(retry["number"], 2)
         self.assertIsNone(retry["reason"])
+        summary = stats.report(self.journal, self.db)
+        self.assertEqual(summary["dispatch"],
+                         dict(attempts=1, interrupted=1, blocked=1, measured=1))
+        self.assertEqual(summary["roles"]["coordinator"]["blocked"], 0)
+        self.assertEqual(summary["roles"]["kernel"]["blocked"], 1)
+        self.assertEqual(summary["roles"]["kernel"]["input_tokens"], 1200)
+        self.assertNotIn(THREAD, json.dumps(summary))
+
+    def test_stats_separate_retries_from_first_turns_and_ignore_author_work(self):
+        self.worker()
+        for outcome in ("cyber_policy", "idle"):
+            row, = store.active(self.db)
+            with self.db:
+                jobs.record_runs(self.db, row["id"], [
+                    (None, dict(outcome="idle", seconds=4)),
+                    ("/root/delta_1234567890", dict(outcome=outcome, seconds=3)),
+                ])
+                jobs.finish(self.db, row, 1, outcome)
+                if outcome == "cyber_policy":
+                    queue.reserve(self.db, row["task"], 2)
+        args = SimpleNamespace(project="app", iid=1)
+        data = inventory.fetch(self.lab, everyone=True)
+        with patch.object(inventory, "collect", return_value=iter([
+            ("app", (self.home, self.project, data), None)
+        ])):
+            summary = stats.run(args)
+        delta = summary["roles"]["delta"]
+        self.assertEqual((delta["runs"], delta["blocked"], delta["seconds"]), (2, 1, 6))
+        self.assertEqual((delta["first_runs"], delta["first_blocked"]), (1, 1))
+        self.assertFalse(stats.report(self.journal, self.db, self.lab.scope, 2)["roles"])
+        self.assertFalse(stats.report(self.journal, self.db, "another", 1)["roles"])
+        self.db.execute("UPDATE tasks SET kind='autofix'")
+        self.assertEqual(stats.report(self.journal, self.db)["dispatch"]["attempts"], 0)
 
     def test_replaced_owner_and_pinned_chat_are_untouched(self):
         ident = self.worker()
