@@ -28,7 +28,8 @@ def runtime_files():
         resources[identity] = packaged.read_bytes()
     else:
         digest = hashlib.sha256()
-        for name in ("cli", "controller", "history", "hosts", "rewrites", "transport"):
+        for name in ("cli", "controller", "history", "hosts", "preview", "rewrites",
+                     "table", "transport"):
             digest.update(hashlib.sha256(resources.pop(f"ori/check/{name}.py")).digest())
         digest.update(hashlib.sha256(resources.pop("ori/osak/cli.py")).digest())
         digest.update((files("ori.common") / "ssh.py").read_bytes())

@@ -30,6 +30,7 @@ SCANS = DATABASE_USERS | {"smatch", "sparse", "coccicheck"}
 
 def resolved(inventory, selected=None):
     checks = {name: dict(family=spec["family"], selection=dict(mode="full"),
+                         description=f"Run {name}", targets={},
                          max_jobs=1 if name == "checkpatch" else None,
                          operations=spec["requirements"]["operations"])
               for name, spec in inventory["capabilities"].items()
