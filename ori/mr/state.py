@@ -100,6 +100,14 @@ def mr_write(operation):
     return run
 
 
+def full_review_roles(checkpoint):
+    """Keep the original full pass names separate from each delta's own receipts."""
+    if checkpoint["reviewed_from"] is not None:
+        return checkpoint.get("full_review_roles", [])
+    passes = checkpoint["passes"] or {}
+    return [role for role in passes.get("required", ()) if role in passes["results"]]
+
+
 class ReviewJournal:
     """Persist plans and checkpoints for one forge account and project."""
 
@@ -136,6 +144,8 @@ class ReviewJournal:
         if previous and (kind != "reviewed" or older(item, previous)):
             return False
         data = dict(version=item["version"], reviewed_from=reviewed_from, passes=passes)
+        if reviewed_from is not None and previous:
+            data["full_review_roles"] = full_review_roles(previous)
         if kind == "reviewed":
             data["reviewed_at"] = time.time()
         if "order" in item:
