@@ -86,7 +86,7 @@ repository = "/missing"
                          [("app", 1), ("lib", 1)])
         table, errors = self.cli("status", table=True)
         self.assertEqual(errors, "")
-        self.assertRegex(table, r"Project\s+Author\s+MR\s+Status")
+        self.assertRegex(table, r"Project\s+Author\s+MR\s+HEAD\s+Status")
         self.assertEqual(table.count("!1"), 2)
         self.assertFalse(self.db.exists())
 
@@ -109,7 +109,7 @@ repository = "/missing"
             self.assertEqual([next(c for c in line if c.startswith("!")) for line in lines],
                              ["!6", "!8", "!2", "!5", "!1", "!1"])
             self.assertEqual(lines[0][:3], ["app", "alice", "!6"])
-            self.assertEqual(lines[3][:2], ["!5", "Pending"])
+            self.assertEqual(lines[3][:3], ["!5", "b", "Queued"])
             self.assertEqual(lines[3][-4], "—")  # Age
             self.assertEqual(lines[-2][:2], ["Bob", "!1"])
             self.assertEqual(lines[-1][:3], ["lib", "Bob", "!1"])
@@ -366,7 +366,7 @@ review_existing = false
         claim = self.cli("next", "--all", "--worker", "owner")
         result = self.cli("status", "--project", "app")
         row, = result["projects"][0]["merge_requests"]
-        self.assertEqual(row["agent"]["state"], "reviewing")
+        self.assertEqual(row["agent"]["state"], "running")
         self.assertNotIn(claim["token"], json.dumps(result))
         self.assertNotIn("owner", json.dumps(result))
 

@@ -185,12 +185,9 @@ def autofix(row, waiting, history, work):
         since = queued["since"] if queued else None
         parent = next(parent for iid, _, _, parent in work.job.targets if iid == row["iid"])
         reason = None
-        state = "wait_review" if work.deferred or row["agent"]["state"] in ACTIVE else "pending"
+        state = "wait_review" if work.deferred or row["agent"]["state"] == "running" else "pending"
     else:
         state = result or "idle"
     return dict(state=state, since=since, reason=reason, parent=parent,
                 attempts=len(current_jobs), last_error=failure(current_jobs),
                 chat_url=latest.get("chat_url"), sha=latest.get("sha"))
-
-
-ACTIVE = {"starting", "reviewing", "delta", "series", "follow_up", "reconcile", "releasing"}
