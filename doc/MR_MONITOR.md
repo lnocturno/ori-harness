@@ -247,27 +247,35 @@ worker interruptions.
   Series, Reconcile and Follow up. Releasing means another revision still
   holds the claim. Syncing means the local review is newer than the
   conflicting discussion or completion note snapshot. The next sync
-  checks the result. Retry shows an interruption or a missing discussion.
+  checks the result. Yellow **N open** means the review finished with open
+  findings. Red **Retry** indicates an interruption or a missing discussion.
+  The number in parentheses counts any open findings.
 - **Code**, **Tests**, **Kernel**, **Series**, **Delta** and **Threads** show
-  a green ✓ for an accepted report on this revision, · for a pending
-  report and — for an unassigned role. A muted ✓ marks a completed pass
+  a green ✓ for an accepted report on this revision, a red ✗ for an
+  interrupted reviewer, · for a pending report and — for an unassigned role.
+  Only a terminal event from the assigned reviewer can mark that role
+  interrupted. An accepted report takes precedence. A muted ✓ marks a completed pass
   from the last full review. These marks persist across successive deltas
   until the next full review. Request details list previous roles separately
   and JSON exposes them in `agent.previous_roles`. A check mark says nothing
-  about whether the pass found problems. **Try** counts
-  dispatcher attempts for the observed revision, including start failures.
+  about whether the pass found problems.
+- **Tries** counts dispatcher attempts for the observed revision, including
+  start failures. **Failed** counts interrupted attempts once each, even
+  when several reviewers stopped. A running attempt counts only in Tries.
   Manual claims can have progress with no dispatcher attempt.
-- **Age** measures time since request creation, **State** measures time
-  in the current phase and **Run** measures the current live claim.
+- **Age** measures time since request creation, **In state** measures time
+  in the current phase and **Runtime** measures the current live claim.
   A dash means no known timestamp or no active claim.
-- **Last error** keeps the interruption visible during the next attempt
-  on the same revision. The preview uses up to 30 terminal cells. Request
-  details and JSON preserve the full recorded reason.
+- **Last error** shows the interruption code during retries on this revision.
+  Request history and JSON include the worker's optional explanation.
 - Supply a project and positive request number for role handoff and
   recording times, plus dispatch history across revisions. Role elapsed
   time runs from assignment issue to result recording. An attempt runs
-  from start (reservation if it never started) to a recorded outcome or
-  dispatcher reconciliation. Reconciliation can lag the end of a chat.
+  from start (reservation if it never started) to its recorded outcome.
+  Between dispatcher rounds the status view can read terminal events of
+  bound workers and their reviewers locally. For interruptions it uses
+  the last terminal time in the worker tree or the worker report time
+  while awaiting that evidence. Dispatcher reconciliation has its own timestamp.
   JSON timestamps are Unix seconds.
 
 Neither view claims work, renews leases or establishes a baseline.

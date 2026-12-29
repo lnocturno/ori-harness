@@ -65,8 +65,11 @@ for each other eligible member. Only confirmed publication and verified
 no-change results complete a stack. Keep prepared work for the next turn.
 
 After a successful start, report interruptions with
-`ori mr dispatcher finish ID --reason TEXT`. Give the cause without secrets
-or quoted forge content. A worker cannot declare success or free a slot.
+`ori mr dispatcher finish ID --reason CODE [--detail TEXT]`. Use
+`cyber_policy` for a confirmed policy stop. Other worker codes are
+`turn_aborted`, `system_error`, `forge_error`, `revision_changed`,
+`claim_lost` and `interrupted`. Keep secrets and quoted forge content
+out of the optional detail. A worker cannot declare success or free a slot.
 
 ## Queue and recovery
 
