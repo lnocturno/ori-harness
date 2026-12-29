@@ -141,38 +141,46 @@ before sending source.
 Binding a primary clone registers its path and default branch in
 `$XDG_STATE_HOME/ori-harness/projects.sqlite3`. A linked worktree resolves
 to the primary checkout. Audits and the monitor share this inventory.
-The registry does not enable scheduled reviews by itself.
+Binding leaves both automatic workflows off. Run `ori project` for examples.
 
-Use `ori project status` from any directory for a local summary. Git compares
-the current branch with its locally stored upstream without fetching.
-An asterisk marks a branch other than the project base or a detached HEAD.
-`M` counts changed tracked files, `?` counts untracked files and `WT` counts
-worktrees including the primary checkout. An unavailable checkout leaves
+| Question | Command |
+| --- | --- |
+| Where are my checkouts and which jobs are enabled? | `ori project list` |
+| Which branches have local changes or diverge from their upstream? | `ori project status` |
+| What does this adapter support and how is it configured? | `ori project show [NAME]` |
+| Which skills can I use? | `ori project skills [NAME]` |
+| Which local prerequisites are missing? | [`ori project doctor`](INSTALLATION.md#check-the-local-setup) |
+
+Use these commands from any directory. Without a name, `show` selects
+the current worktree. A second clone has its own binding. Paths in tables
+use `~` for the home directory. Add `--json` for absolute paths, full
+revisions and machine-readable settings. An unavailable checkout leaves
 other rows visible and returns `INCOMPLETE`.
 
-Review shows `all` when the monitor includes your own requests, `others`
-when it excludes them, `off` when monitoring is disabled and `—` when
-unsupported. Autofix indicates workflow support. Author assignments are
-independent of the review filter and require separate [dispatcher
-permissions](MR_DISPATCHER.md#desktop-setup).
+`list` takes the forge from the adapter. `show` also shows the host and path
+of a recognized origin. The automation columns show the configured policy.
+A dash indicates an unsupported operation. Doctor reports unsupported grants.
 
-Use `ori project show NAME` for the registered branch, adapter and effective
-monitor settings. Without a name, `show` describes the current worktree.
-A second clone of the same project has its own binding.
+`status` compares the current HEAD with locally stored upstream refs
+without fetching. Changed counts tracked paths, including staged changes.
+Worktrees includes the primary checkout.
+
+`skills` lists public harness skills and those declared by registered
+adapters. Supply a project name to filter shared skills by capability.
+Names link to the skill instructions. Missing links and invalid targets
+are visible even when the skill cannot be invoked.
 
 Use `ori-harness/config.toml` for explicit locations and queue policy.
 This example assumes you have already bound a review-capable project
 named `sample`. The keys under `projects` match manifest names.
 
 ```toml
-[monitor]
-include_own = false
-review_existing = false
-
 [projects.sample]
 repository = "~/src/sample"
 ref = "main"
-monitor = true
+review = "others"
+review_existing = false
+autofix = false
 ```
 
 - A configured repository takes precedence over the stored path. Use an
@@ -181,10 +189,14 @@ monitor = true
   registration for the same path can supply the branch.
 - [`ori mr status`](MR_MONITOR.md#view-personal-status) shows the
   authenticated author's open requests across registered review projects.
-- Only projects with `monitor = true` participate in `next --all` and
-  `ori mr review status`. For `include_own` and `review_existing`, a project value
-  overrides `[monitor]`, then the default is `false`. Explicit CLI flags
-  can enable either policy during one walk.
+- `review` defaults to `"off"`. Set `"others"` to review other authors or
+  `"all"` to include your own requests. These projects participate in
+  `next --all` and `ori mr review status`. Explicit CLI flags can include
+  your own requests and the backlog for one walk.
+- `autofix = true` independently enables scheduled author work on a
+  publishable project. The default is `false`. Manual commands remain
+  available. Configure [dispatcher permissions](MR_DISPATCHER.md#desktop-setup)
+  separately.
 - The [first poll](MR_MONITOR.md#queue-selection) establishes a baseline.
   Enable `review_existing` if you want to review the backlog. Configure
   [scheduling and posting permissions](MR_MONITOR.md#scheduled-monitoring-chat)
