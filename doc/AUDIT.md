@@ -109,14 +109,15 @@ In the audit workspace, the auditor pipes each description to
 related tracked file. The controller collects these records on completion
 or interruption. It saves the final answer separately as the report.
 
-For duplicate checks the auditor sees the project's open findings at launch
+For duplicate checks the auditor sees the project's observations at launch except those
+linked to closed findings
 and its own earlier rounds. `--blind` hides the launch snapshot. Other
 executors' new findings and later decisions stay out of this view.
 
 - `ori journal list PATH` lists titles under a file or directory.
 - `ori journal search TEXT` matches a literal substring of the path, title
-  or description, ignoring case. Search is only available to auditors.
-- `ori journal show F-0042` returns the original text and any short
+  or description, ignoring case.
+- `ori journal show O-42` returns the original text and any short
   rejection reason saved at launch.
 
 Assessors and editors read their assigned findings. Pages default to 20
@@ -129,8 +130,8 @@ project, source, run and assessment filters.
 
 ## Independent assessment
 
-Each new audit finding starts `pending`. On completion the chat follows
-`next_triage` once for the new findings of that run. Use `--triage kimi` to request Kimi
+Each new audit observation starts `pending`. On completion the chat follows
+`next_triage` once for the new observations of that run. Use `--triage kimi` to request Kimi
 or `--triage none` to defer. A shell invocation only returns the handoff.
 After an unattended run ask [`$ori-audit-triage`](../skills/ori-audit-triage/SKILL.md)
 to assess the audit ID. The shell example uses a configured Kimi executor.
@@ -144,7 +145,7 @@ ori audit triage status "$TRIAGE_ID" --reports
 
 A fresh assessor checks the selected claims against the original question,
 scope and commits. It sees neither the auditor's identity nor earlier
-decisions. `accepted` means the claim fits the request, is supported and
+decisions. `confirmed` means the claim fits the request, is supported and
 worth addressing. `rejected` retains the reason for declining it. Missing
 evidence can leave a claim `pending`.
 
@@ -158,28 +159,29 @@ It chooses the order and saves decisions individually or in batches.
 
 ```sh
 ori journal show --remaining --limit 8
-ori journal assess F-0042 accepted --priority high --reason 'The default setup fails for new users.'
+ori journal assess O-42 confirmed --priority high --reason 'The default setup fails for new users.'
 ori journal assess - <<'EOF'
-F-0043 rejected Duplicates F-0042.
-F-0044 pending The referenced build configuration is missing.
-F-0045 accepted low The workaround is documented and only affects an optional build.
+O-43 rejected The default configuration already checks this.
+O-44 pending The referenced build configuration is missing.
+O-45 confirmed low The workaround is documented and only affects an optional build.
 EOF
 ```
 
 Each call commits to the private SQLite selection. On pause or completion
-the controller imports decisions into the shared journal, skipping findings
+the controller imports decisions into the project journal, skipping observations
 changed concurrently. Resume keeps saved decisions, including explicit
 `pending` verdicts. Read the first `--remaining` page again after each save.
 The coordinator gets counts. Use `status ID --reports` for decisions and
-skipped IDs, or `--reassess F-0042` for an explicit second opinion.
-The latest assessment determines current priority. Earlier decisions
+skipped IDs, or `--reassess O-42` for an explicit second opinion.
+Mark a repeated claim with `duplicate --duplicate-of O-42` in the same selection.
+Confirming a new observation creates or links a finding. Earlier decisions
 remain in the journal and in the original assessment report.
 
 ## Journal repairs
 
 [`$ori-audit-fix`](../skills/ori-audit-fix/SKILL.md) selects only accepted,
 open findings from every source. Both repair and assessment default to the
-current project. Select relative paths, `--project NAME`, `--run AUDIT_ID`, global
+current project. Select relative paths, `--project NAME`, `--run AUDIT_ID`, qualified
 IDs or explicitly `--all` across projects. An empty selection costs no call.
 
 Repairs default to high and normal priorities, highest first. Explicit
@@ -188,7 +190,7 @@ or `low` restricts the whole selection, including IDs. Use `--priority all`
 to include all three levels. The same filters
 work with `ori journal list` and `show`, which default to all levels.
 
-In chat, use `$ori-audit-fix F-0048` with the requested finding ID.
+In chat, use `$ori-audit-fix F-48` with the requested finding ID.
 For a shell run with Kimi, inspect the selection and then use the returned
 repair ID for status.
 

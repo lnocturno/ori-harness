@@ -117,7 +117,7 @@ Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 | `ori/registry.sqlite3` | Project identities, primary checkouts and branches |
 | `ori/mr-chats.sqlite3` | One development chat (provider and thread ID) per forge account, repository and request number |
 | `ori/delegate/ID/` | Original request, prompt, attempt records, workspace, answers and possible patch |
-| `ori/journal/journal.sqlite3` | Findings, evidence, decisions, review references, audit questions and receipts |
+| `ori/projects/PROJECT/journal.sqlite3` | Observations, assessments, findings, discussions, audit questions and receipts |
 | `ori/audit/runs/` | Audit, assessment and repair plans, reports and unfinished workspaces |
 | `ori/reviews.sqlite3` | Review plans, checkpoints and publication receipts |
 | `ori/dispatcher.sqlite3` | Dispatcher tasks and their outcomes |
