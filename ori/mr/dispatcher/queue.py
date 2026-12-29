@@ -35,13 +35,17 @@ class Work:
 
 
 def task_state(db, job):
-    """A completed assignment covers only the exact inputs of this task."""
+    """Keep live ownership and suppress unchanged, completed author work."""
     if db is not None:
         row = db.execute("""
             SELECT state, json_extract(spec,'$.key') FROM tasks
             WHERE scope=? AND kind=? AND iid=?
         """, (job.scope, job.kind, job.iid)).fetchone()
         if row and row[1] == job.key:
+            # Only the review journal can acknowledge the visible revision and
+            # its discussions. A finished worker cannot clear a missing report.
+            if job.kind == "review" and row[0] == "DONE":
+                return "NEW"
             return row[0]
     return "NEW"
 
