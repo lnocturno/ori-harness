@@ -168,7 +168,7 @@ class HarnessProject(unittest.TestCase):
         self.git("init", "-q", "-b", "stable", str(repo))
         self.git("-c", "user.name=Test", "-c", "user.email=t@example.org",
                  "commit", "--allow-empty", "-qm", "base", cwd=repo)
-        self.command("ori", "audit", "register", "sample", repo, "--ref", "stable")
+        self.command("ori", "project", "register", "sample", repo, "--ref", "stable")
         self.ori("project", "unbind", "ori-harness")
         row = self.ori("project", "doctor")["projects"]["sample"]
         self.assertTrue(row["audit_only"])

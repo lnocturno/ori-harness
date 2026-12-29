@@ -215,7 +215,7 @@ class ExternalProject(unittest.TestCase):
 
     def test_registry_collision_precedes_git_changes(self):
         self.command(sys.executable, self.install, "setup")
-        self.command("ori", "audit", "register", "other", self.repo, "--ref", "trunk")
+        self.command("ori", "project", "register", "other", self.repo, "--ref", "trunk")
         failure = self.ori("project", "bind", self.directory, status=2)
         self.assertIn("unbind other", failure["errors"][0])
         self.assertNotIn("harness.", self.git("config", "--local", "--list"))
@@ -231,14 +231,14 @@ class ExternalProject(unittest.TestCase):
         embedded = parent / "nested"
         self.ori("project", "bind", self.directory, cwd=embedded)
         self.assertEqual(self.ori("project", "config", ".", cwd=embedded)["project"], "sample")
-        self.assertNotIn("sample", json.loads(self.command("ori", "audit", "projects").stdout))
+        self.assertNotIn("sample", self.ori("project", "config")["projects"])
         result = subprocess.run(["ori", "audit", "plan", "--prompt", "Check title"], cwd=embedded,
                                 env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unregistered project: sample", result.stderr)
         self.ori("project", "bind", self.directory)
-        registry = json.loads(self.command("ori", "audit", "projects", cwd=embedded).stdout)
-        self.assertEqual(registry["sample"]["path"], str(self.repo))
+        registry = self.ori("project", "config", cwd=embedded)["projects"]
+        self.assertEqual(registry["sample"]["repository"], str(self.repo))
         plan = self.command("ori", "audit", "plan", "--prompt", "Check title", cwd=embedded)
         self.assertEqual(json.loads(plan.stdout)["base"], self.base)
 
@@ -382,8 +382,9 @@ include = ["tools/cli-*"]
         self.ori("project", "bind", self.directory)
         self.assertIn(str(self.directory),
                       self.command(sys.executable, self.install, "check-setup").stdout)
-        registry = json.loads(self.command("ori", "audit", "projects").stdout)
-        self.assertEqual(registry["sample"], dict(path=str(self.repo), ref="trunk"))
+        registry = self.ori("project", "config")["projects"]
+        self.assertEqual(registry["sample"]["repository"], str(self.repo))
+        self.assertEqual(registry["sample"]["ref"], "trunk")
         plan = ("ori", "audit", "plan", "--project", "sample", "--prompt", "Read the documentation")
         self.assertEqual(json.loads(self.command(*plan).stdout)["base"], self.base)
         self.git("rm", "-q", "README.md")

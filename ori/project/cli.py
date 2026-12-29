@@ -8,7 +8,7 @@ import projects
 from ori.common.cli import command
 from ori.common.git import CheckError
 
-from . import inventory, registry, selection, skills
+from . import inventory, registry, selection, skills, sources
 
 
 def bind(args):
@@ -75,6 +75,12 @@ def add_commands(group):
                        help="bundled name or path to a project directory")
     setup.add_argument("repository", type=Path, nargs="?", help="default: current directory")
     projects.add_binding_options(setup)
+
+    register = command(actions, "register", "Register an audit source without binding an adapter",
+                       lambda a: sources.register(a.name, a.path, a.ref))
+    register.add_argument("name", help="registered project name")
+    register.add_argument("path", type=Path, help="checkout or linked worktree")
+    register.add_argument("--ref", metavar="BRANCH", help="local branch for findings and repairs")
 
     remove = command(actions, "unbind", "Remove a clone binding and local registration",
                      lambda a: registry.unbind(a.project, a.repository))
