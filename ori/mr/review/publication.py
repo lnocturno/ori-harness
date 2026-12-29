@@ -121,11 +121,15 @@ def publish_ready(review, iid, token, retry=None):
         retired = notes.retire(review, item, notes.obsolete(review, item))
         return dict(retired=retired) if retired else {}
     phases = evidence.progress(plan, pending)
+    with review.db:
+        review.state.save_plan(iid, token, plan)
     note = publish_status(review, item, token, passes, plan["reviewed_from"], pending=phases,
                           automatic=plan["scheduled"])
     with review.db:
+        # Posting renews the claim and can collect a peer's new checkpoints.
+        _, plan = review.state.current_claim(iid)
         journal.sample(review, iid, plan)
-        del passes["note_due"]
+        del plan["passes"]["note_due"]
         review.state.save_plan(iid, token, plan)
     return dict(status_note=note)
 

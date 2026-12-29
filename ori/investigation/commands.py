@@ -92,7 +92,7 @@ def dispatch(args):
 
 def assigned(folder, grant, args, body):
     role = grant["role"]
-    require(role in {"auditor", "assessor", "repair"}, "unknown journal role")
+    require(role in {"auditor", "assessor", "repair", "reviewer"}, "unknown journal role")
     require(not getattr(args, "project", None), "selection already pinned")
     require(args.action != "reopen", "cannot reopen in an assignment")
     if args.action in PAGE_SIZES:
@@ -101,6 +101,8 @@ def assigned(folder, grant, args, body):
     auditor = role == "auditor"
     if args.action == "assess" or getattr(args, "remaining", False):
         require(role == "assessor", "only assessors can record decisions")
+    if role == "reviewer":
+        return review(folder, args, body)
     if args.action == "assess":
         require(not args.finding, "finding links require a direct decision")
         if args.id == "-":
@@ -134,3 +136,24 @@ def assigned(folder, grant, args, body):
     paths = {p.removeprefix(prefix) for p in files if p.startswith(prefix)}
     journal.validate_observation(item, paths)
     return private.stage(folder, uuid.uuid4().hex, dict(item, attempt=grant["attempt"]))
+
+
+def review(folder, args, body):
+    from ori.mr.review import workspace
+
+    if args.action == "add":
+        require(all(getattr(args, k) is None for k in (
+            "path", "title", "cause", "trigger", "effect", "evidence", "reason",
+            "priority", "mr", "thread", "head", "base", "finding",
+        )), "reviewers supply a single JSON observation on stdin")
+        return workspace.request(folder, "add", finding=json.loads(body))
+    require(args.action in PAGE_SIZES, "reviewers can only read or add observations")
+    if args.action == "show":
+        require(len(args.selectors) == 1, "specify a single entry ID")
+        items = [workspace.request(folder, "show", args.selectors[0])]
+    else:
+        require(not args.selectors, "use search TEXT to filter the review snapshot")
+        items = workspace.request(folder, args.action, getattr(args, "text", ""))
+    start, size = window(args)
+    return dict(total=len(items), items=items[start:start + size],
+                next_page=start // size + 2 if start + size < len(items) else None)

@@ -21,7 +21,10 @@ def observe(plan, role, models=None):
                 models = []
     attempts = plan["passes"].setdefault("attempts", {})
     attempt = attempts.setdefault(name, dict(role=role, models=[], entries=[]))
-    attempt["entries"] = plan.get("assignment_ids", {}).get(role, [])
+    attempt["entries"] = [
+        plan["passes"]["ids"][f"{role}-{index + 1}"]
+        for index in plan.get("receipts", {}).get(role, {}).values()
+    ]
     if models:
         attempt["models"] = model_ids(models)
     return turn and turn[0]

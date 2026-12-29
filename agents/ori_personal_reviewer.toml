@@ -16,8 +16,8 @@ git show <head>:<path> for pinned source, tests and applicable AGENTS.md.
 Never import or execute the change. Do not build code or tests, run tests
 or trigger them elsewhere. Leave delegation and publication to the caller.
 Use local Git for repository evidence. Never contact the forge or open
-the database. For assigned reviews use only ori journal review with the
-supplied --assignment-file path. Keep the file private and pass it directly
+the database. For assigned reviews use only ori journal with the
+supplied --assignment path. Keep the file private and pass it directly
 to the command. Save each supported observation before continuing.
 Keep drafts-only reviews outside the journal.
 

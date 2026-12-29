@@ -205,16 +205,6 @@ def run_journal(args):
     return dict(status="PASS", **dispatch(cwd, args))
 
 
-def run_review(args):
-    from ori.mr.review.journal import request
-
-    finding = json.load(sys.stdin) if args.operation == "add" else None
-    result = request(args.assignment_file, args.operation, getattr(args, "selector", ""), finding)
-    if args.operation in ("list", "search"):
-        return dict(status="PASS", items=result)
-    return dict(status="PASS", **result)
-
-
 def require_coordinator(cwd):
     if any(p.name == "work" and (p.parent / "job.json").is_file()
            for p in (cwd, *cwd.parents)):

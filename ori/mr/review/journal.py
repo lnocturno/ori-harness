@@ -1,13 +1,10 @@
 """Private, assignment-scoped reviewer observations and their MR history."""
 
 import json
-import sqlite3
-import uuid
-from contextlib import closing
 from pathlib import Path
 
-from ori.mr.review import candidates, evidence, history, passes
-from ori.mr.state import ReviewJournal, mr_write
+from ori.investigation import journal as private
+from ori.mr.review import candidates, evidence, history, workspace
 
 
 def sample(review, iid, plan, *, complete=False):
@@ -105,18 +102,11 @@ def snapshot(review, item):
     return records
 
 
-def issue(db, scope, iid, token, role, sample, records):
-    """One frozen view per issued role. Never hand a child the claim token."""
-    key = uuid.uuid4().hex
-    db.execute("""
-        INSERT INTO review_access VALUES (?,?,?,?,?,?,?)
-    """, (key, scope, iid, token, role, sample, json.dumps(records)))
-    return key
-
-
 def report_findings(plan, role, ids):
     """Check this attempt's receipts while retaining evidence from earlier attempts."""
-    expected = plan.get("assignment_ids", {}).get(role, [])
+    if errors := plan.get("checkpoint_errors", {}).get(role):
+        raise ValueError("invalid checkpoints: " + ", ".join(errors))
+    expected = plan.get("receipts", {}).get(role, {})
     if (not all(isinstance(value, str) for value in ids)
             or sorted(ids) != sorted(expected)):
         raise ValueError("report each journal ID returned by add in this assignment once")
@@ -125,100 +115,63 @@ def report_findings(plan, role, ids):
     return report["findings"] if report else []
 
 
-def browse(records, action, selector):
-    if action == "show":
-        if selector not in records:
-            raise ValueError("unknown entry in this assignment")
-        return records[selector]
-    if action not in ("list", "search") or (action == "search" and not selector.strip()):
-        raise ValueError("expected list, show ID or search TEXT")
-    items = []
-    for key, row in records.items():
-        if action == "search" and selector.casefold() not in json.dumps(
-                row, ensure_ascii=False).casefold():
+def collect(review, iid, plan, *, expires=None, stop=()):
+    """Reconcile private receipts under the MR writer lock, even without a report."""
+    if not plan.get("issued") or plan.get("finished"):
+        return
+    saved = plan["passes"]
+    changed = set()
+    for role, task in plan["issued"].items():
+        if role in saved["results"] or role in plan.get("stopped", ()):
             continue
-        if "finding" in row:
-            finding = row["finding"]
-            latest = row["history"][-1]
-            items.append(dict(id=key, cause=finding["cause"], location=finding["location"],
-                              head=latest["head"], status=latest["decision"]["status"]))
+        path = Path(task["assignment"])
+        folder = path.parent
+        try:
+            with private.lock(folder):
+                if role in stop:
+                    path.unlink(missing_ok=True)
+                elif expires is not None:
+                    private.issue(folder, "reviewer", folder.name, expires=expires)
+                rows, errors = workspace.checkpoints(folder)
+        except FileNotFoundError:
+            rows, errors = {}, ["missing assignment directory"]
+        except NotADirectoryError:
+            rows, errors = {}, ["assignment path is not a directory"]
+        receipts = plan.setdefault("receipts", {}).setdefault(role, {})
+        if rows or receipts:
+            report = saved.setdefault("in_progress", {}).setdefault(
+                role, dict(agent=role, findings=[])
+            )
+            findings = report["findings"]
+            for key, index in receipts.items():
+                if rows.get(key) != findings[index]:
+                    errors.append(f"{key}: changed or missing checkpoint")
+            for key, finding in rows.items():
+                if key not in receipts:
+                    if finding not in findings:
+                        findings.append(finding)
+                    receipts[key] = findings.index(finding)
+                    changed.add(role)
+        failures = plan.setdefault("checkpoint_errors", {})
+        if errors:
+            failures[role] = errors
         else:
-            thread = row["discussion"]
-            root = next(n for n in thread["notes"] if not n.get("system"))
-            items.append(dict(id=key, status=thread["status"], outdated=thread.get("outdated"),
-                              title=root["body"][:180]))
-    return items
+            failures.pop(role, None)
+    if changed:
+        save(review.db, review.scope, iid, plan)
+        for role in changed:
+            evidence.observe(plan, role)
+        history.record(review.db, review.scope, iid, saved)
 
 
-def request(path, action, selector="", finding=None):
-    """Use only the existing journal selected by the issuing coordinator."""
-    assignment = json.loads(path.read_text())
-    if (not isinstance(assignment, dict) or set(assignment) != {"database", "key"}
-            or not isinstance(assignment["database"], str)):
-        raise ValueError("invalid review assignment file")
-    uri = Path(assignment["database"]).as_uri() + "?mode=rw"
-    with closing(sqlite3.connect(uri, uri=True, timeout=15)) as db:
-        return Assignment(db, assignment["key"]).request(action, selector, finding)
-
-
-class Assignment:
-    def __init__(self, db, key):
-        if not isinstance(key, str):
-            raise ValueError("expected an assignment key")
-        row = db.execute("SELECT scope,iid FROM review_access WHERE access=?", (key,)).fetchone()
-        if not row:
-            raise ValueError("unknown or expired assignment")
-        self.scope, self.iid = row
-        self.db = db
-        self.state = ReviewJournal(db, self.scope)
-        self.key = key
-
-    def request(self, action, selector="", finding=None):
-        return self.run(self.iid, action, selector, finding)
-
-    @mr_write
-    def run(self, iid, action, selector, finding):
-        row = self.db.execute("""
-            SELECT a.token,a.role,a.sample,a.snapshot,c.plan
-            FROM review_access a JOIN claims c USING(scope,iid,token)
-            WHERE access=? AND c.expires>unixepoch()
-        """, (self.key,)).fetchone()
-        if not row:
-            raise ValueError("inactive reviewer assignment")
-        token, role, sample, raw, payload = row
-        plan = json.loads(payload)
-        review = plan.get("passes", {})
-        if (plan.get("finished") or review.get("sample") != sample
-                or role not in plan.get("issued", ()) or role in review["results"]):
-            raise ValueError("reviewer assignment has ended")
-        progress = review.setdefault("in_progress", {})
-        report = progress.setdefault(role, dict(agent=role, findings=[]))
-        if action != "add":
-            if not isinstance(selector, str):
-                raise ValueError("expected an entry ID or search text")
-            records = json.loads(raw)
-            for index, value in enumerate(report["findings"], 1):
-                name = f"{role}-{index}"
-                key = review["ids"][name]
-                if key in records:
-                    continue
-                records[key] = dict(id=key, finding=value, history=[dict(
-                    candidate=name, head=plan["version"]["head"],
-                    decision=review.get("decisions", {}).get(name, dict(status="pending")))])
-            return browse(records, action, selector)
-        if plan["action"] == "follow_up":
-            raise ValueError("a discussion follow-up accepts verdicts only")
-        passes.validate_findings([finding])
-        saved = report["findings"]
-        with self.db:
-            if finding not in saved:
-                saved.append(finding)
-                save(self.db, self.scope, iid, plan)
-            identity = review["ids"][f"{role}-{saved.index(finding) + 1}"]
-            ids = plan.setdefault("assignment_ids", {}).setdefault(role, [])
-            if identity not in ids:
-                ids.append(identity)
-                evidence.observe(plan, role)
-                history.record(self.db, self.scope, iid, review)
-                self.state.save_plan(iid, token, plan)
-        return dict(id=identity)
+def seal(plan, role):
+    """Reject an incomplete report if a final add raced with collection."""
+    if task := plan.get("issued", {}).get(role):
+        path = Path(task["assignment"])
+        with private.lock(path.parent):
+            rows, errors = workspace.checkpoints(path.parent)
+            receipts = plan.get("receipts", {}).get(role, {})
+            findings = plan["passes"]["results"][role]["findings"]
+            if errors or rows != {key: findings[n] for key, n in receipts.items()}:
+                raise ValueError("review checkpoints changed, collect the complete report")
+            path.unlink(missing_ok=True)

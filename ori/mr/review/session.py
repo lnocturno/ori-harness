@@ -59,32 +59,46 @@ class Claims:
         self.db = db
         self.scope = scope
 
+    def collect_claim(self, iid, *, owner=None, retire=False):
+        """Called inside the per-MR writer lock and the caller's transaction."""
+        row = self.db.execute(
+            "SELECT token,plan FROM claims WHERE scope=? AND iid=?", (self.scope, iid)
+        ).fetchone()
+        if not row or not row[0] or (owner is not None and row[0] != owner):
+            return None
+        token, raw = row
+        plan = json.loads(raw)
+        if plan.get("issued") and not plan.get("finished"):
+            journal.collect(self, iid, plan, stop=plan["issued"] if retire else ())
+            self.state.save_plan(iid, token, plan)
+        return plan
+
     @mr_write
     def release(self, iid, token, *, ended_roles=()):
-        """Relinquish ownership but leave the plan and all saved results for the next claim."""
+        """Drain the assigned outputs even when the forge is unavailable."""
+        if not token:
+            return {"released": False}
         with self.db:
-            if ended_roles:
-                row = self.db.execute(
-                    "SELECT plan FROM claims WHERE scope=? AND iid=? AND token=?",
-                    (self.scope, iid, token),
-                ).fetchone()
-                if row and not (plan := json.loads(row[0])).get("finished"):
-                    for role in plan.get("issued", ()):
-                        if role in ended_roles and role not in plan["passes"]["results"]:
-                            mr_plan.interrupt(plan, role)
-                            evidence.observe(plan, role)
-                    if plan.get("passes"):
-                        journal.sample(self, iid, plan)
-                    self.state.save_plan(iid, token, plan)
-            result = self.db.execute(
+            plan = self.collect_claim(iid, owner=token, retire=True)
+            if plan is None:
+                return {"released": False}
+            if ended_roles and not plan.get("finished"):
+                for role in plan.get("issued", ()):
+                    if role in ended_roles and role not in plan["passes"]["results"]:
+                        mr_plan.interrupt(plan, role)
+                        evidence.observe(plan, role)
+                if plan.get("passes"):
+                    journal.sample(self, iid, plan)
+                self.state.save_plan(iid, token, plan)
+            self.db.execute(
                 "UPDATE claims SET token=NULL, expires=0 WHERE scope=? AND iid=? AND token=?",
                 (self.scope, iid, token),
             )
-            if result.rowcount:
-                self.db.execute("DELETE FROM review_access WHERE token=?", (token,))
-        if result.rowcount:
-            tasks.cleanup(self, iid, token)
-        return {"released": bool(result.rowcount)}
+        if errors := plan.get("checkpoint_errors"):
+            tasks.retain_errors(self, iid, token, plan)
+            return dict(released=True, checkpoint_errors=errors)
+        tasks.cleanup(self, iid, token)
+        return {"released": True}
 
 
 class Review(Claims):
@@ -98,8 +112,14 @@ class Review(Claims):
         self.findings = FindingJournal(db, self.scope, api.user_id)
         self.threads = ThreadJournal(self.state, api, self.findings)
 
+    @mr_write
     def journal(self, iid):
-        return dict(entries=journal.entries(self.db, self.scope, iid))
+        with self.db:
+            plan = self.collect_claim(iid)
+            result = dict(entries=journal.entries(self.db, self.scope, iid))
+            if plan and plan.get("checkpoint_errors"):
+                result["checkpoint_errors"] = plan["checkpoint_errors"]
+            return result
 
     def check_scope(self, scope):
         if scope == "kernel" and not self.kernel_review:
@@ -216,6 +236,16 @@ class Review(Claims):
                                          sorted(mr_plan.FIRST & saved["passes"]["results"].keys()))
             if "order" in item:
                 plan["order"] = item["order"]
+            saved = self.collect_claim(iid, retire=True) or saved
+            if token:
+                tasks.retain_errors(self, iid, token, saved)
+            if not saved.get("finished"):
+                warnings = list(saved.get("recovery_warnings", ()))
+                for role, errors in saved.get("checkpoint_errors", {}).items():
+                    task = saved["issued"][role]
+                    warnings.append(dict(role=role, assignment=task["assignment"], errors=errors))
+                if warnings:
+                    plan["recovery_warnings"] = warnings
             mr_candidates.refresh_duplicates(saved.get("passes"), discussion_evidence(item))
             resume = not again and (status["reason"] == "unfinished" or token)
             if resume and "reviewer" in saved:
@@ -247,7 +277,6 @@ class Review(Claims):
                     journal.sample(self, iid, plan)
             # A restored plan may predate the current project configuration.
             self.check_scope(plan.get("passes", {}).get("scope"))
-            self.db.execute("DELETE FROM review_access WHERE scope=? AND iid=?", (self.scope, iid))
             token = token or uuid.uuid4().hex
             self.db.execute(
                 """INSERT OR REPLACE INTO claims(scope, iid, token, expires, plan)
@@ -285,7 +314,11 @@ class Review(Claims):
             raise ValueError("review version changed, release and claim again")
         if older(plan, item):
             plan["order"] = item["order"]
-            self.state.save_plan(item["iid"], token, plan)
+        # The request lock spans both transactions. Publish the new deadline
+        # only after it is durable, even if a later operation is rejected.
+        self.db.commit()
+        journal.collect(self, item["iid"], plan, expires=now + CLAIM_SECONDS)
+        self.state.save_plan(item["iid"], token, plan)
         return plan
 
     @mr_write
@@ -297,10 +330,13 @@ class Review(Claims):
                 raise ValueError("use an explicit full review to repeat a completed revision")
             if plan["action"] != "full_review":
                 mr_candidates.refresh_duplicates(plan.get("passes"), discussion_evidence(item))
+                journal.collect(self, iid, plan, stop=plan.get("issued", ()))
+                tasks.retain_errors(self, iid, token, plan)
                 plan.update(carry_review(plan, item["version"]))
                 plan.pop("passes", None)
                 plan.pop("issued", None)
-                plan.pop("assignment_ids", None)
+                plan.pop("receipts", None)
+                plan.pop("checkpoint_errors", None)
                 plan.pop("stopped", None)
                 plan.pop("initial_version", None)
                 plan.pop("initial_roles", None)
@@ -315,10 +351,10 @@ class Review(Claims):
     def interrupt(self, iid, token, role):
         with self.db:
             plan = self.renew(self.api.pin_revision(iid), token)
+            journal.collect(self, iid, plan, stop=(role,))
             mr_plan.interrupt(plan, role)
             evidence.observe(plan, role)
             journal.sample(self, iid, plan)
-            self.db.execute("DELETE FROM review_access WHERE token=? AND role=?", (token, role))
             self.state.save_plan(iid, token, plan)
         return mr_plan.next_step(plan)
 
@@ -393,10 +429,10 @@ class Review(Claims):
                                  findings=findings, thread_verdicts=thread_verdicts,
                                  waived=mr_plan.waived(plan))
                 if first_result:
+                    journal.seal(plan, role)
                     mr_plan.charge_first(plan, role)
                 evidence.observe(plan, role, models)
                 passes.get("in_progress", {}).pop(role, None)
-                self.db.execute("DELETE FROM review_access WHERE token=? AND role=?", (token, role))
                 if first_result:
                     passes.setdefault("recorded_at", {})[role] = int(time.time())
                     if passes.get("partial"):
@@ -453,6 +489,8 @@ class Review(Claims):
         if token is not None:
             item["review_plan"], _ = self.observe_claimed_threads(item, token)
         else:
+            with self.db:
+                self.collect_claim(iid)
             self.observe(item)
         self.describe(item)
         with self.db:
@@ -560,7 +598,6 @@ class Review(Claims):
         if not item["missing_agent_threads"]:
             note_id = publication.publish_status(self, item, token, passes, since)
         with self.db:
-            self.db.execute("DELETE FROM review_access WHERE token=?", (token,))
             own = plan.get("passes")
             files = mr_passes.coverage_for(own)
             published = {d["discussion"] for d in (own or {}).get("decisions", {}).values()
@@ -578,6 +615,7 @@ class Review(Claims):
                 summary.update(reviewed=files["reviewed"], total=files["total"])
             if item["missing_agent_threads"]:
                 summary["retry_reason"] = missing_reason(item["missing_agent_threads"])
+            tasks.retain_errors(self, iid, token, plan)
             self.state.finish_claim(iid, token, plan, item["threads_at"], summary)
         tasks.cleanup(self, iid, token)
         return {
