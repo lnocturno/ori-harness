@@ -771,12 +771,12 @@ class StatusOrderTest(unittest.TestCase):
             self.assertEqual(mr_table.review_cell(row["review"], 241).render().plain, label)
         row = self.row(482, "running", since=1)
         row["review"].update(step="full", open=7)
-        row["autofix"].update(state="waiting", waiting_for="review", since=1)
+        row["autofix"].update(state="waiting", waiting_for="review", since=121)
         groups = [self.group("scst", row)]
         for width in (80, 110, 180):
             plain = render(groups, width=width, now=241, color=False, links=False)
             self.assertIn("↻ Running 4m ● 7", plain)
-            self.assertIn("… Review", plain)
+            self.assertIn("… Review 2m", plain)
             self.assertEqual(plain.count("4m"), 1)
         rich = render(groups, width=180, now=241, color=True, links=True)
         self.assertIn("\033[1;34m↻ Running\033[0m", rich)
@@ -813,12 +813,12 @@ class StatusOrderTest(unittest.TestCase):
             first, second, third = [line for line in output.splitlines() if "Change" in line]
             self.assertEqual(first.index("7m"), second.index("10m") + 1)
             self.assertIn("… Review", third)
-            self.assertNotIn("10m", third)
+            self.assertEqual(second.index("10m"), third.index("10m"))
         rich = render(groups, width=180, now=601, color=True, links=True)
         self.assertRegex("".join(labels(rich, url)), r"^↻ Running +7m$")
 
     def test_dependency_age_is_not_a_wait_timer(self):
-        row = dict(self.row(483, "waiting", since=1), created_at=None,
+        row = dict(self.row(483, "waiting"), created_at=None,
                    author=dict(id=1, username="alice"))
         row["review"].update(waiting_for="autofix", open=1, attempts=3, failed=3,
                             roles=[], last_error="cyber_policy")
@@ -842,7 +842,7 @@ class StatusOrderTest(unittest.TestCase):
                                   since=1, chat_url=url)
             groups = [self.group("app", row)]
             term = render(groups, width=150, now=241, color=False, links=True)
-            self.assertEqual("".join(labels(term, url)), f"… {prefix}482")
+            self.assertEqual("".join(labels(term, url)), f"… {prefix}482 4m")
         row["autofix"].update(state="published")
         self.assertEqual(mr_table.fix_cell(row, 241).render().plain, "✓ Published 4m")
 
@@ -931,7 +931,7 @@ class StatusOrderTest(unittest.TestCase):
         row["autofix"].update(state="running", since=2, chat_url="codex://threads/worker")
         groups = [self.group("ori-projects", *rows), self.group("scst", row)]
         plain = render(groups, width=110, now=901, color=False, links=False)
-        self.assertIn("… Autofix ● 7", plain)
+        self.assertIn("… Autofix 15m ● 7", plain)
         self.assertNotIn("Title / review", plain)
         self.assertLessEqual(max(map(len, plain.splitlines())), 110)
 
