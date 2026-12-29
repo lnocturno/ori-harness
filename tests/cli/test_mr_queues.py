@@ -109,7 +109,7 @@ repository = "/missing"
             self.assertEqual([next(c for c in line if c.startswith("!")) for line in lines],
                              ["!6", "!8", "!2", "!5", "!1", "!1"])
             self.assertEqual(lines[0][:3], ["app", "alice", "!6"])
-            self.assertEqual(lines[3][:3], ["!5", "◷", "Queued"])
+            self.assertEqual(lines[3][:3], ["!5", "◷", "Pending"])
             self.assertEqual(lines[3][-3], "—")  # Age
             self.assertEqual(lines[-2][:2], ["Bob", "!1"])
             self.assertEqual(lines[-1][:3], ["lib", "Bob", "!1"])

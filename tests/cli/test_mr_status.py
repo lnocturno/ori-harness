@@ -94,19 +94,19 @@ class PersonalStatusTest(unittest.TestCase):
         return mr_status.summarize(self.monitor.state, item, self.entry, data, "!1", True)
 
     def test_only_a_visible_completion_for_the_current_revision_passes(self):
-        self.assertEqual(self.summary()["review"]["state"], "queued")
+        self.assertEqual(self.summary()["review"]["state"], "pending")
         note = self.complete()["notes"][0]
-        self.assertEqual(self.summary()["review"]["state"], "clean")
+        self.assertEqual(self.summary()["review"]["state"], "complete")
         note["author"]["id"] = 2
-        self.assertEqual(self.summary()["review"]["state"], "queued")
+        self.assertEqual(self.summary()["review"]["state"], "pending")
         note["author"]["id"] = 1
         note["body"] = "old summary"
-        self.assertEqual(self.summary()["review"]["state"], "queued")
+        self.assertEqual(self.summary()["review"]["state"], "pending")
         note["body"] = completion_marker(self.version)
         self.item["version"] = dict(self.version, id="new", head="new")
         self.item["diff"]["created_at"] = "2026-01-01T00:00:00Z"
         row = self.summary()
-        self.assertEqual(row["review"]["state"], "queued")
+        self.assertEqual(row["review"]["state"], "pending")
         self.assertIsNone(row["review"]["since"])  # Diff creation is not a queue event.
         self.assertEqual(row["reviewed_version"], self.version)
         self.assertEqual(row["rounds"], 1)
@@ -122,12 +122,12 @@ class PersonalStatusTest(unittest.TestCase):
         ])
         row = self.summary()
         self.assertEqual(row["approval"], dict(approved=True, open=2))
-        self.assertEqual(row["review"]["state"], "clean")
+        self.assertEqual(row["review"]["state"], "complete")
         self.item["discussions"].extend([
             thread(5, 1, signed), thread(6, 1, "Reviewed with LLM Codex · `model`"),
         ])
         row = self.summary()
-        self.assertEqual(row["review"]["state"], "queued")
+        self.assertEqual(row["review"]["state"], "pending")
         self.assertEqual(row["review"]["reason"], "threads_changed")
         self.assertEqual(row["review"]["open"], 2)
 
@@ -150,21 +150,21 @@ class PersonalStatusTest(unittest.TestCase):
     def test_changes_to_registered_discussions_need_follow_up(self):
         self.complete()
         self.db.execute("INSERT INTO agent_threads VALUES (?, 1, '5', 5)", (self.api.scope,))
-        self.assertEqual(self.summary()["review"]["state"], "retry")
+        self.assertEqual(self.summary()["review"]["state"], "pending")
         discussion = thread(5, 1, "Edited root")
         self.item["discussions"].append(discussion)
         seen = self.monitor.observe(self.item)
         self.db.execute("UPDATE followups SET threads=?", (json.dumps(seen),))
         row = self.summary()
-        self.assertEqual(row["review"]["state"], "findings")
+        self.assertEqual(row["review"]["outcome"], "findings")
         self.assertEqual(row["review"]["open"], 1)
         discussion["notes"].append(thread(7, 2, "Fixed?")["notes"][0])
-        self.assertEqual(self.summary()["review"]["state"], "queued")
+        self.assertEqual(self.summary()["review"]["state"], "pending")
         self.assertEqual(self.summary()["rounds"], 1)
 
     def test_personal_filter_does_not_change_queue_policy_or_claim_ownership(self):
         self.item["author"]["id"] = 1
-        self.assertEqual(self.summary()["review"]["state"], "disabled")
+        self.assertIsNone(self.summary()["review"]["state"])
         plan = dict(worker="one", action="full_review", started_at=100, version=self.version)
         self.db.execute("INSERT INTO claims VALUES (?, 1, 'private', 9999999999, ?)",
                         (self.api.scope, json.dumps(plan)))
@@ -175,7 +175,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.item["version"] = dict(self.version, id="updated", head="next")
         self.assertNotEqual(self.summary()["review"]["state"], "running")
         self.item["draft"] = True
-        self.assertEqual(self.summary()["review"]["state"], "draft")
+        self.assertIsNone(self.summary()["review"]["state"])
 
     def test_reader_refuses_writes_and_does_not_create_locks(self):
         path = mr_journal.state_file()
@@ -362,7 +362,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertTrue(root["needs_rebase"])
         self.assertEqual(root["target_tip"], "advanced")
         self.assertEqual(root["ci"]["state"], "passed")
-        self.assertEqual(root["review"]["state"], "clean")
+        self.assertEqual(root["review"]["state"], "complete")
         self.assertEqual(leaf["parent"], 1)
         self.assertFalse(leaf["needs_rebase"])
         self.assertIsNone(leaf["ci"])
@@ -427,7 +427,7 @@ class PersonalStatusTest(unittest.TestCase):
     def test_stacks_respect_repository_identity_and_render_links_only_in_terminals(self):
         self.complete()
         row = self.summary()
-        row.update(mine=True, next="merge", autofix=idle(), title="Fix\ncontrol\033",
+        row.update(mine=True, action="merge", autofix=idle(), title="Fix\ncontrol\033",
                    web_url="https://example.org/1")
         child = dict(row, iid=2, reference="!2", mine=False, web_url="https://example.org/2",
                      version=dict(self.version, source_branch="leaf", target_branch="topic",
@@ -449,7 +449,8 @@ class PersonalStatusTest(unittest.TestCase):
 
 
 def idle():
-    return dict(state="idle", chat_url=None, last_error=None)
+    return dict(state=None, result=None, chat_url=None, last_error=None, since=None,
+                waiting_for=None)
 
 
 class StatusOrderTest(unittest.TestCase):
@@ -458,86 +459,87 @@ class StatusOrderTest(unittest.TestCase):
                     version=dict(head="a12345678b", source_repository="repo",
                                  source_branch=str(iid),
                                  target_repository="repo", target_branch=target),
-                    review=dict(state=state, stage=None, since=since, open=0, interruptions={}),
+                    review=dict(state=None if state == "draft" else state, since=since,
+                                step=None, waiting_for=None, open=0, interruptions={},
+                                outcome="clean" if state == "complete" else state,
+                                action="full_review", last_error=None),
                     approval=dict(approved=approved, open=opened), draft=state == "draft",
-                    autofix=idle(), next="draft" if state == "draft" else "await_review",
+                    autofix=idle(), action=None,
                     rounds=1, web_url=f"https://example.org/{iid}")
 
     def group(self, name, *rows):
         return dict(name=name, errors=[], merge_requests=list(rows))
 
     def test_automatic_retries_need_no_inspection(self):
-        row = dict(self.row(1, "retry"), ci=None, synthetic_ci=None, needs_rebase=False)
+        row = dict(self.row(1, "pending"), ci=None, synthetic_ci=None, needs_rebase=False)
         row["review"].update(attempts=3, last_error="start_timeout")
-        self.assertEqual(mr_status.next_step(row), "await_review")
+        self.assertIsNone(mr_status.action(row))
         row["review"]["last_error"] = "launch_timeout"
-        self.assertEqual(mr_status.next_step(row), "await_review")
-        row["review"].update(state="findings", open=1)
-        row["autofix"].update(state="retry", last_error="start_timeout")
-        self.assertEqual(mr_status.next_step(row), "await_fix")
+        self.assertIsNone(mr_status.action(row))
+        row["review"].update(state="complete", open=1)
+        row["autofix"].update(state="pending", last_error="start_timeout")
+        self.assertIsNone(mr_status.action(row))
         row["autofix"]["last_error"] = "system_error"
-        self.assertEqual(mr_status.next_step(row), "await_fix")
-        row["autofix"].update(state="interrupted", last_error="start_timeout")
-        self.assertEqual(mr_status.next_step(row), "inspect")
+        self.assertIsNone(mr_status.action(row))
+        row["autofix"].update(state="error", last_error="start_timeout")
+        self.assertEqual(mr_status.action(row), "inspect")
         row["approval"]["open"] = 1
-        self.assertEqual(mr_status.next_step(row), "reply")
+        self.assertEqual(mr_status.action(row), "reply")
 
     def test_repeated_review_interruptions_leave_independent_actions_visible(self):
-        row = dict(self.row(1, "retry"), ci=None, synthetic_ci=None, needs_rebase=False)
-        row["autofix"]["state"] = "no_changes"
+        row = dict(self.row(1, "pending"), ci=None, synthetic_ci=None, needs_rebase=False)
+        row["autofix"]["result"] = "no_changes"
         for attempts in (1, 19, 100):
             row["review"].update(attempts=attempts, last_error="cyber_policy")
-            self.assertEqual(mr_status.next_step(row), "await_review")
+            self.assertIsNone(mr_status.action(row))
         row["autofix"]["state"] = "running"
-        self.assertEqual(mr_status.next_step(row), "fixing")
-        row["autofix"].update(state="retry", last_error="system_error")
-        self.assertEqual(mr_status.next_step(row), "await_fix")
+        self.assertIsNone(mr_status.action(row))
+        row["autofix"].update(state="pending", last_error="system_error")
+        self.assertIsNone(mr_status.action(row))
         row["ci"] = dict(current=True, state="failed", commit="head", url="ci")
-        self.assertEqual(mr_status.next_step(row), "await_fix")
+        self.assertIsNone(mr_status.action(row))
         row["approval"]["open"] = 1
-        self.assertEqual(mr_status.next_step(row), "reply")
+        self.assertEqual(mr_status.action(row), "reply")
 
     def test_rebase_and_failed_checks_prevent_merge_without_requesting_manual_work(self):
-        row = dict(self.row(1, "clean", approved=True), ci=None, synthetic_ci=None,
+        row = dict(self.row(1, "complete", approved=True), ci=None, synthetic_ci=None,
                    needs_rebase=False)
         failed = dict(current=True, state="failed", commit="head", url="ci")
         for signal in (dict(needs_rebase=True), dict(ci=failed), dict(synthetic_ci=failed)):
             pending = dict(row, **signal, autofix=dict(idle(), state="pending"))
-            self.assertEqual(mr_status.next_step(pending), "await_fix")
+            self.assertIsNone(mr_status.action(pending))
             running = dict(row, **signal, autofix=dict(idle(), state="running"))
-            self.assertEqual(mr_status.next_step(running),
-                             "rebasing" if running["needs_rebase"] else "fixing")
+            self.assertIsNone(mr_status.action(running))
 
     def test_pending_autofix_retry_defers_merge_advice(self):
-        row = dict(self.row(1, "clean", approved=True), ci=None, synthetic_ci=None,
+        row = dict(self.row(1, "complete", approved=True), ci=None, synthetic_ci=None,
                    needs_rebase=False)
-        self.assertEqual(mr_status.next_step(row), "merge")
-        row["autofix"].update(state="retry", last_error="forge_error")
-        self.assertEqual(mr_status.next_step(row), "await_fix")
+        self.assertEqual(mr_status.action(row), "merge")
+        row["autofix"].update(state="pending", last_error="forge_error")
+        self.assertIsNone(mr_status.action(row))
 
-    def test_next_step_distinguishes_manual_work_checks_and_approval(self):
-        row = dict(self.row(1, "clean"), ci=None, synthetic_ci=None, needs_rebase=False)
+    def test_action_distinguishes_manual_work_checks_and_approval(self):
+        row = dict(self.row(1, "complete"), ci=None, synthetic_ci=None, needs_rebase=False)
         failed = dict(current=True, state="failed", commit="head", url="ci")
-        self.assertEqual(mr_status.next_step(row), "await_approval")
-        self.assertEqual(mr_status.next_step(dict(row, needs_rebase=True)), "rebase")
-        self.assertEqual(mr_status.next_step(dict(row, ci=failed)), "fix")
-        self.assertEqual(mr_status.next_step(dict(row, synthetic_ci=failed)), "fix")
+        self.assertIsNone(mr_status.action(row))
+        self.assertEqual(mr_status.action(dict(row, needs_rebase=True)), "rebase")
+        self.assertEqual(mr_status.action(dict(row, ci=failed)), "fix")
+        self.assertEqual(mr_status.action(dict(row, synthetic_ci=failed)), "fix")
         for checks in (dict(ci=dict(failed, current=False)), dict(ci=dict(failed, state="pending")),
                        dict(synthetic_ci=dict(failed, state="running"))):
-            self.assertEqual(mr_status.next_step(dict(row, **checks)), "await_ci")
+            self.assertIsNone(mr_status.action(dict(row, **checks)))
         row["approval"]["approved"] = None
-        self.assertEqual(mr_status.next_step(row), "inspect")
-        for agent, step in (("disabled", "manual_review"), ("running", "reviewing"),
-                            ("findings", "fix"), ("partial", "inspect")):
-            row["review"]["open"] = int(agent == "findings")
+        self.assertEqual(mr_status.action(row), "inspect")
+        for agent, step in ((None, "review"), ("running", None),
+                            ("complete", "fix"), ("partial", "inspect")):
+            row["review"]["open"] = int(agent == "complete")
             row["review"]["state"] = agent
-            self.assertEqual(mr_status.next_step(row), step)
+            self.assertEqual(mr_status.action(row), step)
 
-    def test_next_colors_and_plain_labels(self):
+    def test_action_colors_and_plain_labels(self):
         steps = {"reply": ("33", "Reply"), "merge": ("32", "Merge"),
-                 "reviewing": ("34", "Reviewing"), "await_approval": ("36", "Await approval"),
-                 "await_ci": ("36", "Await CI"), "draft": ("2", "Draft")}
-        rows = [dict(self.row(i, "clean"), next=step) for i, step in enumerate(steps)]
+                 "review": ("33", "Review"), None: ("2", "—")}
+        rows = [dict(self.row(i, "complete"), action=step) for i, step in enumerate(steps)]
         groups = [self.group("app", *rows)]
         rich = render(groups, width=120, now=0, color=True, links=True)
         plain = render(groups, width=80, now=0, color=False, links=False)
@@ -547,21 +549,21 @@ class StatusOrderTest(unittest.TestCase):
         self.assertNotIn("\033", plain)
 
     def test_complete_with_open_findings_never_suggests_merge(self):
-        row = dict(self.row(1, "clean", approved=True), ci=None, synthetic_ci=None,
+        row = dict(self.row(1, "complete", approved=True), ci=None, synthetic_ci=None,
                    needs_rebase=False)
         row["review"]["open"] = 1
-        self.assertEqual(mr_status.next_step(row), "fix")
+        self.assertEqual(mr_status.action(row), "fix")
         row["review"]["open"] = 0
-        self.assertEqual(mr_status.next_step(row), "merge")
+        self.assertEqual(mr_status.action(row), "merge")
 
-    def test_findings_count_has_one_dot_and_its_own_summary_bucket(self):
-        row = self.row(1, "findings", approved=True)
+    def test_findings_have_one_dot_and_count_towards_completed_reviews(self):
+        row = self.row(1, "complete", approved=True)
         row["review"]["open"] = 3
         cell = mr_table.review_cell(row["review"], 0).render().plain
-        self.assertEqual(" ".join(cell.split()), "● Findings 3")
-        group = self.group("app", row, self.row(2, "clean"), self.row(3, "partial"))
+        self.assertEqual(" ".join(cell.split()), "✓ Complete ● 3")
+        group = self.group("app", row, self.row(2, "complete"), self.row(3, "partial"))
         self.assertEqual(mr_table.review_counts([group]).plain,
-                         "Clean 1 · Findings 1 · Partial 1 · Total 3")
+                         "Complete 2 · Partial 1 · Total 3")
 
     def test_role_counters_distinguish_success_waiver_and_exhaustion(self):
         check = dict(role="series", complete=False, running=False, interrupted=True)
@@ -592,43 +594,44 @@ class StatusOrderTest(unittest.TestCase):
     def test_review_colors_and_packed_checks_keep_the_thread_limit_separate(self):
         self.assertEqual([mr_table.open_count(n).style for n in (None, 0, 7)],
                          ["muted", "ready", "warning"])
-        row = dict(self.row(1, "retry"), created_at=None, author=dict(id=1, username="alice"))
-        row["review"].update(stage="threads", started_at=None, attempts=9, failed=5,
+        row = dict(self.row(1, "pending"), created_at=None, author=dict(id=1, username="alice"))
+        row["review"].update(step="threads", started_at=None, attempts=9, failed=5,
                             last_error="cyber_policy", interruptions={"threads": 2}, roles=[
             dict(role="threads", complete=False, running=False, interrupted=True),
             dict(role="series", complete=True),
         ])
-        label = mr_table.review_label(row["review"])
-        self.assertEqual((label.plain, label.style), ("↻ Retry Threads", "warning"))
+        label = mr_table.status_label(row["review"])
+        self.assertEqual((label.plain, label.style), ("◷ Pending", "waiting"))
         out = console()
         out.width = 80
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 ↻ Retry Threads ———✓✗ 0 5/1", " ".join(result.get().split()))
+        self.assertIn("!1 ◷ Pending Threads ———✓✗ 0 5/1", " ".join(result.get().split()))
         self.assertIn("cyber_policy", result.get())
         self.assertLessEqual(max(map(len, result.get().splitlines())), 80)
+
         out.width = 160
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 ↻ Retry Threads — — — ✓ ✗2/3 0 5/1", " ".join(result.get().split()))
+        self.assertIn("!1 ◷ Pending Threads — — — ✓ ✗2/3 0 5/1", " ".join(result.get().split()))
 
-    def test_every_review_counts_once_including_syncing_and_unavailable(self):
+    def test_every_review_counts_once_including_waiting_and_unavailable(self):
         states = ["running"] * 5
-        states += ["retry"] * 4 + ["clean"] * 7 + ["syncing"]
+        states += ["pending"] * 4 + ["complete"] * 7 + ["waiting"]
         group = self.group("app", *(self.row(i, s) for i, s in enumerate(states)))
         self.assertEqual(mr_table.review_counts([group]).plain,
-                         "Running 5 · Retry 4 · Clean 7 · Syncing 1 · Total 17")
-        states = ["queued", "waiting", "disabled", "unknown"]
+                         "Pending 4 · Running 5 · Waiting 1 · Complete 7 · Total 17")
+        states = ["pending", "waiting", None, "error"]
         group = self.group("lib", *(self.row(i, s) for i, s in enumerate(states)))
         self.assertEqual(mr_table.review_counts([group]).plain,
-                         "Queued 1 · Waiting 1 · Disabled 1 · Unknown 1 · Total 4")
+                         "Pending 1 · Waiting 1 · Error 1 · — 1 · Total 4")
         self.assertEqual(mr_table.review_counts([]).plain, "Total 0")
 
     def test_review_columns_show_accepted_pending_and_unassigned_roles(self):
         row = dict(self.row(1, "running"), created_at=None, author=dict(id=1, username="alice"))
-        row["review"].update(stage="full", started_at=None, attempts=1, failed=0)
+        row["review"].update(step="full", started_at=None, attempts=1, failed=0)
         row["review"].update(last_error=None, roles=[
             dict(role="tests", complete=True), dict(role="code", complete=True),
             dict(role="series", complete=False, running=False, interrupted=False),
@@ -656,11 +659,11 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual([m.style for m in marks], ["muted"] * 3 + ["ready", "muted"])
 
     def test_retry_shows_open_count_and_red_crosses_only_on_stopped_roles(self):
-        row = dict(self.row(1, "retry"), created_at=None, author=dict(id=1, username="alice"))
+        row = dict(self.row(1, "pending"), created_at=None, author=dict(id=1, username="alice"))
         row["review"].update(started_at=None, attempts=4, failed=4, last_error="cyber_policy",
                             open=8, roles=[dict(role=r, complete=False, running=False,
                                                 interrupted=True) for r in ("threads", "series")])
-        self.assertEqual(mr_table.review_label(row["review"]).style, "warning")
+        self.assertEqual(mr_table.status_label(row["review"]).style, "waiting")
         marks = list(mr_table.role_marks(row["review"]))
         self.assertEqual([m.style for m in marks[-2:]], ["blocked", "blocked"])
         out = console()
@@ -669,9 +672,9 @@ class StatusOrderTest(unittest.TestCase):
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
         rendered = " ".join(result.get().split())
-        self.assertIn("MR Status Code Tests Kernel Series Threads Open Failed/Done "
-                      "Age Last error", rendered)
-        self.assertIn("!1 ↻ Retry — — — ✗ ✗ 8 4/1 — cyber_policy", rendered)
+        self.assertIn("MR Status Step Code Tests Kernel Series Threads Open "
+                      "Failed/Done Age Last error", rendered)
+        self.assertIn("!1 ◷ Pending — — — — ✗ ✗ 8 4/1 — cyber_policy", rendered)
 
     def test_partial_review_has_a_distinct_style_and_separate_open_count(self):
         row = dict(self.row(1, "partial"), created_at=None, author=dict(id=1, username="alice"))
@@ -683,24 +686,24 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 ! Partial — — — ! — 1 0/1", " ".join(result.get().split()))
+        self.assertIn("!1 ! Partial — — — — ! — 1 0/1", " ".join(result.get().split()))
 
-    def test_request_age_is_independent_of_phase_and_claim_times(self):
+    def test_request_age_is_independent_of_review_and_claim_times(self):
         now = 2000000
         row = dict(self.row(1, "running", since=now - 180), created_at=now - 12 * 86400,
                    author=dict(id=1, username="alice"))
         reason = "cyber_policy"
-        row["review"].update(stage="series", started_at=now - 1200, roles=[], attempts=2, failed=1,
+        row["review"].update(step="series", started_at=now - 1200, roles=[], attempts=2, failed=1,
                             last_error=reason)
         groups = [self.group("app", row)]
         personal = render(groups, width=120, now=now, color=False, links=False)
-        self.assertIn("↻ Running Series 3m", personal)
+        self.assertIn("↻ Running 3m", personal)
         self.assertNotIn("12d", personal)
         out = console()
         out.width = 200
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
-        self.assertIn("!1 ↻ Running Series 3m — — — — — 0 1/1 12d cyber_policy",
+        self.assertIn("!1 ↻ Running 3m Series — — — — — 0 1/1 12d cyber_policy",
                       " ".join(result.get().split()))
         row["version"]["base"] = "base"
         row.update(history=[])
@@ -713,10 +716,10 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual(row["review"]["last_error"], reason)
 
     def test_review_clocks_align_inside_status_across_projects(self):
-        complete = self.row(1, "clean", since=1)
+        complete = self.row(1, "complete", since=1)
         partial = self.row(2, "partial", since=181)
         running = self.row(3, "running", since=541)
-        running["review"]["stage"] = "full"
+        running["review"]["step"] = "full"
         for row in (complete, partial, running):
             row.update(created_at=None, author=dict(id=1, username="alice"))
             row["review"].update(failed=0, last_error=None, roles=[])
@@ -729,40 +732,40 @@ class StatusOrderTest(unittest.TestCase):
             output = result.get()
             self.assertNotIn("In state", output)
             header = next(line for line in output.splitlines() if "Status" in line)
-            status = slice(header.index("Status"), header.index(checks))
+            self.assertIn(checks, header)
+            status = slice(header.index("Status"), header.index("Step"))
             cells = [line[status].rstrip() for line in output.splitlines() if "!" in line]
             self.assertEqual([" ".join(cell.split()) for cell in cells],
-                             ["✓ Clean 10m", "! Partial 7m", "↻ Running Full 1m"])
+                             ["✓ Complete 10m", "! Partial 7m", "↻ Running 1m"])
             self.assertEqual(len({len(cell) for cell in cells}), 1)
 
     def test_personal_clocks_and_findings_do_not_depend_on_terminal_width(self):
-        for state, label in [("draft", "Draft"), ("disabled", "Disabled"),
-                             ("clean", "✓ Clean"), ("partial", "! Partial"),
-                             ("queued", "◷ Queued 4m"), ("retry", "↻ Retry 4m")]:
+        for state, label in [("draft", "—"), (None, "—"), ("complete", "✓ Complete"),
+                             ("partial", "! Partial"), ("pending", "◷ Pending 4m")]:
             row = self.row(1, state, since=1)
             self.assertEqual(mr_table.review_cell(row["review"], 241).render().plain, label)
         row = self.row(482, "running", since=1)
-        row["review"].update(stage="full", open=7)
-        row["autofix"].update(state="wait_review", since=1)
+        row["review"].update(step="full", open=7)
+        row["autofix"].update(state="waiting", waiting_for="review", since=1)
         groups = [self.group("scst", row)]
         for width in (80, 110, 180):
             plain = render(groups, width=width, now=241, color=False, links=False)
-            self.assertIn("↻ Running Full 4m ● 7", plain)
-            self.assertIn("◷ Waiting Review", plain)
+            self.assertIn("↻ Running 4m ● 7", plain)
+            self.assertIn("… Review", plain)
             self.assertEqual(plain.count("4m"), 1)
         rich = render(groups, width=180, now=241, color=True, links=True)
-        self.assertIn("\033[1;34m↻ Running Full\033[0m", rich)
+        self.assertIn("\033[1;34m↻ Running\033[0m", rich)
         self.assertIn("\033[2m 4m\033[0m", rich)
         self.assertIn("\033[33m ● 7", rich)
-        self.assertIn("\033[36m◷ Waiting Review\033[0m", rich)
+        self.assertIn("\033[36m… Review\033[0m", rich)
 
     def test_review_clocks_and_findings_align_across_projects(self):
-        threads = self.row(481, "retry", since=1)
-        threads["review"].update(stage="threads", interruptions={"threads": 2}, open=3)
-        full = self.row(445, "retry", since=181)
-        full["review"].update(stage="full", open=4)
+        threads = self.row(481, "pending", since=1)
+        threads["review"].update(step="threads", interruptions={"threads": 2}, open=3)
+        full = self.row(445, "pending", since=181)
+        full["review"].update(step="full", open=4)
         waiting = self.row(482, "waiting")
-        waiting["review"].update(stage="autofix", open=12)
+        waiting["review"].update(waiting_for="autofix", open=12)
         groups = [self.group("app", threads, full), self.group("scst", waiting)]
         for width in (110, 180):
             output = render(groups, width=width, now=601, color=False, links=False)
@@ -770,62 +773,63 @@ class StatusOrderTest(unittest.TestCase):
             self.assertEqual(first.index("10m") + 1, second.index("7m"))
             self.assertEqual(first.index("●  3"), second.index("●  4"))
             self.assertEqual(first.index("●"), third.index("● 12"))
-            self.assertIn("◷ Waiting Autofix", third)
+            self.assertIn("… Autofix", third)
             self.assertLessEqual(max(map(len, output.splitlines())), width)
 
     def test_autofix_clocks_align_across_projects_and_keep_the_worker_link(self):
         url = "codex://threads/worker"
-        running, published, waiting = [self.row(i, "clean") for i in (1, 2, 3)]
+        running, published, waiting = [self.row(i, "complete") for i in (1, 2, 3)]
         running["autofix"].update(state="running", since=181, chat_url=url)
         published["autofix"].update(state="published", since=1)
-        waiting["autofix"].update(state="wait_review", since=1)
+        waiting["autofix"].update(state="waiting", waiting_for="review", since=1)
         groups = [self.group("app", running), self.group("lib", published, waiting)]
         for width in (110, 180):
             output = render(groups, width=width, now=601, color=False, links=False)
             first, second, third = [line for line in output.splitlines() if "Change" in line]
             self.assertEqual(first.index("7m"), second.index("10m") + 1)
-            self.assertIn("◷ Waiting Review", third)
+            self.assertIn("… Review", third)
             self.assertNotIn("10m", third)
         rich = render(groups, width=180, now=601, color=True, links=True)
-        self.assertRegex("".join(labels(rich, url)), r"^↗ Running +7m$")
+        self.assertRegex("".join(labels(rich, url)), r"^↻ Running +7m$")
 
     def test_dependency_age_is_not_a_wait_timer(self):
         row = dict(self.row(483, "waiting", since=1), created_at=None,
                    author=dict(id=1, username="alice"))
-        row["review"].update(stage="autofix", open=1, attempts=3, failed=3,
+        row["review"].update(waiting_for="autofix", open=1, attempts=3, failed=3,
                             roles=[], last_error="cyber_policy")
         row["autofix"].update(state="running", since=781)
         groups = [self.group("app", row)]
         personal = render(groups, width=180, now=1021, color=False, links=False)
-        self.assertIn("◷ Waiting Autofix ● 1", personal)
+        self.assertIn("… Autofix ● 1", personal)
         self.assertIn("↻ Running 4m", personal)
         out = console()
         out.width = 180
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=1021, projects=groups, last_round=None))
-        self.assertIn("!483 ◷ Waiting Autofix — — — — — 1 3/1 — cyber_policy",
+        self.assertIn("!483 … Waiting Autofix — — — — — 1 3/1 — cyber_policy",
                       " ".join(result.get().split()))
 
     def test_autofix_waits_show_the_native_parent_and_keep_the_worker_link(self):
         url = "codex://threads/worker"
         for prefix in ("#", "!"):
-            row = dict(self.row(483, "clean"), reference=prefix + "483")
-            row["autofix"].update(state="wait_parent", parent=482, since=1, chat_url=url)
+            row = dict(self.row(483, "complete"), reference=prefix + "483")
+            row["autofix"].update(state="waiting", waiting_for=prefix + "482",
+                                  since=1, chat_url=url)
             groups = [self.group("app", row)]
             term = render(groups, width=150, now=241, color=False, links=True)
-            self.assertEqual("".join(labels(term, url)), f"◷ Waiting {prefix}482")
+            self.assertEqual("".join(labels(term, url)), f"… {prefix}482")
         row["autofix"].update(state="published")
-        self.assertEqual(mr_table.fix_cell(row, 241).render().plain, "↗ Published 4m")
+        self.assertEqual(mr_table.fix_cell(row, 241).render().plain, "✓ Published 4m")
 
     def test_ci_links_and_rebase_labels_keep_unknown_and_absent_results_distinct(self):
         url = "https://example.org/pipeline"
         success = dict(state="passed", current=True, url=url)
         merge = dict(state="failed", current=False, url=url + "/merge")
         rows = [
-            dict(self.row(1, "clean"), ci=success, synthetic_ci=merge, needs_rebase=True),
-            dict(self.row(2, "clean"), ci=dict(success, current=False), needs_rebase=False),
-            dict(self.row(3, "queued"), ci=None, needs_rebase=False),
-            dict(self.row(4, "unknown"), ci=None, version=None, needs_rebase=None),
+            dict(self.row(1, "complete"), ci=success, synthetic_ci=merge, needs_rebase=True),
+            dict(self.row(2, "complete"), ci=dict(success, current=False), needs_rebase=False),
+            dict(self.row(3, "pending"), ci=None, needs_rebase=False),
+            dict(self.row(4, "error"), ci=None, version=None, needs_rebase=None),
         ]
         groups = [self.group("app", *rows)]
         plain = render(groups, width=80, now=0, color=False, links=False)
@@ -843,16 +847,16 @@ class StatusOrderTest(unittest.TestCase):
         chat_provider(self)
         chat = ChatRef("example", "development")
         fix = dict(idle(), state="running", chat_url="codex://threads/worker", since=10)
-        row = dict(self.row(1, "clean"), chat=chat, autofix=fix)
+        row = dict(self.row(1, "complete"), chat=chat, autofix=fix)
         term = render([self.group("app", row)], width=110, now=190, color=True, links=True)
         self.assertEqual(labels(term, chat.url), [" ↗  "])
-        self.assertEqual("".join(labels(term, fix["chat_url"])), "↗ Running 3m")
+        self.assertEqual("".join(labels(term, fix["chat_url"])), "↻ Running 3m")
 
     def test_chat_cells_align_across_personal_stacks(self):
         chat_provider(self)
         chat = ChatRef("example", "development")
-        parent = self.row(1, "queued")
-        child = dict(self.row(2, "clean"), mine=True, parent=1, chat=chat)
+        parent = self.row(1, "pending")
+        child = dict(self.row(2, "complete"), mine=True, parent=1, chat=chat)
         other = dict(self.row(301, "draft"), mine=True)
         groups = [self.group("app", parent, child, other)]
         plain = render(groups, width=80, now=0, color=False, links=False)
@@ -862,7 +866,8 @@ class StatusOrderTest(unittest.TestCase):
         start = header.index("Chat")
         for line, cell in [(first, " —  "), (second, " ↗  "), (third, " —  ")]:
             self.assertEqual(line[start:start + 4], cell)
-            self.assertEqual(line.index("Change"), header.index("Title"))
+            self.assertEqual(line.index("Draft:" if "Draft:" in line else "Change"),
+                             header.index("Title"))
             self.assertEqual(len(line), len(header))
         self.assertNotIn("\033", plain)
         self.assertNotIn(chat.url, plain)
@@ -876,7 +881,7 @@ class StatusOrderTest(unittest.TestCase):
         self.assertNotIn("\033[", mono)
 
     def test_deep_stack_with_pending_work_fits_a_narrow_terminal(self):
-        rows = [self.row(1100 + i, "queued", since=1) for i in range(5)]
+        rows = [self.row(1100 + i, "pending", since=1) for i in range(5)]
         for parent, child in zip(rows, rows[1:]):
             child["parent"] = parent["iid"]
         rows[0]["review"]["open"] = 2
@@ -885,7 +890,7 @@ class StatusOrderTest(unittest.TestCase):
         plain = render([group], width=80, now=7201, color=False, links=False)
         header, _, *lines = plain.splitlines()
         self.assertIn("↑ Yes", lines[0])
-        self.assertIn("◷ Queued 2h ● 2", lines[0])
+        self.assertIn("◷ Pending 2h ● 2", lines[0])
         self.assertIn("└─1104", lines[4])
         self.assertLessEqual(len(header), 80)
         for line in lines[:5]:
@@ -897,16 +902,16 @@ class StatusOrderTest(unittest.TestCase):
         for parent, child in zip(rows, rows[1:]):
             child["parent"] = parent["iid"]
         row = self.row(482, "waiting", since=1)
-        row["review"].update(stage="autofix", open=7)
+        row["review"].update(waiting_for="autofix", open=7)
         row["autofix"].update(state="running", since=2, chat_url="codex://threads/worker")
         groups = [self.group("ori-projects", *rows), self.group("scst", row)]
         plain = render(groups, width=110, now=901, color=False, links=False)
-        self.assertIn("◷ Waiting Autofix ● 7", plain)
+        self.assertIn("… Autofix ● 7", plain)
         self.assertNotIn("Title / review", plain)
         self.assertLessEqual(max(map(len, plain.splitlines())), 110)
 
     def test_ci_follows_the_widest_visible_title_even_with_spare_room(self):
-        long = dict(self.row(1, "clean"), title="界" * 20, needs_rebase=True)
+        long = dict(self.row(1, "complete"), title="界" * 20, needs_rebase=True)
         groups = [self.group("app", self.row(2, "draft")), self.group("engine", long)]
         for width in (160, 272):
             output = render(groups, width=width, now=0, color=False, links=False)
@@ -924,18 +929,18 @@ class StatusOrderTest(unittest.TestCase):
         self.assertLessEqual(len(header), 80)
 
     def test_review_fields_move_below_the_title_when_columns_would_disappear(self):
-        row = dict(self.row(1, "queued"), needs_rebase=True, rounds=9)
+        row = dict(self.row(1, "pending"), needs_rebase=True, rounds=9)
         groups = [self.group("engine", row)]
         plain = render(groups, width=50, now=0, color=False, links=False)
-        for value in ("Change 1", "CI", "Rebase ↑ Yes", "Review ◷ Queued", "Approval", "Autofix",
-                      "Next Await review"):
+        for value in ("Change 1", "CI", "Rebase ↑ Yes", "Review ◷ Pending", "Approval", "Autofix",
+                      "Action —"):
             self.assertIn(value, plain)
         self.assertLessEqual(max(map(len, plain.splitlines())), 50)
 
     def test_only_wide_terminals_request_names_for_visible_ids(self):
         provider = chat_provider(self)
         ref = ChatRef("example", "topic")
-        groups = [self.group("app", *(dict(self.row(i, "queued"), chat=ref) for i in (1, 2)))]
+        groups = [self.group("app", *(dict(self.row(i, "pending"), chat=ref) for i in (1, 2)))]
 
         def display(width=140, links=True):
             return render(groups, width=width, now=0, color=False, links=links)
@@ -955,8 +960,8 @@ class StatusOrderTest(unittest.TestCase):
         provider = chat_provider(self)
         first = ChatRef("example", "long")
         second = ChatRef("example", "short")
-        groups = [self.group("app", dict(self.row(1, "queued"), chat=first),
-                             dict(self.row(2, "clean"), chat=second), self.row(3, "draft"))]
+        groups = [self.group("app", dict(self.row(1, "pending"), chat=first),
+                             dict(self.row(2, "complete"), chat=second), self.row(3, "draft"))]
         provider.names.return_value = {"long": "界" * 50, "short": "Dev"}
         for width in (120, 140, 170):
             rich = render(groups, width=width, now=0, color=True, links=True)
@@ -971,36 +976,37 @@ class StatusOrderTest(unittest.TestCase):
             self.assertEqual(rich.count("example://"), 2)
 
     def test_author_decisions_precede_waiting_and_drafts(self):
-        rows = [dict(self.row(iid, "clean"), next=step)
+        rows = [dict(self.row(iid, "complete"), action=step)
                 for iid, step in enumerate(mr_status.PRIORITY, 1)]
         self.assertEqual(sorted(reversed(rows), key=mr_status.request_order), rows)
-        rows = [self.row(1, "queued", since=10), self.row(3, "queued", since=20),
-                self.row(2, "queued", since=20), self.row(4, "queued")]
+        rows = [self.row(1, "pending", since=10), self.row(3, "pending", since=20),
+                self.row(2, "pending", since=20), self.row(4, "pending")]
         self.assertEqual(sorted(reversed(rows), key=mr_status.request_order), rows)
 
     def test_ready_child_stays_below_parent(self):
-        rows = [self.row(1, "queued"), self.row(2, "clean", target="1"),
-                self.row(3, "clean", target="1", approved=True), self.row(4, "queued")]
-        rows[2]["next"] = "merge"
+        rows = [self.row(1, "pending"), self.row(2, "complete", target="1"),
+                self.row(3, "complete", target="1", approved=True), self.row(4, "pending")]
+        rows[2]["action"] = "merge"
         stacked = stacks.stack(sorted(rows, key=mr_status.request_order))
         self.assertEqual([(r["iid"], r["parent"]) for r in stacked],
                          [(4, None), (1, None), (3, 1), (2, 1)])
 
     def test_common_columns_numeric_links_and_one_empty_project_summary(self):
-        first = self.group("app", self.row(1, "clean"), self.row(2, "draft"))
-        last = self.group("long-name", dict(self.row(301, "queued"), reference="#301", mine=True))
+        first = self.group("app", self.row(1, "complete"), self.row(2, "draft"))
+        last = self.group("long-name", dict(self.row(301, "pending"), reference="#301", mine=True))
         groups = [first, self.group("unused"), self.group("another"), last]
         plain = render(groups, width=80, now=0, color=False, links=False)
         header, gap, app, child, second_gap, other, _, total, empty = plain.splitlines()
         self.assertEqual(set(gap), {"─"})
         self.assertFalse(second_gap.strip())
         self.assertEqual(header.split(), ["Project", "MR", "Chat", "Title", "CI",
-                                          "Rebase", "Review", "Approval", "Autofix", "Next"])
+                                          "Rebase", "Review", "Approval", "Autofix", "Action"])
         self.assertTrue(app.startswith("app "))
         self.assertTrue(child.startswith(" "))
         self.assertTrue(other.startswith("long-name "))
         for line in (app, child, other):
-            self.assertEqual(line.index("Change"), header.index("Title"))
+            self.assertEqual(line.index("Draft:" if "Draft:" in line else "Change"),
+                             header.index("Title"))
             self.assertEqual(len(line), len(header))
         self.assertNotIn("!1", plain)
         self.assertNotIn("#301", plain)

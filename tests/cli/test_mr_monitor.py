@@ -1259,7 +1259,7 @@ class InventoryTest(unittest.TestCase):
             item["version"] = version(21, head="next")
             job = queue_view(self.monitor)
             self.assertFalse(job["current"])
-            self.assertEqual((job["state"], job["stage"]), ("waiting", "releasing"))
+            self.assertEqual((job["state"], job["waiting_for"]), ("waiting", "release"))
             self.assertEqual(job["started_at"], 700)
             self.assertEqual(job["version"], 20)
 
@@ -2714,13 +2714,13 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(self.finish()["outcome"], "findings")
         self.assertEqual(item["discussions"], [signed])
         self.assertFalse(self.monitor.show(1)["discussions"][0]["agent_created"])
-        self.assertEqual(queue_view(self.monitor)["state"], "findings")
+        self.assertEqual(queue_view(self.monitor)["outcome"], "findings")
         signed["status"] = "resolved"
         self.assertEqual(self.finish("follow_up")["outcome"], "clean")
         report = item["discussions"][-1]
         report["status"] = "open"
         report["notes"].append(note(8, 2, body="Thanks"))
-        self.assertEqual(queue_view(self.monitor)["state"], "clean")
+        self.assertEqual(queue_view(self.monitor)["outcome"], "clean")
         signed["status"] = "open"
         self.assertEqual(self.finish("follow_up")["outcome"], "findings")
         self.assertIn("⚪ Устарело", report["notes"][0]["body"])
