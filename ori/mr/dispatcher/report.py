@@ -54,6 +54,8 @@ def render(data, ru):
         if review := item.get("review"):
             result += (f" · {tr('findings', 'замечаний')} {review['published']}"
                        f" · {tr('resolved', 'закрыто тредов')} {review['resolved']}")
+            if review.get("completeness") == "limited":
+                result += " · " + tr("Limited", "с ограничениями")
             if "total" in review:
                 result += f" · {tr('files', 'файлов')} {review['reviewed']}/{review['total']}"
         completed.append(result)
@@ -63,11 +65,22 @@ def render(data, ru):
         f"{(member['sha'] or '')[:12]}".rstrip()
         for item in data["finished"] for member in item.get("members", []) if member["result"]
     ])
-    # A same-round retry no longer appears in the pending list.
-    relaunched = {item["task"] for item in data["launch"]}
-    section(tr("Interrupted", "Прерваны"),
-            [f"{reference(item)} · {item['reason']}" for item in data["finished"]
-             if item["reason"] and item["task"] in relaunched])
+    interrupted = []
+    for item in data["finished"]:
+        if not item["reason"]:
+            continue
+        row = f"{reference(item)} · {item['reason']}"
+        if roles := item.get("stopped_roles"):
+            row += " (" + ", ".join(roles) + ")"
+        if progress := item.get("progress"):
+            row += (f" · {tr('stages', 'этапов')} {len(progress['completed'])}"
+                    f"/{progress['required']} · {tr('candidates', 'кандидатов')} "
+                    f"{progress['candidates']} · {tr('published', 'опубликовано')} "
+                    f"{progress['published']}")
+            if progress["ready"] or progress["note_due"]:
+                row += tr(" · check delivery", " · проверить публикацию")
+        interrupted.append(row)
+    section(tr("Interrupted", "Прерваны"), interrupted)
     section(tr("Launched", "Новые запуски"), [reference(item) for item in launched])
     section(tr("Pending retries", "Ожидают повтора"),
             [f"{reference(item)} · {item['reason']}" for item in retries])

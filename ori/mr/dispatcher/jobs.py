@@ -130,14 +130,26 @@ def acquire(db, ident, thread, job):
     return dict(status="PASS", claimed=False, reason=reason)
 
 
-def review_receipt(row, job):
+def review_result(row, job, info):
     with journal.reader() as db:
-        return journal.ReviewJournal(db, job.scope).receipt(
-            job.iid, job.version, label(row["id"], row["thread"])
-        )
+        state = journal.ReviewJournal(db, job.scope)
+        owner = label(row["id"], row["thread"])
+        receipt = state.receipt(job.iid, job.version, owner)
+        if not receipt and (claim := state.current_claim(job.iid)):
+            plan = claim[1]
+            passes = plan.get("passes")
+            if passes and plan.get("worker") == owner and plan["version"]["id"] == job.version:
+                info["progress"] = dict(
+                    completed=list(passes["results"]), required=len(passes["required"]),
+                    candidates=len(passes.get("ids", {})), ready=bool(passes.get("ready")),
+                    published=sum(d["status"] == "published"
+                                  for d in passes.get("decisions", {}).values()),
+                    note_due=bool(passes.get("note_due")),
+                )
+        return receipt
 
 
-def release(row, job):
+def release(row, job, ended_roles):
     """Only take the original token into the normal per-request release operation."""
     with journal.reader() as db:
         claim = db.execute("""
@@ -148,7 +160,8 @@ def release(row, job):
     if not claim:
         return False
     with closing(sqlite3.connect(journal.state_file(), timeout=5)) as db:
-        result = Claims(db, job.scope).release(job.iid, claim[0], skip_locked=True)
+        result = Claims(db, job.scope).release(
+            job.iid, claim[0], ended_roles=ended_roles, skip_locked=True)
         if result is None:
             raise ValueError("request is busy")
         return result["released"]
@@ -160,13 +173,14 @@ def interruption(reason, terminal):
     return reason
 
 
-def finish(db, row, turn, terminal):
+def finish(db, row, turn, terminal, *, turns=()):
     job = task(row)
     info = store.attempt(row)
     reason = interruption(row["reason"], terminal)
     if row["started"] and job.kind == "review":
-        info["released"] = release(row, job)
-        receipt = review_receipt(row, job)
+        ended_roles = {t["role"] for t in turns if t["role"] in ROLES}
+        info["released"] = release(row, job, ended_roles)
+        receipt = review_result(row, job, info)
         if receipt:
             info["review"] = receipt
             reason = "missing_thread" if receipt.get("retry_reason") else None
@@ -202,9 +216,8 @@ def review_turns(results):
     return turns
 
 
-def record_runs(db, ident, results):
+def record_runs(db, ident, turns):
     """Keep actual terminal outcomes even when the worker receipt takes precedence."""
-    turns = review_turns(results)
     db.execute("INSERT INTO review_runs VALUES (?, ?)",
                (ident, json.dumps(turns, separators=(",", ":"))))
 
@@ -234,11 +247,15 @@ def reconcile(db, local, turn):
             archive.append(dict(thread=thread, title=name))
         if not row["ended"]:
             outcome, results = terminal
+            turns = review_turns(results) if task(row).kind == "review" else []
             try:
-                finished.append(finish(db, row, turn, outcome))
+                finished.append(finish(db, row, turn, outcome, turns=turns))
             except inventory.ERRORS as exc:
                 errors.append(f"{task(row).title}: {exc}")
             else:
                 if task(row).kind == "review":
-                    record_runs(db, row["id"], results)
+                    record_runs(db, row["id"], turns)
+                    finished[-1]["stopped_roles"] = [
+                        r["role"] for r in turns if r["outcome"] != "idle"
+                    ]
     return dict(finished=finished, archive=archive, errors=errors)

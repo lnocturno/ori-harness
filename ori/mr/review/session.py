@@ -59,9 +59,19 @@ class Claims:
         self.scope = scope
 
     @mr_write
-    def release(self, iid, token):
+    def release(self, iid, token, *, ended_roles=()):
         """Relinquish ownership but leave the plan and all saved results for the next claim."""
         with self.db:
+            if ended_roles:
+                row = self.db.execute(
+                    "SELECT plan FROM claims WHERE scope=? AND iid=? AND token=?",
+                    (self.scope, iid, token),
+                ).fetchone()
+                if row and not (plan := json.loads(row[0])).get("finished"):
+                    for role in plan.get("issued", ()):
+                        if role in ended_roles and role not in plan["passes"]["results"]:
+                            mr_plan.interrupt(plan, role)
+                    self.state.save_plan(iid, token, plan)
             result = self.db.execute(
                 "UPDATE claims SET token=NULL, expires=0 WHERE scope=? AND iid=? AND token=?",
                 (self.scope, iid, token),
