@@ -102,6 +102,24 @@ class AuthorTest(unittest.TestCase):
         self.assertIn("reviewer is active", result["errors"][0])
         self.assertEqual(len(self.notes), 1)
 
+    def test_reply_waits_for_the_same_remote_review_in_another_project(self):
+        args = ("one", "--snapshot", self.snapshot())
+        with mr_journal.writer("other") as db:
+            with db:
+                plan = dict(worker="review", action="full_review", started_at=1,
+                            version=self.item["version"])
+                db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, ?)",
+                           (self.author.scope, json.dumps(plan)))
+            self.assertTrue(self.cli("threads")["review_active"])
+            result = self.cli("decline", *args, status="FAIL")
+            self.assertIn("reviewer is active", result["errors"][0])
+            self.assertEqual(len(self.notes), 1)
+            with db:
+                db.execute("UPDATE claims SET expires=0, token=NULL")
+            self.assertFalse(self.cli("threads")["review_active"])
+            self.cli("decline", *args)
+            self.assertEqual(len(self.notes), 2)
+
     def test_decline_retries_only_the_identical_reply_and_never_resolves(self):
         args = ("one", "--snapshot", self.snapshot())
         for text in ("", signature([]), "<!-- ori-mr-author:bad -->"):

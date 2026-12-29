@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import ori.mr.publish as publisher
@@ -348,6 +349,34 @@ class GitHubPublicationTest(Publication):
         self.assertEqual(self.api.writes, [dict(head=SOURCE, base="master", title="Fix",
                                                 body="intent\n", draft=False)])
         self.assertEqual(git(self.upstream, "rev-parse", SOURCE).stdout.strip(), self.head)
+
+    def test_publish_plan_pins_the_account_before_any_push_or_chat_write(self):
+        plan = self.prepare()
+        self.assertEqual((plan["local_project"], plan["scope"]), ("driver", self.api.scope))
+        self.api.scope += "-different"
+        self.assertIn("account changed", self.create(status="FAIL")["errors"][0])
+        self.assertFalse(self.pushes or self.api.writes)
+        self.assertFalse(database.path("driver").exists())
+
+    def test_manual_submission_and_recovery_pin_the_local_project(self):
+        plan = self.prepare()
+        other = SimpleNamespace(name="other", required_check=plan["required_check"])
+        with patch.object(publisher, "open_forge", return_value=(other, self.api)):
+            self.assertIn("project or account changed", self.create(status="FAIL")["errors"][0])
+        self.assertFalse(self.pushes or self.api.writes)
+        self.api.delay = self.api.lose_response = True
+        chat = ChatRef("editor", "publishing-chat")
+        with patch("ori.agents.chats.current", return_value=chat):
+            self.create(status="BLOCKED")
+        self.api.open.append(self.api.pr)
+        with patch.object(publisher, "open_forge", return_value=(other, self.api)):
+            self.assertIn("project or account changed", self.verify(status="FAIL")["errors"][0])
+        self.assertEqual((len(self.api.writes), len(self.pushes)), (1, 1))
+        for project in ("driver", "other"):
+            self.assertFalse(database.path(project).exists())
+        self.verify()
+        with state.reader("driver") as db:
+            self.assertEqual(chats.links(db, self.api.scope), {1: chat})
 
     def test_inconclusive_post_allows_only_readback_of_recorded_request(self):
         self.prepare()

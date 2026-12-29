@@ -3,6 +3,7 @@
 import copy
 import fcntl
 import json
+import os
 import subprocess
 import tempfile
 import threading
@@ -416,6 +417,8 @@ class InventoryTest(unittest.TestCase):
         return Monitor(self.monitor)
 
     def setUp(self):
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=home))
         self.enterContext(patch("ori.mr.review.passes.changed_files", return_value=[
             ("replica.c", "replica.c"), ("notes.md", "notes.md"),
         ]))
