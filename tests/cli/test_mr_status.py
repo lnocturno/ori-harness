@@ -460,6 +460,28 @@ class StatusOrderTest(unittest.TestCase):
         row["human"]["open"] = 1
         self.assertEqual(mr_status.decision(row), "feedback")
 
+    def test_repeated_review_interruptions_leave_independent_actions_visible(self):
+        row = dict(self.row(1, "retry"), ci=None, synthetic_ci=None, needs_rebase=False)
+        row["autofix"]["state"] = "no_changes"
+        for attempts in (1, 19, 100):
+            row["agent"].update(attempts=attempts, last_error="cyber_policy")
+            self.assertEqual(mr_status.decision(row), "wait")
+        row["autofix"]["state"] = "running"
+        self.assertEqual(mr_status.decision(row), "fixing")
+        row["autofix"].update(state="retry", last_error="system_error")
+        self.assertEqual(mr_status.decision(row), "wait")
+        row["ci"] = dict(current=True, state="failed", commit="head", url="ci")
+        self.assertEqual(mr_status.decision(row), "ci")
+        row["human"]["open"] = 1
+        self.assertEqual(mr_status.decision(row), "feedback")
+
+    def test_pending_autofix_retry_defers_merge_advice(self):
+        row = dict(self.row(1, "passed", approved=True), ci=None, synthetic_ci=None,
+                   needs_rebase=False)
+        self.assertEqual(mr_status.decision(row), "merge")
+        row["autofix"].update(state="retry", last_error="forge_error")
+        self.assertEqual(mr_status.decision(row), "wait")
+
     def test_every_review_counts_once_including_syncing_and_unavailable(self):
         states = ["starting", "delta", "reviewing", "reviewing", "reconcile"]
         states += ["retry"] * 4 + ["passed"] * 2 + ["findings"] * 5 + ["syncing"]
