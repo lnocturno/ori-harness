@@ -64,12 +64,28 @@ ori project config . --require check
 ori check plan --ref HEAD
 ```
 
-From any directory, use `ori project config NAME` for configured checks and
-`ori check plan --project NAME --ref HEAD --extended` for stage order,
-adapter commands, lint and worker tools. Both check and OSA-K plans support
-`--project NAME` in place of `--repo PATH` and `--json` for scripts.
-Put plan arguments after `plan`. Use host, resource, report and reuse
-options only when executing a check or scan.
+From any directory, `ori project config NAME` links to the plans supported
+by the registered checkout. For a linked worktree, use `ori project config .`
+inside it. Both previews resolve the selected snapshot locally.
+
+```sh
+ori check plan --project NAME --ref HEAD --extended
+ori osak plan --project NAME --ref HEAD --extended
+```
+
+Read **Requires** as a dependency. Independent stages run in parallel.
+A blocked prerequisite can prevent its readers from running. The check
+preview counts changed files between the base and snapshot. An empty diff
+leaves builds and tests in the plan. Use `--extended` for configured linters,
+Checkpatch policies, command arguments and KUnit templates. The worker
+resolves runtime values such as `{jobs}`. Inspect actual prerequisites with
+`ori host doctor --project NAME --extended`.
+
+Both plans accept `--project NAME` in place of `--repo PATH`. In `--json`,
+each entry of `plan` has a stage `name`, display `group`, `action` and
+`after` (the prerequisite name or null). Extended details such as `argv`
+and `lint` belong to the relevant stage. Put options after `plan`.
+Host, resource, report and reuse options apply only to execution.
 
 Once the host is ready, check local prerequisites and run the plan.
 
@@ -410,7 +426,8 @@ code and history unchanged.
 The CLI runs analysis and produces reports without editing the source.
 
 ```sh
-ori osak plan --ref HEAD --json
+ori osak plan --ref HEAD --extended
+ori osak plan --ref HEAD --only csa,clang-tidy --json
 ori osak --ref HEAD --host primary --fresh
 ori osak --ref HEAD --only csa,clang-tidy
 ori osak --ref HEAD --only smatch
@@ -422,7 +439,15 @@ enabled by the selected snapshot. The adapter sets `check.config_dir`
 when its policy lives outside `scripts/analyzers`. This plan excludes
 project tests, guests and lint. Scans may still cover test sources.
 
-Pass comma-separated analyzer names together. The export, Checkpatch, Coccicheck, Sparse and Smatch start independently.
+Pass comma-separated analyzer names together. Each selected analyzer runs
+a full scan of its configured inputs. Standalone Checkpatch scans tracked
+sources. The Checkpatch stages in `ori check` inspect the series diff.
+`--extended` identifies the pinned kit, policy directory, requested
+compilation targets, Kbuild checks and fixed job limits. A dash in
+**Max jobs** means the analyzer has no fixed cap. Targets describe planned
+inputs. Consult the report for actual coverage.
+
+The export, Checkpatch, Coccicheck, Sparse and Smatch start independently.
 Only CSA, clang-tidy and Cppcheck wait for `analyzer-build`. They share
 one read-only `compile_commands.json` and its manifest. A selection with
 no database consumers skips the export. Check `plan` for the actual
