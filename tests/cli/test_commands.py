@@ -32,6 +32,12 @@ class Commands(unittest.TestCase):
                 with self.assertRaises(CheckError):
                     parse_args(["osak", *mode, "--base", "main"])
 
+    def test_plans_and_runs_reject_ambiguous_source_selectors(self):
+        for command in ("check", "osak"):
+            for mode in ([], ["plan"]):
+                with self.subTest(command=command, mode=mode), self.assertRaises(CheckError):
+                    parse_args([command, *mode, "--project", "demo", "--repo", "."])
+
     def test_only_config_selects_project_settings(self):
         for action in (["list"], ["show", "app"], ["config", "--git"]):
             with self.subTest(action=action), self.assertRaises(CheckError):
