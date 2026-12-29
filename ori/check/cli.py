@@ -37,32 +37,31 @@ def run_commands(group, *, osak, options):
         "plan", help="show the execution plan locally",
     )
     plan.add_argument("--json", action="store_true", help="print the plan as JSON")
-    plan.add_argument("--project", metavar="NAME",
-                      help="registered primary checkout (defaults to its local HEAD)")
     plan.add_argument("--extended", action="store_true",
                       help="show inputs and job limits" if osak else "show commands and policies")
     if not osak:
         group.add_argument("--kunit-cpus", type=positive, help="vCPUs for the KUnit VM")
         group.add_argument("--kunit-memory-gib", type=positive, help="RAM for the KUnit VM in GiB")
     for parser in (group, plan):
-        parser.add_argument("--repo", type=Path, metavar="PATH",
+        source = parser.add_mutually_exclusive_group()
+        source.add_argument("--repo", type=Path, metavar="PATH",
                             help="worktree including local edits (default: current directory)")
+        source.add_argument("--project", metavar="NAME",
+                            help="registered primary checkout (defaults to its local HEAD)")
         parser.add_argument("--ref", metavar="REV", help="local revision without worktree edits")
         options(parser)
     run_options(group)
     group.set_defaults(entrypoint=run, reuse=False, osak=osak, only=None, base=None,
-                       config=config_path(), project=None, timeout=10800)
+                       config=config_path(), timeout=10800)
 
 
 def source_selection(args):
     if args.project is None:
         return args.repo or Path.cwd(), args.ref
     if args.project == ".":
-        raise ValueError("omit --project to preview the current worktree")
+        raise ValueError("omit --project to use the current worktree")
     if not args.project:
         raise ValueError("expected a registered project name")
-    if args.repo is not None:
-        raise ValueError("choose either --repo or --project")
     from ori.project import inventory
 
     try:
