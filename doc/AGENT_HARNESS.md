@@ -79,7 +79,8 @@ See the [package overview](../ori/README.md) for the other groups.
 | --- | --- |
 | [patch_lint.py](../projects/patch_lint.py) | Parse [lint settings](PROJECTS.md#configure-worker-lint), check prerequisites and select Ruff inputs. |
 | [ori/delegate/jobs.py](../ori/delegate/jobs.py), [agents/execution.py](../ori/agents/execution.py), [common/task_tree.py](../ori/common/task_tree.py) | Standalone delegation, shared execution and private checkouts with Git history and recursive submodules. |
-| [Codex](../ori/agents/codex/), [chat.py](../ori/agents/codex/chat.py), [state.py](../ori/agents/codex/state.py) | Decode delegation requests, read the caller's model and effort for new native runs and open the current local state database read-only. |
+| [Execution profiles](../ori/agents/profiles.py) | Select model and effort defaults and validate workstation overrides before dispatch. |
+| [Codex](../ori/agents/codex/), [chat.py](../ori/agents/codex/chat.py), [state.py](../ori/agents/codex/state.py) | Decode delegation requests, format native agent arguments and open the current local state database read-only. |
 | [Chat providers](../ori/agents/chats.py), [Codex threads](../ori/agents/codex/threads.py) | Identify the calling chat and resolve saved references to links and optional names. |
 | [Kimi CLI](../ori/agents/kimi/cli.py), [session.py](../ori/agents/kimi/session.py) | Select the Kimi model, prepare the sandbox and verify the answer and usage from the CLI session. |
 | [audit/cli.py](../ori/audit/cli.py), [investigation.py](../ori/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |

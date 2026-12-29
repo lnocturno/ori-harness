@@ -421,10 +421,9 @@ $ori-delegate resume
 ```
 
 The skill relays the task verbatim, separate from workspace instructions.
-It returns the full answer and links the patch separately. A clean
-installation uses the calling model through `native`. See
-[executor selection](CONFIGURATION.md#executors) for optional Kimi setup,
-overrides and native handoff.
+It returns the full answer and links the patch separately. See
+[executor selection](CONFIGURATION.md#executors) for the native defaults,
+optional Kimi setup and handoff.
 
 ### Source and prompts
 

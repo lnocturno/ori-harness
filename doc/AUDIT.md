@@ -28,10 +28,10 @@ gets the same commit, its reachable history, tags and recorded submodules
 in a private checkout. Local edits stay out. Review
 [what the workspace includes](DATA.md#models-and-workspaces).
 
-A clean installation uses the calling model for audit, independent
-assessment and repair. Each assignment gets its own context. Set
-[executor preferences](CONFIGURATION.md#executors) to choose Kimi for
-specific roles. The chat follows `next_triage` once after all rounds
+Audit, independent assessment and repair each start in a fresh context
+using the [native defaults](CONFIGURATION.md#executors). You can select
+Kimi separately for each workflow. The chat follows `next_triage` once
+after all rounds
 unless you request `--triage none`. Starting a repair always requires
 another request.
 
