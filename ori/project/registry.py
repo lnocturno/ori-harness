@@ -141,8 +141,11 @@ def check_owner(db, name, path, revision="HEAD", *, claim=False, binding_default
                 forge=None):
     from .sources import project_description
 
-    row = db.execute("SELECT identity,coalesce(path,owner_path) FROM projects WHERE name=?", (name,)).fetchone() \
-        if db is not None else None
+    row = None
+    if db is not None:
+        row = db.execute(
+            "SELECT identity,coalesce(path,owner_path) FROM projects WHERE name=?", (name,)
+        ).fetchone()
     if not row and not (claim or binding_default):
         return
     configured = configuration().get(name)

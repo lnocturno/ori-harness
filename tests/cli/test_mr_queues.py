@@ -22,7 +22,8 @@ class RegisteredQueuesTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.db = self.home / "ori/reviews.sqlite3"
-        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home)))
+        self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(self.home / "cache"),
+                                     XDG_STATE_HOME=str(self.home)))
         self.config = self.home / "ori-harness/config.toml"
         self.config.parent.mkdir()
         self.enterContext(patch.dict(os.environ, XDG_CONFIG_HOME=str(self.home)))
