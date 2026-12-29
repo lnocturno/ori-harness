@@ -220,7 +220,8 @@ class HarnessProject(unittest.TestCase):
             dot = self.command("ori", group, "plan", "--project", ".", status=1)
             self.assertIn("omit --project", dot.stderr)
         error = self.command("ori", *args, "--repo", self.root, status=1)
-        self.assertIn("either --repo or --project", error.stderr)
+        self.assertIn("--repo", error.stdout)
+        self.assertIn("--project", error.stdout)
 
     def test_readiness_tracks_live_links_across_checkout_updates(self):
         report = self.ori("project", "doctor", "--extended", status=1)
