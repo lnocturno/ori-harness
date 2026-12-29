@@ -22,13 +22,14 @@ def revision(repo, ref):
     ).stdout.strip()
 
 
-def pin(repos, name, ref=None):
+def pin(repos, name, ref=None, *, checkout=None):
     repo = repository(repos, name)
     branch = repos[name]["ref"]
     # An explicit repeat of the registered branch must never select a same-named tag.
-    base = revision(repo, "refs/heads/" + branch if not ref or ref == branch else ref)
+    ref = branch if ref is None else ref
+    base = revision(checkout or repo, "refs/heads/" + branch if ref == branch else ref)
     validate_snapshot(name, repo, base)
-    return dict(repository=name, ref=ref or branch, base=base, context={})
+    return dict(repository=name, ref=ref, base=base, context={})
 
 
 def prefix(plan):

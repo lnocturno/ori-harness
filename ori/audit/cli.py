@@ -11,9 +11,10 @@ import uuid
 from pathlib import Path
 
 from ori.agents import execution
-from ori.common.git import CheckBlocked, CheckError
+from ori.common.git import CheckBlocked, CheckError, main_checkout
 from ori.common.task_tree import require
 from ori.journal import store as journal
+from ori.project import selection as checkout_selection
 from ori.project import sources as projects
 
 from . import investigation, records, repair, runner, selection, triage
@@ -41,11 +42,11 @@ def commands(parser, kind):
         sub = actions.add_parser(action)
         if action == "plan":
             sub.add_argument("--full", action="store_true", help="include the full selection")
-        sub.add_argument("--project", help="registered target project")
         sub.add_argument(
             "--prompt", required=kind == "audit", help="user instructions, use - for stdin"
         )
         if kind != "audit":
+            sub.add_argument("--project", help="registered target project")
             sub.add_argument("--all", action="store_true", help="include all projects")
             sub.add_argument("--run", help="only discoveries originating in this audit")
             if kind == "triage":
@@ -59,7 +60,8 @@ def commands(parser, kind):
                     help="default: high and normal, plus explicitly named IDs",
                 )
         else:
-            sub.add_argument("--ref", help="override the primary repository revision")
+            checkout_selection.arguments(sub)
+            sub.add_argument("--ref", default="HEAD", help="local commit (default: HEAD)")
             sub.add_argument(
                 "--time", type=duration, help="keep investigating for this duration, e.g. 30m or 2h"
             )
@@ -178,23 +180,24 @@ def recent_runs(run_dir, kind, page):
 
 
 def dispatch(repo, args, stdin):
-    if args.action in ("plan", "run"):
-        execution.configure(args, args.kind)
     root = journal.directory()
     run_dir = records.run_root()
-    if args.action in ("plan", "run"):
-        repos = projects.registry()
-        require(not (getattr(args, "all", False) and args.project), "choose --all or --project")
-        if args.project or needs_project(args):
-            args.project = projects.discover(repo, repos, args.project)
-            require(args.project, "specify --project or run inside a registered project")
-            projects.repository(repos, args.project)
     if args.action == "status":
         if not args.id:
             require(not args.reports, "specify a run ID for reports")
             return recent_runs(run_dir, args.kind, 1 if args.page is None else args.page)
         require(args.page is None, "--page is for listing runs")
     if args.action in ("plan", "run"):
+        execution.configure(args, args.kind)
+        repos = projects.registry()
+        if args.kind == "audit":
+            repo = checkout_selection.checkout(args, cwd=repo)
+        else:
+            require(not (args.all and args.project), "choose --all or --project")
+        if args.project is not None or needs_project(args):
+            args.project = projects.discover(repo, repos, args.project)
+            require(args.project, "specify --project or run inside a registered project")
+            projects.repository(repos, args.project)
         request = stdin.read() if args.prompt == "-" else args.prompt or ""
         require(args.prompt is None or request.strip(), "empty prompt")
         require("\0" not in request, "invalid prompt")
@@ -202,7 +205,9 @@ def dispatch(repo, args, stdin):
             workflow = repair if args.kind == "fix" else triage
             plan = dict(workflow.plan(repos, root, args), request=request)
         else:
-            plan = investigation.plan(repos, root, args, request)
+            # Resume from this clone even if the selected worktree is later removed.
+            repos[args.project]["path"] = str(main_checkout(repo))
+            plan = investigation.plan(repos, root, args, request, repo)
         if args.kind != "audit" and not (plan.get("known") or plan.get("plans")):
             return dict(
                 status="completed",

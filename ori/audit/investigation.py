@@ -15,11 +15,11 @@ def normalize(path):
     return str(value)
 
 
-def plan(repos, root, args, request):
+def plan(repos, root, args, request, checkout):
     scope = list(dict.fromkeys(normalize(p) for p in args.paths)) or ["."]
     return dict(
         kind="audit",
-        **projects.pin(repos, args.project, args.ref),
+        **projects.pin(repos, args.project, args.ref, checkout=checkout),
         scope=scope,
         time=args.time,
         request=request,

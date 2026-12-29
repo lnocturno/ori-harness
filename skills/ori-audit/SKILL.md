@@ -10,8 +10,9 @@ Use the [model and handoff protocol](handoff.md). Run
 Ask what to assess if it is missing. Supply only paths the user selected.
 Related sources remain available. Keep the audit read-only.
 
-Use `--project NAME` or `--ref REF` to override the current project or
-registered branch. Use `plan` to preview, `--blind` to hide known findings
+Use the current worktree, `--repo PATH` for another worktree or `--project NAME`
+for the registered primary checkout. Audit committed HEAD unless the user
+selects a revision with `--ref REF`. Use `plan` to preview, `--blind` to hide known findings
 and `--time 1h` for a requested hour. Keep following timed rounds under the
 same ID and deadline. See the [workflow](../../doc/AUDIT.md).
 
