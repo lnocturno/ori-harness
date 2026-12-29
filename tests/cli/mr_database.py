@@ -69,7 +69,8 @@ def assess(review, token, decisions=None):
             return prepared
         task = prepared["task"]
         folder = Path(task["assignment"]).parent
-        for key in task["versions"]:
+        for key in sorted(task["versions"], key=lambda k:
+                          bool((decisions or {}).get(k, {}).get("duplicate_of"))):
             row = (decisions or {}).get(key, {})
             verdict = row.get("verdict", "confirmed")
             attribution = row.get("attribution", "introduced") if verdict == "confirmed" else None
@@ -77,4 +78,5 @@ def assess(review, token, decisions=None):
                 key, verdict, None, row.get("reason", "checked the caller"),
                 row.get("duplicate_of"), attribution, "head:a.c:4",
             )], task["attempt"], review=True, discussion=row.get("discussion"))
-        return triage.record(review, 1, token, task["attempt"], "agent-" + task["attempt"])
+        return triage.record(review, 1, token, task["attempt"],
+                             "/root/" + task["dispatch"]["task_name"])

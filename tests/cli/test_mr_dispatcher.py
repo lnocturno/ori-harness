@@ -757,6 +757,12 @@ class DispatcherTest(unittest.TestCase):
         self.assertFalse(kernel["interrupted"])
         self.assertEqual(row["review"]["failed"], 1)
 
+    def test_assessor_turns_are_separate_from_reviewer_coverage(self):
+        result = dict(outcome="interrupted", seconds=3, input_tokens=27)
+        turns = jobs.review_turns([("/root/triage_123", result),
+                                   ("/root/code_456/triage_123", result)])
+        self.assertEqual(turns, [dict(role="triage", **result), dict(role="other", **result)])
+
     def test_dispatcher_recovers_a_stopped_role_and_partial_review_is_terminal(self):
         ident = self.worker()
         token = jobs.start(self.db, ident)["token"]
