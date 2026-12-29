@@ -15,7 +15,7 @@ from ori.check.common import Source, dump, git, oid, read_object
 from ori.check.history import lookup, report_directory, validate_manifest, verify_collected
 from ori.check.report import SCHEMA, input_id, outcome, runner_digest
 from ori.check.rewrites import directory, record_rewrite
-from ori.cli import parse_args
+from ori.cli import execute, parse_args
 from ori.osak import analyzers
 from ori.project import registry
 from tests.check.check_fixtures import KIT, fixture, read_export, read_response
@@ -104,14 +104,14 @@ class CheckHistory(unittest.TestCase):
         self.update_settings(path, manifest)
         self.fresh(*args)
 
-    def test_named_checks_and_scans_reuse_primary_head_and_honor_explicit_refs(self):
+    def test_named_checks_and_scans_reuse_and_verify_primary_head(self):
         self.enterContext(patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root)))
         git(self.repo, "branch", "previous", self.reports.base)
         registry.register("driver", self.repo, "previous")
         branch = git(self.repo, "branch", "--show-current").decode().strip()
         (self.repo / "local.c").touch()
         for command, project, options in (
-            ("check", self.project, ["--base", self.reports.base]),
+            ("check", self.project, ["--base", "previous"]),
             ("osak", self.project.for_osak(), ["--only", "smatch"]),
         ):
             self.reports.root = report_directory(project, self.head)
@@ -127,12 +127,38 @@ class CheckHistory(unittest.TestCase):
                 output = out.getvalue()
                 self.assertIn(f"Source   HEAD  {branch}  {self.head[:8]}", output)
                 self.assertLess(output.index("Host     lab"), output.index(str(report)))
+                verify = ["report", "verify", "--project", "driver", "--require", command]
+                result = execute(parse_args([*verify, *options]))
+                self.assertEqual(result["status"], "PASS", result)
+                self.assertEqual((result["head"], result["report"]), (self.head, str(report)))
+                self.assertIn(f"HEAD  {self.head[:8]}", out.getvalue())
+                self.assertIn("local changes excluded", out.getvalue())
                 self.assertEqual(local(parse_args([*args, "--ref", "previous"])), 0)
                 self.remote_run.assert_called_once()
                 call = self.remote_run.call_args
                 self.assertEqual(call.args[1], self.repo)
                 self.assertEqual(call.kwargs["revision"], (self.reports.base, False))
                 self.assertIn(f"Revision  previous  {self.reports.base[:8]}", out.getvalue())
+
+    def test_report_folder_does_not_override_the_selected_revision(self):
+        folder = self.save()
+        git(self.repo, "branch", "topic", self.head)
+        git(self.repo, "commit", "--allow-empty", "-qm", "advance HEAD")
+        args = ["report", "verify", str(folder), "--repo", str(self.repo), "--json"]
+
+        def verify(*flags):
+            return execute(parse_args([*args, *flags]))
+
+        self.assertEqual(verify()["status"], "FAIL")
+        for ref in ("topic", "HEAD~1", self.head[:12]):
+            with self.subTest(ref=ref):
+                result = verify("--ref", ref, "--base", "HEAD~2", "--branch", "topic")
+                self.assertEqual(result["status"], "PASS", result)
+                self.assertEqual(result["head"], self.head)
+        self.assertEqual(verify("--ref", "topic", "--base", "HEAD~1")["status"], "FAIL")
+        git(self.repo, "branch", "-f", "topic", "HEAD")
+        moved = verify("--ref", self.head, "--branch", "topic")
+        self.assertIn("local branch moved", moved["errors"][0])
 
     def test_worktree_edits_are_visible_before_a_fresh_run(self):
         self.save()
