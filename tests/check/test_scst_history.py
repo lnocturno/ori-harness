@@ -1,8 +1,10 @@
 """Collect and reuse complete SCST plans using only local synthetic reports."""
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ori.check.common import dump, git, read_object
 from ori.check.history import lookup, verify_collected
@@ -12,6 +14,7 @@ from tests.check.scst_fixtures import PROJECT, SUITE, ReportFixture
 class SCSTHistory(unittest.TestCase):
     def setUp(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(tmp / "state")))
         self.repo = tmp / "scst"
         self.repo.mkdir()
         git(self.repo, "init", "-q")
