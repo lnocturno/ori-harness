@@ -180,8 +180,9 @@ class ReportStatistics(HostCommands):
 
     def report(self, ago, *, scope="check", seconds=20, target="two", state="PASS", stage="run",
                project="app", guest=None, **counters):
-        name = "ori-check" if scope == "check" else "ori-osak"
-        path = self.home / name / project / ("a" * 40) / f"20261225-120000-{ago}-{target}"
+        name = "check" if scope == "check" else "osak"
+        root = self.home / "ori/projects" / project / name
+        path = root / ("a" * 40) / f"20261225-120000-{ago}-{target}"
         path.mkdir(parents=True)
         worker = dict(budget=dict(cpu_percent=800, cpu_weight=200, memory_bytes=12 << 30),
                       seconds=seconds - 10, sampled_peak_memory_bytes=4096)

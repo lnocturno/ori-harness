@@ -36,11 +36,11 @@ class LocalStorage(unittest.TestCase):
 
     def test_unique_blocks_in_current_run_folders_and_project_filter(self):
         def run(root, name):
-            folder = self.home / root / name / ("b" * 40) / "20261229-123456-run"
+            folder = self.home / "ori/projects" / name / root / ("b" * 40) / "20261229-123456-run"
             folder.mkdir(parents=True)
             return folder
 
-        folder = run("ori-check", "one")
+        folder = run("check", "one")
         packs = folder / "repair-packs"
         packs.mkdir()
         pack = packs / "local.pack"
@@ -48,7 +48,7 @@ class LocalStorage(unittest.TestCase):
         (folder / "copy").hardlink_to(pack)
         (folder / "link").symlink_to(self.home)
         (folder.parents[2] / folder.name).mkdir()
-        run("ori-osak", "two")
+        run("osak", "two")
         self.assertEqual(len(self.inspect()["reports"]), 2)
         result = self.inspect("--project", "one")
         report, = result["reports"]
