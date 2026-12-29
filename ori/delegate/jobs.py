@@ -3,7 +3,6 @@
 import fcntl
 import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
@@ -13,6 +12,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+import ori.storage.paths as storage
 from ori.agents import execution
 from ori.common.git import CheckError, git, resolve_revision
 from ori.common.task_tree import manifest, require, snapshot
@@ -355,8 +355,7 @@ def run(folder, job, args, stdin, *, submit, validate_report=None, retry_context
 
 
 def job_root():
-    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    return state.resolve() / "ori-delegate"
+    return storage.state() / "delegate"
 
 
 def dispatch(args, stdin):

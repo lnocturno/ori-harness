@@ -2,7 +2,6 @@
 
 import fcntl
 import json
-import os
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -11,13 +10,13 @@ from pathlib import Path
 
 from ori.mr.model import digest, older
 from ori.mr.review.passes import completeness
+from ori.storage import paths
 
 SCHEMA = 7
 
 
 def state_file():
-    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    return state.resolve() / "ori-mr-monitor/reviews.sqlite3"
+    return paths.state() / "reviews.sqlite3"
 
 
 def task_root(parent):

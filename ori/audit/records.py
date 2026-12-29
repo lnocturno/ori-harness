@@ -5,11 +5,11 @@ import time
 
 from ori.common.task_tree import require
 from ori.journal import store as journal
-from ori.project import registry
+from ori.storage import paths
 
 
 def run_root():
-    return registry.state_file().parent / "audit/runs"
+    return paths.state() / "audit/runs"
 
 
 def save_brief(db, run, plan):
