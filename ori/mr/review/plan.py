@@ -46,6 +46,7 @@ def classify(item, last, claim, *, review_existing, include_own, user_id, now):
     elif (
         last["kind"] == "reviewed"
         and "discussions" in item
+        and not last.get("report_omitted")
         and not item["completion_note_id"]
     ):
         reason = "completion_pending"

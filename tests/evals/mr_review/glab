@@ -65,6 +65,13 @@ else:
             result = note
         else:
             sys.exit(f"Unknown fixture POST: {path}")
+    elif args.method == "DELETE" and path.startswith(mr + "/notes/"):
+        target = int(path.split("/")[-1])
+        discussion = next(d for d in discussions if d["notes"][0]["id"] == target)
+        assert len(discussion["notes"]) == 1 and not discussion["notes"][0]["resolvable"]
+        discussions.remove(discussion)
+        state.write_text(json.dumps(api))
+        sys.exit(0)
     elif args.method == "PUT" and path.startswith(mr + "/notes/"):
         target = int(path.split("/")[-1])
         result = next(n for d in discussions for n in d["notes"] if n["id"] == target)

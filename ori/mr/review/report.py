@@ -25,14 +25,17 @@ class Report:
         self.pending = pending
         self.automatic = automatic
 
+    def visible(self):
+        if self.pending:
+            return bool(self.published)
+        return bool(self.gaps) or not self.opened
+
     def status(self):
         tr = self.tr
         if self.pending:
             return tr("🟡 Продолжается", "🟡 In progress")
         if self.gaps:
             return tr("🟠 Завершено частично", "🟠 Partially completed")
-        if self.opened:
-            return tr("📝 Завершено с замечаниями", "📝 Completed with findings")
         return tr("🟢 Завершено", "🟢 Completed")
 
     def rows(self, version, reviewed_from):

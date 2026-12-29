@@ -12,8 +12,8 @@ or trigger checks locally or elsewhere. Cite existing CI with its matching
 SHA, state and URL. Report what the evidence cannot establish.
 
 Keep tokens, tasks and keys private. Only the coordinator contacts the forge.
-Explicit invocation on a ready request authorizes threads and one report per
-revision. For generic reviews default to drafts. Honor scheduled limits and
+Explicit invocation on a ready request authorizes findings and maintenance
+of one current report. Default generic reviews to drafts. Honor scheduled limits and
 drafts-only requests. Replies and resolutions each require authorization
 and apply only to agent-owned threads. Never approve, merge or close a request.
 
@@ -129,7 +129,8 @@ revision. For a superseded explicit pin return drafts.
 
 Follow [publication](references/publication.md) to compare causes with the
 latest discussions, settle every candidate and reconcile uncertain writes.
-Normally consolidate all passes first. Leave unauthorized replies and
+Publish verified findings after a completed batch even if later checks remain.
+Leave unauthorized replies and
 resolutions pending and report them. Never resolve on a missing verdict.
 
 Refresh the claimed inventory. Handle `recheck_threads` and `pending_resolutions`.
@@ -137,7 +138,8 @@ For fixed or withdrawn findings with unanswered questions, explain them in
 chat and pass `--keep-open THREAD`. Refresh after writes, then run
 `ori mr review complete IID VERSION_ID --token TOKEN --threads-at THREADS_AT`.
 On a recheck request update the listed verdicts and retry with fresh evidence.
-Completion maintains the report and records the dispatcher outcome.
+Completion records the outcome and removes the report for full reviews
+with open agent findings. Leave all report changes to the CLI.
 On `INCOMPLETE` with `missing_agent_threads`, report the IDs and stop.
 The claim is released and coverage saved. Leave retries to the dispatcher.
 

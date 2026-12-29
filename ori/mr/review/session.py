@@ -7,6 +7,7 @@ import uuid
 import ori.mr.review.candidates as mr_candidates
 import ori.mr.review.evidence as evidence
 import ori.mr.review.journal as journal
+import ori.mr.review.notes as notes
 import ori.mr.review.passes as mr_passes
 import ori.mr.review.plan as mr_plan
 import ori.mr.review.publication as publication
@@ -438,7 +439,7 @@ class Review(Claims):
                 if thread["id"] in snapshots:
                     thread["discussion_at"] = snapshots[thread["id"]]
             item["recheck_threads"] = self.threads.threads_to_recheck(item, item["review_plan"])
-            item["publication_due"] = any(publication.obsolete_progress(self, item))
+            item["publication_due"] = bool(notes.obsolete(self, item))
             if passes := item["review_plan"].get("passes"):
                 if not item["review_plan"].get("finished") and mr_candidates.refresh_duplicates(
                     passes, snapshots

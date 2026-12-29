@@ -81,7 +81,7 @@ or reopening changes a decision, read that discussion again before acting.
 - For a recurrence, cite the intervening fix and the change that brought the
   defect back. For a known defect with a newly reachable path or materially
   worse consequence, show what the earlier decision covered and what changed
-  since. Link the old discussion and publish the distinct delta. For example,
+  since. Link the old discussion and publish the distinct change. For example,
   an extra scan previously accepted during recovery may now run on each I/O.
 - Within an authorized open agent thread, resolve a verified fix or
   withdraw a mistaken finding once its questions are answered. Explain the
@@ -140,14 +140,14 @@ GitHub or `<MR URL>#note_<root_note>` on GitLab.
 
 Publish the verified threads first. If `note_due` is true, run
 `publish-ready` once more after the batch, with no confirmed finding
-waiting. This posts or updates one partial report for the revision.
-If interrupted, finish the outstanding batch and report on resume before
-dispatch. Completion writes the final report.
+waiting. This places one progress report after the findings. On resume,
+finish the outstanding batch before dispatch. Completion shows a report
+for partial coverage or a full review with no open agent findings.
 
 When `publication_due` is set, inspect the saved decision and current
-permissions. Use `publish-ready` to finish unchanged authorized work. It can
-also mark a previous revision's untouched progress report as superseded.
-Refresh after the edit before confirming a new finding. For a
+permissions. Use `publish-ready` to finish unchanged authorized work.
+It can also retire a previous revision's report before the first pass.
+Refresh after any write before confirming a new finding. For a
 changed snapshot, reassess and confirm again or record another decision.
 For `pending_publications`, refresh to reconcile markers before any retry.
 Only after verifying a write was unsent and still applies, use

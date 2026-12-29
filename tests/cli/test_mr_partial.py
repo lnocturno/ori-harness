@@ -208,15 +208,12 @@ class PartialReview(unittest.TestCase):
         self.assertTrue(self.review.show(1, self.token)["publication_due"])
         self.assertEqual(original["body"], before)
         result = publication.publish_ready(self.review, 1, self.token)
-        self.assertEqual(result, dict(superseded=[original["id"]]))
-        self.assertIn("| Основное ревью | ⚪ Устарело |", original["body"])
-        self.assertIn("| Ревизия | `b`", original["body"])
-        self.assertNotIn("Продолжается", original["body"])
-        self.assertNotIn("ori-mr-progress:", original["body"])
+        self.assertEqual(result, dict(retired=[original["id"]]))
+        self.assertNotIn(original, [d["notes"][0] for d in self.item["discussions"]])
         self.assertEqual(foreign["body"], before)
         self.assertEqual(edited["body"], "Human edit\n" + before)
         self.assertFalse(self.review.show(1, self.token)["publication_due"])
-        self.assertEqual(len(self.item["discussions"]), 4)
+        self.assertEqual(len(self.item["discussions"]), 3)
 
     def test_completion_retires_previous_progress_even_without_an_early_flush(self):
         self.access["code"].request("add", finding=OBSERVATION)
@@ -231,9 +228,8 @@ class PartialReview(unittest.TestCase):
                                       coverage=dict(reviewed=["a.c"]))
         reconcile_threads(self.review, self.token)
         self.complete()
-        thread, old, current = self.item["discussions"]
-        self.assertIn("⚪ Устарело", old["notes"][0]["body"])
-        self.assertIn("📝 Завершено с замечаниями", current["notes"][0]["body"])
+        thread, = self.item["discussions"]
+        self.assertFalse(self.review.show(1)["review_needed"])
         self.assertEqual(thread["status"], "open")
 
     def test_resume_delivery_without_crediting_unfinished_passes(self):
@@ -263,25 +259,28 @@ class PartialReview(unittest.TestCase):
                                       coverage=dict(reviewed=paths))
         self.confirm("tests-1", dict(finding=dict(priority="low", body="Missing test.")))
         second = self.publish_batch()
-        self.assertEqual(second["status_note"], receipt["status_note"])
+        self.assertNotEqual(second["status_note"], receipt["status_note"])
+        self.assertNotIn(status, self.item["discussions"])
+        status = self.item["discussions"][-1]
+        self.assertEqual(status["notes"][0]["id"], second["status_note"])
         self.assertIn("| Series | ⏳ Не начата |", status["notes"][0]["body"])
+        self.assertIn("| Замечания | Открыто 2 · [1](mr/1#note_100) "
+                      "[2](mr/1#note_102) |", status["notes"][0]["body"])
         series = self.issue()["series"]
         self.assertEqual(len(series.request("search", "lag ignored")), 1)
         self.review.review_passes(1, self.token, role="series", agent="series", ids=[],
                                   coverage=dict(reviewed=["a.c"]))
         snap = self.review.show(1, self.token)
         end = self.review.complete(1, 20, self.token, snap["threads_at"])
-        self.assertEqual(end["completion_note_id"], receipt["status_note"])
-        self.assertIn("| Замечания | Открыто 2 · [1](mr/1#note_100) "
-                      "[2](mr/1#note_102) |", status["notes"][0]["body"])
-        self.assertNotIn("Продолжается", status["notes"][0]["body"])
-        self.assertEqual(len(self.item["discussions"]), 3)
+        self.assertIsNone(end["completion_note_id"])
+        self.assertEqual([d["status"] for d in self.item["discussions"]], ["open", "open"])
+        self.assertFalse(self.review.show(1)["review_needed"])
         history = self.review.journal(1)["entries"]["R-1"]["history"]
         self.assertEqual(history[0]["decision"]["discussion"], thread["id"])
         self.assertEqual(history[0]["decision"]["root_note"], receipt["root_note"])
         self.assertEqual(history[0]["decision"]["reason"], "Compared base and head.")
 
-    def test_full_repeat_on_same_revision_keeps_the_partial_status(self):
+    def test_full_repeat_on_same_revision_removes_progress_after_full_coverage(self):
         self.access["code"].request("add", finding=OBSERVATION)
         self.confirm()
         receipt = self.publish_batch()
@@ -294,9 +293,9 @@ class PartialReview(unittest.TestCase):
         snap = self.review.show(1, token)
         self.assertFalse(snap["publication_due"])
         end = self.review.complete(1, 20, token, snap["threads_at"])
-        self.assertEqual(end["completion_note_id"], receipt["status_note"])
-        self.assertEqual(len(self.item["discussions"]), 2)
-        self.assertIn("📝 Завершено с замечаниями", self.item["discussions"][1]["notes"][0]["body"])
+        self.assertIsNone(end["completion_note_id"])
+        thread, = self.item["discussions"]
+        self.assertEqual(thread["id"], receipt["discussion"])
 
     def test_duplicates_cannot_reopen_publication_or_add_another_status(self):
         self.access["code"].request("add", finding=OBSERVATION)
@@ -462,9 +461,8 @@ class PartialReview(unittest.TestCase):
         claim = review.start(1)
         self.assertTrue(claim["publication_due"])
         publication.publish_ready(review, 1, claim["token"])
-        self.assertEqual(len(api.issues), 1)
-        self.assertIn("| Review | ⚪ Superseded |", api.issues[0]["body"])
-        self.assertIn("No automatic retry", api.issues[0]["body"])
+        self.assertEqual(api.issues, [])
+        self.assertEqual(api.writes[-1][0], "issues/comments/20")
 
     def record(self, role, *ids):
         self.review.review_passes(1, self.token, role=role, agent=role, ids=list(ids),
@@ -570,7 +568,7 @@ class PartialReview(unittest.TestCase):
                 self.issue()
         self.assertEqual(step["next_action"], "reconcile")
         self.assertEqual(step["waived_roles"], ["threads"])
-        self.assertEqual(len(self.item["discussions"]), 2)
+        self.assertEqual(len(self.item["discussions"]), 1)
         result = self.complete()
         self.assertEqual(result["completeness"], "partial")
         self.assertEqual(self.item["discussions"][0]["status"], "open")
