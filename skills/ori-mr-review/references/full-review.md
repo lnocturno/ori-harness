@@ -11,7 +11,7 @@ in its scope and ask it to return the paths it actually examined. A report
 looks like `{"reviewed":["src/example.c"],"skipped":{"doc/example.md":"reason"}}`.
 Mention a skipped path only if it was in that reviewer's scope. Include
 deletions, tests and documentation. Use the new path for renames.
-For claimed passes include this object under `coverage` in the pass report.
+For claimed passes return `coverage` alongside this attempt’s journal `ids`.
 
 ## First round
 
@@ -41,25 +41,24 @@ to the caller even if an upstream guide requests a file or submission.
 
 ## Second round
 
-Run `tasks` again for a fresh `series` reviewer. Its brief includes
-the [candidate index](#prepare-the-candidate-index) and the gaps and reasons
+On a claimed `dispatch`, run `tasks` for a fresh `series` reviewer. The journal exposes first-round
+observations by ID. The brief includes gaps and reasons
 from `first_round_coverage.unreviewed` and `first_round_covered_skips`.
 Ask it to review the entire pinned diff independently, including tests,
 and report additional findings. The index helps avoid duplicate causes.
 Run this pass even when the index or gap list is empty.
 
-Keep first-round evidence with the coordinator. If `series` identifies a
-specific contradiction by ID and code location, supply the relevant evidence.
+Reconcile contradictions by ID and code location against the pinned evidence.
 Account independently for every path reviewed or skipped with a reason.
 
 Group findings by cause and retain all contributing turns and evidence at
 base and head. Include pre-existing defects only within the caller's scope.
 For regressions-only requests show what the series introduced or worsened.
-A missing required result leaves the review pending.
+For a claimed review use the returned `next_action` to decide when to finish.
 
 ### Prepare the candidate index
 
-Claimed tasks include the index automatically. For drafts, run the
+Only for drafts outside the journal, run the
 `ori mr review series-brief` offline command with `{"required":["code","tests","series"],"results":{...}}`,
 including `kernel` when assigned. For a Markdown-only plan, `required` is
 `["tests","series"]`. Put each first-round report under its role.

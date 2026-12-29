@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ori.mr.model import digest, older
 
-SCHEMA = 4
+SCHEMA = 6
 
 
 def state_file():
@@ -70,6 +70,29 @@ def create_tables(db):
         scope TEXT, iid INTEGER, token TEXT, expires INTEGER, plan TEXT NOT NULL,
         PRIMARY KEY (scope, iid)
     );
+    CREATE TABLE review_samples (
+        id INTEGER PRIMARY KEY, scope TEXT, iid INTEGER, version TEXT, base TEXT, head TEXT,
+        action TEXT, kind TEXT, planned INTEGER, finished INTEGER, files INTEGER, reports TEXT
+    );
+    CREATE TABLE finding_stats (
+        marker TEXT PRIMARY KEY, sample INTEGER, priority TEXT, blocker INTEGER,
+        attribution TEXT, test INTEGER, prepared INTEGER DEFAULT (unixepoch()),
+        roles TEXT, carried TEXT, verdict TEXT
+    ) WITHOUT ROWID;
+    CREATE TABLE review_entries (
+        id INTEGER PRIMARY KEY, scope TEXT NOT NULL, iid INTEGER NOT NULL,
+        sample INTEGER NOT NULL, role TEXT NOT NULL, worker TEXT, agent TEXT,
+        finding TEXT NOT NULL, created INTEGER DEFAULT (unixepoch())
+    );
+    CREATE INDEX by_request ON review_entries(scope,iid);
+    CREATE TABLE review_decisions (
+        entry INTEGER, sample INTEGER, name TEXT, decision TEXT,
+        PRIMARY KEY (entry,sample), UNIQUE(sample,name)
+    );
+    CREATE TABLE review_access (
+        access TEXT PRIMARY KEY, scope TEXT, iid INTEGER, token TEXT, role TEXT,
+        sample INTEGER, snapshot TEXT, UNIQUE(token, role)
+    );
     CREATE TABLE finding_publications (
         scope TEXT, iid INTEGER, revision TEXT, payload TEXT, marker TEXT,
         discussion TEXT, root_note, discarded INTEGER DEFAULT 0,
@@ -119,6 +142,7 @@ class ReviewJournal:
         self.db = db
         self.scope = scope
         path = next(row[2] for row in db.execute("PRAGMA database_list") if row[1] == "main")
+        self.path = Path(path) if path else None
         self.lock_dir = Path(path + ".locks") if path else None
         initialize(db)
 

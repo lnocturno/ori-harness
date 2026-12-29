@@ -162,11 +162,7 @@ class TwoVersionReview(unittest.TestCase):
                         tasks = monitor("tasks", "1", "--token", token, "--input-stdin",
                                         payload=inputs)
                         inputs = {}
-                        if changed := tasks.get("changed"):
-                            summaries = {tid: dict(at=d["at"], summary="stale replica reads")
-                                         for tid, d in changed.items()}
-                            tasks = monitor("tasks", "1", "--token", token, "--input-stdin",
-                                            payload=dict(summaries=summaries))
+                        access = {}
                         self.assertEqual(tasks["next_action"], "dispatch")
                         self.assertCountEqual([t["role"] for t in tasks["tasks"]],
                                               step["ready_roles"])
@@ -180,17 +176,18 @@ class TwoVersionReview(unittest.TestCase):
                             self.assertEqual(json.loads(change)["author_intent"], intent)
                             data = json.loads(evidence.split("\n\n## Expected report")[0])
                             self.assertNotIn(token, text)
-                            self.assertEqual("candidates" in data, task["role"] == "series")
-                            self.assertEqual("discussions" in data, task["role"] == "threads")
+                            self.assertTrue({"candidates", "known", "discussions"}.isdisjoint(data))
+                            access[task["role"]] = data["assignment_file"]
                     if role == "series":
-                        self.assertEqual(step["series_brief"],
-                                         {"candidates": []})
-                    report = {"findings": []}
+                        self.assertNotIn("series_brief", step)
+                    report = dict(ids=[])
                     if role == "delta":
-                        report["findings"].append(dict(
-                            location="replica.c", cause="wrong units",
-                            trigger="multi-sector read", effect="inflated count",
-                            evidence=["head: adds sectors per request"]))
+                        finding = dict(location="replica.c", cause="wrong units",
+                                       trigger="multi-sector read", effect="inflated count",
+                                       evidence=["head: adds sectors per request"])
+                        entry = run([*MR_CLI[:-1], "journal", "review", "--assignment-file",
+                                     access[role], "add", "--json"], finding)
+                        report["ids"].append(entry["id"])
                     if role == "threads":
                         report["thread_verdicts"] = {stale: {
                             "seen_at": next(d["seen_at"] for d in snap["discussions"]

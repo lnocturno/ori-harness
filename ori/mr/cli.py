@@ -144,6 +144,8 @@ def review_commands(monitor, review):
     promote = add("promote-full", "expand an incremental review to the full MR")
     promote.add_argument("iid", type=int)
     promote.add_argument("--token", required=True)
+    log = add("journal", "read the private MR finding history")
+    log.add_argument("iid", type=int)
     tasks = add("tasks", "prepare private assignments for the ready reviewer round")
     tasks.add_argument("iid", type=int)
     tasks.add_argument("--token", required=True)
@@ -284,6 +286,8 @@ def review_action(review, project, args):
         return review.promote_full(args.iid, args.token)
     if args.command == "plan-passes":
         return review.review_passes(args.iid, args.token, scope=args.scope)
+    if args.command == "journal":
+        return review.journal(args.iid)
     if args.command == "tasks":
         options = json.load(sys.stdin) if args.input_stdin else {}
         return mr_tasks.prepare(review, args.iid, args.token, project, options)
@@ -295,7 +299,6 @@ def review_action(review, project, args):
             args.token,
             role=args.role,
             agent=args.agent,
-            issued=True,
             models=[model] if model else args.model,
             **report,
         )

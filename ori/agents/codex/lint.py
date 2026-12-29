@@ -84,7 +84,13 @@ def role_errors(repository: Path, tracked: set[str]) -> list[str]:
         instructions = role.get("developer_instructions")
         if not isinstance(instructions, str) or not instructions.strip():
             errors.append(f"{role_path}: developer_instructions is empty")
-        if role_relative == REVIEWER and role.get("sandbox_mode") != "read-only":
-            errors.append(f"{role_path}: sandbox_mode must be read-only")
+        if role_relative == REVIEWER:
+            for setting in ("sandbox_mode", "approval_policy", "mcp_servers"):
+                if setting in role:
+                    errors.append(f"{role_path}: {setting} is inherited from the parent session")
+            features = role.get("features", {})
+            for feature in ("apps", "plugins"):
+                if not isinstance(features, dict) or features.get(feature) is not False:
+                    errors.append(f"{role_path}: disable features.{feature} for reviewers")
 
     return errors

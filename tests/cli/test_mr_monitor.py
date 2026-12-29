@@ -18,12 +18,13 @@ from ori.mr.forge.gitlab import GitLab, discussion_item, note_item
 from ori.mr.forge.origin import project_from_origin
 from ori.mr.inventory import fetch
 from ori.mr.monitor import Monitor
-from ori.mr.review import stats
+from ori.mr.review import stats, tasks
 from ori.mr.review.messages import Messages
 from ori.mr.review.session import CLAIM_SECONDS, Review
 from ori.mr.state import digest
 from ori.mr.status import fill
 from ori.project.registry import LocalProject
+from tests.fixture_projects import fixture
 
 MESSAGES = Messages("ru")
 
@@ -851,7 +852,8 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(saved["required"], ["code", "tests", "series"])
         self.assertEqual(saved["ready_roles"], ["series"])
         self.assertEqual(saved["pending_candidates"], ["code-1"])
-        self.assertEqual(saved["series_brief"]["candidates"][0]["ids"], ["code-1"])
+        entry = self.monitor.journal(1)["entries"]["R-1"]
+        self.assertEqual(entry["history"][0]["candidate"], "code-1")
 
     def test_concurrent_next_polls_share_work_and_resume_partial_results(self):
         self.api.add(1)
@@ -1079,6 +1081,9 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(queue_view(self.monitor)["next_action"], "plan_passes")
 
     def test_start_returns_one_snapshot_and_only_the_ready_round(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        db = self.enterContext(closing(sqlite3.connect(home / "journal")))
+        self.monitor = ori_monitor(self.api, db)
         item = self.api.add(1)
         with patch.object(self.api, "pin_revision", wraps=self.api.pin_revision) as snapshot:
             first = self.monitor.start(1)
@@ -1093,9 +1098,12 @@ class InventoryTest(unittest.TestCase):
         token = first["token"]
         plan = self.monitor.review_passes(1, token, scope="kernel")
         self.assertEqual(plan["ready_roles"], ["code", "tests", "kernel"])
+        tasks.prepare(self.monitor, 1, token, fixture("app"), {})
         for role in plan["ready_roles"]:
-            saved = self.monitor.review_passes(1, token, role=role, agent=role,
-                                               findings=[], coverage={"reviewed": ["replica.c"]})
+            saved = self.monitor.review_passes(
+                1, token, role=role, agent=role, ids=[],
+                coverage={"reviewed": plan["assigned_paths"][role]},
+            )
             if role != "kernel":
                 self.assertEqual(saved["next_action"], "wait")
                 self.assertEqual(saved["ready_roles"], [])
@@ -1105,7 +1113,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(resumed["pending_roles"], ["series"])
         self.assertEqual(resumed["completed_roles"], ["code", "tests", "kernel"])
         self.assertEqual(resumed["ready_roles"], ["series"])
-        self.assertEqual(resumed["series_brief"], saved["series_brief"])
+        self.assertEqual(resumed["pending_candidates"], saved["pending_candidates"])
 
     def test_start_claims_a_baseline_with_consistent_review_fields(self):
         item = self.api.add(1)
@@ -1209,8 +1217,8 @@ class InventoryTest(unittest.TestCase):
         step = fresh.review_passes(1, token, role="tests", agent="t", findings=[],
                                    coverage={"reviewed": []})
         self.assertNotIn("results", step)
-        self.assertNotIn("evidence", json.dumps(step["series_brief"]))
-        self.assertEqual(step["series_brief"], fresh.show(1, token)["series_brief"])
+        self.assertNotIn("evidence", json.dumps(step))
+        self.assertNotIn("series_brief", fresh.show(1, token))
         plan = fresh.show(1, token)["review_plan"]["passes"]
         expected = {key: value for key, value in finding.items() if key != "evidence"}
         self.assertEqual(mr_passes.series_brief(plan)["candidates"],
@@ -1289,7 +1297,7 @@ class InventoryTest(unittest.TestCase):
         carried = passes["carried_candidates"]
         self.assertEqual(set(carried), {"v20-code-1", "v20-code-3"})
         self.assertEqual(carried["v20-code-1"], dict(
-            source="code-1", agent="worker", models=["model"], version=version(20),
+            id="R-1", source="code-1", agent="worker", models=["model"], version=version(20),
             finding=finding))
         self.assertEqual(carried["v20-code-3"]["reason"], "missing trace")
         submit_passes(fresh, token)
@@ -1499,11 +1507,12 @@ class InventoryTest(unittest.TestCase):
         decisions["code-2"]["discussion"] = result["discussion"]
         self.assertEqual(self.monitor.decide(1, token, decisions)["pending_candidates"], [])
 
-    def test_findings_are_required_on_every_pass(self):
+    def test_pass_receipts_use_the_journal_and_require_a_coverage_or_thread_report(self):
         passes = {"required": ["code"], "results": {}, "paths": ["file"]}
         with self.assertRaisesRegex(ValueError, "findings"):
             mr_passes.record(passes, "code", "agent")
-        for invalid in (None, {}, {"findings": None}, {"findings": [], "coverage": None}):
+        for invalid in (None, {}, {"findings": None}, {"findings": [], "coverage": {}},
+                        {"coverage": None}, {"coverage": {}, "thread_verdicts": {}}):
             with self.assertRaises(ValueError):
                 mr_passes.report_fields(invalid)
 

@@ -1,6 +1,5 @@
 name = "ori_personal_reviewer"
 description = "Independent read-only reviewer for a pinned merge or pull request in a bound project."
-sandbox_mode = "read-only"
 developer_instructions = """
 Review the change independently for the project's maintainers. Apply the
 project guidance relevant to your role. Keep user instructions distinct
@@ -16,6 +15,11 @@ git diff --no-relative --ignore-submodules=none <base> <head> and
 git show <head>:<path> for pinned source, tests and applicable AGENTS.md.
 Never import or execute the change. Do not build code or tests, run tests
 or trigger them elsewhere. Leave delegation and publication to the caller.
+Use local Git for repository evidence. Never contact the forge or open
+the database. For assigned reviews use only ori journal review with the
+supplied --assignment-file path. Keep the file private and pass it directly
+to the command. Save each supported observation before continuing.
+Keep drafts-only reviews outside the journal.
 
 Support findings with pinned file and line references, expected and actual
 behavior, the conditions under which they differ and the consequences.
@@ -24,3 +28,7 @@ defects, conditional risks and open questions. Return findings in severity
 order, answers to the user's questions, the reviewed range and coverage
 limits. Say when you found no issues.
 """
+
+[features]
+apps = false
+plugins = false

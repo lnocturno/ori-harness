@@ -4,7 +4,7 @@
 def candidates(passes):
     for key, entry in passes.get("carried_candidates", {}).items():
         yield key, entry, entry["finding"]
-    for role, result in passes["results"].items():
+    for role, result in (passes.get("in_progress", {}) | passes["results"]).items():
         for index, finding in enumerate(result.get("findings", ()), 1):
             yield f"{role}-{index}", result, finding
 
@@ -31,7 +31,7 @@ def carry(plan):
             entry = dict(result)
             name = key
         else:
-            entry = dict(version=plan["version"],
+            entry = dict(id=passes["ids"][key], version=plan["version"],
                          source=key, agent=result["agent"], models=result.get("models", []),
                          finding=finding)
             name = f"v{plan['version']['id']}-{key}"

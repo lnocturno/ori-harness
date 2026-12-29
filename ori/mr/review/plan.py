@@ -93,7 +93,7 @@ def interrupt_first_round(plan, role):
     plan["interrupted"] = role
 
 
-def next_step(plan, *, recording=False):
+def next_step(plan):
     """Only ready_roles can run now. The series reviewer follows round one."""
     passes = plan.get("passes") or {}
     completed = list(passes.get("results", {}))
@@ -104,12 +104,13 @@ def next_step(plan, *, recording=False):
     elif plan["action"] != "follow_up" and "passes" not in plan:
         action = "plan_passes"
     elif "interrupted" in plan:
-        if "series" in pending:
+        if "series" in pending and "series" in plan.get("issued", ()):
+            action = "wait"
+        elif "series" in pending:
             action, ready = "dispatch", ["series"]
         else:
             action = "stop"
-    elif recording and any(role != "series" for role in pending):
-        # A returned receipt does not imply its parallel siblings need a restart.
+    elif any(role in plan.get("issued", ()) for role in pending):
         action = "wait"
     elif pending:
         action = "dispatch"

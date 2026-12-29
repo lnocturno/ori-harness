@@ -3,21 +3,14 @@
 import json
 from collections import Counter, defaultdict
 
+from . import journal
+
 
 def sample(review, iid, plan, *, complete=False):
     """Update a single plan across releases. A new review gets a new sample."""
     db = review.db
     passes = plan["passes"]
     if "sample" not in passes:
-        db.execute("""CREATE TABLE IF NOT EXISTS review_samples (
-            id INTEGER PRIMARY KEY, scope TEXT, iid INTEGER, version TEXT, base TEXT, head TEXT,
-            action TEXT, kind TEXT, planned INTEGER, finished INTEGER, files INTEGER, reports TEXT
-        )""")
-        db.execute("""CREATE TABLE IF NOT EXISTS finding_stats (
-            marker TEXT PRIMARY KEY, sample INTEGER, priority TEXT, blocker INTEGER,
-            attribution TEXT, test INTEGER, prepared INTEGER DEFAULT (unixepoch()),
-            roles TEXT, carried TEXT, verdict TEXT
-        ) WITHOUT ROWID""")
         v = plan["version"]
         passes["sample"] = db.execute("""
             INSERT INTO review_samples(scope,iid,version,base,head,action,kind,planned,files)
@@ -25,6 +18,7 @@ def sample(review, iid, plan, *, complete=False):
         """, (review.scope, iid, v["id"], v["base"], v["head"], plan["action"],
               passes["scope"], passes.get("planned_at"), len(passes["paths"]))).lastrowid
 
+    journal.save(db, review.scope, iid, plan)
     decisions = defaultdict(Counter)
     for key, decision in passes.get("decisions", {}).items():
         if key not in passes.get("carried_candidates", {}):
