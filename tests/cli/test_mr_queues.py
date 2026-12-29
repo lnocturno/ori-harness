@@ -409,6 +409,9 @@ review_existing = false
         repo = ("--repo", str(self.library.repo))
         preview = self.cli("show", "1", *repo)
         claim = self.cli("start", "1", *repo)
+        expected = dict(agent_type="ori_personal_reviewer", fork_turns="none",
+                        model="gpt-6.3-astra", reasoning_effort="xhigh")
+        self.assertEqual(preview["reviewer"], expected)
         guide = Path(preview["guide"])
         coordinator = guide.with_name("review-coordinator.md")
         self.assertEqual(preview["coordinator_guide"], str(coordinator))
@@ -420,6 +423,7 @@ review_existing = false
         self.assertEqual(len(tasks), 2)
         for task in tasks:
             text = Path(task["prompt"]).read_text()
+            self.assertEqual({key: task["dispatch"][key] for key in expected}, expected)
             self.assertTrue(text.startswith(guide.read_text().strip()))
             assignment = task["dispatch"]["message"] + "\n" + text
             self.assertNotIn(str(coordinator), assignment)
@@ -431,11 +435,14 @@ review_existing = false
         token = first["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("lib.c", "lib.c")]):
             self.cli("plan-passes", "1", "standard", "--token", token, *repo)
+        profiles = self.config.with_name("execution.toml")
+        profiles.write_text('[review]\nmodel = "selected"\neffort = "high"\n')
         inputs = dict(instructions="Check reads.\nReport only regressions.",
                       intent="Read the stored format.")
         with patch.object(sys, "stdin", io.StringIO(json.dumps(inputs))):
             self.cli("tasks", "1", "--input-stdin", "--token", token, *repo)
         self.cli("release", "1", token, *repo)
+        profiles.write_text('[review]\nmodel = "other"\n')
         resumed = self.cli("start", "1", *repo)
         self.assertNotEqual(token, resumed["token"])
         self.assertEqual(resumed["review_plan"]["brief"], inputs)
@@ -443,6 +450,8 @@ review_existing = false
         for task in tasks["tasks"]:
             text = Path(task["prompt"]).read_text()
             self.assertIn(Path(first["guide"]).read_text().strip(), text)
+            self.assertEqual(task["dispatch"]["model"], "selected")
+            self.assertEqual(task["dispatch"]["reasoning_effort"], "high")
             self.assertIn(inputs["instructions"], text)
             self.assertIn(inputs["intent"], text)
             self.assertNotIn(token, text)
