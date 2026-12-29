@@ -88,6 +88,47 @@ class ExternalProject(unittest.TestCase):
         self.assertIsNone(row["branch"])
         self.assertIsNone(row["ahead"])
 
+    def test_unavailable_checkout_leaves_other_registrations_visible(self):
+        self.command(sys.executable, self.install, "setup", "--project", self.directory)
+        config = self.home / "config/ori-harness/config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('[projects.other]\nrepository = "~/other"\n')
+        rows = self.ori("project", "status", status=2)["projects"]
+        self.assertIn("missing checkout", rows["other"]["error"])
+        self.assertEqual(rows["sample"]["head"], self.base)
+        self.assertEqual(self.ori("project", "doctor", "sample")["status"], "PASS")
+        other = self.home / "other"
+        other.mkdir()
+        (other / ".git").write_text("invalid gitfile\n")
+        result = self.ori("project", "doctor", status=2)
+        self.assertEqual(result["status"], "INCOMPLETE")
+        self.assertEqual(result["projects"]["other"]["status"], "UNKNOWN")
+        self.assertEqual(result["projects"]["sample"]["readiness"]["dev"], "READY")
+
+    def test_doctor_groups_shared_failures_and_counts_only_supported_workflows(self):
+        self.command(sys.executable, self.install, "setup", "--project", self.directory)
+        other = self.home / "other"
+        self.git("clone", "-q", self.repo, other)
+        adapter = shutil.copytree(self.directory, self.home / "other-adapter")
+        manifest = MANIFEST.replace("sample", "other").replace(', "lint"', '')
+        (adapter / "project.toml").write_text(manifest)
+        self.ori("project", "bind", adapter, other)
+        (self.home / ".agents/skills/ori-dev").unlink()
+        text = self.command("ori", "project", "doctor", status=1).stdout
+        self.assertEqual(text.count("ori-dev"), 1)
+        self.assertIn("0/2", text)
+        self.assertIn("2/2", text)
+        self.assertIn("1/1", text)
+        self.assertNotIn("0/0", text)
+        self.assertIn("—", text)
+        (self.home / ".agents/skills/ori-delegate").unlink()
+        shared = self.command("ori", "project", "doctor", status=1).stdout
+        self.assertEqual(shared.count("ori-delegate"), 1)
+        detail = self.command("ori", "project", "doctor", "sample", "--extended", status=1)
+        self.assertIn("Blocked", detail.stdout)
+        self.assertIn(str(self.directory), detail.stdout)
+        self.assertIn(self.base, detail.stdout)
+
     def test_inventory_lists_only_registered_clones_and_reports_missing_ones(self):
         self.command(sys.executable, self.install, "setup")
         self.assertEqual(self.ori("project", "doctor")["projects"], {})
