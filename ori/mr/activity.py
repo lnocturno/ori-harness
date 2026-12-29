@@ -185,7 +185,7 @@ def autofix(row, waiting, history, work):
     if row.get("published_head"):
         current_jobs = history[row["iid"]][-1:]
         work = None
-    elif work and work.deferred and row["agent"]["stage"] == "autofix":
+    elif work and work.deferred and row["review"]["stage"] == "autofix":
         work = None
     # A new stack can share the previous head without sharing its findings.
     # Keep live workers and unpublished commits visible across input changes.
@@ -217,7 +217,7 @@ def autofix(row, waiting, history, work):
         since = queued["since"] if queued else None
         parent = next(parent for iid, _, _, parent in work.job.targets if iid == row["iid"])
         reason = None
-        state = "wait_review" if work.deferred or row["agent"]["state"] == "running" else "pending"
+        state = "wait_review" if work.deferred or row["review"]["state"] == "running" else "pending"
     else:
         state = result or "idle"
     return dict(state=state, since=since, reason=reason, parent=parent,

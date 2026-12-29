@@ -369,7 +369,7 @@ review_existing = false
         claim = self.cli("next", "--all", "--worker", "owner")
         result = self.cli("status", "--project", "app")
         row, = result["projects"][0]["merge_requests"]
-        self.assertEqual(row["agent"]["state"], "running")
+        self.assertEqual(row["review"]["state"], "running")
         self.assertNotIn(claim["token"], json.dumps(result))
         self.assertNotIn("owner", json.dumps(result))
 

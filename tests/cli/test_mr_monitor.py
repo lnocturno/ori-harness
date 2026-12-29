@@ -38,7 +38,7 @@ def queue_view(review):
     entry = LocalProject(Path.cwd(), review="all")
     fill(group, review.state, fetch(review.api, everyone=True), entry, fixture("app"),
          Mock(reviews=True, iid=1), {})
-    return group["merge_requests"][0]["agent"]
+    return group["merge_requests"][0]["review"]
 
 
 def version(number, base="a", head="b", *, target="develop"):

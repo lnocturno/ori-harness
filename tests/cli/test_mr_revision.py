@@ -264,7 +264,8 @@ class TwoVersionReview(unittest.TestCase):
             token = second["token"]
             status = monitor("status")
             row, = status["projects"][0]["merge_requests"]
-            self.assertEqual((row["agent"]["state"], row["agent"]["stage"]), ("running", "series"))
+            review = row["review"]
+            self.assertEqual((review["state"], review["stage"]), ("running", "series"))
             self.assertNotIn("second", json.dumps(row))
             self.assertNotIn(token, json.dumps(status))
             self.assertEqual(monitor("next", "--worker", "other")["reason"], "no_work")
