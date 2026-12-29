@@ -36,9 +36,9 @@ in that repository. Configure a single fetch URL and push URL for `origin`
 using HTTPS or SSH. Both must identify `SCST-project/scst`.
 Review also covers PRs from contributor forks.
 
-Use `ori project show --require publish` to inspect the binding and
+Use `ori project config . --require publish` to inspect the binding and
 guide. `$ori-mr-publish` can draft text locally. For review, run
-`ori project show --require review`. Use `ori mr status --project scst`
+`ori project config . --require review`. Use `ori mr status --project scst`
 to see your open PRs and `ori mr review status --project scst` to inspect the review
 queue without claiming work. Both views use the latest local observations.
 Run `ori mr sync --project scst` to refresh them. The local registry must

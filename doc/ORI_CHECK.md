@@ -60,14 +60,16 @@ and `python`. Planning requires local source objects and runs without
 contacting a host.
 
 ```sh
-ori project show --require check
+ori project config . --require check
 ori check plan --ref HEAD
 ```
 
-From any directory, use `ori project show NAME` for configured checks and
+From any directory, use `ori project config NAME` for configured checks and
 `ori check plan --project NAME --ref HEAD --extended` for stage order,
 adapter commands, lint and worker tools. Both check and OSA-K plans support
 `--project NAME` in place of `--repo PATH` and `--json` for scripts.
+Put plan arguments after `plan`. Use host, resource, report and reuse
+options only when executing a check or scan.
 
 Once the host is ready, check local prerequisites and run the plan.
 
@@ -202,6 +204,7 @@ host name from `[hosts.NAME]`.
 
 ```sh
 ori host config
+ori host config primary
 ori host doctor
 ori host doctor primary --extended
 ori host doctor shared --project scst
@@ -221,7 +224,8 @@ ori host stats --project engine --json
 ### Inspect the host configuration
 
 `ori host config` reads only the local TOML file. It shows the default
-host, the shared KUnit VM size and one row per host. **Host** names the
+host, the shared KUnit VM size and one row per host. Add a host name to
+show only that entry. **Host** names the
 entry for `--host`. **SSH target** is its connection destination. The
 [systemd properties](#cpu-and-memory-sharing) apply to one run. An omitted
 ceiling appears as `auto` and the default CPU weight is 100. JSON shows

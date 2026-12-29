@@ -10,7 +10,7 @@ or a checking host may still process source while producing it.
   revision. A project can provide Python extensions, executable lint
   scripts, worker commands and skills. Only bind directories you trust.
   Changing a linked adapter can change the next run.
-- Check the destination with `ori project show`. Use
+- Check the destination with `ori project config .`. Use
   `ori check plan --ref HEAD` to inspect the committed jobs locally.
   Planning can load adapter code. It does not select a host.
 - Choose a model provider and host authorized to process the repository,

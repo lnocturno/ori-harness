@@ -68,7 +68,7 @@ Keep the project title on the first line of README.md.
 Cover changes to the title contract in test_sample.py using unittest.
 GUIDE
 ori project bind "$adapter" . --branch-prefix alice
-ori project show --require dev
+ori project config . --require dev
 ori project doctor .
 )
 cd "$HOME/src/sample"
@@ -106,7 +106,7 @@ GUIDE
 capabilities = ["dev", "series"]
 ```
 
-Run `ori project show --require series`. It should return the new
+Run `ori project config . --require series`. It should return the new
 guide path. The next invocation reads the directory in place. There is
 no need to rebind after editing its files. Use `$ori-series alice/readme`
 to organize the commits while preserving the resulting Git tree.
@@ -128,7 +128,7 @@ argv = ["python3", "-m", "unittest"]
 ```
 
 ```sh
-ori project show --require check
+ori project config . --require check
 ori check plan --ref HEAD
 ```
 
@@ -168,7 +168,7 @@ report_language = "en"
 capabilities = ["dev", "series", "lint", "check", "publish"]
 ```
 
-Run `ori project show --require publish` to inspect the target and
+Run `ori project config . --require publish` to inspect the target and
 guide. Try `$ori-mr-publish alice/readme text only` on a nonempty topic to
 preview the title and description. An explicit [publication request](AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
 runs finalization and requires a passing `ori check` report for the final
@@ -220,7 +220,7 @@ the forge settings, `[repository]` and `[review]`. Omit `[lint]` and
 `[check.commands.*]` in that case.
 
 ```sh
-ori project show --require review
+ori project config . --require review
 ori project doctor .
 ```
 

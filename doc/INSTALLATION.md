@@ -110,7 +110,7 @@ From the harness checkout, the command for a prepared external adapter is
 
 ```sh
 ori project bind "$HOME/adapters/sample" "$HOME/src/sample" --branch-prefix alice
-ori project show sample --require dev
+ori project config sample --require dev
 ```
 
 Use your own prefix in place of `alice`. Without a prefix, give the chat
@@ -125,7 +125,7 @@ From the checkout serving the installed links, run
 
 ```sh
 ori project bind ori-harness . --branch-prefix alice
-ori project show --require dev
+ori project config . --require dev
 ori check plan --ref HEAD
 ```
 
@@ -150,7 +150,7 @@ sibling clone at `../osa-k`, run
 
 ```sh
 ori project bind osa-k ../osa-k --branch-prefix alice
-ori project show osa-k --require dev
+ori project config osa-k --require dev
 ori check plan --repo ../osa-k --ref HEAD
 ```
 
@@ -232,7 +232,7 @@ blocks `check`, `merge` and `publish` where supported. You can still use
 `dev`. See [host configuration](ORI_CHECK.md#install-on-the-workstation).
 Add `--extended` for installation paths, tool versions, skill counts and a
 comparison of the installed submodules with the gitlinks in HEAD.
-Use `ori project show NAME` for configured
+Use `ori project config NAME` for configured
 lint and adapter paths and `ori project skills NAME` to identify broken links.
 
 With `--json`, read `installation` and `projects.NAME.checks` for component
