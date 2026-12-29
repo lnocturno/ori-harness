@@ -1,19 +1,10 @@
 import os
 import subprocess as sp
-from dataclasses import dataclass
-from pathlib import Path
 
-from .common import git, oid
+from .common import Source, git, oid
 from .packs import gitlink_store, module_names, object_store
 
 SNAPSHOT_SUBJECT = "Snapshot working tree for local validation"
-
-
-@dataclass(frozen=True)
-class Source:
-    repo: Path
-    head: str
-    commit: str
 
 
 def series_base(root, head, project, base):

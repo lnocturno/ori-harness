@@ -11,11 +11,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ori.check.cli import local
-from ori.check.common import dump, git, oid, read_object
+from ori.check.common import Source, dump, git, oid, read_object
 from ori.check.history import lookup, report_directory, validate_manifest, verify_collected
 from ori.check.report import SCHEMA, input_id, outcome, runner_digest
 from ori.check.rewrites import directory, record_rewrite
-from ori.check.snapshot import Source
 from ori.cli import parse_args
 from ori.osak import analyzers
 from ori.project import registry

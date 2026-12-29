@@ -3,6 +3,7 @@ import subprocess as sp
 import sys
 import threading
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 _output_lock = threading.Lock()
@@ -10,6 +11,13 @@ _output_lock = threading.Lock()
 
 # In a worker, ori/check/common.py is inside the executable ZIP.
 HERE = Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True)
+class Source:
+    repo: Path
+    head: str
+    commit: str
 
 
 def git(repo, *args, env=None):
