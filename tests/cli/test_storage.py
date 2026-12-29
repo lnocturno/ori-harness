@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ori import cli
+from ori.mr import state
 from ori.project import registry
 from ori.storage import paths
 
@@ -110,6 +111,24 @@ class LocalStorage(unittest.TestCase):
         item, = self.inspect("--project", "app")["stores"]
         self.assertEqual(Path(item["path"]), self.home / "ori/projects/app/journal.sqlite3")
         self.assertGreater(item["bytes"], 0)
+
+    def test_shared_locks_and_project_review_workspaces(self):
+        with state.reader("app") as db:
+            self.assertIsNone(state.ReviewJournal(db, "forge").lock_dir)
+        with state.writer("app") as db:
+            locks = state.ReviewJournal(db, "forge").lock_dir
+        locks.mkdir(parents=True)
+        (locks / "input").write_text("shared")
+        for name in ("app", "lib"):
+            root = self.home / "ori/projects" / name / "review-tasks"
+            root.mkdir(parents=True)
+            (root / "input").write_text("private")
+        items = [Path(row["path"]) for row in self.inspect()["stores"]]
+        self.assertEqual(items.count(locks), 1)
+        items = self.inspect("--project", "app")["stores"]
+        self.assertEqual({Path(item["path"]).name for item in items},
+                         {"journal.sqlite3", "review-tasks"})
+        self.assertTrue(all(Path(item["path"]).parent.name == "app" for item in items))
 
     def test_project_filter_includes_its_run_files_and_journal(self):
         for name in ("app", "other"):
