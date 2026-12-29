@@ -27,8 +27,8 @@ User instructions for this assignment
 {instructions}"""
 
 ROLE = {
-    "review": "Only for claimed=true, follow $ori-mr-review on the returned claim, including "
-              "all independent reviewers. Never start a second claim or edit code.",
+    "review": "Coordinate the scheduled code review with $ori-mr-review using the returned "
+              "claim and all assigned reviewers. Never start a second claim or edit code.",
     "autofix": "Follow Executor in $ori-mr-autofix on the assigned requests, parent first. "
                "Do not delegate. Use $ori-mr-publish and account for each eligible member.",
 }

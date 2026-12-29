@@ -5,6 +5,9 @@ description: Review GitLab merge requests and GitHub pull requests, verify later
 
 # Review a merge request or pull request
 
+Coordinate independent reviews of the pinned change. Preserve the user's
+questions, decisions and scope through delegation, new pushes and retries.
+
 The coordinator owns external writes. Use the project's `review_language`
 for public feedback and drafts, and `report_language` for reports to the
 user (English for `en`, Russian for `ru`). Read both from the claim,
@@ -49,9 +52,9 @@ decimal PR number to the CLI. Keep the claim token private to this coordinator.
   or report the reason, worker and lease deadline. Only the owner can
   continue with its existing token.
 
-Use the pinned changes and applicable repository instructions to assign
-production and test scopes. Read the supplementary project `guide` if
-the claim or `show` returns one.
+Read `guide` and any `coordinator_guide` returned by the claim or `show`.
+Keep the latter with the coordinator, including for drafts. Assign coverage
+using the pinned changes, project guidance and repository instructions.
 Read both repositories and branches from `version`. Pin `version.base` and
 `version.head`. Pass `version.id` unchanged as `VERSION_ID`. For an open
 request, `target_tip` reports the observed target branch commit. Use
@@ -155,8 +158,12 @@ For a claimed round run `ori mr review tasks IID --token TOKEN --json` once
 before dispatch. This refreshes discussions. Check the proposed `assigned_paths`
 from `plan-passes` first. Use `--input-stdin` with a JSON object when needed.
 
-- Pass applicable caller questions, limits, exclusions and decisions verbatim
-  in `instructions` and summarize the author's intent in `intent` when known.
+- Pass the applicable original review request, questions, limits, exclusions
+  and decisions verbatim in `instructions`. Keep coordinator permissions and
+  harness directions out of this field. Separately summarize the author's
+  intent and relevant change description in `intent` when known. On resume,
+  keep the saved inputs unless the caller or evidence updates them. For a
+  new revision, supply the still applicable instructions and current intent.
 - Override the suggested test and supporting paths with a complete `tests`
   list. Put mixed paths in `shared` for both scopes. The remaining paths go
   to production reviewers. Assignments are fixed once issued.
@@ -172,9 +179,11 @@ Let the reviewer decide what to investigate. Do not copy the claim token,
 peer reports or full history into prompts. Provide specific evidence on
 request. Credit CI only for a current matching head with URL and state.
 
-For drafts, prepare the same brief manually. Use the repository, pinned
-comparison, scope, project guide, expected report, caller instructions,
-MR title, URL, branches, intent and short known causes with thread IDs.
+For drafts, brief fresh `ori_personal_reviewer` agents directly with the
+same roles and depth. Include the project `guide` text, role, repository,
+pinned comparison, title, URL, branches, assigned paths, short known causes
+with thread IDs and expected report. Quote the applicable user instructions
+separately from the author's intent.
 
 Use known causes to avoid repeats. Verify the change behind a recurrence,
 new path or worse impact. Before posting, compare every candidate with the
