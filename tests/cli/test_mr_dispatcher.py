@@ -423,10 +423,10 @@ class DispatcherTest(unittest.TestCase):
         for outcome in ("cyber_policy", "idle"):
             row, = store.active(self.db)
             with self.db:
-                jobs.record_runs(self.db, row["id"], [
+                jobs.record_runs(self.db, row["id"], jobs.review_turns([
                     (None, dict(outcome="idle", seconds=4)),
                     ("/root/delta_1234567890", dict(outcome=outcome, seconds=3)),
-                ])
+                ]))
                 jobs.finish(self.db, row, 1, outcome)
                 if outcome == "cyber_policy":
                     queue.reserve(self.db, row["task"], 2)

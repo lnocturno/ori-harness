@@ -21,6 +21,7 @@ Coordinate an independent code review with $ori-mr-review.
 {start}
 
 Use the returned claim, pinned revision and project guidance.
+Check publication_due and reconcile authorized journal work first.
 Dispatch all assigned reviewers. Follow the skill's instructions for
 completing or interrupting a scheduled review.""",
     "autofix": """Handle only assignment {id}.
