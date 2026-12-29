@@ -212,7 +212,8 @@ for each project. Validation, publication and integration are separate.
 
 The first write creates `$XDG_STATE_HOME/ori/projects/PROJECT/journal.sqlite3`
 under the [local state directory](DATA.md#local-files). All worktrees share
-the project database. Reads leave absent stores untouched. The schema
+the project database, including [MR review and publication evidence](MR_MONITOR.md#project-journal).
+Reads leave absent stores untouched. The schema
 requires a fresh journal. Archive previous journals and unfinished runs
 before switching. Keep journal data private and preserve the associated
 [audit runs](AUDIT.md#storage-and-recovery) when moving workstation state.
