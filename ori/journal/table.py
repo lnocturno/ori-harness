@@ -8,25 +8,39 @@ def display(result):
     out = console()
     summary = []
     for row in result["items"]:
-        level = row.get("priority") or row["assessment"]
+        level = row.get("assessment") or row["priority"]
         style = {"high": "blocked", "low": "muted"}.get(level, "")
         summary.append((row["id"], row["project"], row["source"], text(level, style), row["title"]))
     if summary:
-        headers = ("ID", "Project", "Source", "Priority", "Title")
+        headers = ("ID", "Project", "Source", "State", "Title")
         out.print(grid(headers, summary, width=out.width))
     else:
-        out.print(text("No matching findings", "muted"))
+        out.print(text("No matching entries", "muted"))
     for row in result["items"]:
         if "description" not in row:
             continue
         out.print()
-        out.print(text(f"{row['id']}  {row['status']}  {row['path']} at {row['base']}", "heading"))
+        state = row.get("status", row.get("assessment"))
+        out.print(text(f"{row['id']}  {state}  {row['path']} at {row['base']}", "heading"))
         for line in row["description"].rstrip().splitlines():
             out.print(text(line))
-        for note in row["notes"]:
-            if note.get("mr") and note["action"] == "found":
-                out.print(text(f"{note['mr']} thread {note['thread']} at {note['head']}", "muted"))
-            if note["action"] != "found" or note["evidence"]:
-                out.print(text(f"{note['action']}  {note['evidence']}".rstrip()))
+        for obs in row.get("observations", [row]):
+            out.print(text(f"{obs['id']}  {obs['source']}  {obs['base']}", "muted"))
+            if obs["description"] != row["description"]:
+                for line in obs["description"].rstrip().splitlines():
+                    out.print(text(line))
+            if obs.get("mr"):
+                out.print(text(f"{obs['mr']} thread {obs['thread']} at {obs['head']}", "muted"))
+            for key in ("cause", "trigger", "effect", "evidence"):
+                if obs.get(key):
+                    out.print(text(f"{key}  {obs[key]}"))
+            for decision in obs["assessments"]:
+                details = [decision["verdict"], decision.get("duplicate_of"),
+                           decision.get("priority"), decision["reason"],
+                           decision.get("attribution"), decision.get("evidence")]
+                out.print(text("  ".join(v for v in details if v)))
+        for event in row.get("history", []):
+            if event["action"] in ("close", "reopen"):
+                out.print(text(f"{event['action']}  {event['reason']}"))
     if result["next_page"]:
         out.print(text(f"Next page  {result['next_page']}", "muted"))

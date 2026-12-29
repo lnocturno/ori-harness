@@ -1,16 +1,16 @@
 ---
 name: ori-audit-triage
-description: Coordinate independent assessment of ORI audit findings after a run or by project, path or ID.
+description: Coordinate independent assessment of ORI audit observations after a run or by project, path or ID.
 ---
 
-# Assess audit findings
+# Assess audit observations
 
 Follow a finished audit's `next_triage` once, or run
 `ori audit triage run --run AUDIT_ID` for a requested audit.
 Keep the selection within that run.
 
 For a separate request select the current project, `--project NAME`, paths
-or IDs. Use `--all` only on explicit request. Use `--reassess F-ID ...` only
+or IDs. Use `--all` only on explicit request. Use `--reassess O-ID ...` only
 for a requested second opinion. Preview with `plan`.
 
 Follow the [model and handoff protocol](../ori-audit/handoff.md).

@@ -202,7 +202,7 @@ class HarnessProject(unittest.TestCase):
         self.assertFalse(result["unbound"])
         self.assertEqual(self.git("config", "harness.project", cwd=repo), "other")
         self.assertEqual(self.ori("project", "doctor")["projects"], {})
-        self.assertFalse((self.home / "state/ori/journal").exists())
+        self.assertFalse((self.home / "state/ori/projects/ori-harness/journal.sqlite3").exists())
 
     def test_named_plan_matches_the_project_profile_outside_a_checkout(self):
         args = ("check", "plan", "--project", "ori-harness")

@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ori.common.git import git
-from ori.journal import store as journal
+from ori.journal import database
 from ori.project import registry as project_registry
 
 ORI = Path(__file__).resolve().parents[2] / "bin/ori"
@@ -86,7 +86,7 @@ class ProjectJournal(unittest.TestCase):
 
     def test_manual_lifecycle_without_an_audit(self):
         self.assertEqual(self.cli("list")["items"], [])
-        self.assertFalse(journal.directory().exists())
+        self.assertFalse(database.path("sample").exists())
         args = ("add", "main.c", "--project", "sample", "--title", "Missed wakeup")
         added = self.cli(*args, body="The waiter sleeps forever.", cwd=self.home)
         self.assertEqual((added["base"], added["priority"]), (self.base, "normal"))
@@ -94,8 +94,8 @@ class ProjectJournal(unittest.TestCase):
         key = added["id"]
         retry = self.cli(*args, body="The waiter sleeps forever.\n")
         self.assertEqual(retry, dict(added, created=False))
-        self.cli("assess", key, "accepted", "--reason", "missing priority", ok=False)
-        self.cli("assess", key, "accepted", "--priority", "high", "--reason", "common path")
+        self.cli("assess", "O-1", "pending", "--priority", "high", "--reason", "why", ok=False)
+        self.cli("assess", "O-1", "confirmed", "--priority", "high", "--reason", "common path")
         item, = self.cli("list", "--priority", "high", "--source", "manual")["items"]
         self.assertEqual(item["id"], key)
         self.cli("close", key, "--project", "other", "--reason", "wrong project", ok=False)
@@ -104,15 +104,14 @@ class ProjectJournal(unittest.TestCase):
         closed, = self.cli("show", "--closed", key)["items"]
         self.assertEqual(closed["reason"], "Integrated on develop")
         self.cli("reopen", key)
-        item, = self.cli("show", key, cwd=self.home)["items"]
-        self.assertEqual([n["action"] for n in item["notes"]],
-                         ["found", "accepted", "accepted", "close", "reopen"])
+        self.cli("show", key, cwd=self.home, ok=False)
+        item, = self.cli("show", "sample:" + key, cwd=self.home)["items"]
+        self.assertEqual([n["action"] for n in item["history"]],
+                         ["create", "assess", "close", "reopen"])
         self.assertNotIn("run", item)
         self.assertFalse((project_registry.state_file().parent / "audit").exists())
-        with journal.connect(journal.directory()) as db:
-            self.assertFalse(db.execute(
-                "SELECT 1 FROM sqlite_schema WHERE name='audit_briefs'"
-            ).fetchone())
+        with database.connect("sample") as db:
+            self.assertFalse(db.execute("SELECT 1 FROM audit_passes").fetchone())
 
     def test_only_tracked_base_files_and_complete_review_context(self):
         for path in ("topic.c", "../main.c", "*.c", "./main.c", ""):
@@ -122,7 +121,7 @@ class ProjectJournal(unittest.TestCase):
         self.review(head="bad", ok=False)
         git(self.repo, "update-ref", "refs/heads/develop", self.head)
         self.review(ok=False)
-        self.assertFalse(journal.directory().exists())
+        self.assertFalse(database.path("sample").exists())
 
     def test_thread_identity_survives_rewording_new_head_and_closure(self):
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -137,42 +136,40 @@ class ProjectJournal(unittest.TestCase):
         self.assertEqual(retries, [dict(attempts[0], created=False)] * 2)
         self.assertEqual(self.review()["id"], key)
         item, = self.cli("show", "--source", "mr")["items"]
-        self.assertEqual((item["base"], item["head"]), (self.base, self.head))
-        self.assertEqual((item["mr"], item["thread"]), (MR, "T1"))
-        self.assertEqual(item["assessment_reason"], "Present on develop")
-        self.assertEqual([(n["action"], n["head"]) for n in item["notes"]],
-                         [("found", self.head), ("accepted", self.head), ("found", head)])
-        self.assertEqual(item["notes"][-1]["evidence"], "Present on develop")
+        self.assertEqual([(n["mr"], n["head"]) for n in item["discussions"]],
+                         [(MR, self.head), (MR, head)])
+        self.assertEqual(item["observations"][-1]["assessments"][0]["reason"],
+                         "Present on develop")
         self.cli("close", key, "--reason", "Fixed upstream")
         self.assertEqual(self.review(head=self.commit("closed.c"))["state"], "closed")
         closed, = self.cli("show", "--closed", key)["items"]
-        self.assertEqual(closed["notes"][:-1], item["notes"])
+        self.assertEqual(closed["history"][:-1], item["history"])
         self.assertEqual(self.cli("list")["total"], 0)
 
     def test_rechecks_are_specific_to_the_thread_and_keep_the_latest_decision(self):
         key = self.review()["id"]
-        self.cli("assess", key, "accepted", "--priority", "high", "--reason", "Common path")
+        self.cli("assess", "O-1", "confirmed", "--priority", "high", "--reason", "Common path")
         head = self.commit("next.c")
         self.assertEqual(self.review(PR, head=head)["id"], key)
         self.assertEqual(self.review(head=head)["priority"], "high")
         item, = self.cli("show", key)["items"]
-        self.assertEqual([(n["mr"], n["head"]) for n in item["notes"] if n["action"] == "found"],
+        self.assertEqual([(n["mr"], n["head"]) for n in item["discussions"]],
                          [(MR, self.head), (PR, head), (MR, head)])
         for action in ("pending", "rejected"):
-            self.cli("assess", key, action, "--reason", "Needs investigation")
-            self.assertEqual(self.review(head=self.commit(action))["assessment"], action)
-            saved, = self.cli("show", "--assessment", "all", key)["items"]
-            self.assertEqual(saved["notes"][-1]["action"], action)
+            self.cli("assess", "O-1", action, "--reason", "Needs investigation")
+            self.assertEqual(self.review(head=self.commit(action))["id"], key)
+            saved, = self.cli("show", "O-1")["items"]
+            self.assertEqual(saved["assessments"][-1]["verdict"], action)
 
     def test_external_evidence_keeps_the_first_source_and_existing_decision(self):
         first = self.cli("add", "main.c", "--title", "Missed wakeup",
                          body="The waiter sleeps forever.")
-        self.cli("assess", first["id"], "rejected", "--reason", "Unreachable")
+        self.cli("assess", "O-1", "rejected", "--reason", "Unreachable")
         duplicate = self.review(PR)
         self.assertFalse(duplicate["created"])
-        self.assertEqual(duplicate["assessment"], "rejected")
         self.assertEqual(self.review(PR), duplicate)
-        item, = self.cli("show", "--assessment", "all")["items"]
+        item, = self.cli("show", "--source", "mr")["items"]
         self.assertEqual(item["source"], "manual")
-        self.assertEqual(item["notes"][-1]["mr"], PR)
+        self.assertEqual(item["observations"][0]["assessments"][-1]["verdict"], "rejected")
+        self.assertEqual(item["discussions"][-1]["mr"], PR)
         self.assertNotEqual(self.review(MR, title="Different issue")["id"], first["id"])

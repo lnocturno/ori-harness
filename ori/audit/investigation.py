@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
 from ori.common.task_tree import require
-from ori.journal import store as journal
+from ori.journal import query
 from ori.project import sources as projects
 
 
@@ -15,7 +15,7 @@ def normalize(path):
     return str(value)
 
 
-def plan(repos, root, args, request, checkout):
+def plan(repos, args, request, checkout):
     scope = list(dict.fromkeys(normalize(p) for p in args.paths)) or ["."]
     return dict(
         kind="audit",
@@ -23,7 +23,7 @@ def plan(repos, root, args, request, checkout):
         scope=scope,
         time=args.time,
         request=request,
-        known=[] if args.blind else journal.findings(root, project=args.project, brief=True),
+        known=[] if args.blind else query.index(args.project),
         blind=args.blind,
         triage=args.triage,
     )
@@ -59,6 +59,7 @@ def assignment(plan):
         "Report only new findings relevant to the question. Explain why each matters.",
         "Save each as you go. Pipe its Markdown description to",
         "ori journal add PATH --title 'short heading' using a related tracked file.",
+        "Include --cause, --trigger, --effect and --evidence where known.",
         "Return a Markdown summary of what you examined, conclusions and limitations.",
     ])
     if plan["request"]:

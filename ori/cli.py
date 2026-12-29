@@ -15,7 +15,7 @@ COMMANDS = {
     "snapshot": "verify or recover a worktree",
     "storage": "show local databases, workspaces and report sizes",
     "report": "inspect worker evidence",
-    "journal": "manage project findings",
+    "journal": "manage project observations and findings",
     "mr": "manage merge or pull requests",
     "host": "inspect SSH hosts and runs",
     "check": "run lint, builds and tests on one SSH host",

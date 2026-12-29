@@ -87,9 +87,9 @@ class Terminal(unittest.TestCase):
         self.assertNotIn("\033", output.getvalue())
 
     def test_journal_sanitizes_remote_values_and_preserves_line_breaks(self):
-        row = dict(id="F-1", project="app", source="mr", assessment="accepted", priority="high",
+        row = dict(id="F-1", project="app", source="mr", priority="high",
                    title="[bold] Example", status="open", path="main.py", base="abcdef",
-                   description="First\nSecond\033[2J", notes=[])
+                   description="First\nSecond\033[2J", observations=[], history=[])
         with redirect_stdout(io.StringIO()) as output:
             journal.display(dict(items=[row], next_page=2))
         value = output.getvalue()
