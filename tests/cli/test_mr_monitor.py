@@ -309,6 +309,61 @@ class ReviewNoteTest(unittest.TestCase):
         passes["rechecked"] = {"a": "unchanged"}
         self.assertEqual(mr_passes.completeness(passes), "complete")
 
+    def test_delta_counts_only_its_receipts_and_lists_each_open_thread_once(self):
+        passes = dict(required=["threads", "delta"], paths=["a"], thread_ids=["old"], results={
+            "threads": dict(thread_verdicts={"old": dict(status="unchanged")}),
+            "delta": dict(coverage=dict(reviewed=["a"])),
+        }, decisions={
+            "delta-1": dict(status="published", discussion="d"),
+            "delta-2": dict(status="duplicate", discussion="old"),
+            "delta-3": dict(status="published", discussion="missing"),
+            "v1-delta-1": dict(status="published", discussion="carried"),
+        })
+        note = Messages("en").review_note(
+            version(21), "old", passes=passes, published={"d", "carried"},
+            threads=dict(old="old-root", d="delta-root", carried="previous-root"),
+        )
+        self.assertIn("📝 Completed with findings", note)
+        self.assertIn("| Delta | ✅ Changes reviewed · 1 published |", note)
+        self.assertIn("| Findings | 2 published this revision · 3 open · ", note)
+        for url in ("old-root", "delta-root", "previous-root"):
+            self.assertEqual(note.count(f"]({url})"), 1)
+        self.assertEqual(note.count("[1]"), 1)
+        self.assertNotIn("Next", note)
+
+    def test_partial_report_requires_explicit_closure_for_a_published_thread(self):
+        def render(threads):
+            return Messages("en").review_note(
+                version(21), "old", passes=dict(required=["delta"], paths=["a"], results={}),
+                published={"new"}, threads=threads, pending={"delta": "awaiting"},
+            )
+
+        self.assertIn("1 published this revision · 1 unavailable", render({}))
+        self.assertNotIn("All closed", render({}))
+        self.assertIn("1 published this revision · All closed", render({"new": None}))
+
+    def test_closed_thread_does_not_erase_missing_verification(self):
+        passes = dict(required=["threads"], paths=[], thread_ids=["t"], results={
+            "threads": dict(thread_verdicts={"t": dict(status="unverified")}),
+        })
+        note = Messages("en").review_note(version(21), "old", passes=passes,
+                                          published=set(), threads={"t": None})
+        self.assertIn("🟠 Partially completed", note)
+        self.assertIn("⚠️ All previous reviewer threads closed · 1 unverified", note)
+        self.assertIn("| Next | No automatic retry. Verify the fixes manually. |", note)
+
+    def test_wait_for_sibling_before_announcing_a_retry(self):
+        passes = dict(required=["threads", "delta"], paths=["a"], thread_ids=["t"],
+                      results={}, interruptions=dict(delta=1))
+        note = Messages("en").review_note(
+            version(21), "old", passes=passes, published=set(), threads={"t": "root"},
+            pending=dict(threads="running", delta="retry"), automatic=True,
+        )
+        self.assertIn("| Delta | ❌ Check interrupted |", note)
+        self.assertIn("| Threads | 🔵 Running |", note)
+        self.assertIn("| Next | Awaiting result · Threads |", note)
+        self.assertNotIn("🔄", note)
+
     def test_empty_diff_with_markdown_in_target_keeps_two_columns(self):
         pinned = version(21, target="topic|a`b")
         passes = dict(paths=[], required=[], results={})
