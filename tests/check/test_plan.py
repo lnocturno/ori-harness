@@ -170,7 +170,7 @@ class OsaKPlanTest(unittest.TestCase):
             run = planner.resolve(list(names))
             meta = dict(scope="selected", plan=run.describe(), osa_k_project=data,
                         osa_k="b" * 40, osa_k_config="policy")
-            result = preview.describe(project, source, args, meta)
+            result = preview.describe(project, source, args, meta, root=None, base=None)
             rows = {step["name"]: step for step in result["plan"]}
             self.assertEqual({name: row["after"] for name, row in rows.items() if row["after"]},
                              run.dependencies)

@@ -2,6 +2,7 @@
 
 import shlex
 
+from rich.table import Table
 from rich.text import Text
 
 from ori.ui.console import console, context, text
@@ -21,13 +22,43 @@ def action(row):
     return cell
 
 
+def revision(ref, commit):
+    if ref and not commit.startswith(ref):
+        return f"{ref}  {commit[:8]}"
+    return commit[:8]
+
+
+def source_details(out, plan):
+    view = Table.grid(padding=(0, 2))
+    view.add_column(style="muted")
+    view.add_column()
+    ref = plan["ref"]
+    if ref in (None, "HEAD"):
+        name = f"{plan['branch'] or 'detached'}  {plan['head'][:8]}"
+        if ref is None:
+            state = "clean" if plan["snapshot"] == plan["head"] else "includes local changes"
+            source = f"Worktree  {name}  ·  {state}"
+        else:
+            source = f"HEAD  {name}"
+    else:
+        source = "Revision  " + revision(ref, plan["head"])
+    view.add_row("Source", text(source, "label"))
+    if "base" in plan:
+        base = revision(plan["base_ref"], plan["base"])
+        if "base_branch" in plan:
+            base += f"  ·  merge base with {plan['base_branch']}"
+        view.add_row("Base", text(base))
+        count = plan["changed_files"]
+        changes = "Empty diff" if not count else f"{count} file" + ("s" if count != 1 else "")
+        view.add_row("Changes", changes)
+    out.print(view)
+    out.print()
+
+
 def checks(out, plan):
     rows = plan["plan"]
     ready = sum(not row["after"] for row in rows)
-    files = plan["changed_files"]
-    changes = "Empty diff" if not files else f"{files} file" + ("s" if files != 1 else "")
-    context(out, ("Base", plan["base"][:8]), ("Changes", changes),
-            ("Stages", str(len(rows))), ("Can start immediately", str(ready)))
+    context(out, ("Stages", str(len(rows))), ("Can start immediately", str(ready)))
     groups = {name.title(): [] for name in ("lint", "build", "test")}
     for row in rows:
         groups[row["group"].title()].append((row["name"], action(row), row["after"] or "—"))
@@ -65,12 +96,8 @@ def display(plan):
     out = console()
     analysis = plan["scope"] != "check"
     title = "Static analysis" if analysis else "Project checks"
-    revision = plan["snapshot"][:8]
-    if not plan["snapshot"].startswith(plan["ref"]):
-        revision += "  " + plan["ref"]
-    if plan["worktree"]:
-        revision += " + worktree"
-    context(out, ("", f"{plan['project']} · {title}"), ("Revision", revision))
+    out.print(text(f"{plan['project']} · {title}", "heading"))
+    source_details(out, plan)
     if analysis:
         scans(out, plan)
     else:

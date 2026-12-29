@@ -43,7 +43,7 @@ def scan_step(inventory, step, extended):
     return result
 
 
-def describe(project, source, args, meta):
+def describe(project, source, args, meta, *, root, base):
     """Keep the CLI contract separate from the assignment stored in worker reports."""
     inventory = meta.get("osa_k_project")
     rows = []
@@ -51,12 +51,12 @@ def describe(project, source, args, meta):
         fields = (scan_step(inventory, step, args.extended) if inventory
                   else check_step(project, step, args.extended))
         rows.append(dict(name=step["name"], after=step["after"], **fields))
-    ref = args.ref or "HEAD"
-    if ref == "HEAD" and source.head == source.commit:
-        branch = git(source.repo, "branch", "--show-current")
-        ref = branch.decode(errors="replace").strip() or ref
-    result = dict(project=project.name, scope=meta["scope"], snapshot=source.commit,
-                  ref=ref, worktree=source.commit != source.head, plan=rows)
+    branch = None
+    if args.ref in (None, "HEAD"):
+        current = git(root, "branch", "--show-current")
+        branch = current.decode(errors="replace").strip() or None
+    result = dict(project=project.name, scope=meta["scope"], plan=rows,
+                  ref=args.ref, branch=branch, head=source.head, snapshot=source.commit)
     if inventory:
         if args.extended:
             result.update(osa_k=meta["osa_k"], config=meta["osa_k_config"],
@@ -64,6 +64,8 @@ def describe(project, source, args, meta):
                                    if any(name in row.get("targets", []) for row in rows)})
     else:
         changed = git(source.repo, "diff", "--name-only", "-z", "--ignore-submodules=none",
-                      args.base, source.commit, "--")
-        result.update(base=args.base, changed_files=changed.count(b"\0"))
+                      base, source.commit, "--")
+        result.update(base=base, base_ref=args.base, changed_files=changed.count(b"\0"))
+        if args.base is None:
+            result["base_branch"] = project.base_branch
     return result
