@@ -127,7 +127,8 @@ def paths_for(saved, options):
     return assigned
 
 
-def brief(role, item, saved, context, known, previous):
+def brief(role, item, active, context, known, previous):
+    saved = active["passes"]
     payload = dict(repository=context["repository"], request=item["web_url"],
                    version=item["version"], known=known)
     change = dict(title=item["title"], author_intent=context.get("intent") or "unknown")
@@ -137,7 +138,7 @@ def brief(role, item, saved, context, known, previous):
     if role == "kernel":
         payload["kernel_guide"] = str(ROOT / "vendor/review-prompts/kernel/review-core.md")
     if role == "series":
-        payload.update(passes.series_brief(saved))
+        payload.update(passes.series_brief(saved, interrupted=active.get("interrupted")))
         payload["unreviewed"] = passes.first_round_coverage(saved)["unreviewed"]
         payload["covered_skips"] = passes.first_round_covered_skips(saved)
     if role in ("threads", "delta"):
@@ -188,11 +189,13 @@ def cleanup(review, iid, token):
 @mr_write
 def prepare(review, iid, token, project, options):
     if (not isinstance(options, dict) or options.keys() - {
-        "instructions", "intent", "tests", "shared", "summaries"
+        "instructions", "intent", "tests", "shared", "summaries", "interrupted"
     } or not all(isinstance(options.get(k, ""), str) for k in ("instructions", "intent"))):
         raise ValueError("invalid review task inputs")
     item = review.api.discussion_snapshot(iid)
     active, _ = review.observe_claimed_threads(item, token)
+    if "interrupted" in options:
+        plan.interrupt_first_round(active, options["interrupted"])
     ready = plan.next_step(active)["ready_roles"]
     if not ready:
         raise ValueError("no reviewer tasks ready")
@@ -227,7 +230,7 @@ def prepare(review, iid, token, project, options):
                    guide=Path(project.guide("review")).read_text().strip())
     tasks = []
     for role in ready:
-        text = brief(role, item, saved, context, known, previous)
+        text = brief(role, item, active, context, known, previous)
         # A refreshed brief must never change a running reviewer's input.
         output = folder / digest([role, text])
         path = output / "prompt.txt"

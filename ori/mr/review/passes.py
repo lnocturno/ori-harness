@@ -217,7 +217,7 @@ def report_fields(report):
     return report
 
 
-def series_brief(passes):
+def series_brief(passes, *, interrupted=None):
     """Project first-round reports into a cause index; evidence stays with the coordinator."""
     required = passes.get("required") if isinstance(passes, dict) else None
     if not isinstance(required, list) or "series" not in required:
@@ -227,7 +227,7 @@ def series_brief(passes):
         raise ValueError("expected first-round reports under results")
     candidates = {}
     for role in required:
-        if role == "series":
+        if role in ("series", interrupted):
             continue
         receipt = results.get(role)
         if not isinstance(receipt, dict):
@@ -239,6 +239,7 @@ def series_brief(passes):
             summary = tuple(finding[field] for field in FINDING_SUMMARY)
             candidates.setdefault(summary, []).append(f"{role}-{number}")
     return {
+        **({"interrupted": interrupted} if interrupted else {}),
         "candidates": [
             {"ids": ids, **dict(zip(FINDING_SUMMARY, summary))}
             for summary, ids in candidates.items()
@@ -267,7 +268,7 @@ def validate_thread_verdicts(verdicts, assigned):
 
 
 def record(passes, role, agent, *, models=None, coverage=None, findings=None,
-           thread_verdicts=None):
+           thread_verdicts=None, interrupted=None):
     require_inventory(passes)
     agent = agent.strip()
     if role not in passes["required"] or not agent:
@@ -310,7 +311,7 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
         return
     if any(row["agent"] == agent for row in results.values()):
         raise ValueError("each pass needs a fresh reviewer")
-    if role == "series" and any(r not in results for r in passes["required"] if r != role):
+    if role == "series" and set(passes["required"]) - results.keys() - {role, interrupted}:
         raise ValueError("collect the first round before the series pass")
     results[role] = entry
 
