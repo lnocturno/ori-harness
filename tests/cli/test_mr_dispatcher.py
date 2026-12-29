@@ -662,8 +662,19 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(row["autofix"]["last_error"], "start_timeout")
         self.assertEqual(row["rebase"]["state"], "direct")
         self.assertIsNone(row["action"])
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[autofix]\nmodel = "next"\neffort = "high"\n')
         retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual((retry["kind"], retry["number"]), ("autofix", 2))
+        self.assertEqual(retry["profile"], dict(executor="native", model="gpt-6.3-astra",
+                                                effort="xhigh"))
+        with self.db:
+            self.db.execute("UPDATE attempts SET created=0 WHERE ended IS NULL")
+        self.lab.items[1]["target_tip"] = "newer"
+        tick.schedule(self.db, self.candidates(), self.codex)
+        changed, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual(changed["profile"], dict(executor="native", model="next", effort="high"))
 
     def test_child_policy_error_releases_claim_and_retries_in_the_same_round(self):
         ident = self.worker()
@@ -1160,6 +1171,7 @@ class DispatcherTest(unittest.TestCase):
             self.assertEqual(observe.call_count, 2)
         launch = first["create_thread"]
         self.assertEqual(launch["target"]["projectId"], "local")
+        self.assertEqual((launch["model"], launch["thinking"]), ("gpt-6.3-astra", "xhigh"))
         prompt = launch["prompt"]
         self.assertTrue(prompt.startswith(f"REVIEW app !17 (assignment {first['id']})"))
         self.assertIn("$ori-mr-review", prompt)
@@ -1175,11 +1187,225 @@ class DispatcherTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "dispatcher chat"):
                 tick.run(self.db)
 
+    def test_review_profile_stays_with_the_assignment_across_retries(self):
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[review]\nmodel = "chosen"\neffort = "high"\n')
+        item = self.lab.add(1)
+        with self.journal:
+            self.review.state.save(item, "reviewed")
+        item["version"] = version(21, head="updated")
+        ident = self.launch()
+        path.write_text('[review]\nmodel = "next"\n')
+        started = jobs.start(self.db, ident)
+        token = started["token"]
+        self.assertEqual(started["review_plan"]["action"], "incremental_review")
+        self.review.promote_full(1, token)
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            self.review.review_passes(1, token, scope="standard")
+        batch = tasks.prepare(self.review, 1, token, self.project, {})
+        for task in batch["tasks"]:
+            dispatch = task["dispatch"]
+            self.assertEqual((dispatch["model"], dispatch["reasoning_effort"]), ("chosen", "high"))
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        self.lab.add(2)
+        result = tick.schedule(self.db, self.candidates(), self.codex)
+        profiles = {job["iid"]: job["profile"] for job in result["launch"]}
+        self.assertEqual(profiles[1], dict(executor="native", model="chosen", effort="high"))
+        self.assertEqual(profiles[2], dict(executor="native", model="next", effort="xhigh"))
+        def retry():
+            with self.db:
+                self.db.execute("UPDATE attempts SET created=0 WHERE ended IS NULL")
+            result = tick.schedule(self.db, self.candidates(), self.codex)
+            return next(job for job in result["launch"] if job["iid"] == 1)
+
+        self.assertEqual(retry()["profile"], profiles[1])
+        item["version"] = version(22, head="new")
+        updated = retry()
+        self.assertEqual(updated["profile"], profiles[2])
+
+    def test_follow_up_reply_does_not_change_the_resumed_profile(self):
+        item = self.lab.add(1)
+        with self.journal:
+            self.review.state.save(item, "reviewed")
+        register_thread(self.review, 1, "finding", 41)
+        notes = [note(41, 1)]
+        item["discussions"].append(dict(id="finding", status="open", notes=notes))
+        started = jobs.start(self.db, self.launch())
+        self.assertEqual(started["action"], "follow_up")
+        notes.append(note(42, 1))
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[review]\nmodel = "next"\n')
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual(retry["profile"]["model"], "gpt-6.3-astra")
+
+    def replace_incremental(self, *, issue_tasks):
+        item = self.lab.add(1)
+        with self.journal:
+            self.review.state.save(item, "reviewed")
+        item["version"] = version(21, head="updated")
+        started = jobs.start(self.db, self.launch())
+        self.assertEqual(started["review_plan"]["action"], "incremental_review")
+        self.review.release(1, started["token"])
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[review]\nmodel = "replacement"\neffort = "high"\n')
+        token = self.review.start(1, again=True)["token"]
+        if issue_tasks:
+            with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+                self.review.review_passes(1, token, scope="standard")
+            tasks.prepare(self.review, 1, token, self.project, {})
+            path.unlink()
+        self.review.release(1, token)
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual(retry["profile"], dict(executor="native", model="replacement",
+                                                effort="high"))
+
+    def test_explicit_replacement_owns_its_profile_on_the_same_revision(self):
+        self.replace_incremental(issue_tasks=True)
+
+    def test_replacement_without_tasks_uses_the_current_profile(self):
+        self.replace_incremental(issue_tasks=False)
+
+    def test_reservation_cannot_take_a_replacement_with_another_profile(self):
+        self.lab.add(1)
+        ident = self.launch()
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[review]\nmodel = "replacement"\neffort = "high"\n')
+        token = self.review.start(1, again=True)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            self.review.review_passes(1, token, scope="standard")
+        tasks.prepare(self.review, 1, token, self.project, {})
+        self.review.release(1, token)
+        path.unlink()
+        self.assertFalse(jobs.start(self.db, ident)["claimed"])
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        other = THREAD[:-1] + "2"
+        with patch.dict(os.environ, CODEX_THREAD_ID=other):
+            resumed = jobs.start(self.db, self.launch(other))
+        self.assertTrue(resumed["claimed"])
+        self.assertEqual(resumed["review_plan"]["action"], "full_review")
+        reviewer = self.review.state.current_claim(1)[1]["reviewer"]
+        self.assertEqual((reviewer["model"], reviewer["reasoning_effort"]), ("replacement", "high"))
+
+    def incompatible_manual_review(self):
+        self.lab.add(1)
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[review]\neffort = "persistent"\n')
+        token = self.review.start(1)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            self.review.review_passes(1, token, scope="standard")
+        tasks.prepare(self.review, 1, token, self.project, {})
+        self.review.release(1, token)
+        path.unlink()
+
+    def test_launch_error_does_not_keep_a_draft_wait_clock(self):
+        item = self.lab.add(2, author=dict(id=1), target_tip="behind")
+        now = int(time.time())
+        self.db.create_function("unixepoch", 0, lambda: now)
+        with patch.object(queue, "limits", return_value=dict(total=0)):
+            tick.schedule(self.db, self.candidates(), self.codex)
+            self.incompatible_manual_review()
+            item["draft"] = True
+            now += 60
+            result = tick.schedule(self.db, self.candidates(), self.codex)
+            self.assertIn("Desktop effort", result["errors"][0])
+            self.assertEqual([job["iid"] for job in result["pending"]], [1])
+            item["draft"] = False
+            now += 60
+            tick.schedule(self.db, self.candidates(), self.codex)
+            for reviews in (True, False):
+                row, = self.status(reviews=reviews, iid=2)
+                self.assertEqual(row["review"]["since"], now)
+
+    def test_manual_profile_incompatible_with_desktop_stays_pending(self):
+        self.incompatible_manual_review()
+        self.lab.add(2)
+        result = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertIn("Desktop effort", result["errors"][0])
+        self.assertEqual([job["iid"] for job in result["launch"]], [2])
+        self.assertEqual([job["iid"] for job in result["pending"]], [1])
+        plan = self.review.state.current_claim(1)[1]
+        self.assertEqual(plan["reviewer"]["reasoning_effort"], "persistent")
+
+    def test_start_timeout_keeps_the_review_profile_without_a_claim(self):
+        ident = self.worker()
+        with (patch.object(self.lab, "review_snapshot", side_effect=TimeoutError),
+              self.assertRaises(TimeoutError)):
+            jobs.start(self.db, ident)
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[review]\nmodel = "next"\neffort = "high"\n')
+        retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual(retry["profile"], dict(executor="native", model="gpt-6.3-astra",
+                                                effort="xhigh"))
+
+    def test_bad_profile_preserves_reconciliation(self):
+        ident = self.worker()
+        jobs.start(self.db, ident)
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[delegate]\nexecutor = "other"\n')
+        result = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual(result["status"], "INCOMPLETE")
+        self.assertTrue(result["finished"][0]["released"])
+        self.assertFalse(result["launch"])
+        self.assertFalse(store.active(self.db))
+        path.unlink()
+        self.assertEqual(len(tick.schedule(self.db, self.candidates(), self.codex)["launch"]), 1)
+
+    def test_desktop_effort_and_unstarted_retry(self):
+        self.lab.add(1)
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        for section in ("default", "review", "autofix"):
+            path.write_text(f'[{section}]\neffort = "persistent"\n')
+            result = tick.schedule(self.db, self.candidates(), self.codex)
+            self.assertIn("Desktop effort", result["errors"][0])
+            self.assertFalse(store.active(self.db))
+        path.write_text('[review]\nmodel = "unavailable"\n')
+        tick.schedule(self.db, self.candidates(), self.codex)
+        with self.db:
+            self.db.execute("UPDATE attempts SET created=0")
+        path.write_text('[review]\nmodel = "corrected"\neffort = "medium"\n')
+        retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual(retry["profile"], dict(executor="native", model="corrected",
+                                                effort="medium"))
+
+    def test_bad_profile_cannot_reserve_a_worker(self):
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[review]\nexecutor = "kimi"\n')
+        self.lab.add(1)
+        result = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertIn("requires executor native", result["errors"][0])
+        self.assertFalse(store.active(self.db))
+
     def test_autofix_keeps_its_own_executor_and_interruption_instructions(self):
         self.lab.add(17, author=dict(id=1), target_tip="moved")
         item, = tick.schedule(self.db, self.candidates())["launch"]
         config = dict(project_id="local", review="review permissions", autofix="author permissions")
         launch = tick.launch(item, config)
+        self.assertEqual((launch["model"], launch["thinking"]), ("gpt-6.3-astra", "xhigh"))
+        path = self.home / "ori-harness/execution.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('[autofix]\nmodel = "editor"\neffort = "high"\n')
+        item, = tick.schedule(self.db, self.candidates())["launch"]
+        launch = tick.launch(item, config)
+        self.assertEqual((launch["model"], launch["thinking"]), ("editor", "high"))
         prompt = launch["prompt"]
         self.assertIn("$ori-mr-autofix", prompt)
         self.assertIn(f"ori mr dispatcher start {item['id']} --json", prompt)
