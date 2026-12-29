@@ -81,8 +81,8 @@ def brief(role, item, active, context, assignment, previous):
     if role == "kernel":
         payload["kernel_guide"] = str(ROOT / "vendor/review-prompts/kernel/review-core.md")
     if role == "series":
-        if "interrupted" in active:
-            payload["interrupted"] = active["interrupted"]
+        if gap := plan.waived(active):
+            payload["interrupted"] = next(iter(gap))
         directions.append("Consult first-round findings in the journal by R- ID.")
         payload["unreviewed"] = passes.first_round_coverage(saved)["unreviewed"]
         payload["covered_skips"] = passes.first_round_covered_skips(saved)
@@ -131,13 +131,11 @@ def cleanup(review, iid, token):
 @mr_write
 def prepare(review, iid, token, project, options):
     if (not isinstance(options, dict) or options.keys() - {
-        "instructions", "intent", "tests", "shared", "interrupted"
+        "instructions", "intent", "tests", "shared"
     } or not all(isinstance(options.get(k, ""), str) for k in ("instructions", "intent"))):
         raise ValueError("invalid review task inputs")
     item = review.api.discussion_snapshot(iid)
     active, _ = review.observe_claimed_threads(item, token)
-    if "interrupted" in options:
-        plan.interrupt_first_round(active, options["interrupted"])
     step = plan.next_step(active)
     ready = step["ready_roles"]
     if not ready and step["next_action"] != "wait":

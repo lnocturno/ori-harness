@@ -2,6 +2,8 @@
 
 from ori.mr.model import LINEAGE, older
 
+THREAD_LIMIT = 4
+
 
 def can_review_incrementally(last, item):
     if not last or last["kind"] != "reviewed":
@@ -85,37 +87,61 @@ def classify(item, last, claim, *, review_existing, include_own, user_id, now):
     )
 
 
-def interrupt_first_round(plan, role):
-    """Keep the interruption on this claim so the next claim retries the missing pass."""
-    if (role not in ("code", "kernel") or role not in plan.get("issued", ())
-            or set(plan["passes"]["results"]) != {"code", "tests", "kernel"} - {role}):
-        raise ValueError("expected one interrupted production reviewer and both other reports")
-    plan["interrupted"] = role
+def interrupt(plan, role):
+    """Record a terminal reviewer without inventing a report or charging a launch failure."""
+    review = plan.get("passes", {})
+    if (plan.get("finished") or role not in plan.get("issued", ())
+            or role in review.get("results", {})):
+        raise ValueError("expected an issued reviewer without an accepted report")
+    stopped = plan.setdefault("stopped", [])
+    if role not in stopped:
+        stopped.append(role)
+        counts = review.setdefault("interruptions", {})
+        counts[role] = counts.get(role, 0) + 1
+
+
+def waived(plan):
+    """Which missing reports can this review finish without?"""
+    review = plan.get("passes", {})
+    missing = set(review.get("required", ())) - review.get("results", {}).keys()
+    counts = review.get("interruptions", {})
+    running = set(plan.get("issued", ())) - set(plan.get("stopped", ()))
+    stopped = counts.keys() - running
+    if "series" in review.get("required", ()):
+        production = missing - {"series"}
+        if ("kernel" in review["required"] and len(production) == 1
+                and production <= {"kernel", "code"} and production <= stopped):
+            return production
+    elif "threads" in review.get("required", ()):
+        if "threads" not in missing:
+            return missing & stopped
+        if counts.get("threads", 0) >= THREAD_LIMIT:
+            return missing - running
+    return set()
 
 
 def next_step(plan):
-    """Only ready_roles can run now. The series reviewer follows round one."""
+    """Decide dispatch, retries and final coverage from the same journal evidence."""
     passes = plan.get("passes") or {}
     completed = list(passes.get("results", {}))
-    pending = [role for role in passes.get("required", ()) if role not in completed]
+    skipped = waived(plan)
+    missing = [role for role in passes.get("required", ()) if role not in completed]
+    pending = [role for role in missing if role not in skipped]
     ready = []
     if plan.get("finished"):
         action = "stop"
     elif plan["action"] != "follow_up" and "passes" not in plan:
         action = "plan_passes"
-    elif "interrupted" in plan:
-        if "series" in pending and "series" in plan.get("issued", ()):
-            action = "wait"
-        elif "series" in pending:
-            action, ready = "dispatch", ["series"]
-        else:
-            action = "stop"
-    elif any(role in plan.get("issued", ()) for role in pending):
-        action = "wait"
-    elif pending:
-        action = "dispatch"
-        ready = [role for role in pending if role != "series"] or pending
-    else:
+    elif not pending:
         action = "reconcile"
+    else:
+        batch = [role for role in pending if role != "series"] or pending
+        if all(role in plan.get("stopped", ()) for role in batch):
+            action = "stop"
+        elif any(role in plan.get("issued", ()) for role in batch):
+            action = "wait"
+        else:
+            action, ready = "dispatch", batch
     return dict(next_action=action, completed_roles=completed, pending_roles=pending,
-                ready_roles=ready)
+                ready_roles=ready, waived_roles=sorted(skipped),
+                interruptions=passes.get("interruptions", {}))

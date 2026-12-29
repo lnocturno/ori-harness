@@ -42,6 +42,8 @@ def agent_state(item, count, enabled):
         return ("reviewing" if assignment["current"] else "releasing"), assignment["started_at"]
     if reason == "syncing":
         return "syncing", int(item["checkpoint"]["reviewed_at"])
+    if reason == "reviewed" and item["checkpoint"].get("completeness") == "limited":
+        return "limited", int(item["checkpoint"]["reviewed_at"])
     if reason in ("reviewed", "completion_pending") and count:
         return "findings", None
     if reason == "reviewed" and item["completion_note_id"]:
@@ -105,10 +107,12 @@ def progress(item, state, agent, attempts, waiting):
         if agent["action"] == "incremental_review":
             agent["previous_roles"] = mr_journal.full_review_roles(checkpoint)
         elif agent["action"] == "follow_up" or agent["state"] in (
-            "passed", "findings", "syncing", "retry"
+            "passed", "findings", "limited", "syncing", "retry"
         ):
             passes = checkpoint["passes"] or {}
             agent["previous_roles"] = checkpoint.get("full_review_roles", [])
+    interruptions = passes.get("interruptions", {})
+    agent["interruptions"] = interruptions
     recorded = passes.get("recorded_at", {})
     outcomes = {}
     for attempt in reversed(attempts):
@@ -120,7 +124,8 @@ def progress(item, state, agent, attempts, waiting):
             outcomes.setdefault(role, outcome)
     for role in passes.get("required", ()):
         complete = role in passes["results"]
-        interrupted = not complete and outcomes.get(role, "idle") != "idle"
+        interrupted = not complete and (
+            role in interruptions or outcomes.get(role, "idle") != "idle")
         agent["roles"].append(dict(role=role, complete=complete, interrupted=interrupted,
                                    issued_at=passes.get("issued_at", {}).get(role),
                                    recorded_at=recorded.get(role)))
@@ -159,6 +164,8 @@ def decision(row):
         return "inspect"
     if fix["state"] in ("running", "starting", "wait_parent"):
         return "fixing"
+    if agent["state"] == "limited":
+        return "inspect"
     if agent["state"] == "findings" and fix["state"] == "no_changes":
         return "inspect"
     if (agent["state"] == "passed" and row["human"]["approved"]

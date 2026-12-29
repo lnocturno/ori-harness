@@ -241,12 +241,22 @@ class Review(Claims):
                 plan.pop("passes", None)
                 plan.pop("issued", None)
                 plan.pop("assignment_ids", None)
+                plan.pop("stopped", None)
             plan.update(action="full_review", reviewed_from=None)
             self.db.execute(
                 "UPDATE claims SET plan=? WHERE scope=? AND iid=? AND token=?",
                 (json.dumps(plan), self.scope, iid, token),
             )
         return {"action": plan["action"]}
+
+    @mr_write
+    def interrupt(self, iid, token, role):
+        with self.db:
+            plan = self.renew(self.api.pin_revision(iid), token)
+            mr_plan.interrupt(plan, role)
+            self.db.execute("DELETE FROM review_access WHERE token=? AND role=?", (token, role))
+            self.state.save_plan(iid, token, plan)
+        return mr_plan.next_step(plan)
 
     @mr_write
     def review_passes(
@@ -302,13 +312,15 @@ class Review(Claims):
                 raise ValueError("select the review scope once with plan-passes")
             if role is not None:
                 first_result = role not in passes["results"]
+                if role in plan.get("stopped", ()):
+                    raise ValueError("this reviewer stopped, acquire a new claim to retry")
                 if ids is not None:
                     if role not in plan.get("issued", {}):
                         raise ValueError("prepare this round with ori mr review tasks first")
                     findings = journal.report_findings(plan, role, ids)
                 mr_passes.record(passes, role, agent, models=models, coverage=coverage,
                                  findings=findings, thread_verdicts=thread_verdicts,
-                                 interrupted=plan.get("interrupted"))
+                                 interrupted=next(iter(mr_plan.waived(plan)), None))
                 passes.get("in_progress", {}).pop(role, None)
                 self.db.execute("DELETE FROM review_access WHERE token=? AND role=?", (token, role))
                 if first_result:
@@ -472,6 +484,7 @@ class Review(Claims):
             published = {d["discussion"] for d in (own or {}).get("decisions", {}).values()
                          if d["status"] == "published"}
             summary = dict(action=plan["action"], completed_at=int(time.time()),
+                           completeness=mr_passes.completeness(passes),
                            published=len(published),
                            resolved=len(set(plan.get("resolved", []))))
             if files:
@@ -483,6 +496,7 @@ class Review(Claims):
         return {
             "iid": iid,
             "reviewed": item["version"],
+            "completeness": summary["completeness"],
             **mr_passes.coverage_summary(passes),
             "completion_note_id": note_id,
             "outstanding_agent_threads": item["outstanding_agent_threads"],

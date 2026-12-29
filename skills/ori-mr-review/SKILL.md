@@ -68,7 +68,7 @@ Follow the CLI's `next_action` after each operation that returns it.
   Apply the same rule to drafts.
 - `dispatch` — prepare the [reviewer brief](#shared-reviewer-brief).
 - `wait` — collect outstanding reports. Never relaunch running roles.
-- `reconcile` — [finish](#publish-and-finish).
+- `reconcile` — [finish](#publish-and-finish), including with `waived_roles`.
 - `stop` — follow [interrupted reviews](#interrupted-reviews) for pending work.
 
 ## Shared reviewer brief
@@ -102,11 +102,13 @@ Keep findings in the journal. Never invent a report for an unfinished role.
 ## Interrupted reviews
 
 Respect any restriction on further work. Never retrieve blocked output.
-For drafts report the interruption and stop. Collect permitted outstanding
-reports. During a kernel review, if one production reviewer ended without a
-report and the other two roles reported, pass `{"interrupted":"kernel"}` or
-`{"interrupted":"code"}` to `tasks` with `--input-stdin`. Record the Series
-result. Stop publication and leave the missing role pending.
+For drafts report the interruption and stop. For a claim collect permitted
+outstanding results. Run `ori mr review interrupt IID ROLE --token TOKEN`
+once per issued reviewer that ended without a usable report. Exclude
+launch failures, pending responses and coordinator failures. Follow `next_action`.
+
+Stop publication on interruption and leave unfinished work pending.
+On claim, version or target change stop writes and outstanding reviewers.
 Release with `ori mr monitor release IID TOKEN`. Report the reason, revision,
 saved evidence, uncertain writes, remaining work and any release failure.
 
@@ -133,4 +135,4 @@ On `INCOMPLETE` with `missing_agent_threads`, report the IDs and stop.
 The claim is released and coverage saved. Leave retries to the dispatcher.
 
 Return the revision, links in publication order, existing discussions for
-duplicates, checks and limitations.
+duplicates, checks and limitations. Name missing roles for `completeness=limited`.

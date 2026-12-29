@@ -319,21 +319,28 @@ review_existing = false
                     return submit(report, "record-pass", role, role)
 
                 record(reports[0])
-                submit(dict(interrupted=stopped), "tasks", "--input-stdin", status="FAIL")
+                self.cli("interrupt", iid, reports[0], *args, status="FAIL")
                 self.assertEqual(record(reports[1])["next_action"], "wait")
-                tasks = submit(dict(interrupted=stopped), "tasks", "--input-stdin")["tasks"]
+                stopped_step = self.cli("interrupt", iid, stopped, *args)
+                self.assertEqual(stopped_step["waived_roles"], [stopped])
+                tasks = self.cli("tasks", iid, *args)["tasks"]
                 self.assertEqual([task["role"] for task in tasks], ["series"])
                 self.assertIn(f'"interrupted": "{stopped}"', Path(tasks[0]["prompt"]).read_text())
-                result = record("series")
-                self.assertEqual(result["next_action"], "stop")
-                self.assertEqual(result["pending_roles"], [stopped])
-                complete = self.cli("complete", iid, "20", "--threads-at", claim["threads_at"],
-                                    *args, status="FAIL")
-                self.assertIn(f"missing reviewer results: {stopped}", complete["errors"])
+                self.cli("complete", iid, "20", "--threads-at", claim["threads_at"],
+                         *args, status="FAIL")
+                self.cli("interrupt", iid, "series", *args)
                 self.cli("release", iid, claim["token"], *repo)
                 resumed = self.cli("start", iid, *repo)
-                self.assertEqual(resumed["ready_roles"], [stopped])
-                self.assertIn("series", resumed["completed_roles"])
+                self.assertEqual(resumed["ready_roles"], ["series"])
+                args = ("--token", resumed["token"], *repo)
+                self.cli("tasks", iid, *args)
+                result = record("series")
+                self.assertEqual(result["next_action"], "reconcile")
+                self.assertEqual(result["pending_roles"], [])
+                self.assertEqual(result["waived_roles"], [stopped])
+                self.assertNotIn(stopped, result["completed_roles"])
+                self.cli("complete", iid, "20", "--threads-at", resumed["threads_at"], *args)
+                self.assertFalse(self.cli("start", iid, *repo)["claimed"])
 
     def test_queue_failure_stays_with_its_clone(self):
         with patch.object(self.app, "list_open", side_effect=OSError("offline")):
