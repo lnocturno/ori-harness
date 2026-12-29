@@ -118,6 +118,20 @@ def check_label(checks, *, merge=False):
     return web_link(text(("M" if merge else "") + symbol, style), checks["url"])
 
 
+def next_label(step):
+    if step == "draft":
+        style = "muted"
+    elif step == "merge":
+        style = "ready"
+    elif step.startswith("await_"):
+        style = "waiting"
+    elif step in ("reviewing", "fixing", "rebasing"):
+        style = "running"
+    else:
+        style = "warning"
+    return text("Await CI" if step == "await_ci" else title(step), style)
+
+
 def requests(out, data):
     project = max(7, *(text(line.project).cell_len for line in data))
     number = max(2, *(line.number_width for line in data))
@@ -126,9 +140,9 @@ def requests(out, data):
     ci = 4 if any(line.row.get("synthetic_ci") for line in data) else 2
     # Reserve all status columns before sharing the remaining width with chat.
     fix = max(7, *(len(line.fix) for line in data))
-    action = max(6, *(len(line.row["action"]) for line in data))
+    step = max(4, *(len(line.row["next"]) for line in data))
     age_width = max(3, *(len(line.age) for line in data))
-    fixed = project + number + age_width + agent + human + ci + len("Rebase") + fix + action
+    fixed = project + number + age_width + agent + human + ci + len("Rebase") + fix + step
     wide = out.is_terminal and out.width >= 120
     compact = out.width - fixed < 30 + (48 if wide else 20)
     room = out.width - fixed - (10 if compact else 30)
@@ -148,9 +162,15 @@ def requests(out, data):
     if 5 <= title_limit < 8:
         chat_width = 1
         title_limit += 3
+    # A deep stack can still fit on one line without two empty columns.
+    without_empty = (title_limit < 8 <= room + fix + 2 and
+                     all(not line.row.get("chat") and line.fix == "—" for line in data))
+    if without_empty:
+        title_limit = room + fix + 2
     view = table("Project", "MR", compact=compact)
     view.add_column("Age", justify="right")
-    view.add_column("↗" if chat_width == 1 else "Chat")
+    if not without_empty:
+        view.add_column("↗" if chat_width == 1 else "Chat")
     stacked = title_limit < 8
     if stacked:
         view.add_column("Title / review")
@@ -160,8 +180,9 @@ def requests(out, data):
         view.add_column("Rebase")
         view.add_column("Agent")
         view.add_column("Human")
-        view.add_column(fix_header)
-        view.add_column("Action")
+        if not without_empty:
+            view.add_column(fix_header)
+        view.add_column("Next")
     for line in data:
         if (line.project or stacked) and view.row_count:
             view.add_section()
@@ -187,15 +208,15 @@ def requests(out, data):
         feedback = "warning" if row["human"]["open"] else (
             "ready" if row["human"]["approved"] else "muted")
         fix = row["autofix"]
-        action = row["action"]
-        color = "ready" if action == "merge" else (
-            "warning" if action in ("feedback", "inspect") else "muted")
         values = (checks, rebase, text(line.agent, line.style), text(line.human, feedback),
                   link(text(line.fix, "link" if fix["chat_url"] else ""), fix["chat_url"]),
-                  text(action.title(), color))
+                  next_label(row["next"]))
         lead = text(line.project, "label"), ref, text(line.age), cell
+        if without_empty:
+            lead = lead[:-1]
+            values = (*values[:4], values[-1])
         if stacked:
-            fields = ("CI", "Rebase", "Agent", "Human", "Autofix", "Action")
+            fields = ("CI", "Rebase", "Agent", "Human", "Autofix", "Next")
             for i, (name, value) in enumerate(zip(fields, values)):
                 title.append("\n" if i in (0, 2, 3, 4, 5) else "   ")
                 title.append(text(name + " ", "muted"))
@@ -434,8 +455,8 @@ def details(out, result):
             else:
                 fix = row["autofix"]
                 rebase = {True: "yes", False: "no", None: "unknown"}[row["needs_rebase"]]
-                out.print(text(f"Action  {row['action']} · Human {labels(row, now)[2]} · "
-                               f"Rebase {rebase}"))
+                out.print(text("Next  "), next_label(row["next"]),
+                          text(f" · Human {labels(row, now)[2]} · Rebase {rebase}"), sep="")
                 for key, name in (("ci", "CI"), ("synthetic_ci", "Merge CI")):
                     if checks := row[key]:
                         state = checks["state"] if key == "synthetic_ci" or checks["current"] else (

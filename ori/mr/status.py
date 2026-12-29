@@ -11,8 +11,8 @@ import ori.mr.state as mr_journal
 from ori.common.git import CheckBlocked, CheckError
 from ori.common.output import print_result
 from ori.mr import activity, chats, stacks
-from ori.mr.dispatcher import queue
-from ori.mr.observations import assess, needs_rebase
+from ori.mr.dispatcher import plan, queue
+from ori.mr.observations import assess_requests, needs_rebase
 from ori.mr.threads import missing_reason
 
 
@@ -68,9 +68,8 @@ def timestamp(date):
 def summarize(state, item, entry, data, reference, approved):
     user_id = data["user_id"]
     mine = item["author"]["id"] == user_id
-    assess(state, item, data, review_existing=entry.review_existing)
     agent, human = open_threads(item, user_id)
-    enabled = entry.reviews and (entry.include_own or not mine)
+    enabled = plan.monitored(entry, mine)
     phase, since = agent_state(item, agent, enabled)
     last = item["checkpoint"]
     reviewed = last["version"] if last and last["kind"] == "reviewed" else None
@@ -154,36 +153,61 @@ def progress(item, state, agent, attempts, waiting):
         agent["since"] = last["ended"]
 
 
-def decision(row):
-    agent, fix = row["agent"], row["autofix"]
+def next_step(row):
+    """Show one next step while retaining all blockers in their own columns."""
+    agent = row["agent"]["state"]
+    fix = row["autofix"]["state"]
     if row["draft"]:
         return "draft"
     if row["human"]["open"]:
-        return "feedback"
-    if fix["state"] in ("prepared", "interrupted") or agent["state"] == "unknown":
+        return "reply"
+    if fix in ("prepared", "interrupted") or agent == "unknown":
         return "inspect"
-    if fix["state"] in ("running", "starting", "wait_parent"):
-        return "fixing"
-    if agent["state"] == "limited":
+    if fix in ("running", "starting"):
+        return "rebasing" if row["needs_rebase"] else "fixing"
+    if agent in activity.ACTIVE:
+        return "reviewing"
+    if fix == "wait_review":
+        return "await_review"
+    if fix in ("pending", "retry", "wait_parent"):
+        return "await_fix"
+    if agent == "limited" or row["needs_rebase"] is None:
         return "inspect"
-    if agent["state"] == "findings" and fix["state"] == "no_changes":
+
+    # No automatic repair is outstanding. Stale head checks cannot demand a fix.
+    findings = agent == "findings" or (agent == "disabled" and row["agent"]["open"])
+    if row["needs_rebase"] or stacks.failed_ci(row) or findings:
+        if fix == "no_changes":
+            return "inspect"
+        return "rebase" if row["needs_rebase"] else "fix"
+    if agent == "disabled":
+        return "manual_review"
+    if agent != "passed":
+        return "await_review"
+
+    head, merge = row["ci"], row["synthetic_ci"]
+    if head and not head["current"]:
+        return "await_ci"
+    for checks in (head, merge):
+        if checks and checks["state"] != "passed":
+            return "await_ci" if checks["state"] in ("pending", "running") else "inspect"
+    if row["human"]["approved"] is None:
         return "inspect"
-    if (agent["state"] == "passed" and row["human"]["approved"]
-            and fix["state"] not in ("pending", "retry")):
-        ci = row["ci"]
-        merge = row["synthetic_ci"]
-        if (row["needs_rebase"] is False and (not ci or ci["current"] and ci["state"] == "passed")
-                and (not merge or merge["state"] == "passed")):
-            return "merge"
-    return "wait"
+    return "merge" if row["human"]["approved"] else "await_approval"
 
 
-PRIORITY = ("feedback", "inspect", "merge", "fixing", "wait", "draft")
+PRIORITY = (
+    "reply", "inspect", "fix", "rebase", "manual_review",
+    "merge",
+    "reviewing", "fixing", "rebasing",
+    "await_review", "await_fix", "await_ci", "await_approval",
+    "draft",
+)
 
 
 def request_order(row):
     since = row["agent"]["since"]
-    return PRIORITY.index(row["action"]), since is None, since, -row["iid"]
+    return PRIORITY.index(row["next"]), since is None, since, -row["iid"]
 
 
 def author(row):
@@ -196,15 +220,22 @@ def review_order(row):
     return author(row).casefold(), created is None, created, row["iid"]
 
 
-def fill(group, state, data, entry, args, links, ledger=None):
+def fill(group, state, data, entry, project, args, links, ledger=None):
     rows = []
     user = data["user_id"]
     waiting, history = activity.project(ledger, state, "review")
-    if not args.reviews:
-        fixes, work = activity.project(ledger, state, "autofix")
+    if args.reviews:
+        assess_requests(state, data, review_existing=entry.review_existing)
+    else:
+        data = dict(data, requests=[r for r in data["requests"] if r["author"]["id"] == user])
+        reviews, groups, _ = plan.candidates(project.name, entry, project, data, state,
+                                             errors=group["errors"])
+        planned = {iid: work for work in queue.workflow(ledger, reviews, groups)
+                   if work.job.kind == "autofix" for iid, *_ in work.job.targets}
+        fixes, attempts_by_member = activity.project(ledger, state, "autofix")
     for item in data["requests"]:
         own = item["author"]["id"] == user
-        if (item["draft"] if args.reviews else not own):
+        if args.reviews and item["draft"]:
             continue
         ref = item["reference"]
         if item.get("warning"):
@@ -233,10 +264,10 @@ def fill(group, state, data, entry, args, links, ledger=None):
         row["chat_url"] = chat.url if chat else None
         if not args.json:
             row["chat"] = chat
-        row["autofix"] = activity.autofix(row, fixes, work)
-        row["action"] = decision(row)
+        row["autofix"] = activity.autofix(row, fixes, attempts_by_member, planned.get(iid))
+        row["next"] = next_step(row)
         if args.iid:
-            row["history"] = work[iid]
+            row["history"] = attempts_by_member[iid]
         rows.append(row)
     if args.reviews:
         rows.sort(key=review_order)
@@ -277,7 +308,7 @@ def status(args):
                                  report_language=project.chat_language,
                                  review_language=project.review_language, **inventory.age(data))
                     state = mr_journal.ReviewJournal(db, data["scope"])
-                    fill(group, state, data, entry, args, links, ledger)
+                    fill(group, state, data, entry, project, args, links, ledger)
     except sqlite3.Error as error:
         raise CheckBlocked(f"cannot read MR state: {error}") from error
     incomplete = any(group["errors"] for group in groups)

@@ -6,6 +6,7 @@ COLORS = {
     "heading": "bold cyan",
     "label": "bold",
     "running": "blue",
+    "waiting": "cyan",
     "link": "cyan",
     "ready": "green",
     "blocked": "bold red",

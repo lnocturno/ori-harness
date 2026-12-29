@@ -21,7 +21,7 @@ from ori.mr import chats, stacks
 from ori.mr.forge.gitlab import GitLab
 from ori.mr.inventory import fetch
 from ori.mr.model import digest
-from ori.mr.observations import compact
+from ori.mr.observations import assess_requests, compact
 from ori.mr.review.messages import signature
 from ori.mr.review.session import Review
 from ori.mr.threads import completion_marker
@@ -88,8 +88,10 @@ class PersonalStatusTest(unittest.TestCase):
         return summary
 
     def summary(self):
-        return mr_status.summarize(self.monitor.state, compact(self.item),
-                                   self.entry, dict(user_id=self.api.user_id), "!1", True)
+        item = compact(self.item)
+        data = dict(user_id=self.api.user_id, requests=[item])
+        assess_requests(self.monitor.state, data)
+        return mr_status.summarize(self.monitor.state, item, self.entry, data, "!1", True)
 
     def test_only_a_visible_completion_for_the_current_revision_passes(self):
         self.assertEqual(self.summary()["agent"]["state"], "pending")
@@ -334,7 +336,7 @@ class PersonalStatusTest(unittest.TestCase):
             ])
             group = dict(errors=[])
             args = ori_cli.parse_args(["mr", "status", "--json"])
-            mr_status.fill(group, self.monitor.state, data, self.entry, args, {})
+            mr_status.fill(group, self.monitor.state, data, self.entry, fixture("app"), args, {})
             return group["merge_requests"]
 
         self.assertFalse(rows()[0]["needs_rebase"])
@@ -387,6 +389,7 @@ class PersonalStatusTest(unittest.TestCase):
         with patch.object(self.api, "approved", side_effect=ValueError("not available")):
             data = fetch(self.api, everyone=True)
         item, = data["requests"]
+        assess_requests(self.monitor.state, data)
         row = mr_status.summarize(self.monitor.state, item, self.entry, data,
                                   "!1", item["approved"])
         self.assertIn("approvals", item["warning"])
@@ -407,7 +410,7 @@ class PersonalStatusTest(unittest.TestCase):
     def test_stacks_respect_repository_identity_and_render_links_only_in_terminals(self):
         self.complete()
         row = self.summary()
-        row.update(mine=True, action="wait", autofix=idle(), title="Fix\ncontrol\033",
+        row.update(mine=True, next="merge", autofix=idle(), title="Fix\ncontrol\033",
                    web_url="https://example.org/1")
         child = dict(row, iid=2, reference="!2", mine=False, web_url="https://example.org/2",
                      version=dict(self.version, source_branch="leaf", target_branch="topic",
@@ -439,7 +442,7 @@ class StatusOrderTest(unittest.TestCase):
                                  target_repository="repo", target_branch=target),
                     agent=dict(state=state, since=since, open=int(state == "findings")),
                     human=dict(approved=approved, open=opened), draft=state == "draft",
-                    autofix=idle(), action="draft" if state == "draft" else "wait",
+                    autofix=idle(), next="draft" if state == "draft" else "await_review",
                     rounds=1, web_url=f"https://example.org/{iid}")
 
     def group(self, name, *rows):
@@ -448,49 +451,51 @@ class StatusOrderTest(unittest.TestCase):
     def test_automatic_retries_need_no_inspection(self):
         row = dict(self.row(1, "retry"), ci=None, synthetic_ci=None, needs_rebase=False)
         row["agent"].update(attempts=3, last_error="start_timeout")
-        self.assertEqual(mr_status.decision(row), "wait")
+        self.assertEqual(mr_status.next_step(row), "await_review")
         row["agent"]["last_error"] = "launch_timeout"
-        self.assertEqual(mr_status.decision(row), "wait")
+        self.assertEqual(mr_status.next_step(row), "await_review")
         row["agent"]["state"] = "findings"
         row["autofix"].update(state="retry", last_error="start_timeout")
-        self.assertEqual(mr_status.decision(row), "wait")
+        self.assertEqual(mr_status.next_step(row), "await_fix")
         row["autofix"]["last_error"] = "system_error"
-        self.assertEqual(mr_status.decision(row), "wait")
+        self.assertEqual(mr_status.next_step(row), "await_fix")
         row["autofix"].update(state="interrupted", last_error="start_timeout")
-        self.assertEqual(mr_status.decision(row), "inspect")
+        self.assertEqual(mr_status.next_step(row), "inspect")
         row["human"]["open"] = 1
-        self.assertEqual(mr_status.decision(row), "feedback")
+        self.assertEqual(mr_status.next_step(row), "reply")
 
     def test_repeated_review_interruptions_leave_independent_actions_visible(self):
         row = dict(self.row(1, "retry"), ci=None, synthetic_ci=None, needs_rebase=False)
         row["autofix"]["state"] = "no_changes"
         for attempts in (1, 19, 100):
             row["agent"].update(attempts=attempts, last_error="cyber_policy")
-            self.assertEqual(mr_status.decision(row), "wait")
+            self.assertEqual(mr_status.next_step(row), "await_review")
         row["autofix"]["state"] = "running"
-        self.assertEqual(mr_status.decision(row), "fixing")
+        self.assertEqual(mr_status.next_step(row), "fixing")
         row["autofix"].update(state="retry", last_error="system_error")
-        self.assertEqual(mr_status.decision(row), "wait")
+        self.assertEqual(mr_status.next_step(row), "await_fix")
         row["ci"] = dict(current=True, state="failed", commit="head", url="ci")
-        self.assertEqual(mr_status.decision(row), "wait")
+        self.assertEqual(mr_status.next_step(row), "await_fix")
         row["human"]["open"] = 1
-        self.assertEqual(mr_status.decision(row), "feedback")
+        self.assertEqual(mr_status.next_step(row), "reply")
 
     def test_rebase_and_failed_checks_prevent_merge_without_requesting_manual_work(self):
         row = dict(self.row(1, "passed", approved=True), ci=None, synthetic_ci=None,
                    needs_rebase=False)
         failed = dict(current=True, state="failed", commit="head", url="ci")
         for signal in (dict(needs_rebase=True), dict(ci=failed), dict(synthetic_ci=failed)):
-            self.assertEqual(mr_status.decision(dict(row, **signal)), "wait")
+            pending = dict(row, **signal, autofix=dict(idle(), state="pending"))
+            self.assertEqual(mr_status.next_step(pending), "await_fix")
             running = dict(row, **signal, autofix=dict(idle(), state="running"))
-            self.assertEqual(mr_status.decision(running), "fixing")
+            self.assertEqual(mr_status.next_step(running),
+                             "rebasing" if running["needs_rebase"] else "fixing")
 
     def test_pending_autofix_retry_defers_merge_advice(self):
         row = dict(self.row(1, "passed", approved=True), ci=None, synthetic_ci=None,
                    needs_rebase=False)
-        self.assertEqual(mr_status.decision(row), "merge")
+        self.assertEqual(mr_status.next_step(row), "merge")
         row["autofix"].update(state="retry", last_error="forge_error")
-        self.assertEqual(mr_status.decision(row), "wait")
+        self.assertEqual(mr_status.next_step(row), "await_fix")
 
     def test_every_review_counts_once_including_syncing_and_unavailable(self):
         states = ["starting", "delta", "reviewing", "reviewing", "reconcile"]
@@ -666,7 +671,7 @@ class StatusOrderTest(unittest.TestCase):
         groups = [self.group("engine", row)]
         plain = render(groups, width=50, now=0, color=False, links=False)
         for value in ("Change 1", "CI", "Rebase ↑ Yes", "Agent ◷ Pending", "Human", "Autofix",
-                      "Action Wait"):
+                      "Next Await review"):
             self.assertIn(value, plain)
         self.assertLessEqual(max(map(len, plain.splitlines())), 50)
 
@@ -709,8 +714,8 @@ class StatusOrderTest(unittest.TestCase):
             self.assertEqual(rich.count("example://"), 2)
 
     def test_author_decisions_precede_waiting_and_drafts(self):
-        rows = [dict(self.row(iid, "passed"), action=action)
-                for iid, action in enumerate(mr_status.PRIORITY, 1)]
+        rows = [dict(self.row(iid, "passed"), next=step)
+                for iid, step in enumerate(mr_status.PRIORITY, 1)]
         self.assertEqual(sorted(reversed(rows), key=mr_status.request_order), rows)
         rows = [self.row(1, "pending", since=10), self.row(3, "pending", since=20),
                 self.row(2, "pending", since=20), self.row(4, "pending")]
@@ -719,7 +724,7 @@ class StatusOrderTest(unittest.TestCase):
     def test_ready_child_stays_below_parent(self):
         rows = [self.row(1, "pending"), self.row(2, "findings", target="1"),
                 self.row(3, "passed", target="1", approved=True), self.row(4, "recheck")]
-        rows[2]["action"] = "merge"
+        rows[2]["next"] = "merge"
         stacked = stacks.stack(sorted(rows, key=mr_status.request_order))
         self.assertEqual([(r["iid"], r["parent"]) for r in stacked],
                          [(4, None), (1, None), (3, 1), (2, 1)])
@@ -733,7 +738,7 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual(set(gap), {"─"})
         self.assertFalse(second_gap.strip())
         self.assertEqual(header.split(), ["Project", "MR", "Age", "Chat", "Title", "CI",
-                                          "Rebase", "Agent", "Human", "Autofix", "Action"])
+                                          "Rebase", "Agent", "Human", "Autofix", "Next"])
         self.assertTrue(app.startswith("app "))
         self.assertTrue(child.startswith(" "))
         self.assertTrue(other.startswith("long-name "))
