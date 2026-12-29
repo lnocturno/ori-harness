@@ -653,14 +653,14 @@ class Audit(unittest.TestCase):
         index = self.journal(Path(task["workspace"]), "list")["items"]
         self.assertEqual([r["path"] for r in index], [SECOND, TEST])
         self.assertEqual([r["id"] for r in index], ["O-1", "O-2"])
-        for path in (Path(second["folder"]) / "known.json",
-                     Path(second["folder"]) / "A-1-2/previous.json"):
-            rows = runner.read(path)
+        path = Path(second["folder"]) / "A-1-2/snapshot.json"
+        rows = runner.read(path)
+        for i in (0, 1):
             broken = [dict(row) for row in rows]
-            del broken[0]["id"]
+            del broken[i]["id"]
             runner.save(path, broken)
             error = self.journal(Path(task["workspace"]), "list", ok=False)
-            self.assertIn("invalid audit index", error)
+            self.assertIn("invalid audit snapshot", error)
             runner.save(path, rows)
         self.assertEqual(self.journal(Path(task["workspace"]), "list")["items"], index)
         self.assertEqual(len(self.discoveries()), 2)
@@ -1420,8 +1420,14 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.submit(resumed, "Assessment")["status"], "completed")
 
     def journal(self, root, *args, text="", ok=True):
+        options = []
+        if root != self.repo:
+            work = next((p for p in (root, *root.parents) if p.name == "work"), None)
+            if work:
+                grant, = work.parent.glob("*.grant")
+                options = ["--assignment", grant]
         result = subprocess.run(
-            [COMMAND, "journal", *args, "--json"],
+            [COMMAND, "journal", *options, *args, "--json"],
             cwd=root,
             text=True,
             capture_output=True,
@@ -2181,7 +2187,7 @@ class Audit(unittest.TestCase):
             job = self.call("run", *TASK, TEST, *BOTH)
         task = job["passes"]["A-1"]["task"]
         self.assertEqual(
-            Path(task["prompt"]).read_bytes(),
+            Path(task["prompt"]).read_bytes().split(b"\n\n", 1)[1],
             (Path(job["folder"]) / "A-2/prompt.txt").read_bytes(),
         )
         self.assertEqual(len(self.discoveries()), 2)

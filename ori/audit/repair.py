@@ -6,11 +6,12 @@ from collections import defaultdict
 
 from ori.common.git import git
 from ori.common.task_tree import require
+from ori.investigation import commands
 from ori.journal import query
 from ori.journal import store as journal
 from ori.project import sources as projects
 
-from . import commands, records, series
+from . import records, series
 
 
 def plan(repos, args):

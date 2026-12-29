@@ -14,7 +14,7 @@ def path(folder):
 
 
 def create(folder, items):
-    """Write once before dispatch. The shared journal stays read-only for executors."""
+    """Write once before dispatch. Executors need only the local selection."""
     target = path(folder)
     target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     with closing(sqlite3.connect(target)) as db, db:

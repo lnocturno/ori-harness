@@ -93,8 +93,8 @@ def initialize(db, file, project):
 
 
 @contextmanager
-def connect(project, *, write=False, create=False, snapshot=None):
-    file = snapshot if snapshot is not None else path(project)
+def connect(project, *, write=False, create=False):
+    file = path(project)
     for part in (file, file.parent, file.parents[1], file.parents[2]):
         require(not part.is_symlink(), f"refusing linked journal path {part}")
     if create:
