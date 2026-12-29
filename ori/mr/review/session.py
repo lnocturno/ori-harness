@@ -5,7 +5,7 @@ import time
 import uuid
 
 import ori.mr.review.candidates as mr_candidates
-import ori.mr.review.history as history
+import ori.mr.review.evidence as evidence
 import ori.mr.review.journal as journal
 import ori.mr.review.passes as mr_passes
 import ori.mr.review.plan as mr_plan
@@ -71,6 +71,9 @@ class Claims:
                     for role in plan.get("issued", ()):
                         if role in ended_roles and role not in plan["passes"]["results"]:
                             mr_plan.interrupt(plan, role)
+                            evidence.observe(plan, role)
+                    if plan.get("passes"):
+                        journal.sample(self, iid, plan)
                     self.state.save_plan(iid, token, plan)
             result = self.db.execute(
                 "UPDATE claims SET token=NULL, expires=0 WHERE scope=? AND iid=? AND token=?",
@@ -208,7 +211,7 @@ class Review(Claims):
                 plan["passes"] = saved["passes"]
                 if status["reason"] == "unfinished" and "brief" in saved:
                     plan["brief"] = saved["brief"]
-                history.sample(self, iid, plan)
+                journal.sample(self, iid, plan)
             else:
                 marker = saved.get("passes", {}).get("ready", {}).get("marker")
                 if marker and (receipt := self.findings.receipt(iid, marker)):
@@ -283,6 +286,8 @@ class Review(Claims):
         with self.db:
             plan = self.renew(self.api.pin_revision(iid), token)
             mr_plan.interrupt(plan, role)
+            evidence.observe(plan, role)
+            journal.sample(self, iid, plan)
             self.db.execute("DELETE FROM review_access WHERE token=? AND role=?", (token, role))
             self.state.save_plan(iid, token, plan)
         return mr_plan.next_step(plan)
@@ -352,6 +357,7 @@ class Review(Claims):
                 mr_passes.record(passes, role, agent, models=models, coverage=coverage,
                                  findings=findings, thread_verdicts=thread_verdicts,
                                  interrupted=next(iter(mr_plan.waived(plan)), None))
+                evidence.observe(plan, role, models)
                 passes.get("in_progress", {}).pop(role, None)
                 self.db.execute("DELETE FROM review_access WHERE token=? AND role=?", (token, role))
                 if first_result:
@@ -367,7 +373,7 @@ class Review(Claims):
                             self.db.execute("UPDATE thread_reviews SET verdict=NULL "
                                             "WHERE scope=? AND iid=? AND discussion=?",
                                             (self.scope, iid, tid))
-            history.sample(self, iid, plan)
+            journal.sample(self, iid, plan)
             self.state.save_plan(iid, token, plan)
             extra = {}
             if role == "threads":
@@ -399,7 +405,7 @@ class Review(Claims):
                 del passes["ready"]
             published = self.findings.published_discussions(iid, item["version"])
             mr_candidates.decide(passes, decisions, discussion_evidence(item), published)
-            history.sample(self, iid, plan)
+            journal.sample(self, iid, plan)
             self.state.save_plan(iid, token, plan)
         return {"pending_candidates": mr_candidates.pending(passes)}
 
@@ -500,7 +506,7 @@ class Review(Claims):
             if plan["action"] == "follow_up":
                 passes = self.state.checkpoint(iid)["passes"]
             elif not plan.get("finished"):
-                history.sample(self, iid, plan, complete=True)
+                journal.sample(self, iid, plan, complete=True)
             if plan.get("rechecked"):
                 passes.setdefault("rechecked", {}).update(plan["rechecked"])
             if not self.state.save(item, "reviewed", since, passes):

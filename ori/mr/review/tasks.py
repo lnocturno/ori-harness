@@ -6,6 +6,7 @@ import shutil
 import time
 from pathlib import Path
 
+from ori.agents.codex import threads
 from ori.agents.execution import write_prompt
 from ori.mr.model import digest
 from ori.mr.review import journal, passes, plan
@@ -185,6 +186,7 @@ def prepare(review, iid, token, project, options):
                 message=(f"Review {request} independently as {role}. Follow the assignment at "
                          f"{path} and report to the coordinator."),
             )))
+        active["coordinator"] = threads.current_thread()
         active.setdefault("issued", {}).update({task["role"]: task for task in tasks})
         for role in ready:
             active["passes"].setdefault("issued_at", {}).setdefault(role, int(time.time()))

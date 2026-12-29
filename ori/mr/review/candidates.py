@@ -1,5 +1,7 @@
 """Account for every private reviewer candidate before completing a review."""
 
+from . import evidence
+
 
 def candidates(passes):
     for key, entry in passes.get("carried_candidates", {}).items():
@@ -32,8 +34,8 @@ def carry(plan):
             name = key
         else:
             entry = dict(id=passes["ids"][key], version=plan["version"],
-                         source=key, agent=result["agent"], models=result.get("models", []),
-                         finding=finding)
+                         source=key, agent=result["agent"],
+                         models=evidence.finding_models(passes, key), finding=finding)
             name = f"v{plan['version']['id']}-{key}"
             # A change of scope or target can replace a plan at the same version.
             if name in saved:

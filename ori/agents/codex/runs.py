@@ -107,10 +107,10 @@ def running_children(thread):
         return []
 
 
-def turn_model(path, *, completed):
+def turn_evidence(path):
     """Use only the last turn. A runtime reroute supersedes its requested model."""
     turn = model = routed = None
-    finished = False
+    phase = None
     with Path(path).open("rb") as stream:
         for line in stream:
             if not line.endswith(b"\n"):
@@ -127,22 +127,20 @@ def turn_model(path, *, completed):
                 continue
             event = msg["type"]
             if event == "task_started":
-                turn, model, routed, finished = msg["turn_id"], None, None, False
+                turn, model, routed, phase = msg["turn_id"], None, None, "running"
             elif turn and msg.get("turn_id", turn) == turn:
                 if event == "model_reroute":
                     routed = msg["to_model"]
                 elif event == "task_complete" and not msg.get("error"):
-                    finished = True
+                    phase = "completed"
                 elif event in ("task_complete", "turn_aborted"):
-                    turn = model = routed = None
-    if turn and finished == completed:
-        return routed or model
-    return None
+                    phase = "interrupted"
+    if turn:
+        return phase, routed or model
 
 
-def reviewer_model(agent=None):
-    """Only inspect the current chat or a direct child in its local thread tree."""
-    owner = threads.current_thread()
+def reviewer_turn(owner, agent):
+    """Require one exact child under the coordinator that issued the assignment."""
     if not owner:
         return None
     try:
@@ -158,6 +156,12 @@ def reviewer_model(agent=None):
                 """, (owner, agent, agent))
             matches = rows.fetchmany(2)
         if len(matches) == 1:
-            return turn_model(matches[0][0], completed=agent is not None)
+            return turn_evidence(matches[0][0])
     except (OSError, sqlite3.Error, KeyError, TypeError, ValueError, AttributeError):
         return None
+
+
+def reviewer_model(agent=None):
+    turn = reviewer_turn(threads.current_thread(), agent)
+    if turn and turn[0] == ("completed" if agent is not None else "running"):
+        return turn[1]
