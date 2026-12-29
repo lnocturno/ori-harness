@@ -83,7 +83,8 @@ class Author:
         self.api = api
 
     def inspect(self, iid, *, undo=None):
-        return self.inspect_snapshot(iid, self.api.discussion_snapshot(iid), undo=undo)
+        snapshot = self.inspect_snapshot(iid, self.api.discussion_snapshot(iid), undo=undo)
+        return dict(snapshot, review_active=self.review_active(iid))
 
     def inspect_snapshot(self, iid, item, *, undo=None):
         user = self.api.user_id
@@ -130,7 +131,7 @@ class Author:
         return dict(**prior, iid=iid, web_url=item["web_url"], version=item["version"],
                     draft=item["draft"],
                     account=user, target_tip=item["target_tip"], threads=threads, blocked=blocked,
-                    fix_snapshot=pin, review_active=self.review_active(iid),
+                    fix_snapshot=pin,
                     prepared_ref=f"refs/ori-harness/autofix/{iid}/{key}")
 
     def review_active(self, iid):
@@ -179,7 +180,7 @@ class Author:
             _, finding = store.local(project, finding)
         deferral = [self.scope, iid, tid, finding] if finding is not None else None
         item, root, reply = self.checked(iid, tid, expected, body, deferral)
-        work = author.assignment(self.scope, iid)
+        work = author.assignment(project, self.scope, iid)
         if work:
             require(item["fix_snapshot"] == work[1]["fix_snapshot"],
                     "author discussions changed before reply")
@@ -205,7 +206,7 @@ class Author:
             result.update(resolved=True, finding=finding)
         if work:
             fresh = self.inspect(iid, undo=result)
-            author.advance(work, self.scope, fresh)
+            author.advance(work, project, self.scope, fresh)
             result["fix_snapshot"] = fresh["fix_snapshot"]
         return result
 
@@ -215,8 +216,11 @@ def run(args):
         require(args.iid > 0, "expected a positive request number")
         project, api = mr_forge.open_forge(selection.checkout(args), "review")
         if args.command == "threads":
+            item = api.discussion_snapshot(args.iid)
             with mr_journal.reader(project.name) as db:
-                result = Author(api, db).inspect(args.iid)
+                author = Author(api, db)
+                result = author.inspect_snapshot(args.iid, item)
+                result["review_active"] = author.review_active(args.iid)
         else:
             body = mr_forge.review_messages(project).format_reply(sys.stdin.read())
             with mr_journal.writer(project.name) as db:

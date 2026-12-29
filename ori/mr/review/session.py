@@ -95,8 +95,12 @@ class Claims:
                 (self.scope, iid, token),
             )
         if errors := plan.get("checkpoint_errors"):
-            tasks.retain_errors(self, iid, token, plan)
-            return dict(released=True, checkpoint_errors=errors)
+            result = dict(released=True, checkpoint_errors=errors)
+            try:
+                tasks.retain_errors(self, iid, token, plan)
+            except (OSError, ValueError) as exc:
+                result["cleanup_warning"] = str(exc)
+            return result
         return {"released": True, **tasks.cleanup(self, iid, token)}
 
 

@@ -17,7 +17,7 @@ from ori.mr.fix import Author
 from ori.mr.forge.bind import open_forge
 from ori.mr.forge.origin import publication_origin
 from ori.mr.model import PublicationForge
-from ori.project import selection
+from ori.project import registry, selection
 from ori.report.verify import check_report
 from ori.snapshot.history import changed_gitlinks, require_module_history, require_source_history
 from ori.snapshot.worktree import resolve_commit
@@ -127,6 +127,7 @@ def read_pinned_mr(api: PublicationForge, iid, plan):
 def prepare(api, local_project, source, target, head=None):
     repo = api.repo
     source, head = local_source(repo, source, target, head)
+    registry.verify_owner(local_project, repo, head)
     if source == target:
         raise CheckError("source and target are the same branch")
     publication_origin(repo, api.matches_origin)
@@ -215,8 +216,9 @@ def confirm(api, plan, request, iid, action, *, read_only=False):
         result.update(title_matches=True, description_matches=True)
     if chat := request.get("chat"):
         try:
+            registry.verify_owner(plan["local_project"], api.repo, plan["head"])
             chats.remember(plan["local_project"], plan["scope"], chat, iid)
-        except (CheckError, OSError, sqlite3.Error) as exc:
+        except (CheckError, OSError, sqlite3.Error, ValueError) as exc:
             result["chat_warning"] = f"could not save the local chat link: {exc}"
     return result
 

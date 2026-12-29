@@ -131,41 +131,45 @@ def acquire(db, ident, thread, job):
     return dict(status="PASS", claimed=False, reason=reason)
 
 
-def review_result(row, job, info):
+def reconcile_review(row, job, info, ended_roles):
+    """The project commit survives rollback of the scheduling turn."""
+    owner = label(row["id"], row["thread"])
+    info["released"] = False
     with journal.reader(job.project) as db:
         state = journal.ReviewJournal(db, job.scope)
-        owner = label(row["id"], row["thread"])
         receipt = state.receipt(job.iid, job.version, owner)
-        if not receipt and (claim := state.current_claim(job.iid)):
-            plan = claim[1]
-            passes = plan.get("passes")
-            if passes and plan.get("worker") == owner and plan["version"]["id"] == job.version:
-                info["progress"] = dict(
-                    completed=list(passes["results"]), required=len(passes["required"]),
-                    candidates=len(passes.get("ids", {})), ready=bool(passes.get("ready")),
-                    published=sum(d["status"] == "published"
-                                  for d in passes.get("decisions", {}).values()),
-                    note_due=bool(passes.get("note_due")),
-                )
-        return receipt
-
-
-def release(row, job, ended_roles):
-    """Only take the original token into the normal per-request release operation."""
-    with journal.reader(job.project) as db:
+        if receipt:
+            return receipt
         claim = db.execute("""
-            SELECT token FROM claims WHERE scope=? AND iid=? AND token IS NOT NULL
-            AND expires>unixepoch() AND json_extract(plan,'$.worker')=?
-            AND json_extract(plan,'$.version.id')=?
-        """, (job.scope, job.iid, label(row["id"], row["thread"]), job.version)).fetchone()
+            SELECT token, expires, plan FROM claims WHERE scope=? AND iid=?
+            AND json_extract(plan,'$.worker')=? AND json_extract(plan,'$.version.id')=?
+        """, (job.scope, job.iid, owner, job.version)).fetchone()
     if not claim:
-        return False
-    with journal.writer(job.project) as db:
-        result = Claims(db, job.scope).release(
-            job.iid, claim[0], ended_roles=ended_roles, skip_locked=True)
-        if result is None:
-            raise ValueError("request is busy")
-        return result["released"]
+        return None
+    token, expires, raw = claim
+    plan = json.loads(raw)
+    if token and expires > time.time():
+        # Release only this attempt's token. Completion may win the request lock.
+        with journal.writer(job.project) as db:
+            session = Claims(db, job.scope)
+            result = session.release(job.iid, token, ended_roles=ended_roles, skip_locked=True)
+            if result is None:
+                raise ValueError("request is busy")
+            if not result["released"]:
+                return session.state.receipt(job.iid, job.version, owner)
+            info["released"] = True
+            current = session.state.current_claim(job.iid)
+            if (current and current[1].get("worker") == owner
+                    and current[1]["version"]["id"] == job.version):
+                plan = current[1]
+    if passes := plan.get("passes"):
+        info["progress"] = dict(
+            completed=list(passes["results"]), required=len(passes["required"]),
+            candidates=len(passes.get("ids", {})), ready=bool(passes.get("ready")),
+            published=sum(d["status"] == "published"
+                          for d in passes.get("decisions", {}).values()),
+            note_due=bool(passes.get("note_due")),
+        )
 
 
 def interruption(reason, terminal):
@@ -180,8 +184,7 @@ def finish(db, row, turn, terminal, *, turns=()):
     reason = interruption(row["reason"], terminal)
     if row["started"] and job.kind == "review":
         ended_roles = {t["role"] for t in turns if t["role"] in ROLES}
-        info["released"] = release(row, job, ended_roles)
-        receipt = review_result(row, job, info)
+        receipt = reconcile_review(row, job, info, ended_roles)
         if receipt:
             info["review"] = receipt
             reason = "missing_thread" if receipt.get("retry_reason") else None

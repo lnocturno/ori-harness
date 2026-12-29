@@ -139,6 +139,10 @@ def discover(args):
                 state = mr_journal.ReviewJournal(db, data["scope"])
                 assess_requests(state, data)
                 groups = list(assignments(data))
+                for group in groups:
+                    for row in group:
+                        if not row["review_active"]:
+                            row["review_active"] = state.active_elsewhere(row["iid"])
             for group in groups:
                 if not {"dev", "series", "check", "publish"}.issubset(project.capabilities):
                     raise ValueError("author work requires dev, series, check and publish")
