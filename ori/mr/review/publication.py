@@ -1,7 +1,12 @@
-"""Publish one review report per revision."""
+"""Freeze verified review decisions, deliver them and reconcile forge receipts."""
 
-from ori.mr.state import digest
-from ori.mr.threads import completion_marker
+import ori.mr.review.passes as mr_passes
+import ori.mr.review.plan as mr_plan
+from ori.mr.model import diff_identity
+from ori.mr.review import candidates, history, journal
+from ori.mr.review.findings import render_thread
+from ori.mr.state import digest, mr_write
+from ori.mr.threads import completion_marker, discussion_evidence
 
 
 def publish_status(review, reviewed, token, passes, since, *, pending=()):
@@ -52,3 +57,166 @@ def publish_status(review, reviewed, token, passes, since, *, pending=()):
             (note["id"], review.scope, iid, digest(version)),
         )
         return note["id"]
+
+
+@mr_write
+def confirm(review, iid, token, inspected, candidate, reason, payload):
+    """Freeze one independently verified decision before any external write."""
+    item = review.api.discussion_snapshot(iid)
+    plan, _ = review.observe_claimed_threads(item, token)
+    passes = plan.get("passes")
+    if not passes or plan.get("finished") or candidate not in candidates.pending(passes):
+        raise ValueError("expected an undecided candidate in this review")
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("explain independent verification against the pinned code")
+    if (item["discussion_at"] != inspected or item["pending_publications"]
+            or review.threads.threads_to_recheck(item, plan)):
+        raise ValueError("reconcile the current discussions first")
+    ready = passes.get("ready")
+    if ready and (ready["candidate"] != candidate or ready.get("marker")):
+        raise ValueError("settle the existing publication first")
+    refs = item["diff"]
+    pinned = render_thread(review.api, review.messages, iid, refs["id"], payload, expected=refs,
+                           models=mr_passes.reviewer_models(passes))
+    if review.findings.already_published(iid, item["version"], pinned):
+        raise ValueError("finding already published, link the existing discussion")
+    passes["ready"] = dict(candidate=candidate, reason=reason, inspected=inspected,
+                           diff=list(diff_identity(refs)), payload=payload, pinned=pinned)
+    with review.db:
+        journal.save(review.db, review.scope, iid, plan)
+        review.state.save_plan(iid, token, plan)
+    return dict(confirmed=candidate, id=passes["ids"][candidate])
+
+
+def record_receipt(review, item, plan, receipt):
+    """Apply the receipt to its original revision, even if a push has replaced it."""
+    passes = plan["passes"]
+    ready = passes.pop("ready")
+    key = ready["candidate"]
+    passes.setdefault("verifications", {})[key] = ready["reason"]
+    decision = dict(status="published", discussion=receipt["discussion"])
+    published = review.findings.published_discussions(item["iid"], plan["version"])
+    candidates.decide(passes, {key: decision}, discussion_evidence(item), published)
+    if mr_plan.next_step(plan)["pending_roles"]:
+        passes.update(partial=True, note_due=True)
+        review.db.execute(
+            "UPDATE followups SET note_id=NULL WHERE scope=? AND iid=? AND revision=?",
+            (review.scope, item["iid"], digest(plan["version"])),
+        )
+    history.sample(review, item["iid"], plan)
+
+
+@mr_write
+def publish_ready(review, iid, token, retry=None):
+    """Deliver a saved authorization or repair its receipt and status note."""
+    item = review.api.discussion_snapshot(iid)
+    plan, _ = review.observe_claimed_threads(item, token)
+    passes = plan.get("passes")
+    if not passes or plan.get("finished"):
+        raise ValueError("expected an active code review")
+    ready = passes.get("ready")
+    result = {}
+    if retry and (not ready or ready.get("marker") != retry):
+        raise ValueError("expected this decision's pending marker")
+    if ready:
+        marker = ready.get("marker")
+        receipt = review.findings.receipt(iid, marker) if marker else None
+        if not receipt:
+            if marker and retry != marker:
+                raise ValueError("delivery is uncertain, reconcile the pending intent first")
+            if (ready["diff"] != list(diff_identity(item["diff"]))
+                    or ready["inspected"] != item["discussion_at"]):
+                raise ValueError("review snapshot changed, verify the decision again")
+            payload = {"retry": marker} if marker else ready["payload"]
+            receipt = deliver(review, iid, token, ready["inspected"], payload, ready=ready)
+        item = review.api.discussion_snapshot(iid)
+        plan, _ = review.observe_claimed_threads(item, token)
+        passes = plan["passes"]
+        result.update(receipt)
+        with review.db:
+            record_receipt(review, item, plan, receipt)
+            review.state.save_plan(iid, token, plan)
+    if passes.get("note_due") and (pending := mr_plan.next_step(plan)["pending_roles"]):
+        result["status_note"] = publish_status(
+            review, item, token, passes, plan["reviewed_from"], pending=pending)
+        with review.db:
+            del passes["note_due"]
+            review.state.save_plan(iid, token, plan)
+    return result
+
+
+def deliver(review, iid, token, inspected, payload, *, ready=None):
+    item = review.api.pin_revision(iid)
+    if not isinstance(payload, dict) or not item["version"]:
+        raise ValueError("expected a finding and an available diff version")
+    version = item["version"]
+    refs = item["diff"]
+    with review.db:
+        plan = review.renew(item, token)
+    if plan["action"] == "follow_up" or plan.get("finished"):
+        raise ValueError("new findings require an active code review")
+    if ready is None:
+        mr_passes.require_results(plan)
+    elif (plan["passes"].get("ready") != ready
+          or ready["diff"] != list(diff_identity(refs))):
+        raise ValueError("the confirmed revision or finding changed")
+    retry = set(payload) == {"retry"}
+    if retry:
+        marker = payload["retry"]
+        if not isinstance(marker, str):
+            raise ValueError("expected the pending publication marker")
+        pinned = review.findings.retry(iid, version, marker)
+    else:
+        pinned = render_thread(
+            review.api, review.messages, iid, refs["id"], payload, expected=refs,
+            models=mr_passes.reviewer_models(plan["passes"]),
+        )
+    if ready and ready["pinned"] != pinned:
+        raise ValueError("finding or placement changed, verify the decision again")
+    # Reconcile a lost response and check all discussions after locating the quote.
+    item = review.api.discussion_snapshot(iid)
+    plan, _ = review.observe_claimed_threads(item, token)
+    with review.db:
+        if diff_identity(item["diff"]) != diff_identity(refs):
+            raise ValueError("diff changed during placement, refresh the request")
+        if not retry:
+            marker = review.findings.prepare(iid, version, pinned)
+            history.labels(review.db, plan["passes"]["sample"], marker, payload["finding"])
+        if ready:
+            plan["passes"]["ready"]["marker"] = marker
+            journal.save(review.db, review.scope, iid, plan)
+            review.state.save_plan(iid, token, plan)
+        receipt = review.findings.receipt(iid, marker)
+        if receipt:
+            return receipt
+        if any(not retry or pending["marker"] != marker
+               for pending in item["pending_publications"]):
+            raise ValueError("delivery is uncertain, reconcile the pending intent first")
+        if item["discussion_at"] != inspected or review.threads.threads_to_recheck(item, plan):
+            raise ValueError("refresh discussions and recheck outstanding threads")
+    # Commit the intent before the request, without holding a database write lock.
+    marked = {**pinned, "body": pinned["body"] + "\n\n" + marker}
+    result = review.api.create_thread(iid, refs, marked)
+    with review.db:
+        review.findings.confirm(iid, marker, result, sent=marked)
+        review.threads.observe_thread(item, result["id"], result["status"], result["notes"],
+                                      outdated=result.get("outdated"))
+        return review.findings.receipt(iid, marker)
+
+
+@mr_write
+def discard(review, iid, token, marker):
+    item = review.api.discussion_snapshot(iid)
+    plan, _ = review.observe_claimed_threads(item, token)
+    with review.db:
+        receipt = review.findings.receipt(iid, marker)
+        if receipt:
+            return receipt
+        review.findings.discard(iid, marker)
+        review.db.execute("UPDATE review_decisions SET marker=NULL WHERE marker=?", (marker,))
+        passes = plan.get("passes", {})
+        if passes.get("ready", {}).get("marker") == marker:
+            del passes["ready"]
+            journal.save(review.db, review.scope, iid, plan)
+            review.state.save_plan(iid, token, plan)
+        return {"discarded": True}

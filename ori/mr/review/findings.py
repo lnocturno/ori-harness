@@ -3,7 +3,16 @@
 import json
 import uuid
 
-from ori.mr.model import DiffRefs, Finding, Identifier, ReviewForge, ReviewMessages, diff_identity
+from ori.agents.codex import has_review_signature
+from ori.mr.model import (
+    DiffRefs,
+    Finding,
+    Identifier,
+    ReviewForge,
+    ReviewMessages,
+    diff_identity,
+    digest,
+)
 
 
 def render_thread(
@@ -44,15 +53,29 @@ class FindingJournal:
         self.scope = scope
         self.user_id = user_id
 
+    def key(self, iid, version, payload):
+        # Later reports can change the footer, never the identity of a posted finding.
+        body, separator, footer = payload["body"].rpartition("\n\n")
+        if separator and has_review_signature(footer):
+            payload = dict(payload, body=body)
+        return self.scope, iid, json.dumps(version, sort_keys=True), digest(payload)
+
+    def already_published(self, iid, version, payload):
+        return self.db.execute(
+            """SELECT 1 FROM finding_publications WHERE scope=? AND iid=?
+               AND revision=? AND identity=? AND discussion IS NOT NULL""",
+            self.key(iid, version, payload),
+        ).fetchone() is not None
+
     def prepare(self, iid, version, payload):
-        key = (self.scope, iid, json.dumps(version, sort_keys=True),
-               json.dumps(payload, sort_keys=True))
+        key = self.key(iid, version, payload)
         marker = f"<!-- ori-mr-finding:{uuid.uuid4().hex} -->"
         return self.db.execute(
-            """INSERT INTO finding_publications(scope, iid, revision, payload, marker)
-               VALUES (?, ?, ?, ?, ?) ON CONFLICT(scope, iid, revision, payload)
-               DO UPDATE SET discarded=0 RETURNING marker""",
-            (*key, marker),
+            """INSERT INTO finding_publications(scope, iid, revision, identity, payload, marker)
+               VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(scope, iid, revision, identity)
+               DO UPDATE SET discarded=0, payload=CASE WHEN discarded THEN excluded.payload
+                                                       ELSE payload END RETURNING marker""",
+            (*key, json.dumps(payload, sort_keys=True), marker),
         ).fetchone()[0]
 
     def retry(self, iid, version, marker):

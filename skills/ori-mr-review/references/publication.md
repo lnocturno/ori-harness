@@ -89,7 +89,7 @@ or reopening changes a decision, read that discussion again before acting.
 
 ## Publish one thread
 
-After completing the required passes, place one finding under `finding`.
+Place one independently verified finding under `finding`.
 Use `anchor` to quote consecutive full source lines verbatim, including
 indentation and omitting diff prefixes. Use the head path by default, or
 the base path and `"side":"old"` for removed code. Give the symbol when known.
@@ -120,23 +120,29 @@ the same line as the diff hunk.
   be verified, keep the finding pending and find a supported anchor. Never
   fall back to a PR summary or guess a line.
 
-Before each external write read `ori mr review show IID --token TOKEN`.
-Reconcile all authors' discussions, including outdated threads. Outdated
-alone never justifies resolution. Handle `recheck_threads` first. Pipe
-the envelope to
-`ori mr review publish-thread IID --token TOKEN --discussion-at DIGEST`
-with the **top-level** `discussion_at` from that inspection. Refresh after
-each write. Use the returned `discussion` for the published candidate.
-Link to the GitHub root's `url` in `show` or `<MR URL>#note_<root_note>`
-on GitLab.
+Before each confirmation read `ori mr review show IID --token TOKEN`.
+Compare the pinned proof with current code and all discussions. Handle
+`recheck_threads` first. Group duplicates. Confirm one pending candidate
+with the envelope on stdin and the top-level `discussion_at` from that read.
 
-After interruption refresh `show` to recover confirmed threads. For each
-`pending_publications` entry, recheck the finding, full revision and anchor.
-For a verified unsent finding on the current revision, send
-`{"retry":"MARKER"}` with the exact `marker` and fresh inventory digest
-to the same command. For an unsent draft that is obsolete, covered or needs
-a new anchor, run `ori mr review discard-publication IID MARKER --token TOKEN`
-before replacing it. Leave uncertain outcomes pending.
+```sh
+ori mr review confirm IID CANDIDATE --token TOKEN --discussion-at DIGEST --reason "Evidence checked"
+ori mr review publish-ready IID --token TOKEN
+```
+
+Explain the verification in the private reason. Confirmation saves the exact
+draft, location and inspected revision locally. Delivery records the
+published decision and maintains the partial status. Refresh after each
+write. Link to the root URL on GitHub or `<MR URL>#note_<root_note>` on GitLab.
+
+When `publication_due` is set, inspect the saved decision and current
+permissions. Use `publish-ready` to finish unchanged authorized work. For a
+changed snapshot, reassess and confirm again or record another decision.
+For `pending_publications`, refresh to reconcile markers before any retry.
+Only after verifying a write was unsent and still applies, use
+`publish-ready IID --token TOKEN --retry MARKER`. Discard a verified unsent
+obsolete intent with `ori mr review discard-publication IID MARKER --token TOKEN`.
+Leave uncertain outcomes pending. Never transfer authorization across pushes.
 
 ## Account for candidates
 

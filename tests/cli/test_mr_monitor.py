@@ -18,7 +18,7 @@ from ori.mr.forge.gitlab import GitLab, discussion_item, note_item
 from ori.mr.forge.origin import project_from_origin
 from ori.mr.inventory import fetch
 from ori.mr.monitor import Monitor
-from ori.mr.review import stats, tasks
+from ori.mr.review import publication, stats, tasks
 from ori.mr.review.messages import Messages
 from ori.mr.review.session import CLAIM_SECONDS, Review
 from ori.mr.state import digest
@@ -163,7 +163,7 @@ def reconcile_threads(monitor, token):
 
 def publish(monitor, token, payload):
     inspected = monitor.show(1, token)["discussion_at"]
-    return monitor.publish_thread(1, token, inspected, payload)
+    return publication.deliver(monitor, 1, token, inspected, payload)
 
 
 def submit_passes(monitor, token, *, reconcile=True, models=None, scope="standard"):
@@ -309,10 +309,10 @@ class InventoryTest(unittest.TestCase):
                         self.monitor.decide(1, token, {"unknown": {}})
                 elif action == "discard":
                     with self.assertRaisesRegex(ValueError, "no unpublished"):
-                        self.monitor.discard_publication(1, token, "unknown")
+                        publication.discard(self.monitor, 1, token, "unknown")
                 elif action == "publish":
                     with self.assertRaisesRegex(ValueError, "refresh discussions"):
-                        self.monitor.publish_thread(1, token, "stale", {
+                        publication.deliver(self.monitor, 1, token, "stale", {
                             "finding": {"priority": "low", "body": "Other issue"},
                         })
                 elif action == "promote":
@@ -1835,7 +1835,7 @@ class InventoryTest(unittest.TestCase):
         refreshed = self.api.pin_revision(1)
         pins = [dict(refreshed, diff=refs), refreshed]
         with patch.object(self.api, "pin_revision", side_effect=pins):
-            receipt = self.monitor.publish_thread(1, token, inspected, {
+            receipt = publication.deliver(self.monitor, 1, token, inspected, {
                 "finding": finding, "anchor": {"path": "old.c", "quote": "old", "side": "old"},
             })
         thread = item["discussions"][-1]
@@ -1862,7 +1862,7 @@ class InventoryTest(unittest.TestCase):
         after = dict(before, diff=dict(before["diff"], id=21))
         with patch.object(self.api, "pin_revision", side_effect=[before, after]):
             with self.assertRaisesRegex(ValueError, "diff changed"):
-                self.monitor.publish_thread(1, token, inspected, {
+                publication.deliver(self.monitor, 1, token, inspected, {
                     "finding": {"priority": "medium", "body": "Finding"},
                 })
         self.assertFalse(item["discussions"])
@@ -2199,7 +2199,7 @@ class InventoryTest(unittest.TestCase):
         self.assertFalse(inspected["discussions"][0]["agent_created"])
         with self.assertRaisesRegex(ValueError, "unconfirmed"):
             self.monitor.complete(1, 20, token, inspected["threads_at"])
-        self.assertTrue(self.monitor.discard_publication(1, token, pending["marker"])["discarded"])
+        self.assertTrue(publication.discard(self.monitor, 1, token, pending["marker"])["discarded"])
         self.assertEqual(self.monitor.show(1, token)["pending_publications"], [])
         with self.assertRaisesRegex(ValueError, "unknown finding marker"):
             publish(self.monitor, token, {"retry": pending["marker"]})
