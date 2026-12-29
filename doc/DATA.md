@@ -106,7 +106,7 @@ Run `ori storage` to locate managed stores and measure allocated disk space.
 It counts SQLite side files and counts hard links once. It skips symbolic
 links. Report totals include interrupted run folders. **With packs** counts
 runs containing recovery packs, whose size is already included. Use
-`ori storage --project NAME` for one project's reports and MR cache. Use `--json` for
+`ori storage --project NAME` for one project's journal, runs, reports and MR cache. Use `--json` for
 absolute paths and bytes. The command leaves databases closed. It excludes
 custom output paths, backups and unrelated folders.
 
@@ -117,8 +117,8 @@ Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 | `ori/registry.sqlite3` | Project identities, primary checkouts and branches |
 | `ori/mr-chats.sqlite3` | One development chat (provider and thread ID) per forge account, repository and request number |
 | `ori/delegate/ID/` | Original request, prompt, attempt records, workspace, answers and possible patch |
-| `ori/projects/PROJECT/journal.sqlite3` | Observations, assessments, findings, discussions, audit questions and receipts |
-| `ori/audit/runs/` | Audit, assessment and repair plans, reports and unfinished workspaces |
+| `ori/projects/PROJECT/journal.sqlite3` | Observations, assessments, findings, discussions, runs, assignments and attempts |
+| `ori/projects/PROJECT/runs/KIND/ID/` | Audit, assessment and repair plans, reports and unfinished workspaces |
 | `ori/reviews.sqlite3` | Review plans, checkpoints and publication receipts |
 | `ori/dispatcher.sqlite3` | Dispatcher tasks and their outcomes |
 | `ori/review-tasks/` | Private reviewer assignments |

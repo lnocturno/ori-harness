@@ -96,9 +96,10 @@ its own model catalog and defaults to `high`. Its settings stay separate
 when an audit uses both executors.
 
 For delegation and audits, explicit `--executor`, `--model` and `--effort`
-options take precedence. An audit can request both executors with
-`--executor native,kimi`. Qualify overrides such as `--model native=MODEL_ID`
-and `--effort kimi=high`. Use `--triage native`, `--triage kimi` or
+options take precedence. For multiple audit assignments, use one entry per
+slot in `--executor`, including repeats. With `--executor native,kimi`,
+`--model A-1=MODEL_ID` selects the native model and `--effort A-2=high`
+sets Kimi's effort. Use `--triage native`, `--triage kimi` or
 `--triage none` for the assessment handoff.
 
 Resuming a job reuses its settings. Reviewers keep their selection across
