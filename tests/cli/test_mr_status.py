@@ -640,8 +640,8 @@ class StatusOrderTest(unittest.TestCase):
                                        last_round=None))
         rendered = " ".join(result.get().split())
         self.assertIn("MR Status Code Tests Kernel Series Delta Threads Open Failed/Done "
-                      "Age In state Last error", rendered)
-        self.assertIn("!1 ↻ Retry — — — — ✗ ✗ 8 4/1 — — cyber_policy", rendered)
+                      "Age Last error", rendered)
+        self.assertIn("!1 ↻ Retry — — — — ✗ ✗ 8 4/1 — cyber_policy", rendered)
 
     def test_partial_review_has_a_distinct_style_and_separate_open_count(self):
         row = dict(self.row(1, "partial"), created_at=None, author=dict(id=1, username="alice"))
@@ -670,7 +670,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 200
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
-        self.assertIn("!1 ↻ Running Series — — — — — — 0 1/1 12d 3m cyber_policy",
+        self.assertIn("!1 ↻ Running Series 3m — — — — — — 0 1/1 12d cyber_policy",
                       " ".join(result.get().split()))
         row["version"]["base"] = "base"
         row.update(history=[])
@@ -734,7 +734,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 180
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=1021, projects=groups, last_round=None))
-        self.assertIn("!483 ◷ Waiting Autofix — — — — — — 1 3/1 — — cyber_policy",
+        self.assertIn("!483 ◷ Waiting Autofix — — — — — — 1 3/1 — cyber_policy",
                       " ".join(result.get().split()))
 
     def test_autofix_waits_show_the_native_parent_and_keep_the_worker_link(self):

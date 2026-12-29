@@ -407,8 +407,12 @@ def review_grid(out, rows, sections):
     """Keep the stage visible when the checks need to share a column."""
     names = [name.title() for name in ROLES]
     headers = ["Project", "Author", "MR", "Status", *names,
-               "Open", "Failed/Done", "Age", "In state", "Last error"]
+               "Open", "Failed/Done", "Age", "Last error"]
     checks = slice(headers.index(names[0]), headers.index("Open"))
+    status_index = headers.index("Status")
+    clock_end = status_width(row[status_index] for row in rows)
+    for row in rows:
+        row[status_index] = row[status_index].render(clock_end)
 
     def width():
         return len(headers) - 1 + sum(
@@ -434,13 +438,11 @@ def review_grid(out, rows, sections):
         omit("Age")
     if width() > out.width:
         headers[headers.index("Failed/Done")] = "Fail/Done"
-        headers[-2:] = ["Phase", "Error"]
+        headers[-1] = "Error"
     if out.width >= 100 and (extra := width() - out.width) > 0:
         limit = max(len("Author"), author_width - extra)
         for row in rows:
             row[1].truncate(limit, overflow="ellipsis")
-    if width() > out.width:
-        omit("Phase")
     out.print(grid(headers, rows, right=range(headers.index("Open"), len(headers) - 1),
                    width=out.width, sections=sections))
     if "Checks" in headers:
@@ -470,9 +472,10 @@ def reviews(out, result):
             author = text(status.author(row) if row["author"]["id"] != previous else "")
             # The first observation of a dependency is not the start of the wait.
             since = None if agent["state"] == "waiting" else agent["since"]
-            rows.append([project, author, ref, review_label(agent), *role_marks(agent),
+            cell = StatusCell(review_label(agent), age(since, now) if since is not None else "")
+            rows.append([project, author, ref, cell, *role_marks(agent),
                          open_count(agent["open"]), review_totals(agent["failed"], row["rounds"]),
-                         age(row["created_at"], now), age(since, now), error])
+                         age(row["created_at"], now), error])
             project = ""
             previous = row["author"]["id"]
     if rows:
