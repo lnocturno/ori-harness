@@ -1,8 +1,14 @@
 # Project issue journal
 
-Use `ori journal` to keep a local record of problems worth revisiting. A finding
-has one project, an immutable description and a global ID such as `F-0042`.
-Its history records the source of each observation and decision.
+An observation (`O-42`) captures one original report, its revision, source,
+evidence and executor. Assessments record who checked it and why. A finding
+(`F-8`) tracks a problem the project has accepted for repair. Several reports
+can support the same finding. An unassessed observation never enters the
+repair queue.
+
+IDs are local to the current project. Use `--project sample` or a qualified
+ID such as `sample:F-8` from another checkout. `--all` reads across projects
+and returns qualified IDs. Use one kind of ID per query.
 
 ## Review assignments
 
@@ -59,8 +65,8 @@ The caller is responsible for confirming the behavior on that revision.
 
 | Source | How it enters the journal | Initial assessment |
 | --- | --- | --- |
-| `manual` | Direct entry | Accepted |
-| `mr` | Explicitly deferred MR or PR finding | Accepted |
+| `manual` | Direct entry | Confirmed |
+| `mr` | Explicitly deferred MR or PR finding | Confirmed |
 | `audit` | Observation collected by the [audit controller](AUDIT.md#findings) | Pending independent assessment |
 
 Direct entries default to `normal`. Choose `--priority high|normal|low` and
@@ -98,9 +104,10 @@ Matching open findings can also share an ID across sources. The journal
 matches project, path, title and description, ignoring title padding, CRLF
 differences and trailing description whitespace.
 
-Check `created`, `state` and `assessment` before treating a deferral as recorded
-and active. A duplicate can refer to an already closed or rejected finding.
-Use `show` to inspect its history.
+Use `--finding F-8` to associate a differently worded report with an
+existing open finding. A thread stays on its original finding. Inspect
+`created` and `state` and verify the corresponding observation with `show`.
+Deferral requires a current confirmation for that exact head and base.
 
 ## Inspect and decide
 
@@ -109,29 +116,38 @@ ori journal list
 ori journal list --all --priority high
 ori journal list --project sample --source mr
 ori journal list --assessment pending
-ori journal show --assessment all F-0042
-ori journal show --run "$AUDIT_ID" --page 1 --json
-ori journal show --closed F-0042
+ori journal search 'empty input' --all
+ori journal show sample:O-42
+ori journal show --run "$AUDIT_ID" --assessment all --page 1 --json
+ori journal show --closed F-8
 ```
 
-The default scope is the current project, or all projects outside a recognized
-checkout. IDs and audit runs work across projects. Use `--project` to narrow
-the scope. Paths select a file or directory. The source filter selects the
-original observation. Open views default to accepted findings and closed
-views include all assessments. JSON results include `items`, `total` and
-`next_page`. To paginate, supply `--page` or `--limit`.
+Open findings are the default. `--assessment all` selects observations,
+including those that have never been assessed. Source and run filters on
+findings match any linked observation. Paths select a file or directory.
+Search matches a substring of the path, title or description ignoring case.
+JSON results include `items`, `total` and `next_page`. To paginate, supply
+`--page` or `--limit`.
 
 ```sh
-ori journal assess F-0042 accepted --priority high --reason 'Affects every import.'
-ori journal assess F-0043 pending --reason 'Need an example input.'
-ori journal assess F-0044 rejected --reason 'The caller already flushes the buffer.'
-ori journal close F-0042 --reason 'Confirmed the fix on the registered branch.'
-ori journal reopen F-0042
+ori journal assess O-42 confirmed --priority high --reason 'Affects every import.'
+ori journal assess O-43 pending --reason 'Need an example input.'
+ori journal assess O-44 rejected --reason 'The caller already flushes the buffer.'
+ori journal assess O-45 duplicate --duplicate-of O-42 --reason 'Same import path.'
+ori journal close F-8 --reason 'Confirmed the fix on the registered branch.'
+ori journal reopen F-8 --reason 'The failure returned.'
 ```
 
-Only accepted findings have a priority. The latest decision determines
-eligibility for [local repair](AUDIT.md#journal-repairs). Closing a finding
-retains its history. Reopening restores its previous assessment.
+A confirmation alone records a verdict. Adding `--priority` also accepts the
+problem for tracking. This creates a finding or links the observation to a matching
+open one. Specify `--finding F-8` for an explicit link. New evidence leaves
+the existing priority intact. Confirming a linked observation again sets
+the priority. Assessments can include `--evidence` and `--attribution`.
+Each decision remains in the observation history. A changed assessment
+does not close or reopen the finding. Use `close` or `reopen` explicitly.
+A [local repair](AUDIT.md#journal-repairs) leaves new fixes open until
+the result is verified on the registered branch. Repairs skip open findings
+without a currently confirmed observation.
 
 Inside an [audit assignment](AUDIT.md#findings), commands operate on the
 assigned snapshot. The controller checks and imports staged observations,
@@ -139,7 +155,9 @@ decisions and closures. Routine journal use needs no assignment or executor.
 
 ## Storage
 
-The first write creates `$XDG_STATE_HOME/ori/journal/journal.sqlite3`
-under the [local state directory](DATA.md#local-files). This is a new schema.
-It does not import an older audit database. Keep journal data private and
-preserve the associated audit runs when moving the workstation state.
+The first write creates `$XDG_STATE_HOME/ori/projects/PROJECT/journal.sqlite3`
+under the [local state directory](DATA.md#local-files). All worktrees share
+the project database. Reads leave absent stores untouched. There is no
+import from the shared journal. Archive any history you need before switching.
+Keep journal data private and preserve the associated audit runs when moving
+workstation state.

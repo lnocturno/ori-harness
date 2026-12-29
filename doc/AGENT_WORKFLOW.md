@@ -300,7 +300,7 @@ that inventory. Supply unsigned Markdown on stdin. Choose one action.
 
 ```sh
 ori mr fix decline IID THREAD --snapshot SNAPSHOT < objection.md
-ori mr fix defer IID THREAD --snapshot SNAPSHOT --finding F-0042 < deferral.md
+ori mr fix defer IID THREAD --snapshot SNAPSHOT --finding F-42 < deferral.md
 ```
 
 An active review or changed discussion blocks the write. Deferral requires
