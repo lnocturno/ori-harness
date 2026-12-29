@@ -136,11 +136,19 @@ locally for a drafts-only review.
 
 ## Interrupted reviews
 
-For drafts only, report the interruption in chat and stop. When a reviewer
-is interrupted or the review cannot continue, stop dispatch and publication
-for that request. Collect complete reports from reviewers already running
-and save them with `record-pass`. Leave any pass without a valid report pending.
-If the claim, version or target changes, stop all writes immediately.
+For drafts only, report the interruption in chat and stop. If the claim,
+version or target changes, stop all writes immediately. Otherwise stop
+dispatch and publication and collect reports from reviewers already running.
+Save them with `record-pass`. Leave any pass without a valid report pending.
+
+The only dispatch exception is a pending `series` after exactly one of
+`code` or `kernel` was interrupted in this claim. Require saved reports
+from `tests` and the other production reviewer. Once the first round has ended, run
+[tasks](#shared-reviewer-brief) with `--input-stdin` and
+`{"interrupted":"kernel"}` or `{"interrupted":"code"}` for the stopped role.
+Run the returned `series` task and save its report if complete.
+An outstanding reply alone does not establish an interruption.
+
 Stop outstanding reviewers and run `ori mr monitor release IID TOKEN`.
 Report the revision, reason, saved results and remaining work, including any
 failure to save or release. Leave uncertain writes for reconciliation.

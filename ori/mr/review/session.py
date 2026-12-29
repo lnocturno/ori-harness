@@ -25,7 +25,9 @@ def dispatch(plan, *, recording=False):
     """Only hand off the cause index when the second round is dispatchable."""
     step = mr_plan.next_step(plan, recording=recording)
     if step["ready_roles"] == ["series"]:
-        step["series_brief"] = mr_passes.series_brief(plan["passes"])
+        step["series_brief"] = mr_passes.series_brief(
+            plan["passes"], interrupted=plan.get("interrupted")
+        )
     return step
 
 
@@ -303,7 +305,8 @@ class Review(Claims):
                 if issued and first_result and role not in plan.get("issued", ()):
                     raise ValueError("prepare this round with ori mr review tasks first")
                 mr_passes.record(passes, role, agent, models=models, coverage=coverage,
-                                 findings=findings, thread_verdicts=thread_verdicts)
+                                 findings=findings, thread_verdicts=thread_verdicts,
+                                 interrupted=plan.get("interrupted"))
                 if first_result:
                     passes.setdefault("recorded_at", {})[role] = int(time.time())
                 if role == "threads" and first_result:

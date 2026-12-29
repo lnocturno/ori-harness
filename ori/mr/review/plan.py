@@ -85,6 +85,14 @@ def classify(item, last, claim, *, review_existing, include_own, user_id, now):
     )
 
 
+def interrupt_first_round(plan, role):
+    """Keep the interruption on this claim so the next claim retries the missing pass."""
+    if (role not in ("code", "kernel") or role not in plan.get("issued", ())
+            or set(plan["passes"]["results"]) != {"code", "tests", "kernel"} - {role}):
+        raise ValueError("expected one interrupted production reviewer and both other reports")
+    plan["interrupted"] = role
+
+
 def next_step(plan, *, recording=False):
     """Only ready_roles can run now. The series reviewer follows round one."""
     passes = plan.get("passes") or {}
@@ -95,6 +103,11 @@ def next_step(plan, *, recording=False):
         action = "stop"
     elif plan["action"] != "follow_up" and "passes" not in plan:
         action = "plan_passes"
+    elif "interrupted" in plan:
+        if "series" in pending:
+            action, ready = "dispatch", ["series"]
+        else:
+            action = "stop"
     elif recording and any(role != "series" for role in pending):
         # A returned receipt does not imply its parallel siblings need a restart.
         action = "wait"
