@@ -364,11 +364,15 @@ def run(folder, job, args, stdin, *, submit, validate_report=None, retry_context
         raise
 
 
+def job_root():
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    return state.resolve() / "ori-delegate"
+
+
 def dispatch(args, stdin):
     if args.action == "run":
         execution.configure(args, "delegate")
-    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    directory = state.resolve() / "ori-delegate"
+    directory = job_root()
     if args.action == "status" and args.id is None:
         return overview(directory, args.all)
     identity = uuid.uuid4().hex[:12] if args.action == "run" else args.id

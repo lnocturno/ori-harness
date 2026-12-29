@@ -1,0 +1,93 @@
+"""Measure current local state without opening or creating any stores."""
+
+import stat
+
+from ori.check.history import report_root, report_runs
+from ori.delegate.jobs import job_root
+from ori.journal import store as journal
+from ori.mr import chats, inventory, state
+from ori.mr.dispatcher import store as dispatcher
+from ori.project import registry
+
+
+def add_commands(group):
+    group.add_argument("--json", action="store_true", help="print a machine-readable result")
+    group.add_argument("--project", help="limit report usage to one project, omit shared stores")
+    group.set_defaults(handler=inspect, view="ori.storage.table.display")
+
+
+def stores():
+    projects = registry.state_file()
+    reviews = state.state_file()
+    yield "Databases", "Projects", projects
+    yield "Databases", "Findings journal", journal.directory() / journal.DB
+    yield "Databases", "Reviews", reviews
+    yield "Databases", "Dispatcher", dispatcher.path()
+    yield "Databases", "MR chats", chats.database()
+    yield "Cache", "MR inventory", inventory.cache_path()
+    yield "Workspaces", "Audit runs", projects.parent / "audit/runs"
+    yield "Workspaces", "Delegation", job_root()
+    yield "Workspaces", "Review tasks", reviews.parent / "review-tasks"
+
+
+def allocated(path, seen):
+    """Count allocated blocks once, including directories but never following links."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return 0
+    if stat.S_ISLNK(info.st_mode):
+        return 0
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        key = info.st_dev, info.st_ino
+        if key in seen:
+            return 0
+        seen.add(key)
+    size = info.st_blocks * 512
+    if stat.S_ISDIR(info.st_mode):
+        size += sum(allocated(child, seen) for child in path.iterdir())
+    return size
+
+
+def inspect(args):
+    rows, reports, errors = [], [], []
+    seen = set()
+
+    def measure(path):
+        try:
+            return allocated(path, seen)
+        except OSError as error:
+            errors.append(str(error))
+            return None
+
+    if args.project is None:
+        for group, name, path in stores():
+            paths = [path]
+            if path.suffix == ".sqlite3":
+                paths.extend(path.with_name(path.name + s) for s in ("-wal", "-shm", "-journal"))
+            sizes = [measure(p) for p in paths]
+            size = None if None in sizes else sum(sizes)
+            rows.append(dict(group=group, name=name, path=str(path), bytes=size))
+    for osak in (False, True):
+        projects = {}
+        root = report_root(osak).absolute()
+        try:
+            for name, run in report_runs(osak, args.project):
+                item = projects.setdefault(name, dict(
+                    project=name, scope="osak" if osak else "check", path=str(root / name),
+                    bytes=0, runs=0, repair_packs=0, latest=run.name[:8],
+                ))
+                item["runs"] += 1
+                item["latest"] = max(item["latest"], run.name[:8])
+                packs = run / "repair-packs"
+                if not packs.is_symlink() and packs.is_dir():
+                    item["repair_packs"] += 1
+                size = measure(run)
+                if item["bytes"] is not None:
+                    item["bytes"] = None if size is None else item["bytes"] + size
+        except OSError as error:
+            errors.append(str(error))
+        reports.extend(projects[name] for name in sorted(projects))
+    total = None if errors else sum(item["bytes"] for item in rows + reports)
+    return dict(status="INCOMPLETE" if errors else "PASS", project=args.project,
+                bytes=total, stores=rows, reports=reports, errors=errors)
