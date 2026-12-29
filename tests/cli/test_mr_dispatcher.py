@@ -183,6 +183,62 @@ class DispatcherTest(unittest.TestCase):
                          [("autofix", 1), ("review", 3)])
         self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
 
+    def test_retargeted_parent_and_child_are_pinned_before_older_reviews(self):
+        self.lab.add(3)
+        parent = self.lab.add(1, author=dict(id=1), target_tip="a")
+        self.lab.add(2, author=dict(id=1), target_tip="b",
+                     version=dict(version(21, base="b", head="c", target="topic"),
+                                  source_branch="leaf"))
+        with self.db:
+            for job in self.candidates()[0]:
+                queue.observe(self.db, job, 0)
+        parent.update(version=version(22, target="main"), target_tip="new")
+        with patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=1)):
+            ident = self.launch()
+        with patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
+            root, leaf = jobs.start(self.db, ident)["requests"]
+        self.assertTrue(root["needs_rebase"])
+        self.assertFalse(leaf["needs_rebase"])
+        self.assertEqual(leaf["parent"], root["iid"])
+        self.assertEqual([r["iid"] for r in author.outcomes(self.db, ident)], [1, 2])
+        with self.db:
+            author.record(self.db, ident, 1, "published", "updated")
+        self.assertEqual(author.target(self.db, ident, leaf), "updated")
+        other, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual((other["kind"], other["iid"]), ("review", 3))
+
+    def test_failed_checks_hold_reviews_across_capacity_and_retry_boundaries(self):
+        self.lab.add(1, author=dict(id=1), target_tip="a",
+                     ci=dict(commit="b", current=True, state="failed", url="ci"))
+        self.lab.add(2, author=dict(id=1), target_tip="a",
+                     version=dict(version(22), source_branch="other"),
+                     synthetic_ci=dict(commit="merge", current=False, state="failed", url="merge"))
+        self.lab.add(3)
+        with patch.object(queue, "limits", return_value=dict(total=4, review=3, autofix=1)):
+            first = tick.schedule(self.db, self.candidates(), self.codex)
+            self.assertEqual([(r["kind"], r["iid"]) for r in first["launch"]],
+                             [("autofix", 1), ("review", 3)])
+            row, = self.status(iid=2)
+            self.assertEqual((row["autofix"]["state"], row["action"]), ("pending", "wait"))
+            with self.db:
+                jobs.finish(self.db, store.active(self.db)[0], first["round"] + 1, "launch_timeout")
+            second, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+            self.assertEqual((second["kind"], second["iid"]), ("autofix", 2))
+            self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
+
+    def test_completed_autofix_releases_reviews_for_unchanged_inputs(self):
+        self.lab.add(1, author=dict(id=1), target_tip="a",
+                     ci=dict(commit="b", current=True, state="failed", url="ci"))
+        ident = self.launch()
+        with patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
+            jobs.start(self.db, ident)
+        with self.db:
+            author.record(self.db, ident, 1, "no_changes", reason="infrastructure failure")
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        review, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
+        self.assertEqual((review["kind"], review["iid"]), ("review", 1))
+
     def test_start_rechecks_revision_and_owner(self):
         ident = self.worker()
         with self.assertRaises(ValueError):
