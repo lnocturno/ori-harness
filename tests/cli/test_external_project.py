@@ -105,7 +105,13 @@ class ExternalProject(unittest.TestCase):
         self.assertEqual((own["group"], own["description"]), ("sample", "Inspect a sample"))
         self.assertEqual((own["state"], own["path"]), ("installed", str(guide)))
         self.assertIn("ori-mr-publish", all_skills)
-        self.assertIn("Inspect a sample", self.command("ori", "project", "skills").stdout)
+        view = self.command("ori", "project", "skills").stdout
+        self.assertIn("Inspect a sample", view)
+        self.assertEqual(view.count("Description"), 1)
+        self.assertIn("Project · sample", view)
+        self.assertEqual(len({line.index("✓") for line in view.splitlines() if "✓" in line}), 1)
+        self.assertIn("Expected source",
+                      self.command("ori", "project", "skills", "--extended").stdout)
         link = Path(own["link"])
         link.unlink()
         local = catalog("sample")
@@ -126,6 +132,10 @@ class ExternalProject(unittest.TestCase):
         listed = self.ori("project", "list", status=2)["projects"]
         self.assertEqual(listed["other"]["repository"], str(self.home / "other"))
         self.assertEqual(listed["sample"]["adapter"], "external")
+        text = self.command("ori", "project", "list", status=2).stdout
+        self.assertIn("External", text)
+        self.assertIn("Unavailable", text)
+        self.assertEqual(text.count("Repository"), 1)
         rows = self.ori("project", "list", "--git", status=2)["projects"]
         self.assertIn("missing checkout", rows["other"]["error"])
         self.assertEqual(rows["sample"]["head"], self.base)
