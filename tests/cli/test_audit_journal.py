@@ -36,6 +36,8 @@ class Journal(unittest.TestCase):
         if partial:
             self.partial = task.id
         task.sync(dict(status=status, history=history))
+        if plan["kind"] == "audit":
+            data = [dict(item, attempt=key) for item in data]
         return records.record(plan, 1, slot, data, partial=partial, current=current)
 
     def record(self, slot="A-1", **options):
