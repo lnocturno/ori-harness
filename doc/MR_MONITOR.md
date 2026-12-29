@@ -136,10 +136,12 @@ and native forge references.
   `✓ M✗` means the head passed and the proposed merge failed. The other
   symbols are `◷` pending, `↻` running, `⊘` cancelled or skipped, `—` no
   reported checks and `?` unknown or for a different revision.
-- **Rebase** shows `↑ Yes` whenever the merge base differs from the tip of
-  this request's target branch, even for a clean merge. A child compares
-  against its direct parent. A dash means the branch includes the target
-  tip and `?` means the comparison is unavailable.
+- **Rebase** shows `↑ Yes` when the merge base differs from the tip of
+  this request's target branch, even for a clean merge. A branch that
+  includes its target can still inherit a rebase from an ancestor.
+  `↑ #77` or `↑ !77` identifies the nearest ancestor with a direct gap.
+  Update that ancestor first. A dash means the branch is current and
+  `?` means the comparison is unavailable.
 - **Review** shows the same state as `ori mr review status`. A yellow
   `● 2` means two unresolved agent threads, including any from prior
   revisions. Complete coverage can still leave findings for the author.
@@ -164,9 +166,10 @@ and native forge references.
   prerequisite directly, for example `… Review`, `… Autofix`, `… Sync`
   or a parent such as `… #482` or `… !482`. Right-aligned timers show
   time pending, running, waiting or since publication. A child waits from
-  stack reservation until its parent finishes. A blank timer means the
-  start is unknown. A worker and a request waiting on it can have different
-  start times.
+  stack reservation until its parent finishes. Once the same worker
+  publishes the parent, the child's running clock starts at publication.
+  A change to the child's merge base alone keeps that worker and its link
+  visible. A blank timer means the start is unknown.
   **Autofix retries** groups pending attempts by interruption reason.
 - Use `ori mr status --project sample 123` to see the branch, checks,
   both chat links and per-member attempt history, including reasons
@@ -232,9 +235,10 @@ Keep the journal itself.
 An unavailable project, snapshot or approval produces an incomplete result with exit code 2
 and preserves the other rows. JSON includes links, authors, branch and revision
 coordinates, parent numbers, separate `review` and `approval` objects, and errors
-per project. Unknown approvals appear as `null`. Personal status also includes
-`target_tip`, `needs_rebase` (true, false or null) and the separate `ci` and
-`synthetic_ci` summaries. Check `ci.current` before using a head result.
+per project. Unknown approvals appear as `null`. Personal status includes
+`target_tip` and `rebase.state` (`current`, `direct`, `inherited` or `unknown`).
+Only `inherited` includes `rebase.ancestor`, the numeric request ID.
+The `ci` and `synthetic_ci` summaries are separate. Check `ci.current` before using a head result.
 Only a verified pair of parents can have a known `synthetic_ci.state`.
 
 ## Project context
