@@ -553,20 +553,28 @@ class StatusOrderTest(unittest.TestCase):
         row["agent"]["open"] = 0
         self.assertEqual(mr_status.next_step(row), "merge")
 
+    def test_review_totals_color_each_number_independently(self):
+        self.assertEqual(mr_table.review_totals(0, 0).plain, "—")
+        for failed, done, left, right in [
+            (0, 1, "muted", "ready"), (1, 4, "warning", "ready"),
+            (2, 5, "warning", "warning"), (3, 0, "blocked", "muted"),
+            (5, 9, "blocked", "warning"), (0, 10, "muted", "partial"),
+        ]:
+            count = mr_table.review_totals(failed, done)
+            self.assertEqual(count.plain, f"{failed}/{done}")
+            self.assertEqual([span.style for span in count.spans], [left, "muted", right])
+
     def test_review_colors_and_packed_checks_keep_the_thread_limit_separate(self):
         self.assertEqual([mr_table.open_count(n).style for n in (None, 0, 7)],
                          ["muted", "ready", "warning"])
-        self.assertEqual(mr_table.review_totals(0, 0).plain, "—")
-        for failed, color in [(0, "muted"), (1, "warning"), (2, "warning"), (3, "blocked")]:
-            count = mr_table.review_totals(failed, 9)
-            self.assertEqual(count.plain, f"{failed}/9")
-            self.assertEqual(count.spans[0].style, color)
         row = dict(self.row(1, "retry"), created_at=None, author=dict(id=1, username="alice"))
         row["agent"].update(stage="threads", started_at=None, attempts=9, failed=5,
                             last_error="cyber_policy", interruptions={"threads": 2}, roles=[
             dict(role="threads", complete=False, running=False, interrupted=True),
             dict(role="delta", complete=True),
         ])
+        label = mr_table.review_label(row["agent"])
+        self.assertEqual((label.plain, label.style), ("↻ Retry Threads 2/4", "warning"))
         out = console()
         out.width = 80
         with out.capture() as result:
@@ -691,8 +699,26 @@ class StatusOrderTest(unittest.TestCase):
             self.assertEqual(plain.count("4m"), 1)
         rich = render(groups, width=180, now=241, color=True, links=True)
         self.assertIn("\033[1;34m↻ Running Full\033[0m", rich)
+        self.assertIn("\033[2m 4m\033[0m", rich)
         self.assertIn("\033[33m ● 7", rich)
         self.assertIn("\033[36m◷ Waiting Review\033[0m", rich)
+
+    def test_agent_clocks_and_findings_align_across_projects(self):
+        threads = self.row(481, "retry", since=1)
+        threads["agent"].update(stage="threads", interruptions={"threads": 2}, open=3)
+        full = self.row(445, "retry", since=181)
+        full["agent"].update(stage="full", open=4)
+        waiting = self.row(482, "waiting")
+        waiting["agent"].update(stage="autofix", open=12)
+        groups = [self.group("app", threads, full), self.group("scst", waiting)]
+        for width in (110, 180):
+            output = render(groups, width=width, now=601, color=False, links=False)
+            first, second, third = [line for line in output.splitlines() if "●" in line]
+            self.assertEqual(first.index("10m") + 1, second.index("7m"))
+            self.assertEqual(first.index("●  3"), second.index("●  4"))
+            self.assertEqual(first.index("●"), third.index("● 12"))
+            self.assertIn("◷ Waiting Autofix", third)
+            self.assertLessEqual(max(map(len, output.splitlines())), width)
 
     def test_dependency_age_is_not_a_wait_timer(self):
         row = dict(self.row(483, "waiting", since=1), created_at=None,
