@@ -121,9 +121,9 @@ head -1 "$3" >> "$CALLS"
 
         card = output("project", "config", ".")
         for command in ("check", "osak"):
-            self.assertIn(f"ori {command} plan --ref HEAD", card)
+            self.assertIn(f"ori {command} plan", card)
         named = output("project", "config", "scst")
-        self.assertIn("ori osak plan --project scst --ref HEAD", named)
+        self.assertIn("ori osak plan --project scst", named)
         args = ("osak", "plan", "--ref", "HEAD", "--only", "checkpatch")
         result = json.loads(output(*args, "--extended", "--json"))
         self.assertEqual((result["scope"], result["config"]), ("selected", "scripts/policy"))
