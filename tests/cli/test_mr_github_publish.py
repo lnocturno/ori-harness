@@ -160,7 +160,7 @@ class CheckedPublicationTest(Publication):
     def test_default_and_explicit_check_verify_the_same_report(self):
         full = self.reports.save()
         args = ["report", "verify", str(full), "--repo", str(self.repo),
-                "--base", self.base, "--head", self.head]
+                "--base", self.base, "--ref", self.head]
         result = self.verify_report(args)
         self.assertEqual(result["status"], "PASS", result)
         self.assertEqual((result["scope"], result["report_scope"]), ("check", "check"))
@@ -193,7 +193,7 @@ class CheckedPublicationTest(Publication):
         full = self.reports.save()
         checked = self.prepare_rewrite()
         args = ["report", "verify", str(full), "--repo", str(self.repo), "--branch", SOURCE,
-                "--base", self.base, "--head", self.head]
+                "--base", self.base, "--ref", self.head]
         result = self.verify_report(args)
         self.assertEqual(result["status"], "PASS", result)
         self.assertEqual((result["checked_head"], result["head"]), (checked, self.head))

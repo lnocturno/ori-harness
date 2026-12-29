@@ -40,7 +40,7 @@ class Commands(unittest.TestCase):
 
     def test_checkout_selection_is_exclusive_across_workflows(self):
         for command in (
-            "report verify --head sha", "snapshot restore report --worktree task",
+            "report verify", "snapshot restore report --worktree task",
             "branch deliver --worktree task --base a --head b --branch topic",
             "mr review show 3", "mr monitor next", "mr publish prepare --source topic",
             "delegate run", "audit plan --prompt question", "audit run --prompt question",
@@ -55,7 +55,7 @@ class Commands(unittest.TestCase):
     def test_ambiguous_or_removed_sources_are_rejected(self):
         for command in (
             "delegate run --no-repo --project app", "mr monitor next --all --project app",
-            "mr review show 3 --repository tree", "report verify --project app",
+            "mr review show 3 --repository tree", "report verify --head sha",
             "audit register app tree", "audit projects",
         ):
             with self.subTest(command=command), self.assertRaises(CheckError):
@@ -69,7 +69,7 @@ class Commands(unittest.TestCase):
                 parse_args(["project", *action])
 
     def test_remote_execution_accepts_only_the_named_host_interface(self):
-        for command in (["check"], ["osak"], ["report", "verify", "--head", "abc"]):
+        for command in (["check"], ["osak"], ["report", "verify"]):
             self.assertEqual(parse_args([*command, "--host", "lab"]).host, "lab")
             for flag in ("--profile", "--target"):
                 with self.subTest(command=command, flag=flag), self.assertRaises(CheckError):
