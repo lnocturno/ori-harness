@@ -18,7 +18,7 @@ from ori.agents.chats import ChatRef
 from ori.common.git import CheckBlocked, CheckError, git
 from ori.journal import database
 from ori.journal import store as journal
-from ori.mr import chats
+from ori.mr import chats, fix
 from ori.mr.dispatcher import author, plan, queue, store
 from ori.mr.fix import Author
 from ori.mr.forge.gitlab import GitLab
@@ -161,6 +161,20 @@ class FixPublicationTest(PublicationFixture):
                         version=self.author.inspect(1)["version"])
             self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, ?)",
                             (self.api.scope, json.dumps(plan)))
+
+    def test_discussion_read_allows_a_concurrent_review_commit(self):
+        def discussions(iid):
+            self.api.discussions.side_effect = None
+            self.start_review()
+            return []
+
+        self.db.execute("PRAGMA busy_timeout=0")
+        self.api.discussions.side_effect = discussions
+        project = SimpleNamespace(name="app", review_language="en")
+        with (patch("ori.mr.fix.selection.checkout", return_value=self.repo),
+              patch("ori.mr.fix.mr_forge.open_forge", return_value=(project, self.api))):
+            result = fix.run(SimpleNamespace(iid=1, command="threads", autofix=False))
+        self.assertTrue(result["review_active"])
 
     def scheduled(self, *, prepared=False):
         self.prepare_fix()
