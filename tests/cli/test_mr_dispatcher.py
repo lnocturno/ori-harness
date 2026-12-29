@@ -14,7 +14,7 @@ from unittest.mock import call, patch
 from ori.agents.codex import runs
 from ori.mr import inventory, state, status
 from ori.mr.dispatcher import author, jobs, plan, queue, report, store, tick
-from ori.mr.review import stats
+from ori.mr.review import stats, tasks
 from ori.mr.review.session import Review
 from ori.project.registry import LocalProject, Registry
 from tests.cli.test_mr_github import MESSAGES
@@ -380,6 +380,8 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(self.review.state.current_claim(1), (expires, saved))
         result = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(result["finished"][0]["reason"], "cyber_policy")
+        self.assertEqual(result["finished"][0]["stopped_roles"], ["kernel"])
+        self.assertEqual(result["finished"][0]["progress"]["required"], 4)
         self.assertFalse(result["pending"])
         self.assertEqual(result["archive"][0]["thread"], THREAD)
         self.assertEqual(self.review.state.current_claim(1), (0, saved))
@@ -407,6 +409,45 @@ class DispatcherTest(unittest.TestCase):
         self.assertTrue(kernel["complete"])
         self.assertFalse(kernel["interrupted"])
         self.assertEqual(row["agent"]["failed"], 1)
+
+    def test_dispatcher_recovers_a_stopped_role_and_limited_review_is_terminal(self):
+        ident = self.worker()
+        token = jobs.start(self.db, ident)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            self.review.review_passes(1, token, scope="kernel")
+        tasks.prepare(self.review, 1, token, self.project, {})
+        for role, files in (("tests", []), ("code", ["f"])):
+            self.review.review_passes(1, token, role=role, agent=role, ids=[],
+                                      coverage={"reviewed": files})
+        turns = jobs.review_turns([
+            (None, dict(outcome="turn_aborted")),
+            ("/root/kernel_1234567890", dict(outcome="cyber_policy")),
+            ("/root/code_1234567890", dict(outcome="idle")),
+            ("/root/kernel_1234567890/threads", dict(outcome="interrupted")),
+        ])
+        with self.db:
+            row, = store.active(self.db)
+            jobs.finish(self.db, row, 1, "turn_aborted", turns=turns)
+        resumed = self.review.start(1)
+        self.assertEqual(resumed["interruptions"], {"kernel": 1})
+        self.assertEqual(resumed["ready_roles"], ["series"])
+        token = resumed["token"]
+        tasks.prepare(self.review, 1, token, self.project, {})
+        self.review.review_passes(1, token, role="series", agent="s", ids=[],
+                                  coverage=dict(reviewed=["f"]))
+        result = self.review.complete(1, 20, token, resumed["threads_at"])
+        self.assertEqual(result["completeness"], "limited")
+        note_body = self.lab.items[1]["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("| Review | 🟠 Completed without Kernel |", note_body)
+        self.assertIn("| First pass | ✅ Code · ✅ Tests · ❌ Kernel · 1/1 file |", note_body)
+        row, = self.status(reviews=True)
+        self.assertEqual(row["agent"]["state"], "limited")
+        self.assertEqual([r["role"] for r in row["agent"]["roles"] if r["interrupted"]],
+                         ["kernel"])
+        row.update(autofix=dict(state="disabled"), human=dict(approved=True, open=0),
+                   needs_rebase=False, ci=None, synthetic_ci=None)
+        self.assertEqual(status.decision(row), "inspect")
+        self.assertFalse(self.review.start(1)["claimed"])
 
     def test_coordinator_failure_does_not_fail_reviewers(self):
         token = jobs.start(self.db, self.worker())["token"]
