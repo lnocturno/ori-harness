@@ -474,19 +474,20 @@ class StatusOrderTest(unittest.TestCase):
 
     def test_review_columns_show_accepted_pending_and_unassigned_roles(self):
         row = dict(self.row(1, "reviewing"), created_at=None, author=dict(id=1, username="alice"))
-        row["agent"].update(started_at=None, attempts=1, last_error=None, roles=[
-            dict(role="tests", complete=True), dict(role="series", complete=False),
-            dict(role="code", complete=True), dict(role="kernel", complete=False),
+        row["agent"].update(started_at=None, attempts=1, failed=0, last_error=None, roles=[
+            dict(role="tests", complete=True), dict(role="code", complete=True),
+            dict(role="series", complete=False, interrupted=False),
+            dict(role="kernel", complete=False, interrupted=False),
         ])
         out = console()
-        out.width = 120
+        out.width = 132
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
         self.assertRegex(result.get(), r"Code\s+Tests\s+Kernel\s+Series\s+Delta\s+Threads")
         self.assertRegex(result.get(), r"Reviewing\s+✓\s+✓\s+·\s+·\s+—\s+—")
         agent = dict(roles=[dict(role="delta", complete=True),
-                            dict(role="threads", complete=False)])
+                            dict(role="threads", complete=False, interrupted=False)])
         self.assertEqual("".join(m.plain for m in mr_table.role_marks(agent)), "————✓·")
         agent.update(current=False)
         self.assertEqual("".join(m.plain for m in mr_table.role_marks(agent)), "——————")
@@ -494,7 +495,7 @@ class StatusOrderTest(unittest.TestCase):
     def test_previous_full_review_checks_are_muted(self):
         agent = dict(previous_roles=["code", "tests", "kernel", "series"],
                      roles=[dict(role="delta", complete=True),
-                            dict(role="threads", complete=False)])
+                            dict(role="threads", complete=False, interrupted=False)])
         marks = list(mr_table.role_marks(agent))
         self.assertEqual("".join(m.plain for m in marks), "✓✓✓✓✓·")
         self.assertEqual([m.style for m in marks], ["muted"] * 4 + ["ready", "warning"])
@@ -503,8 +504,9 @@ class StatusOrderTest(unittest.TestCase):
         now = 2000000
         row = dict(self.row(1, "series", since=now - 180), created_at=now - 12 * 86400,
                    author=dict(id=1, username="alice"))
-        reason = "The independent reviewer could not return a result"
-        row["agent"].update(started_at=now - 1200, roles=[], attempts=2, last_error=reason)
+        reason = "cyber_policy"
+        row["agent"].update(started_at=now - 1200, roles=[], attempts=2, failed=1,
+                            last_error=reason)
         groups = [self.group("app", row)]
         personal = render(groups, width=120, now=now, color=False, links=False)
         self.assertRegex(personal, r"app\s+1\s+12d\s+—")
@@ -513,8 +515,7 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
         output = result.get()
-        self.assertRegex(output, r"!1\s+12d\s+Series(\s+—){6}\s+2\s+3m\s+20m")
-        self.assertIn(reason[:29] + "…", output)
+        self.assertRegex(output, r"!1\s+Series(\s+—){6}\s+2\s+1\s+12d\s+3m\s+20m\s+cyber_policy")
         self.assertEqual(row["agent"]["last_error"], reason)
 
     def test_ci_links_and_rebase_labels_keep_unknown_and_absent_results_distinct(self):
