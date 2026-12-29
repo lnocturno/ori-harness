@@ -172,7 +172,8 @@ class AuthorTest(unittest.TestCase):
             self.cli("defer", *args, status="BLOCKED")
         self.assertEqual(len(self.notes), 2)
         self.assertNotIn(identity, self.notes[-1]["body"])
-        result = self.cli("defer", *args)
+        result = self.cli("defer", "one", "--snapshot", self.snapshot(),
+                          "--finding", "driver:" + identity)
         self.assertEqual(result["finding"], identity)
         self.assertTrue(result["resolved"])
         self.assertEqual(len(self.notes), 2)

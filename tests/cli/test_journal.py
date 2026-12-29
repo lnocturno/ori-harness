@@ -113,6 +113,36 @@ class ProjectJournal(unittest.TestCase):
         with database.connect("sample") as db:
             self.assertFalse(db.execute("SELECT 1 FROM audit_passes").fetchone())
 
+    def test_failed_first_link_leaves_an_empty_readable_store(self):
+        args = ("add", "main.c", "--title", "One")
+        self.cli(*args, "--finding", "F-1", body="First", ok=False)
+        self.assertEqual(self.cli("list")["items"], [])
+        self.assertEqual(self.cli("list", "--all")["items"], [])
+        self.cli(*args, body="First")
+        self.cli("close", "F-1", "--project", "", "--reason", "wrong", ok=False)
+        self.assertEqual(self.cli("list", "./")["total"], 1)
+
+    def test_fresh_evidence_and_reopening_check_every_link(self):
+        self.review()
+        args = ("add", "main.c", "--title", "Missed wakeup")
+        for trace in ("first", "second", "second"):
+            self.cli(*args, "--evidence", trace, body="The waiter sleeps forever.")
+        item, = self.cli("show", "F-1")["items"]
+        self.assertEqual([o.get("evidence") for o in item["observations"]],
+                         [None, "first", "second"])
+        self.cli(*args, "--finding", "F-1", body="Another path")
+        self.cli("close", "F-1", "--reason", "fixed")
+        self.cli(*args, body="Another path")
+        self.cli("reopen", "F-1", ok=False)
+
+    def test_duplicate_links_cannot_form_a_cycle(self):
+        for title in ("First", "Second", "Third"):
+            self.cli("add", "main.c", "--title", title, body="Details")
+        for source, target in ((1, 2), (2, 3), (3, 1)):
+            self.cli("assess", f"O-{source}", "duplicate", "--duplicate-of", f"O-{target}",
+                     "--reason", "Same cause", ok=source != 3)
+        self.assertEqual(self.cli("list", "./", "F-1")["total"], 3)
+
     def test_only_tracked_base_files_and_complete_review_context(self):
         for path in ("topic.c", "../main.c", "*.c", "./main.c", ""):
             with self.subTest(path=path):
@@ -173,3 +203,37 @@ class ProjectJournal(unittest.TestCase):
         self.assertEqual(item["observations"][0]["assessments"][-1]["verdict"], "rejected")
         self.assertEqual(item["discussions"][-1]["mr"], PR)
         self.assertNotEqual(self.review(MR, title="Different issue")["id"], first["id"])
+
+    def test_scoped_queries_and_mutations_never_guess_a_project(self):
+        args = ("add", "main.c", "--title", "Lost data")
+        self.cli(*args, body="Empty input")
+        other = self.home / "other"
+        git(self.repo, "clone", "-q", "--branch", "develop", str(self.repo), str(other))
+        project_registry.register("other", other, "develop")
+        self.cli(*args, "--project", "other", body="Empty input")
+        page = self.cli("search", "EMPTY", "--all", "--limit", "1")
+        self.assertEqual((page["total"], page["next_page"]), (2, 2))
+        self.assertEqual(page["items"][0]["id"], "other:F-1")
+        second = self.cli("show", "--all", "--limit", "1", "--page", "2")
+        self.assertEqual(second["items"][0]["id"], "sample:F-1")
+        self.cli("show", "--all", "F-1", ok=False)
+        self.cli("close", "F-1", "--reason", "ambiguous", cwd=self.home, ok=False)
+        self.cli("close", "other:F-1", "--project", "sample", "--reason", "wrong", ok=False)
+        self.cli("assess", "O-1", "duplicate", "--duplicate-of", "other:O-1",
+                 "--reason", "wrong", ok=False)
+        self.cli("close", "other:F-1", "--reason", "fixed")
+        self.assertEqual(self.cli("show", "F-1")["items"][0]["project"], "sample")
+        self.assertEqual(self.cli("list", cwd=other)["total"], 0)
+
+    def test_link_differently_worded_evidence_and_reject_thread_reassignment(self):
+        self.cli("add", "main.c", "--title", "One", body="Evidence")
+        self.cli("add", "main.c", "--title", "Two", body="Different")
+        args = ("add", "main.c", "--title", "Related", "--mr", MR, "--thread", "T1",
+                "--head", self.head, "--base", self.base, "--reason", "Reproduces")
+        result = self.cli(*args, "--finding", "F-2", body="At another caller")
+        self.assertEqual((result["id"], result["created"]), ("F-2", False))
+        self.cli(*args, "--finding", "F-1", body="Reworded", ok=False)
+        item, = self.cli("show", "F-2")["items"]
+        self.assertEqual([o["id"] for o in item["observations"]], ["O-2", "O-3"])
+        self.assertEqual(item["title"], "Two")
+        self.assertEqual(len(item["discussions"]), 1)

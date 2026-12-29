@@ -48,6 +48,65 @@ class Journal(unittest.TestCase):
         self.assertEqual([o["executor"] for o in issue["observations"]], ["native", "kimi"])
         self.assertEqual([e["action"] for e in issue["history"]], ["create", "link"])
 
+    def reassessment(self, rows, partial=False):
+        plan = dict(self.plan, kind="triage", id="reassess", group=1,
+                    versions=self.versions, finding_versions=self.finding_versions)
+        records.record(plan, 1, "native", "result", rows, partial=partial)
+
+    def pin_decisions(self):
+        rows = query.select([], project="app", assessment="all")
+        self.versions = {r["id"]: r["version"] for r in rows}
+        self.finding_versions = {r["id"]: r["finding_version"] for r in rows if "finding" in r}
+
+    def linked_decisions(self, pause):
+        self.data *= 2
+        self.record()
+        self.confirm("O-1", "O-2")
+        with database.connect("app", write=True) as db:
+            store.assess(db, "O-2", "rejected", "old decision")
+        self.pin_decisions()
+        rows = [dict(id="O-1", assessment="rejected", reason="wrong"),
+                dict(id="O-2", assessment="confirmed", priority="high", reason="verified")]
+        if pause:
+            self.reassessment(rows[:1], partial=True)
+        self.reassessment(rows)
+        finding, = query.select([], project="app")
+        self.assertEqual(finding["priority"], "high")
+        self.assertEqual([o["assessments"][-1]["verdict"] for o in finding["observations"]],
+                         ["rejected", "confirmed"])
+
+    def test_linked_decisions_share_a_version(self):
+        self.linked_decisions(False)
+
+    def test_linked_decisions_resume_after_first_import(self):
+        self.linked_decisions(True)
+
+    def reverse_link(self, *, reverse=False, changed=False):
+        self.data.append(dict(self.item, title="Another trace"))
+        self.record()
+        self.confirm("O-1")
+        with database.connect("app", write=True) as db:
+            store.assess(db, "O-2", "duplicate", "same", duplicate_of="O-1")
+        self.pin_decisions()
+        if changed:
+            with database.connect("app", write=True) as db:
+                store.assess(db, "O-2", "duplicate", "still same", duplicate_of="O-1")
+        rows = [dict(id="O-1", assessment="duplicate", duplicate_of="O-2", reason="same"),
+                dict(id="O-2", assessment="confirmed", priority="high", reason="verified")]
+        self.reassessment(rows[::-1] if reverse else rows)
+        actual = query.select([], project="app", assessment="all")
+        expected = ["confirmed", "duplicate"] if changed else ["duplicate", "confirmed"]
+        self.assertEqual([r["assessment"] for r in actual], expected)
+
+    def test_reverse_duplicate_first(self):
+        self.reverse_link()
+
+    def test_reverse_confirmation_first(self):
+        self.reverse_link(reverse=True)
+
+    def test_stale_replacement_cannot_introduce_a_cycle(self):
+        self.reverse_link(changed=True)
+
     def test_duplicate_matching_preserves_original_markdown_and_indentation(self):
         self.item.update(title="  Original\t", description="Example\r\n    code\r\n \n")
         self.record()
@@ -74,6 +133,17 @@ class Journal(unittest.TestCase):
                         db.execute(statement)
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("UPDATE findings SET priority=NULL")
+
+    def test_only_confirmations_take_a_priority(self):
+        self.record()
+        with database.connect("app", write=True) as db:
+            for verdict, priority in (("confirmed", "urgent"), ("rejected", "high")):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(
+                        """INSERT INTO assessments(
+                             observation,verdict,priority,reason,assessor,created
+                           ) VALUES(1,?,?,'reason','{}',0)""", (verdict, priority),
+                    )
 
     def test_project_owns_findings_through_triage_and_reopen(self):
         self.record()
@@ -192,3 +262,34 @@ class Journal(unittest.TestCase):
                 with database.connect("app", write=write):
                     self.fail("unexpected database access")
         self.assertEqual(path.read_bytes(), before)
+
+    def test_database_owner_rejects_misplaced_history(self):
+        self.record()
+        other = database.path("other")
+        other.parent.mkdir()
+        other.write_bytes(database.path("app").read_bytes())
+        for write in (False, True):
+            with self.assertRaisesRegex(CheckError, "does not belong"):
+                with database.connect("other", write=write):
+                    self.fail("misplaced journal opened")
+
+    def test_confirmations_preserve_the_first_adopted_description_and_all_evidence(self):
+        self.item.update(cause="Missing guard", trigger="Startup", effect="Crash", evidence="A")
+        self.record()
+        self.plan["id"] = "two"
+        self.data = [dict(self.item, description="Other wording", evidence="B")]
+        self.record("kimi")
+        self.confirm("O-2")
+        with database.connect("app", write=True) as db:
+            store.assess(db, "O-1", "duplicate", "Same call", duplicate_of="O-2")
+            store.assess(db, "O-1", "confirmed", "Independent", finding="F-1",
+                         priority="high", attribution="existing", evidence="Trace")
+        item, = query.select([], project="app", run="one")
+        self.assertEqual((item["description"], item["priority"]), ("Other wording", "normal"))
+        first, second = item["observations"]
+        self.assertEqual((first["evidence"], second["evidence"]), ("A", "B"))
+        duplicate, confirmation = first["assessments"]
+        self.assertEqual(duplicate["duplicate_of"], "O-2")
+        self.assertEqual(confirmation["attribution"], "existing")
+        self.assertEqual(confirmation["evidence"], "Trace")
+        self.assertEqual([event["observation"] for event in item["history"]], ["O-2", "O-1"])
