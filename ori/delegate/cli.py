@@ -1,11 +1,13 @@
 """Delegate a task in a private snapshot."""
 
 import json
+import sqlite3
 import subprocess
 import sys
 
 from ori.agents import execution
 from ori.common.git import CheckBlocked, CheckError
+from ori.project.selection import arguments
 
 from .jobs import compact, dispatch
 
@@ -20,8 +22,8 @@ def add_commands(parser):
         action="store_true",
         help="read a complete $ori-delegate invocation or a Codex content array",
     )
-    source = run.add_mutually_exclusive_group()
-    source.add_argument("--ref", default="HEAD")
+    source = arguments(run)
+    run.add_argument("--ref", metavar="REV", help="local commit (default: HEAD)")
     source.add_argument("--no-repo", action="store_true")
     run.add_argument("--mode", choices=("read-only", "edit"), default="read-only")
     status = commands.add_parser("status", help="list open jobs or show a single job")
@@ -50,7 +52,8 @@ def main(args):
             print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         else:
             print(json.dumps(result, ensure_ascii=False, indent=2))
-    except (CheckBlocked, CheckError, OSError, ValueError, subprocess.SubprocessError) as error:
+    except (CheckBlocked, CheckError, OSError, ValueError, sqlite3.Error,
+            subprocess.SubprocessError) as error:
         print(error, file=sys.stderr)
         return 1
     return 0
