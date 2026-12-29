@@ -91,11 +91,17 @@ A task belongs to one account, repository, role and request or stack root.
 - `DONE` requires successful receipts. New work reopens the task. Previous attempts
   retain their revision, number, thread, timestamps and interruption reason.
 
-Unfinished tasks return to the tail for the next regular round, even if the
-revision is unchanged. The interruption reason does not affect scheduling.
-There is no failure threshold or separate retry timer. Recheck the live
-revision before starting. Archive confirmation is independent of task
-completion. Missing acknowledgements appear in the report.
+An interrupted review returns to the tail of the queue in the round that
+detects the interruption. After releasing stopped workers' claims, the
+dispatcher checks which requests still need review. An eligible review can
+start again in that round if a slot is free, even on the same revision.
+The report lists the interrupted attempt and the new launch separately.
+Unfinished autofixes wait until the next round.
+
+The interruption reason does not affect scheduling. There is no failure
+threshold or separate retry timer. Recheck the live revision before starting.
+Archive confirmation is independent of task completion. Missing
+acknowledgements appear in the report.
 
 If a review records missing discussions, keep the task pending with
 their IDs. The regular inventory refresh retries the read without a
