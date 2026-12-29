@@ -479,9 +479,10 @@ If output is clipped, recover the full text from `result`. The harness
 verifies the size and digest of long answers. `tokens` sums reported
 executor counts across attempts. `usage_incomplete` flags missing counters.
 Account separately for the coordinating chat. `elapsed_seconds` includes
-the native submission wait, `execution_seconds` measures executor time
-and `coordination_seconds` is the remainder. Missing measurements can
-leave the last two values null. Time between attempts is excluded.
+the native submission wait. `execution_seconds` measures executor time.
+Each total is null if any attempt lacks that measurement.
+`coordination_seconds` is the difference when both totals are available
+and null otherwise. Time between attempts is excluded.
 
 ## Local workflow commands
 

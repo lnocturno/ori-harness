@@ -22,6 +22,8 @@ package. Each package registers its own arguments and handlers.
 [common](common/) holds shared Git, SSH and command support.
 [ui](ui/) provides workstation tables, terminal links, colors and status symbols.
 [agents](agents/) contains executor and chat integrations.
+[investigation](investigation/runner.py) pins assignments and recovers
+attempts for `ori audit`, `ori audit triage` and `ori audit fix`.
 [Worker packaging](check/bundle.py) selects the runtime and project
 adapter independently of the installed command tree.
 
