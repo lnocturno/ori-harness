@@ -223,6 +223,13 @@ class DispatcherTest(unittest.TestCase):
                              [("autofix", 1), ("review", 3)])
             row, = self.status(iid=2)
             self.assertEqual((row["autofix"]["state"], row["next"]), ("pending", "await_fix"))
+            for iid in (1, 2):
+                personal, = self.status(iid=iid)
+                review, = self.status(iid=iid, reviews=True)
+                for item in (personal, review):
+                    agent = item["agent"]
+                    self.assertEqual((agent["state"], agent["stage"]), ("waiting", "autofix"))
+                self.assertEqual(personal["next"], "fixing" if iid == 1 else "await_fix")
             with self.db:
                 jobs.finish(self.db, store.active(self.db)[0], first["round"] + 1, "launch_timeout")
             second, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
@@ -413,8 +420,10 @@ class DispatcherTest(unittest.TestCase):
         self.assertGreater(expires, time.time())
         row, = self.status(reviews=True, iid=1)
         self.assertEqual(row["agent"]["last_error"], "interrupted")
+        self.assertEqual((row["agent"]["state"], row["agent"]["failed"]), ("running", 0))
         self.assertTrue(row["agent"]["since"])
         self.assertFalse(any(r["interrupted"] for r in row["agent"]["roles"]))
+        self.assertEqual([r["role"] for r in row["agent"]["roles"] if r["running"]], ["kernel"])
         stopped = saved["passes"]["planned_at"]
         self.event("child", "task_complete", completed_at=stopped,
                    error={"codex_error_info": "cyber_policy"})
@@ -427,6 +436,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertIsNone(before["history"][0]["reconciled"])
         roles = before["agent"]["roles"]
         self.assertEqual([r["role"] for r in roles if r["interrupted"]], ["kernel"])
+        self.assertFalse(any(r["running"] for r in roles))
         self.assertEqual(self.review.state.current_claim(1), (expires, saved))
         result = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(result["finished"][0]["reason"], "cyber_policy")
@@ -478,6 +488,8 @@ class DispatcherTest(unittest.TestCase):
         with self.db:
             row, = store.active(self.db)
             jobs.finish(self.db, row, 1, "turn_aborted", turns=turns)
+        row, = self.status(reviews=True)
+        self.assertEqual((row["agent"]["state"], row["agent"]["stage"]), ("retry", "series"))
         resumed = self.review.start(1)
         self.assertEqual(resumed["interruptions"], {"kernel": 1})
         self.assertEqual(resumed["ready_roles"], ["series"])
@@ -616,6 +628,42 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(row["agent"]["state"], "retry")
         self.assertEqual(row["agent"]["last_error"], "missing_thread")
         self.assertIn(receipt["discussion"], row["agent"]["error_detail"])
+
+    def test_done_worker_cannot_hide_a_missing_report_with_open_findings(self):
+        self.entry = LocalProject(self.home, review="all")
+        item = self.lab.add(1, author=dict(id=1), target_tip="a")
+        token = self.review.start(1)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            submit_passes(self.review, token)
+        finding = dict(priority="high", attribution="introduced", body="finding")
+        publish(self.review, token, {"finding": finding})
+        snap = self.review.show(1, token)
+        self.review.complete(1, 20, token, snap["threads_at"])
+        item["discussions"].pop()
+        (job,), _, _, _ = plan.evaluate(*self.candidates())
+        with self.db:
+            task = queue.observe(self.db, job, 1)
+            self.db.execute("UPDATE tasks SET state='DONE' WHERE id=?", (task,))
+        for reviews in (True, False):
+            row, = self.status(reviews=reviews)
+            agent = row["agent"]
+            self.assertEqual((agent["state"], agent["stage"], agent["open"]),
+                             ("queued", "follow_up", 1))
+        claim = jobs.start(self.db, self.launch())
+        self.assertEqual(claim["action"], "follow_up")
+        token = claim["token"]
+        submit_passes(self.review, token)
+        snap = self.review.show(1, token)
+        self.review.complete(1, 20, token, snap["threads_at"])
+        self.assertFalse(plan.evaluate(*self.candidates())[0])
+        self.assertEqual(len(item["discussions"]), 2)
+        for reviews in (True, False):
+            row, = self.status(reviews=reviews)
+            agent = row["agent"]
+            self.assertEqual((agent["state"], agent["stage"], agent["open"]),
+                             ("complete", None, 1))
+            if not reviews:
+                self.assertEqual(row["next"], "fix")
 
     def test_missing_thread_retries_in_inventory_until_follow_up_has_work(self):
         ident = self.worker()
