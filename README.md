@@ -39,7 +39,10 @@ should identify `ori-harness` on `main` and list the `lint` and
 account or external adapter.
 
 Use `ori --help` to explore [local commands](doc/AGENT_WORKFLOW.md#local-workflow-commands).
-For structured output, try `ori project show --json`.
+Run [`ori project status`](doc/CONFIGURATION.md#local-project-registry) from any
+directory to see Git state and automation settings. Use `ori project show NAME`
+for one registration and [`ori project doctor`](doc/INSTALLATION.md#check-the-local-setup)
+to compare readiness. Each command accepts `--json`.
 
 Open this checkout in your coding agent. Codex is the primary client
 and the examples use its `$ori-…` syntax. For other clients, check the

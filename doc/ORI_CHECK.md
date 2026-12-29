@@ -67,7 +67,7 @@ ori check plan --ref HEAD
 Once the host is ready, check local prerequisites and run the plan.
 
 ```sh
-ori project doctor
+ori project doctor .
 ori check --ref HEAD
 ```
 

@@ -110,7 +110,7 @@ From the harness checkout, the command for a prepared external adapter is
 
 ```sh
 ori project bind "$HOME/adapters/sample" "$HOME/src/sample" --branch-prefix alice
-ori project show --repository "$HOME/src/sample" --require dev
+ori project show sample --require dev
 ```
 
 Use your own prefix in place of `alice`. Without a prefix, give the chat
@@ -150,7 +150,7 @@ sibling clone at `../osa-k`, run
 
 ```sh
 ori project bind osa-k ../osa-k --branch-prefix alice
-ori project show --repository ../osa-k --require dev
+ori project show osa-k --require dev
 ori check plan --repo ../osa-k --ref HEAD
 ```
 
@@ -207,23 +207,30 @@ the actual port. The origin supplies the server and project. See the
 ## Check the local setup
 
 ```sh
-ori project show
 ori project doctor
-ori project doctor --all
+ori project doctor sample
+ori project doctor .
+ori project doctor --extended
 ```
 
-The first command identifies the binding. The second reports prerequisites
-for that clone. The third checks all [registered checkouts](CONFIGURATION.md#local-project-registry)
-and reports the harness HEAD and submodule pins. Use `ori project doctor --all --json`
-for the `checkout` revisions and per-project details. Each `readiness` entry has its own status and errors. Any blocked capability
-makes the overall command return nonzero. The checks do not run lint,
-test logins or contact hosts.
+The default view compares all [registered projects](CONFIGURATION.md#local-project-registry).
+Select a name for one primary checkout, or use `.` to inspect the binding
+and files of the current worktree independently of the registry.
+The checks stay local. They do not run lint, test logins or contact hosts.
 
-**Example.** A new harness clone with no host configuration can show `dev: PASS`
-and `check: BLOCKED`. Local development works. Configure the
-[host configuration](ORI_CHECK.md#install-on-the-workstation) before running
-`ori check`. The same missing prerequisite blocks `merge` and, for projects
-that support it, `publish`.
+Read each column as ready (✓), blocked (✗), unknown (?) or unsupported (—).
+Totals count projects known to support the operation. Problems below the
+table list the affected workflows. For example, a missing host configuration
+blocks `check`, `merge` and `publish` where supported. You can still use
+`dev`. See [host configuration](ORI_CHECK.md#install-on-the-workstation).
+Add `--extended` for tool paths, Git and Python versions, registered revisions,
+the harness HEAD and submodule pins.
+
+With `--json`, read `projects.NAME.readiness` for the state of each supported
+workflow and `projects.NAME.issues` for each requirement, detail, state and
+affected workflows. A confirmed problem returns `FAIL` (1). An incomplete
+inspection returns `INCOMPLETE` (2) and retains the other results.
+A complete check with no problems returns `PASS` (0).
 
 | Symptom | What to inspect |
 | --- | --- |
@@ -249,7 +256,7 @@ Refresh the dependencies and managed resources from that checkout.
 git submodule sync --recursive
 git submodule update --init --checkout --recursive
 python3 install.py setup
-ori project doctor --all
+ori project doctor
 ```
 
 Review the [local commands](AGENT_WORKFLOW.md#local-workflow-commands)

@@ -69,7 +69,7 @@ Cover changes to the title contract in test_sample.py using unittest.
 GUIDE
 ori project bind "$adapter" . --branch-prefix alice
 ori project show --require dev
-ori project doctor
+ori project doctor .
 )
 cd "$HOME/src/sample"
 ```
@@ -221,7 +221,7 @@ the forge settings, `[repository]` and `[review]`. Omit `[lint]` and
 
 ```sh
 ori project show --require review
-ori project doctor
+ori project doctor .
 ```
 
 Try

@@ -85,7 +85,7 @@ ori audit register my-project /path/to/checkout --ref stable
 ori audit plan --project my-project --prompt 'Assess the build scripts.'
 ```
 
-Run `ori project doctor --all` to verify the standalone entry.
+Run `ori project doctor NAME` to verify the standalone entry.
 To remove it, run [`ori project unbind my-project`](CONFIGURATION.md#move-or-remove-a-project).
 This preserves the journal and saved runs.
 

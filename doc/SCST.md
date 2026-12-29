@@ -8,7 +8,7 @@ replace `../scst` with the path to that clone.
 
 ```sh
 python3 install.py setup --project scst --repo ../scst --branch-prefix 3.11/alice
-ori project doctor --repository ../scst
+ori project doctor scst
 ```
 
 Replace `3.11/alice` with your result branch prefix. The

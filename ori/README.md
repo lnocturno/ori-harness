@@ -6,7 +6,7 @@ package. Each package registers its own arguments and handlers.
 
 | Group | Responsibility |
 | --- | --- |
-| [project](project/cli.py) | Bind a clone and diagnose local prerequisites. |
+| [project](project/cli.py) | Inspect registered projects, bind clones and diagnose local prerequisites. |
 | [branch](branch/cli.py) | Deliver or integrate a topic. |
 | [snapshot](snapshot/cli.py) | Verify or restore a worktree. |
 | [check](check/cli.py) | Plan or run the full project checks. |

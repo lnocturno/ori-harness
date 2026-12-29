@@ -498,6 +498,10 @@ Use `ori journal list --all` for accepted open issues across projects.
 [`ori project unbind NAME [PATH]`](CONFIGURATION.md#move-or-remove-a-project)
 removes a matching binding and registration.
 
+[`ori project status`](CONFIGURATION.md#local-project-registry) summarizes local
+checkouts. `ori project show` selects the current worktree. Give a registered
+name to inspect its primary checkout from anywhere.
+
 `ori project show --require CAPABILITY` checks the clone binding and
 the named capability. `dev`, `series`, `publish` and `review` return the
 corresponding guide path. See [review guides](PROJECTS.md#5-review-changes)

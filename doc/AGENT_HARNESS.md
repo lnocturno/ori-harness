@@ -83,6 +83,8 @@ See the [package overview](../ori/README.md) for the other groups.
 | [Chat providers](../ori/agents/chats.py), [Codex threads](../ori/agents/codex/threads.py) | Identify the calling chat and resolve saved references to links and optional names. |
 | [Kimi CLI](../ori/agents/kimi/cli.py), [session.py](../ori/agents/kimi/session.py) | Select the Kimi model, prepare the sandbox and verify the answer and usage from the CLI session. |
 | [audit/cli.py](../ori/audit/cli.py), [investigation.py](../ori/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |
+| [Project inventory](../ori/project/inventory.py) and [status](../ori/project/status.py) | Select current or registered checkouts and read local Git state. |
+| [Project readiness](../ori/project/readiness.py) and [workstation](../ori/project/workstation.py) | Share local prerequisites with setup, evaluate workflow dependencies and render [diagnostics](../ori/project/table.py). |
 | [project/sources.py](../ori/project/sources.py) | Pin revisions and enforce export exclusions using the [shared registry](../ori/project/registry.py). |
 | [journal/cli.py](../ori/journal/cli.py), [journal/store.py](../ori/journal/store.py) | Project findings, sources, lifecycle and the `ori journal` commands. |
 | [audit/commands.py](../ori/audit/commands.py), [audit/records.py](../ori/audit/records.py) | Assignment-local journal access, independent audit receipts and checkpoints. |
