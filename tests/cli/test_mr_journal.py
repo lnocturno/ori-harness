@@ -90,7 +90,11 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(monitor.findings.retry(1, self.current, marker), payload)
 
     def test_unsupported_schemas_leave_every_record_untouched(self):
-        for version in (SCHEMA - 1, SCHEMA + 1):
+        with self.db:
+            issued = {"code": {"role": "code", "prompt": "file", "dispatch": {}}}
+            self.db.execute("INSERT INTO claims VALUES (?,1,'token',?,?)",
+                            (self.scope, time.time() + 3600, json.dumps(dict(issued=issued))))
+        for version in (7, SCHEMA + 1):
             with self.subTest(version=version):
                 self.db.execute(f"PRAGMA user_version={version}")
                 original = list(self.db.iterdump())

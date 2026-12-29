@@ -510,15 +510,16 @@ review_existing = false
 
         def lookup(path, expected=0):
             with patch.object(sys, "stdout", io.StringIO()) as out:
-                code = ori_cli.main(["journal", "review", "--assignment-file", path,
+                code = ori_cli.main(["journal", "--assignment", path,
                                      "show", "T-old", "--json"])
             self.assertEqual(code, expected, out.getvalue())
             return json.loads(out.getvalue())
 
         original = assignment(result)
-        self.assertEqual(lookup(original)["discussion"]["status"], "resolved")
+        self.assertEqual(lookup(original)["items"][0]["discussion"]["status"], "resolved")
         self.assertEqual(updated["tasks"], result["tasks"])
-        self.assertEqual(lookup(assignment(updated))["discussion"]["status"], "resolved")
+        discussion = lookup(assignment(updated))["items"][0]["discussion"]
+        self.assertEqual(discussion["status"], "resolved")
         self.cli("release", "1", token, *repo)
         self.assertEqual(lookup(original, 2)["status"], "BLOCKED")
         self.assertFalse(any(Path(t["prompt"]).exists() for t in result["tasks"]))

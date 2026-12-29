@@ -324,6 +324,9 @@ def observations(target, plan, *, include_prior=False):
 
         def validate_observation(key, item):
             nonlocal files
+            # A concurrent resume can publish a new attempt during the directory scan.
+            if journal.text(item.get("attempt")) and item["attempt"] not in attempts:
+                attempts.update(row["id"] for row in read(target / "job.json")["history"])
             require(journal.text(item.get("attempt")) and item["attempt"] in attempts,
                     "unknown audit attempt")
             if files is None:
