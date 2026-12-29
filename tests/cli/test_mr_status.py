@@ -470,6 +470,43 @@ class StatusOrderTest(unittest.TestCase):
     def group(self, name, *rows):
         return dict(name=name, errors=[], merge_requests=list(rows))
 
+    def test_draft_marker_and_approval_are_independent_of_discussions(self):
+        for approved, expected in ((True, "✓"), (False, "◷"), (None, "?")):
+            row = self.row(1, "complete", approved=approved, opened=2)
+            self.assertEqual(mr_table.approval_label(row).plain, expected + " ● 2")
+            self.assertEqual(mr_status.action(row), "reply")
+        for title in ("Fix", "Draft: Fix"):
+            draft = dict(self.row(1, "draft", opened=2), title=title)
+            self.assertEqual(mr_table.approval_label(draft).plain, "● 2")
+            self.assertIsNone(mr_status.action(draft))
+            output = render([self.group("app", draft)], width=160, now=0, color=False, links=False)
+            self.assertEqual(output.count("Draft"), 1)
+            self.assertIn("Draft: Fix", output)
+
+    def test_only_pending_retries_contribute_to_grouped_reasons(self):
+        rows = [self.row(i, state) for i, state in enumerate(
+            ("pending", "running", "pending", "waiting", "pending"), 1)]
+        for row in rows:
+            row["review"].update(last_error="forge_error", roles=[], failed=1)
+            row.update(created_at=None, author=dict(id=1))
+        rows[3]["review"]["waiting_for"] = "autofix"
+        groups = [self.group("app", *rows[:3]), self.group("lib", *rows[3:])]
+        out = console()
+        with out.capture() as result:
+            mr_table.reviews(out, dict(observed_at=100, projects=groups, last_round=None))
+        self.assertNotIn("Last error", result.get())
+        self.assertEqual(result.get().count("forge_error"), 1)
+        self.assertIn("forge_error  app !1 !3 · lib !5", result.get())
+        self.assertNotIn("Retries", render(groups, width=160, now=0, color=False, links=False))
+
+    def test_diff_readiness_and_missing_source_are_distinct(self):
+        item = dict(draft=False, reason="diff_pending", version=None, assignment=None)
+        missing = mr_status.review_phase(item, True, {}, None, None)
+        self.assertEqual(missing["state"], "error")
+        item["target_tip"] = "known"
+        pending = mr_status.review_phase(item, True, {}, None, None)
+        self.assertEqual((pending["state"], pending["waiting_for"]), ("waiting", "diff"))
+
     def test_automatic_retries_need_no_inspection(self):
         row = dict(self.row(1, "pending"), ci=None, synthetic_ci=None, needs_rebase=False)
         row["review"].update(attempts=3, last_error="start_timeout")
