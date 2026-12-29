@@ -218,7 +218,7 @@ Check each group's warnings and retained workspace for undelivered work.
 
 The [workstation registry](CONFIGURATION.md#local-project-registry) supplies
 the primary checkout and branch. Plans, reports and unfinished workspaces
-live under `$XDG_STATE_HOME/ori-harness/audit/runs/ID/`. The shared
+live under `$XDG_STATE_HOME/ori/audit/runs/ID/`. The shared
 [journal](JOURNAL.md#storage) stores the original question, scope and
 receipts alongside findings and decisions.
 

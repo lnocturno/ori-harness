@@ -133,7 +133,7 @@ before sending source.
 ## Local project registry
 
 Binding a primary clone registers its path and default branch in
-`$XDG_STATE_HOME/ori-harness/projects.sqlite3`. A linked worktree resolves
+`$XDG_STATE_HOME/ori/registry.sqlite3`. A linked worktree resolves
 to the primary checkout. Audits and the monitor share this inventory.
 Binding leaves both automatic workflows off. Run `ori project` for examples.
 
@@ -238,6 +238,13 @@ Use `unbind NAME PATH` to target a specific clone or linked worktree.
 A different registered clone keeps its entry. Remove an explicit
 `[projects.NAME]` table first. Unbinding leaves files, branches, installed
 links, audit runs and review history in place.
+
+The registry retains the owner of the project name after unbinding.
+For SSH and HTTPS origins it compares the host and repository path,
+excluding credentials. For local repositories it compares the root commit
+of the first-parent history. Rebind a clone of the same repository to reuse
+its [project state](DATA.md#local-files). Choose another project name for
+unrelated history.
 
 ## Hosts
 

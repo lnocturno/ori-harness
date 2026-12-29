@@ -225,8 +225,9 @@ its parents. GitHub supplies the proposed merge parents in the same page.
 Use `ori mr status --refresh` to update the summaries after a rerun or
 an installation update. Use `ori mr review show IID` for live review evidence.
 
-The disposable SQLite inventory lives in `reviews.sqlite3.inventory/` next
-to the [journal](#shared-journal). It stores request metadata, revision
+Each project keeps its disposable inventory under
+`$XDG_CACHE_HOME/ori/cache/projects/PROJECT/inventory.sqlite3`. Each binding
+has its own entry. The cache stores request metadata, revision
 coordinates, CI summaries, thread fingerprints and completion markers.
 Job logs, discussion text, patches, tokens and reviewer reports stay out of it.
 Removing that directory while no command is running forces a new fetch.
@@ -834,8 +835,8 @@ Reports never scan old chats or copy prompts, patches or finding bodies.
 
 ## Shared journal
 
-All monitoring chats use `$XDG_STATE_HOME/ori-mr-monitor/reviews.sqlite3`
-(default `~/.local/state/ori-mr-monitor/reviews.sqlite3`). The journal scopes
+All monitoring chats use `$XDG_STATE_HOME/ori/reviews.sqlite3`
+(default `~/.local/state/ori/reviews.sqlite3`). The journal scopes
 claims, plans, checkpoints and publication receipts by forge, host, target
 repository and reviewer account. Writers for one request share a file lock
 under `reviews.sqlite3.locks/`. Remote calls release the SQLite writer slot
