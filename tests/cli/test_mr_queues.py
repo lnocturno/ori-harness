@@ -297,6 +297,47 @@ review_existing = false
         self.assertEqual(resumed["ready_roles"], ["tests"])
         self.assertNotEqual(resumed["token"], token)
 
+    def test_series_after_one_interrupted_production_reviewer(self):
+        repo = ("--repository", str(self.app.repo))
+        self.app.add(2)
+        for iid, stopped, reports in (("1", "kernel", ("tests", "code")),
+                                      ("2", "code", ("kernel", "tests"))):
+            with self.subTest(stopped=stopped):
+                claim = self.cli("start", iid, *repo)
+                args = ("--token", claim["token"], *repo)
+                with patch("ori.mr.review.passes.changed_files", return_value=[("a.c", "a.c")]):
+                    plan = self.cli("plan-passes", iid, "kernel", *args)
+                self.cli("tasks", iid, *args)
+
+                def submit(payload, command, *params, status="PASS"):
+                    with patch.object(sys, "stdin", io.StringIO(json.dumps(payload))):
+                        return self.cli(command, iid, *params, *args, status=status)
+
+                def record(role):
+                    paths = plan["assigned_paths"][role]
+                    report = dict(findings=[], coverage=dict(reviewed=paths))
+                    return submit(report, "record-pass", role, role)
+
+                record(reports[0])
+                submit(dict(interrupted=stopped), "tasks", "--input-stdin", status="FAIL")
+                self.assertEqual(record(reports[1])["next_action"], "wait")
+                tasks = submit(dict(interrupted=stopped), "tasks", "--input-stdin")["tasks"]
+                self.assertEqual([task["role"] for task in tasks], ["series"])
+                self.assertIn(f'"interrupted": "{stopped}"', Path(tasks[0]["prompt"]).read_text())
+                result = record("series")
+                self.assertEqual(result["next_action"], "stop")
+                self.assertEqual(result["pending_roles"], [stopped])
+                publish = submit({}, "publish-thread", "--discussion-at", claim["discussion_at"],
+                                 status="FAIL")
+                complete = self.cli("complete", iid, "20", "--threads-at", claim["threads_at"],
+                                    *args, status="FAIL")
+                for blocked in (publish, complete):
+                    self.assertIn(f"missing reviewer results: {stopped}", blocked["errors"])
+                self.cli("release", iid, claim["token"], *repo)
+                resumed = self.cli("start", iid, *repo)
+                self.assertEqual(resumed["ready_roles"], [stopped])
+                self.assertIn("series", resumed["completed_roles"])
+
     def test_queue_failure_stays_with_its_clone(self):
         with patch.object(self.app, "list_open", side_effect=OSError("offline")):
             result = self.cli("next", "--all")
