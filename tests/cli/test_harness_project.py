@@ -75,7 +75,7 @@ class HarnessProject(unittest.TestCase):
         primary = self.ori(*args, self.base, "--allow-empty", "--project", "ori-harness", cwd=task)
         linked = self.ori(*args, head, "--repo", task, cwd=self.home)
         self.assertEqual((primary["head"], linked["head"]), (self.base, head))
-        report = ("report", "verify", "--project", "ori-harness", "--head", head)
+        report = ("report", "verify", "--project", "ori-harness", "--ref", head)
         missing = self.ori(*report, cwd=self.home, status=1)
         self.assertIn("no matching check report", missing["errors"][0])
         moved = self.ori(*report, "--branch", "main", cwd=self.home, status=1)

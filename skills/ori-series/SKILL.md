@@ -100,7 +100,7 @@ When a caller supplies a PASS, verify the original report locally against
 the final branch before returning, even if the series was already in order.
 
 ```sh
-ori report verify DIR --json --require SCOPE --branch BRANCH --base BASE --head FINAL_SHA
+ori report verify DIR --json --require SCOPE --branch BRANCH --base BASE --ref FINAL_SHA
 ```
 
 Keep the caller's host, resource limits and any `--only` analyzer selection.

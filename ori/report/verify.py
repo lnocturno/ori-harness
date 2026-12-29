@@ -44,7 +44,7 @@ def check_report(
         if folder is not None:
             pinned = read_object(folder / "input.json")
             if required == "check" and base and pinned.get("base") != base:
-                raise CheckError("checked series base differs from publication base")
+                raise CheckError("checked series base differs from expected base")
             filters["compatible"] = lambda path, manifest: (
                 matches(path, manifest) and same_run_settings(pinned, manifest)
             )
