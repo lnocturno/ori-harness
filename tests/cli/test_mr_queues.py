@@ -379,7 +379,10 @@ review_existing = false
         with state.reader("app") as db:
             plan = state.ReviewJournal(db, self.app.scope).current_claim(1)[1]
         for broken in ("{", '{"action":"full_review"}', json.dumps(dict(plan, passes={})),
-                       json.dumps(dict(plan, passes={"results": []}))):
+                       json.dumps(dict(plan, passes={"results": []})),
+                       json.dumps(dict(plan, passes={"results": {}})),
+                       json.dumps(dict(plan, passes=dict(results={}, required=[],
+                                                        interruptions=[])))):
             with state.writer("app") as db, db:
                 db.execute("UPDATE claims SET plan=?", (broken,))
             app, lib = self.cli("status", status="INCOMPLETE")["projects"]

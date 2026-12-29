@@ -7,12 +7,13 @@ import tempfile
 import time
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import call, patch
 
 from ori.agents.codex import runs
-from ori.mr import inventory, state, status
+from ori.mr import activity, inventory, state, status
 from ori.mr.dispatcher import author, jobs, plan, queue, report, store, tick
 from ori.mr.review import stats, tasks
 from ori.mr.review.session import Review
@@ -472,6 +473,9 @@ class DispatcherTest(unittest.TestCase):
             return [row["threads"] for _, group in groups for row in group]
 
         self.assertEqual(assigned(), [])
+        pin, = self.db.execute("SELECT pin FROM author_work WHERE job=?", (ident,)).fetchone()
+        feedback = json.loads(pin)["feedback"]
+        self.assertFalse(plan.handled_threads(self.db, "lib", self.lab.scope, item, feedback))
         item["ci"] = dict(commit="updated", current=True, state="failed", url="ci")
         self.assertEqual(assigned(), [[]])
         item["ci"] = None
@@ -612,6 +616,9 @@ class DispatcherTest(unittest.TestCase):
 
     def test_autofix_reads_only_its_tree_and_reuses_the_live_discussions(self):
         ident = self.autofix()
+        unrelated = state.database.path("other")
+        unrelated.parent.mkdir(parents=True)
+        unrelated.write_bytes(b"damaged")
         del self.lab.items[3]
         with (patch.object(self.lab, "list_open", side_effect=AssertionError),
               patch.object(self.lab, "discussions", wraps=self.lab.discussions) as reads,
@@ -868,6 +875,171 @@ class DispatcherTest(unittest.TestCase):
             self.assertEqual(result["finished"][0]["state"], "PENDING")
             self.assertEqual(result["finished"][0]["reason"], "launch_timeout")
             self.assertFalse(result["pending"])
+
+    def test_replay_after_queue_rollback_uses_the_committed_project_receipt(self):
+        ident = self.worker()
+        token = jobs.start(self.db, ident)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            submit_passes(self.review, token)
+        snapshot = self.review.show(1, token)
+        self.review.complete(1, 20, token, snapshot["threads_at"])
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        with (patch.object(queue, "schedule", side_effect=RuntimeError("interrupted")),
+              self.assertRaisesRegex(RuntimeError, "interrupted")):
+            tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual(store.active(self.db)[0]["id"], ident)
+        self.assertIsNone(self.review.state.current_claim(1))
+        with state.reader("app") as db:
+            receipt = state.ReviewJournal(db, self.lab.scope).receipt(
+                1, 20, jobs.label(ident, THREAD)
+            )
+        self.assertTrue(receipt)
+        with patch.object(state, "writer", side_effect=AssertionError):
+            resumed = tick.schedule(self.db, self.candidates(), self.codex)
+        entry, = resumed["finished"]
+        self.assertEqual((entry["state"], entry["review"]), ("DONE", receipt))
+        self.assertFalse(resumed["launch"])
+        self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["finished"])
+
+    def test_queue_keeps_equal_forge_identifiers_in_separate_projects(self):
+        self.lab.add(1)
+        reviews, _, _, _ = plan.evaluate(*self.candidates())
+        app, = reviews
+        lib = replace(app, project="lib")
+        self.assertTrue(app.identities().isdisjoint(lib.identities()))
+        with self.db:
+            left = queue.observe(self.db, app, 1)
+            right = queue.observe(self.db, lib, 1)
+            self.assertNotEqual(left, right)
+            queue.reserve(self.db, left, 1)
+        self.assertEqual(queue.task_state(self.db, app), "RUNNING")
+        self.assertEqual(queue.task_state(self.db, lib), "PENDING")
+
+    def test_two_projects_cannot_reserve_overlapping_author_stacks(self):
+        self.entry = LocalProject(self.home, autofix=True)
+        self.lab.add(1, author=dict(id=1), target_tip="behind")
+        projects, errors = self.candidates()
+        projects.append(("lib", self.entry, self.project, self.candidates()[0][0][-1]))
+        launch, = tick.schedule(self.db, (projects, errors), self.codex)["launch"]
+        self.assertEqual(launch["kind"], "autofix")
+        self.assertFalse(tick.schedule(self.db, (projects, errors), self.codex)["launch"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM tasks").fetchone()[0], 2)
+
+    def test_remote_rebase_defers_review_in_another_project(self):
+        self.lab.add(1, author=dict(id=1), target_tip="behind")
+        reviews, groups, _, _ = plan.evaluate(*self.candidates())
+        review = replace(reviews[0], project="lib")
+        fix, _ = groups[0]
+        for active, candidates in (([], groups), ([fix], [])):
+            work = list(queue.workflow(self.db, [review], candidates, active=active))
+            self.assertTrue(work[-1].deferred)
+        limits = dict(total=4)
+        self.assertEqual(plan.select([(1, fix), (2, review)], set(), [], limits), [1])
+        self.assertFalse(plan.select([(1, fix)], set(), [review], limits))
+        self.assertFalse(plan.select([(1, fix)], review.identities(), [], limits))
+        self.assertFalse(plan.select([(2, review)], set(), [fix], limits))
+
+    def test_manual_review_still_holds_off_autofix_after_inventory_failure(self):
+        self.entry = LocalProject(self.home, autofix=True)
+        self.lab.add(1, author=dict(id=1), target_tip="behind")
+        with state.writer("lib") as db:
+            reviewer = Review(self.lab, db, MESSAGES)
+            token = reviewer.start(1)["token"]
+            projects, _ = self.candidates()
+            result = tick.schedule(self.db, (projects, ["lib: offline"]), self.codex)
+            self.assertFalse(result["launch"])
+            reviewer.release(1, token)
+            self.assertTrue(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
+
+    def test_review_status_uses_the_wait_for_another_projects_queued_rebase(self):
+        self.entry = LocalProject(self.home, review="all")
+        self.lab.add(1, author=dict(id=1), target_tip="behind")
+        projects, errors = self.candidates()
+        projects.append(("lib", LocalProject(self.home, autofix=True),
+                         self.project, self.candidates()[0][0][-1]))
+        with patch.object(plan, "select", return_value=[]):
+            tick.schedule(self.db, (projects, errors), self.codex)
+        since, = self.db.execute("SELECT created FROM rounds").fetchone()
+        row, = self.status(reviews=True)
+        self.assertEqual(row["review"]["waiting_for"], "autofix")
+        self.assertEqual(row["review"]["since"], since)
+        tick.schedule(self.db, self.candidates(), self.codex)
+        row, = self.status(reviews=True)
+        self.assertIsNone(row["review"]["waiting_for"])
+
+    def test_autofix_status_uses_the_wait_for_another_projects_review(self):
+        self.entry = LocalProject(self.home, autofix=True)
+        self.lab.add(1, author=dict(id=1), target_tip="behind")
+        with state.writer("lib") as db:
+            with db:
+                db.execute("INSERT INTO initialized VALUES (?)", (self.lab.scope,))
+            reviewer = Review(self.lab, db, MESSAGES)
+            token = reviewer.start(1)["token"]
+            projects, errors = self.candidates()
+            projects.append(("lib", LocalProject(self.home, review="all"),
+                             self.project, self.candidates()[0][0][-1]))
+            result = tick.schedule(self.db, (projects, errors), self.codex)
+            self.assertFalse(result["launch"])
+            since, = self.db.execute("SELECT created FROM rounds").fetchone()
+            row, = self.status()
+            self.assertEqual(row["autofix"]["waiting_for"], "review")
+            self.assertEqual(row["autofix"]["since"], since)
+            reviewer.release(1, token)
+            tick.schedule(self.db, self.candidates(), self.codex)
+            row, = self.status()
+            self.assertIsNone(row["autofix"]["waiting_for"])
+
+    def test_first_turns_are_counted_per_local_project(self):
+        self.lab.add(1)
+        reviews, _, _, _ = plan.evaluate(*self.candidates())
+        app, = reviews
+        with self.db:
+            for name, outcome in (("app", "idle"), ("lib", "cyber_policy")):
+                ident = queue.observe(self.db, replace(app, project=name), 1)
+                queue.reserve(self.db, ident, 1)
+                row, = store.active(self.db)
+                jobs.record_runs(self.db, row["id"], jobs.review_turns([
+                    ("/root/series_1234567890", dict(outcome=outcome, seconds=3)),
+                ]))
+                jobs.finish(self.db, row, 1, outcome)
+        series = stats.report([self.journal], self.db)["roles"]["series"]
+        self.assertEqual((series["first_runs"], series["first_blocked"]), (2, 1))
+
+    def test_committed_release_and_completion_report_linked_workspace(self):
+        self.lab.add(1)
+        target = self.home / "keep"
+        target.mkdir()
+        (self.review.state.directory / "review-tasks").symlink_to(target)
+        token = self.review.start(1)["token"]
+        result = self.review.release(1, token)
+        self.assertTrue(result["released"])
+        self.assertIn("linked review workspace", result["cleanup_warning"])
+        token = self.review.start(1)["token"]
+        with patch("ori.mr.review.passes.subprocess.check_output", return_value=b"x"):
+            self.review.review_passes(1, token, scope="empty")
+        result = self.review.complete(1, 20, token, self.review.show(1, token)["threads_at"])
+        self.assertIn("linked review workspace", result["cleanup_warning"])
+        self.assertEqual(self.review.state.checkpoint(1)["version"], result["reviewed"])
+        self.assertTrue(target.is_dir())
+
+    def test_same_request_in_two_projects_has_independent_wait_clocks(self):
+        self.lab.add(1, author=dict(id=1), target_tip="behind")
+        reviews, groups, _, _ = plan.evaluate(*self.candidates())
+        app, = reviews
+        fix, _ = groups[0]
+        lib = replace(app, project="lib")
+        pending = [queue.Work(job, "NEW", False) for job in (app, lib)]
+        with self.db:
+            self.db.executemany("INSERT INTO rounds(id,created) VALUES (?,?)", [(1, 10), (2, 20)])
+            queue.record_waits(self.db, pending[:1], [fix], set(), 1, partial=False)
+            key = (app.key, app.iid, "autofix")
+            self.assertEqual(activity.wait_clocks(self.db, "app"), {key: 10})
+            self.assertEqual(activity.wait_clocks(self.db, "lib"), {})
+            queue.record_waits(self.db, pending[1:], [replace(fix, project="lib")],
+                               set(), 2, partial=True)
+            self.assertEqual(activity.wait_clocks(self.db, "app"), {key: 10})
+            self.assertEqual(activity.wait_clocks(self.db, "lib"), {key: 20})
 
     def test_idle_worker_needs_final_review_receipt_even_on_repeat(self):
         ident = self.worker()
