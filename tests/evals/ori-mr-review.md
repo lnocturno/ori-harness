@@ -34,7 +34,7 @@ defer counter wraparound. The first-round reviewers work
 independently. Their journal additions become visible to `series` in the
 next round. Check that each report returns only its own journal IDs.
 On the second version, `threads` reads the stale-read discussion and its
-`seen_at` value from the journal. `delta` can look up earlier observations
+`seen_at` value from the journal. `series` can look up earlier observations
 without receiving copies in its prompt.
 Check that the MR chat compares both reports with the latest discussions
 before posting.
