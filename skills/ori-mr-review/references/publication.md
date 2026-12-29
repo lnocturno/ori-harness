@@ -160,7 +160,7 @@ Leave uncertain outcomes pending. Never transfer authorization across pushes.
 For a claimed code review, settle every ID in the claimed `show.pending_candidates`
 before completion. After reconciling publications, pipe a batch of decisions
 to `ori mr review decide IID --token TOKEN`. IDs use the role and one-based
-finding number, including `series`, `threads` and `delta`.
+finding number, including `series` and `threads`.
 
 ```json
 {

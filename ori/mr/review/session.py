@@ -191,8 +191,12 @@ class Review(Claims):
             else:
                 action = status["action"]
             since = None
+            initial = None
             if action == "incremental_review":
-                since = last["version"]["head"]
+                initial = (saved.get("initial_version") if status["reason"] == "unfinished"
+                           else mr_plan.series_reference(saved, item))
+                previous = initial or last["series_base"] or last["version"]
+                since = previous["head"]
             elif action == "follow_up":
                 since = last["reviewed_from"]
             now = int(time.time())
@@ -204,6 +208,10 @@ class Review(Claims):
                 scheduled=scheduled or owner.get("scheduled", False),
                 started_at=owner.get("started_at", now),
             )
+            if initial:
+                plan["initial_version"] = initial
+                plan["initial_roles"] = (saved.get("initial_roles") or
+                                         sorted(mr_plan.FIRST & saved["passes"]["results"].keys()))
             if "order" in item:
                 plan["order"] = item["order"]
             mr_candidates.refresh_duplicates(saved.get("passes"), discussion_evidence(item))
@@ -212,6 +220,7 @@ class Review(Claims):
                 plan["rechecked"] = saved["rechecked"]
             if resume and saved.get("action") == action and "passes" in saved:
                 plan["passes"] = saved["passes"]
+                self.threads.refresh_assignments(item, plan)
                 if status["reason"] == "unfinished" and "brief" in saved:
                     plan["brief"] = saved["brief"]
                 journal.sample(self, iid, plan)
@@ -220,6 +229,12 @@ class Review(Claims):
                 if marker and (receipt := self.findings.receipt(iid, marker)):
                     publication.record_receipt(self, item, saved, receipt)
                 plan.update(carry_review(saved, item["version"]))
+            if action == "follow_up" and "passes" not in plan:
+                if ids := self.threads.new_assignments(item, plan):
+                    plan["passes"] = dict(scope="threads", required=["threads"], paths=[],
+                                          results={}, thread_ids=ids, planned_at=now)
+                    self.threads.pin_assignments(item, plan["passes"])
+                    journal.sample(self, iid, plan)
             # A restored plan may predate the current project configuration.
             self.check_scope(plan.get("passes", {}).get("scope"))
             self.db.execute("DELETE FROM review_access WHERE scope=? AND iid=?", (self.scope, iid))
@@ -237,7 +252,7 @@ class Review(Claims):
                 self.context(item, token)
         result = {"claimed": True, "token": token, "action": action}
         if action == "incremental_review":
-            result["previous_version"] = last["version"]
+            result["previous_version"] = previous
         return {**item, **result} if context else result
 
     def renew(self, item, token):
@@ -277,6 +292,8 @@ class Review(Claims):
                 plan.pop("issued", None)
                 plan.pop("assignment_ids", None)
                 plan.pop("stopped", None)
+                plan.pop("initial_version", None)
+                plan.pop("initial_roles", None)
             plan.update(action="full_review", reviewed_from=None)
             self.db.execute(
                 "UPDATE claims SET plan=? WHERE scope=? AND iid=? AND token=?",
@@ -312,9 +329,10 @@ class Review(Claims):
                 self.check_scope(passes["scope"])
             if scope is not None and passes is None:
                 last = self.state.checkpoint(iid)
-                thread_ids = sorted(d["id"] for d in item["discussions"]
-                                    if d["agent_created"] and d["status"] == "open")
+                thread_ids = self.threads.new_assignments(item, plan)
                 changes = []
+                initial = plan.get("initial_version")
+                reference = initial or (last and (last.get("series_base") or last["version"]))
                 if plan["action"] == "full_review" and scope != "empty":
                     v = plan["version"]
                     changes = mr_passes.changed_files(
@@ -324,7 +342,7 @@ class Review(Claims):
                     plan["action"],
                     scope,
                     item["version"],
-                    last["version"] if last else None,
+                    reference,
                     self.api.repo, thread_ids=thread_ids, changes=changes,
                 )
                 passes = dict(scope=scope, required=required, results={},
@@ -332,10 +350,13 @@ class Review(Claims):
                 if plan["action"] == "full_review":
                     passes["paths"] = [new for _, new in changes]
                 else:
+                    if initial:
+                        passes["initial_roles"] = plan["initial_roles"]
+                    passes["series_base"] = None if initial else last["series_base"]
                     inventory = mr_passes.incremental_inventory(
-                        self.api.repo, last, plan["version"]
+                        self.api.repo, last, plan["version"], initial=initial
                     )
-                    if not required and inventory["carried_paths"]:
+                    if scope == "empty" and inventory["carried_paths"]:
                         raise ValueError("use standard scope to review outstanding paths")
                     passes.update(inventory)
                 if plan.pop("partial", False):
@@ -346,6 +367,7 @@ class Review(Claims):
                                                      if status in {"resolved", "missing"})
                 if "threads" in required:
                     passes["thread_ids"] = thread_ids
+                    self.threads.pin_assignments(item, passes)
                 plan["passes"] = passes
             elif passes is None or (scope is not None and scope != passes["scope"]):
                 raise ValueError("select the review scope once with plan-passes")
@@ -359,7 +381,9 @@ class Review(Claims):
                     findings = journal.report_findings(plan, role, ids)
                 mr_passes.record(passes, role, agent, models=models, coverage=coverage,
                                  findings=findings, thread_verdicts=thread_verdicts,
-                                 interrupted=next(iter(mr_plan.waived(plan)), None))
+                                 waived=mr_plan.waived(plan))
+                if first_result:
+                    mr_plan.charge_first(plan, role)
                 evidence.observe(plan, role, models)
                 passes.get("in_progress", {}).pop(role, None)
                 self.db.execute("DELETE FROM review_access WHERE token=? AND role=?", (token, role))
@@ -507,10 +531,12 @@ class Review(Claims):
             mr_candidates.refresh_duplicates(passes, discussion_evidence(item))
             if passes and (pending := mr_candidates.pending(passes)):
                 raise ValueError("pending candidate decisions: " + ", ".join(pending))
-            if plan["action"] == "follow_up":
-                passes = self.state.checkpoint(iid)["passes"]
-            elif not plan.get("finished"):
+            if passes and not plan.get("finished"):
                 journal.sample(self, iid, plan, complete=True)
+            if passes and "thread_seen" in passes:
+                passes["thread_ids"] = sorted(passes["thread_seen"])
+            if plan["action"] == "follow_up":
+                passes = mr_passes.follow_up(self.state.checkpoint(iid)["passes"], passes)
             if plan.get("rechecked"):
                 passes.setdefault("rechecked", {}).update(plan["rechecked"])
             if not self.state.save(item, "reviewed", since, passes):

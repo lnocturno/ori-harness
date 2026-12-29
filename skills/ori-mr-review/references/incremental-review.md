@@ -22,8 +22,11 @@ follow the full review procedure. Run comparisons from the repository root.
   creates a defect. Even matching patches can behave differently on the new base.
 
 Run only `ready_roles` with the [shared brief](../SKILL.md#shared-reviewer-brief).
-Run `delta` and `threads` independently in parallel when the plan assigns both.
-Without open agent threads at planning time, run only `delta`.
+Run `series` and `threads` independently in parallel when the plan assigns both.
+With no open agent threads, run only `series` for a nonempty comparison.
+The previous version tracks the last accepted Series across partial reviews.
+If Series has never succeeded, examine the entire current range as well as
+the update, including any removed changes.
 
 **`threads`** reads the full discussions and `seen_at` values for the plan's
 `thread_ids` from the assignment journal using `show` with each `T-` ID. The coordinator handles late
@@ -43,7 +46,7 @@ that `show`, return `unverified`, describe the missing evidence and omit
 On resume read these decisions from the receipt and reconcile newer replies
 or reopens before acting.
 
-**`delta`** gets the comparison above and the plan's path inventory.
+**`series`** gets the comparison above and the plan's path inventory.
 Review the changes since the previous review, including tests and changes
 unrelated to discussions. Report what the update introduced, reintroduced
 or worsened with evidence of the old and new behavior and impact.
@@ -55,5 +58,5 @@ Preserve the original attribution. Under `coverage` list paths examined
 over their full assigned range in `reviewed` and map all others to reasons
 in `skipped`.
 
-Once the assigned results are available, reconcile the thread verdicts with the delta
+Once the assigned results are available, reconcile the thread verdicts with the Series
 findings and finish.

@@ -13,6 +13,7 @@ FINDING_SUMMARY = ("location", "cause", "trigger", "effect")
 def assignments(action, scope, version, previous, repo, *, thread_ids, changes):
     if action not in {"full_review", "incremental_review"}:
         raise ValueError("discussion follow-up has no reviewer passes")
+    discussions = ["threads"] if thread_ids else []
     if scope == "empty":
         base = version["base"]
         if action == "incremental_review":
@@ -28,9 +29,9 @@ def assignments(action, scope, version, previous, repo, *, thread_ids, changes):
 
         if tree(base) != tree(version["head"]):
             raise ValueError("the pinned commits do not have an empty diff")
-        return []
+        return discussions
     if action == "incremental_review" and scope == "standard":
-        return ["threads", "delta"] if thread_ids else ["delta"]
+        return [*discussions, "series"]
     if action == "full_review" and scope in {"standard", "kernel"}:
         documentation_only = bool(changes) and all(
             old.endswith(".md") and new.endswith(".md") for old, new in changes
@@ -38,7 +39,7 @@ def assignments(action, scope, version, previous, repo, *, thread_ids, changes):
         roles = ["tests"] if documentation_only else ["code", "tests"]
         if scope == "kernel" and not documentation_only:
             roles.append("kernel")
-        return [*roles, "series"]
+        return [*roles, *discussions, "series"]
     raise ValueError("invalid scope for this review action")
 
 
@@ -72,16 +73,29 @@ def require_inventory(passes):
             raise ValueError(f"missing {field} for {role}")
 
 
-def incremental_inventory(repo, previous, version):
+def whole_series(repo, old, version):
+    current = changed_paths(repo, version["base"], version["head"])
+    updates = changed_paths(repo, old["head"], version["head"])
+    return dict(paths=sorted(set(current).union(updates)), carried_paths=dict.fromkeys(current))
+
+
+def incremental_inventory(repo, previous, version, *, initial=None):
+    if initial:
+        return whole_series(repo, initial, version)
     if previous.get("passes") is None:
         raise ValueError("incremental review requires a previous review plan")
-    old = previous["version"]
+    old = previous.get("series_base") or previous["version"]
     base, head = version["base"], version["head"]
     changes = dict(changed_files(repo, old["head"], head))
-    # A full review owes both rounds. A later delta can cover the outstanding
+    # A full review owes both rounds. A later Series pass can cover the outstanding
     # range once, even if a different round already examined that file.
     gaps = {}
-    summary = coverage_summary(previous["passes"])
+    passes = previous["passes"]
+    summary = coverage_summary(passes)
+    # A missing independent Series pass owes the entire surviving diff, even
+    # when every file was examined in the first round.
+    if "series" in passes["required"] and "series" not in passes["results"]:
+        gaps.update(dict.fromkeys(passes["paths"]))
     for key in ("file_coverage", "first_round_coverage", "series_coverage"):
         report = summary[key]
         if report:
@@ -93,6 +107,8 @@ def incremental_inventory(repo, previous, version):
         return {"paths": sorted(paths), "carried_paths": {}}
     current_files = dict(changed_files(repo, base, head))
     current = set(current_files.values())
+    if not previous.get("series_base") and "series" not in passes["results"]:
+        gaps.update(dict.fromkeys(current))
     carried = {}
     for path, reason in gaps.items():
         path = changes.get(path, path)
@@ -149,11 +165,11 @@ def coverage_for(passes, role=None):
 
 
 def first_round_coverage(passes):
-    if not passes or "series" not in passes["required"]:
+    if not passes or not review_plan.FIRST.intersection(passes["required"]):
         return None
     reports = []
     for role in passes["required"]:
-        if role == "series" or role not in passes["results"]:
+        if role not in review_plan.FIRST or role not in passes["results"]:
             continue
         receipt = passes["results"][role]
         reports.append(receipt["coverage"])
@@ -162,10 +178,10 @@ def first_round_coverage(passes):
 
 def first_round_covered_skips(passes):
     """Keep an independent reviewer's explicit skip visible despite union coverage."""
-    if not passes or "series" not in passes["required"]:
+    if not passes or not review_plan.FIRST.intersection(passes["required"]):
         return []
     results = passes.get("results", {})
-    roles = [role for role in passes["required"] if role != "series"]
+    roles = [role for role in passes["required"] if role in review_plan.FIRST]
     reports = {role: results.get(role, {}).get("coverage", {}) for role in roles}
     # A single role cannot both review and skip a path.
     reviewed = {path for report in reports.values() for path in report.get("reviewed", ())}
@@ -218,14 +234,14 @@ def report_fields(report):
 def series_brief(passes):
     """Project first-round reports into a cause index; evidence stays with the coordinator."""
     required = passes.get("required") if isinstance(passes, dict) else None
-    if not isinstance(required, list) or "series" not in required:
+    if not isinstance(required, list) or "tests" not in required or "series" not in required:
         raise ValueError("expected a full review plan with a series pass")
     results = passes.get("results")
     if not isinstance(results, dict):
         raise ValueError("expected first-round reports under results")
     candidates = {}
     for role in required:
-        if role == "series":
+        if role not in review_plan.FIRST:
             continue
         receipt = results.get(role)
         if not isinstance(receipt, dict):
@@ -265,7 +281,7 @@ def validate_thread_verdicts(verdicts, assigned):
 
 
 def record(passes, role, agent, *, models=None, coverage=None, findings=None,
-           thread_verdicts=None, interrupted=None):
+           thread_verdicts=None, waived=()):
     require_inventory(passes)
     agent = agent.strip()
     if role not in passes["required"] or not agent:
@@ -290,10 +306,10 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
         raise ValueError(f"{role} requires coverage; report every path in its assignment")
     if coverage is not None:
         if role == "threads":
-            raise ValueError("only the delta reviewer reports incremental file coverage")
+            raise ValueError("threads cannot report file coverage")
         file_coverage(passes["paths"], [coverage])
         assigned = passes.get("assigned_paths", {}).get(role)
-        if assigned is not None or role in {"series", "delta"}:
+        if assigned is not None or role == "series":
             accounted = set(coverage["reviewed"]) | coverage.get("skipped", {}).keys()
             if accounted != set(assigned if assigned is not None else passes["paths"]):
                 raise ValueError(
@@ -308,7 +324,8 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
         return
     if any(row["agent"] == agent for row in results.values()):
         raise ValueError("each pass needs a fresh reviewer")
-    if role == "series" and set(passes["required"]) - results.keys() - {role, interrupted}:
+    first = review_plan.FIRST.intersection(passes["required"])
+    if role == "series" and first - results.keys() - set(waived):
         raise ValueError("collect the first round before the series pass")
     results[role] = entry
 
@@ -344,8 +361,34 @@ def reviewer_models(passes):
     return model_ids([model for source in sources for model in source.get("models", [])])
 
 
+def follow_up(previous, current):
+    """Update discussion evidence without replacing this revision's file work."""
+    if not current:
+        return previous
+    previous["thread_ids"] = sorted(set(previous.get("thread_ids", ())) |
+                                    set(current["thread_ids"]))
+    if "threads" not in previous["required"]:
+        previous["required"].append("threads")
+    for tid in current["thread_ids"]:
+        previous.get("rechecked", {}).pop(tid, None)
+    old = previous["results"].pop("threads", None)
+    if old:
+        for tid, verdict in old["thread_verdicts"].items():
+            if tid not in current["thread_ids"]:
+                previous.setdefault("rechecked", {}).setdefault(tid, verdict["status"])
+    previous.setdefault("rechecked", {}).update(current.get("rechecked", {}))
+    if "threads" in current["results"]:
+        previous["results"]["threads"] = current["results"]["threads"]
+    for field in ("interruptions", "issued_at", "recorded_at"):
+        previous.get(field, {}).pop("threads", None)
+        if "threads" in current.get(field, {}):
+            previous.setdefault(field, {})["threads"] = current[field]["threads"]
+    previous.setdefault("attempts", {}).update(current.get("attempts", {}))
+    return previous
+
+
 def require_results(plan):
-    if plan["action"] == "follow_up" or plan.get("finished"):
+    if plan.get("finished") or (plan["action"] == "follow_up" and "passes" not in plan):
         return
     passes = plan.get("passes")
     if passes is None:

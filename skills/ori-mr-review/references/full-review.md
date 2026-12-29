@@ -20,7 +20,8 @@ without its peers' reports. For drafts, apply the same
 [scope rule](../SKILL.md#choose-the-assignment-from-the-claim) without creating
 a plan. For Markdown-only changes, including renames between Markdown paths,
 run only `tests` in this round. On resume keep the original role and candidate
-IDs and reuse completed passes.
+IDs and reuse completed passes. Dispatch [Threads](incremental-review.md)
+alongside either round when assigned. Let `next_action` decide retries.
 
 - `code` reviews the production changes.
 - `tests` reviews tests and supporting changes. It may read production code
@@ -41,8 +42,9 @@ to the caller even if an upstream guide requests a file or submission.
 
 ## Second round
 
-On a claimed `dispatch`, run `tasks` for a fresh `series` reviewer. The journal exposes first-round
-observations by ID. The brief includes gaps and reasons
+When the plan dispatches `series`, run `tasks` even if first-round reports
+are missing. The journal exposes observations by ID. The brief lists
+interrupted roles along with gaps and reasons
 from `first_round_coverage.unreviewed` and `first_round_covered_skips`.
 Ask it to review the entire pinned diff independently, including tests,
 and report additional findings. The index helps avoid duplicate causes.

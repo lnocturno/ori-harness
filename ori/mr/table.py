@@ -8,7 +8,6 @@ from rich.text import Text
 
 from ori.agents import chats
 from ori.mr import status
-from ori.mr.review.plan import THREAD_LIMIT
 from ori.mr.review.tasks import ROLES
 from ori.ui.console import clean, console, link, text
 from ori.ui.status import STATES, mark
@@ -66,8 +65,6 @@ def review_label(agent):
     state, stage = agent["state"], agent["stage"]
     if stage == "starting":
         state, stage = "starting", None
-    elif state == "retry" and stage == "threads" and (count := agent["interruptions"].get(stage)):
-        stage = f"Threads {count}/{THREAD_LIMIT}"
     elif stage:
         stage = title(stage)
     return status_label(state, stage)

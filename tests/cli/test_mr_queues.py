@@ -325,7 +325,10 @@ review_existing = false
                 self.assertEqual(stopped_step["waived_roles"], [stopped])
                 tasks = self.cli("tasks", iid, *args)["tasks"]
                 self.assertEqual([task["role"] for task in tasks], ["series"])
-                self.assertIn(f'"interrupted": "{stopped}"', Path(tasks[0]["prompt"]).read_text())
+                prompt = Path(tasks[0]["prompt"]).read_text()
+                data = json.loads(prompt.split("## Review evidence\n\n")[1]
+                                  .split("\n\n## Expected report")[0])
+                self.assertEqual(data["interrupted"], [stopped])
                 self.cli("complete", iid, "20", "--threads-at", claim["threads_at"],
                          *args, status="FAIL")
                 self.cli("interrupt", iid, "series", *args)

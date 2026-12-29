@@ -572,16 +572,16 @@ class StatusOrderTest(unittest.TestCase):
         row["agent"].update(stage="threads", started_at=None, attempts=9, failed=5,
                             last_error="cyber_policy", interruptions={"threads": 2}, roles=[
             dict(role="threads", complete=False, running=False, interrupted=True),
-            dict(role="delta", complete=True),
+            dict(role="series", complete=True),
         ])
         label = mr_table.review_label(row["agent"])
-        self.assertEqual((label.plain, label.style), ("↻ Retry Threads 2/4", "warning"))
+        self.assertEqual((label.plain, label.style), ("↻ Retry Threads", "warning"))
         out = console()
         out.width = 80
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 ↻ Retry Threads 2/4 ————✓✗ 0 5/1", " ".join(result.get().split()))
+        self.assertIn("!1 ↻ Retry Threads ———✓✗ 0 5/1", " ".join(result.get().split()))
         self.assertIn("cyber_policy", result.get())
         self.assertLessEqual(max(map(len, result.get().splitlines())), 80)
 
@@ -610,27 +610,27 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertRegex(result.get(), r"Code\s+Tests\s+Kernel\s+Series\s+Delta\s+Threads")
-        self.assertRegex(result.get(), r"Running\s+Full\s+✓\s+✓\s+·\s+·\s+—\s+—")
-        agent = dict(roles=[dict(role="delta", complete=True),
+        self.assertRegex(result.get(), r"Code\s+Tests\s+Kernel\s+Series\s+Threads")
+        self.assertRegex(result.get(), r"Running\s+Full\s+✓\s+✓\s+·\s+·\s+—")
+        agent = dict(roles=[dict(role="series", complete=True),
                             dict(role="threads", complete=False, running=False, interrupted=False)])
-        self.assertEqual("".join(m.plain for m in mr_table.role_marks(agent)), "————✓·")
+        self.assertEqual("".join(m.plain for m in mr_table.role_marks(agent)), "———✓·")
         agent.update(current=False)
-        self.assertEqual("".join(m.plain for m in mr_table.role_marks(agent)), "——————")
+        self.assertEqual("".join(m.plain for m in mr_table.role_marks(agent)), "—————")
 
     def test_previous_full_review_checks_are_muted(self):
         agent = dict(previous_roles=["code", "tests", "kernel", "series"],
-                     roles=[dict(role="delta", complete=True),
+                     roles=[dict(role="series", complete=True),
                             dict(role="threads", complete=False, running=False, interrupted=False)])
         marks = list(mr_table.role_marks(agent))
-        self.assertEqual("".join(m.plain for m in marks), "✓✓✓✓✓·")
-        self.assertEqual([m.style for m in marks], ["muted"] * 4 + ["ready", "warning"])
+        self.assertEqual("".join(m.plain for m in marks), "✓✓✓✓·")
+        self.assertEqual([m.style for m in marks], ["muted"] * 3 + ["ready", "warning"])
 
     def test_retry_shows_open_count_and_red_crosses_only_on_stopped_roles(self):
         row = dict(self.row(1, "retry"), created_at=None, author=dict(id=1, username="alice"))
         row["agent"].update(started_at=None, attempts=4, failed=4, last_error="cyber_policy",
                             open=8, roles=[dict(role=r, complete=False, running=False,
-                                                interrupted=True) for r in ("threads", "delta")])
+                                                interrupted=True) for r in ("threads", "series")])
         self.assertEqual(mr_table.review_label(row["agent"]).style, "warning")
         marks = list(mr_table.role_marks(row["agent"]))
         self.assertEqual([m.style for m in marks[-2:]], ["blocked", "blocked"])
@@ -640,21 +640,21 @@ class StatusOrderTest(unittest.TestCase):
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
         rendered = " ".join(result.get().split())
-        self.assertIn("MR Status Code Tests Kernel Series Delta Threads Open Failed/Done "
+        self.assertIn("MR Status Code Tests Kernel Series Threads Open Failed/Done "
                       "Age Last error", rendered)
-        self.assertIn("!1 ↻ Retry — — — — ✗ ✗ 8 4/1 — cyber_policy", rendered)
+        self.assertIn("!1 ↻ Retry — — — ✗ ✗ 8 4/1 — cyber_policy", rendered)
 
     def test_partial_review_has_a_distinct_style_and_separate_open_count(self):
         row = dict(self.row(1, "partial"), created_at=None, author=dict(id=1, username="alice"))
         row["agent"].update(started_at=None, attempts=1, failed=0, last_error=None,
-                            open=1, roles=[dict(role="delta", complete=True, partial=True)])
+                            open=1, roles=[dict(role="series", complete=True, partial=True)])
         self.assertEqual(mr_table.agent_cell(row["agent"], 100).render().plain, "! Partial ● 1")
         out = console()
         out.width = 160
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 ! Partial — — — — ! — 1 0/1", " ".join(result.get().split()))
+        self.assertIn("!1 ! Partial — — — ! — 1 0/1", " ".join(result.get().split()))
 
     def test_request_age_is_independent_of_phase_and_claim_times(self):
         now = 2000000
@@ -671,7 +671,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 200
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
-        self.assertIn("!1 ↻ Running Series 3m — — — — — — 0 1/1 12d cyber_policy",
+        self.assertIn("!1 ↻ Running Series 3m — — — — — 0 1/1 12d cyber_policy",
                       " ".join(result.get().split()))
         row["version"]["base"] = "base"
         row.update(history=[])
@@ -774,7 +774,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 180
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=1021, projects=groups, last_round=None))
-        self.assertIn("!483 ◷ Waiting Autofix — — — — — — 1 3/1 — cyber_policy",
+        self.assertIn("!483 ◷ Waiting Autofix — — — — — 1 3/1 — cyber_policy",
                       " ".join(result.get().split()))
 
     def test_autofix_waits_show_the_native_parent_and_keep_the_worker_link(self):
