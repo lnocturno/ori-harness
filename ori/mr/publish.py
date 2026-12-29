@@ -17,6 +17,7 @@ from ori.mr.fix import Author
 from ori.mr.forge.bind import open_forge
 from ori.mr.forge.origin import publication_origin
 from ori.mr.model import PublicationForge
+from ori.project import selection
 from ori.report.verify import check_report
 from ori.snapshot.history import changed_gitlinks, require_module_history, require_source_history
 from ori.snapshot.worktree import resolve_commit
@@ -347,7 +348,9 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
 def run(args):
     """Keep the plan locked through publication or readback of its recorded attempt."""
     try:
-        project, api = open_forge(args.repository or Path.cwd(), "publish")
+        if args.command == "prepare" and args.project is not None and args.source is None:
+            raise CheckError("specify --source BRANCH with --project")
+        project, api = open_forge(selection.checkout(args), "publish")
         if args.command == "prepare":
             target = args.target if args.target is not None else project.base_branch
             plan = prepare(api, args.source, target, args.head)

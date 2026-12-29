@@ -189,7 +189,7 @@ class FixPublicationTest(PublicationFixture):
     def test_prepared_ref_preserves_a_concurrent_writer(self):
         db, member = self.scheduled()
         ref = member["prepared_ref"]
-        args = SimpleNamespace(iid=1, repository=self.repo, result="prepared",
+        args = SimpleNamespace(iid=1, repo=self.repo, project=None, result="prepared",
                                head=self.plan["head"], reason="parent pending")
         git(self.repo, "update-ref", ref, self.old, "")
         with self.assertRaises(CheckBlocked):
@@ -374,7 +374,7 @@ class PublicationTest(PublicationFixture):
         def cli(*args, status="PASS"):
             with patch.object(sys, "stdout", io.StringIO()) as out:
                 code = ori_cli.main(["mr", "publish", *args,
-                                     "--repository", str(self.repo), "--json"])
+                                     "--repo", str(self.repo), "--json"])
             result = json.loads(out.getvalue())
             self.assertEqual(result["status"], status, result)
             self.assertEqual(code, 0 if status == "PASS" else 1)

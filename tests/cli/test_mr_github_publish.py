@@ -121,7 +121,7 @@ class Publication(unittest.TestCase):
 
     def cli(self, *args, status="PASS"):
         argv = ["mr", "publish", *map(str, args),
-                "--repository", str(self.repo / "driver"), "--json"]
+                "--repo", str(self.repo / "driver"), "--json"]
         with patch.object(sys, "stdout", io.StringIO()) as out:
             code = ori_cli.main(argv)
         result = json.loads(out.getvalue())
@@ -269,7 +269,7 @@ class GitHubPublicationTest(Publication):
 
     def test_prepare_prints_a_readable_summary_by_default(self):
         with patch.object(sys, "stdout", io.StringIO()) as out:
-            code = ori_cli.main(["mr", "publish", "prepare", "--repository", str(self.repo)])
+            code = ori_cli.main(["mr", "publish", "prepare", "--repo", str(self.repo)])
         self.assertEqual(code, 0, out.getvalue())
         lines = out.getvalue().splitlines()
         self.assertEqual(lines[0], "PASS")

@@ -1,9 +1,9 @@
 """One scheduling turn per invocation. Desktop owns chat creation and archival."""
 
 import json
-from pathlib import Path
 
 from ori.common.cli import command
+from ori.project import selection
 
 from . import author, jobs, plan, report, store, tick
 
@@ -45,7 +45,7 @@ def add_commands(group):
     result.add_argument("result", choices=("no_changes", "prepared", "interrupted"))
     result.add_argument("--reason", required=True)
     result.add_argument("--head", help="full commit ID to save under the assigned prepared ref")
-    result.add_argument("--repository", type=Path, default=Path.cwd())
+    selection.arguments(result)
     finish = command(actions, "finish", "report an interrupted assignment", run)
     for parser in (bind, start, finish):
         parser.add_argument("id", type=int)

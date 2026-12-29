@@ -8,6 +8,7 @@ from ori.common.task_tree import require
 from ori.mr import state
 from ori.mr.forge import bind
 from ori.mr.observations import assess_requests, compact
+from ori.project import selection
 from ori.snapshot.worktree import resolve_commit
 
 from . import plan
@@ -145,7 +146,7 @@ def result(db, args):
     """Record a local outcome. Only the publisher can mark a member published."""
     from ori.mr.fix import Author
 
-    project, api = bind.open_forge(args.repository, "review")
+    project, api = bind.open_forge(selection.checkout(args), "review")
     work = current(db, api.scope, args.iid)
     if args.result in ("prepared", "no_changes"):
         with state.reader() as source:
