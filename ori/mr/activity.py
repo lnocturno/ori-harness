@@ -14,12 +14,12 @@ from ori.mr.review.tasks import ROLES
 
 
 @contextmanager
-def reader():
+def reader(*, timeout=5.0):
     path = store.path()
     if not path.exists():
         yield None
         return
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=timeout)) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         yield db

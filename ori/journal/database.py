@@ -178,7 +178,7 @@ def ensure(db, project, *, create=False):
 
 
 @contextmanager
-def session(project, *, write=False, create=False):
+def session(project, *, write=False, create=False, timeout=30):
     """Open one project journal. The caller owns transaction boundaries between forge calls."""
     file = path(project)
     for part in (file, file.parent, file.parents[1], file.parents[2]):
@@ -192,7 +192,7 @@ def session(project, *, write=False, create=False):
         return
     mode = "rwc" if create else "rw" if write else "ro"
     uri = file.as_uri() + "?mode=" + mode
-    with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
+    with closing(sqlite3.connect(uri, uri=True, timeout=timeout)) as db:
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA recursive_triggers = ON")
         if not write:
@@ -210,9 +210,9 @@ def session(project, *, write=False, create=False):
 
 
 @contextmanager
-def connect(project, *, write=False, create=False):
+def connect(project, *, write=False, create=False, timeout=30):
     """Keep one consistent snapshot for the operation."""
-    with session(project, write=write, create=create) as db:
+    with session(project, write=write, create=create, timeout=timeout) as db:
         if db is None:
             yield None
             return

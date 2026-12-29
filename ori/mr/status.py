@@ -4,6 +4,7 @@ import json
 import sqlite3
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 
@@ -279,24 +280,63 @@ def review_order(row):
     return author(row).casefold(), created is None, created, row["iid"]
 
 
-def fill(group, state, data, entry, project, args, links, ledger=None, *, stopped=None, active=()):
+@dataclass(frozen=True)
+class View:
+    reviews: bool
+    iid: int | None = None
+    history: bool = False
+    chat_refs: bool = False
+
+    def requests(self, data):
+        if self.reviews:
+            return [r for r in data["requests"] if not r["draft"]]
+        return [r for r in data["requests"] if r["author"]["id"] == data["user_id"]]
+
+
+def busy(error):
+    code = getattr(error, "sqlite_errorcode", 0) & 0xff
+    return code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
+def inventory_only(view, results):
+    """Offer the observed list without guessing review, CI or author work from it."""
+    projects = []
+    for name, result, error in results:
+        group = dict(name=name, merge_requests=[], inventory_error=error,
+                     errors=[error] if error else [])
+        projects.append(group)
+        if not result:
+            continue
+        _, binding, data = result
+        user = data["user_id"]
+        group.update(forge=binding.forge, account=user, **inventory.age(data))
+        for item in view.requests(data):
+            if view.iid and item["iid"] != view.iid:
+                continue
+            row = {k: item[k] for k in ("iid", "reference", "title", "author", "web_url", "draft")}
+            row.update(mine=item["author"]["id"] == user, version=item.get("version"),
+                       created_at=timestamp(item.get("created_at")))
+            group["merge_requests"].append(row)
+    return dict(status="INCOMPLETE", inventory_only=True, projects=projects,
+                reviews=view.reviews, observed_at=int(time.time()))
+
+
+def fill(group, state, data, entry, project, view, links, ledger=None, *, stopped=None, active=()):
     rows = []
     clocks = activity.wait_clocks(ledger, project.name)
-    user = data["user_id"]
+    visible = view.requests(data)
     waiting, history = activity.project(ledger, project.name, state, "review", stopped)
-    if not args.reviews:
-        data = dict(data, requests=[r for r in data["requests"] if r["author"]["id"] == user])
+    if not view.reviews:
+        data = dict(data, requests=visible)
     reviews, groups, _ = plan.candidates(project.name, entry, project, data, state,
                                          ledger=ledger, errors=group["errors"])
     workflow = list(queue.workflow(ledger, reviews, groups, active=active))
     review_jobs = {w.job.iid: w for w in workflow if w.job.kind == "review"}
-    if not args.reviews:
+    if not view.reviews:
         planned = {iid: w for w in workflow if w.job.kind == "autofix" for iid, *_ in w.job.targets}
     fixes, attempts_by_member = activity.project(ledger, project.name, state, "autofix",
                                                 stopped)
-    for item in data["requests"]:
-        if args.reviews and item["draft"]:
-            continue
+    for item in visible:
         ref = item["reference"]
         for key in ("warning", "error"):
             if key in item:
@@ -310,8 +350,8 @@ def fill(group, state, data, entry, project, args, links, ledger=None, *, stoppe
                         published=published)
         activity.apply_wait_clock(clocks, review_jobs.get(iid), iid, row["review"])
         row["created_at"] = timestamp(item.get("created_at"))
-        if args.reviews:
-            if args.iid:
+        if view.reviews:
+            if view.history:
                 row["history"] = history[iid]
                 row["head_changes"] = activity.head_changes(history[iid])
             rows.append(row)
@@ -320,76 +360,91 @@ def fill(group, state, data, entry, project, args, links, ledger=None, *, stoppe
                    synthetic_ci=None if published else item.get("synthetic_ci"))
         chat = links.get(iid)
         row["chat_url"] = chat.url if chat else None
-        if not args.json:
+        if view.chat_refs:
             row["chat"] = chat
         row["autofix"] = activity.autofix(row, fixes, attempts_by_member, planned.get(iid))
         selected = (state.scope, iid) in entry.autofix_requests
         row["autofix"].update(selected=selected, enabled=selected and entry.autofix)
         activity.apply_wait_clock(clocks, planned.get(iid), iid, row["autofix"])
-        if args.iid:
+        if view.history:
             row["history"] = attempts_by_member[iid]
         rows.append(row)
-    if args.reviews:
+    if view.reviews:
         rows.sort(key=review_order)
     else:
         refresh = not plan.polls(entry) and group["stale"]
         group["refresh_required"] = refresh
         rows = stacks.stack(rows, order=partial(order_requests, refresh=refresh))
-    if args.iid:
-        rows = [r for r in rows if r["iid"] == args.iid]
+    if view.iid:
+        rows = [r for r in rows if r["iid"] == view.iid]
         if not rows and not group["errors"]:
-            group["errors"].append(f"{args.iid} is not in this open request view")
+            group["errors"].append(f"{view.iid} is not in this open request view")
     group["merge_requests"] = rows
 
 
-def status(args):
-    if args.iid is not None and (not args.project or args.iid < 1):
+def query(view, *, project=None, watch=False, refresh=False, allow_inventory_only=False):
+    """Read one status snapshot. Watching without refresh stays entirely local."""
+    if view.iid is not None and (not project or view.iid < 1):
         raise CheckError("a positive request number requires --project NAME")
-    entries = inventory.registered(args.project)
-    if args.reviews:
+    entries = inventory.registered(project)
+    if view.reviews:
         entries = {name: entry for name, entry in entries.items() if entry.reviews}
-        if args.project and not entries:
-            raise CheckError(f"{args.project} is not monitored")
-    results = list(inventory.collect(entries, refresh=args.refresh, required=bool(args.project),
-                                     queue=args.reviews, local=args.watch and not args.refresh))
+        if project and not entries:
+            raise CheckError(f"{project} is not monitored")
+    results = list(inventory.collect(entries, refresh=refresh, required=bool(project),
+                                     queue=view.reviews, local=watch and not refresh))
     groups = []
+    # A browser can retry locally while displaying the inventory it already loaded.
+    options = {"timeout": 0.15} if allow_inventory_only else {}
     try:
-        with activity.reader() as ledger:
+        with activity.reader(**options) as ledger:
             active_workers, stopped, authors = activity.reservations(ledger)
-            if args.reviews:
+            if view.reviews:
                 latest = activity.last_round(ledger)
             for name, result, error in results:
                 entry = entries[name]
                 group = dict(name=name, review=entry.review, autofix=entry.autofix,
                              merge_requests=[],
                              errors=[error] if error else [])
+                if allow_inventory_only:
+                    # fill() can append request-specific diagnostics to errors.
+                    group["inventory_error"] = error
                 groups.append(group)
                 if result:
-                    _, project, data = result
-                    group.update(forge=project.forge, account=data["user_id"],
-                                 kernel_review=project.kernel_review,
-                                 report_language=project.chat_language,
-                                 review_language=project.review_language, **inventory.age(data))
+                    _, binding, data = result
+                    group.update(forge=binding.forge, account=data["user_id"],
+                                 kernel_review=binding.kernel_review,
+                                 report_language=binding.chat_language,
+                                 review_language=binding.review_language, **inventory.age(data))
                     try:
-                        with mr_journal.reader(name) as db:
+                        with mr_journal.reader(name, **options) as db:
                             state = mr_journal.ReviewJournal(db, data["scope"])
-                            links = {} if args.reviews else chats.links(db, state.scope)
-                            fill(group, state, data, entry, project, args, links, ledger,
+                            links = {} if view.reviews else chats.links(db, state.scope)
+                            fill(group, state, data, entry, binding, view, links, ledger,
                                  stopped=stopped, active=authors[state.scope])
                     except (CheckError, sqlite3.Error, OSError, json.JSONDecodeError) as exc:
+                        if allow_inventory_only and busy(exc):
+                            return inventory_only(view, results)
                         group["errors"].append(f"cannot read project journal: {exc}")
     except sqlite3.Error as error:
+        if allow_inventory_only and busy(error):
+            return inventory_only(view, results)
         raise CheckBlocked(f"cannot read MR state: {error}") from error
     incomplete = any(group["errors"] for group in groups)
     result = dict(status="INCOMPLETE" if incomplete else "PASS", projects=groups,
-                  reviews=args.reviews, watch=args.watch, detail=args.iid,
+                  reviews=view.reviews, watch=watch, detail=view.iid,
                   observed_at=int(time.time()))
-    if args.reviews:
+    if view.reviews:
         finished = [jobs.stopped_at(turns) for _, turns in stopped.values()]
         result.update(last_round=latest, active_workers=active_workers,
                       finished_workers=len(finished), limits=queue.limits(),
                       oldest_finished_at=min(finished, default=None))
     return result
+
+
+def status(args):
+    view = View(args.reviews, args.iid, history=args.iid is not None, chat_refs=not args.json)
+    return query(view, project=args.project, watch=args.watch, refresh=args.refresh)
 
 
 def show(args):

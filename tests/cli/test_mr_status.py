@@ -377,8 +377,8 @@ class PersonalStatusTest(unittest.TestCase):
                 for item in (parent, child)
             ])
             group = dict(errors=[])
-            args = ori_cli.parse_args(["mr", "status", "--json"])
-            mr_status.fill(group, self.monitor.state, data, self.entry, fixture("app"), args, {})
+            view = mr_status.View(reviews=False)
+            mr_status.fill(group, self.monitor.state, data, self.entry, fixture("app"), view, {})
             return group["merge_requests"]
 
         self.assertEqual(rows()[0]["rebase"]["state"], "current")
