@@ -364,9 +364,10 @@ include = ["tools/cli-*"]
         error = self.ori("project", "bind", self.directory, status=2)
         self.assertIn("publish.md", error["errors"][0])
         (self.directory / "publish.md").touch()
+        error = self.ori("project", "bind", self.directory, status=2)
+        self.assertIn("review.md", error["errors"][0])
+        (self.directory / "review.md").write_text("Review the sample application.")
         self.ori("project", "bind", self.directory)
-        self.assertNotIn("guide", self.ori("project", "show", "--require", "review"))
-        (self.directory / "review.md").touch()
         for capability in ("publish", "review"):
             result = self.ori("project", "show", "--require", capability)
             self.assertEqual(result["guide"], str(self.directory / f"{capability}.md"))

@@ -262,7 +262,7 @@ review_existing = false
             self.assertEqual(result["project"], f"team/{name}")
             self.assertEqual(result["repository"], str(self.home / name))
             self.assertEqual(result["iid"], iid)
-            self.assertEqual("guide" in result, name == "app")
+            self.assertTrue(result["guide"].endswith(f"/fixtures/{name}/review.md"))
             self.assertEqual(result["review_plan"]["worker"], "only")
             released = self.cli("release", str(iid), result["token"],
                                 "--repository", result["repository"])
