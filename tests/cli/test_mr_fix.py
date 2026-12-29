@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import ori.mr.state as mr_journal
 from ori import cli as ori_cli
+from ori.journal import database, query
 from ori.journal import store as journal
 from ori.mr.fix import Author
 from ori.mr.forge import bind
@@ -52,7 +53,7 @@ class AuthorTest(unittest.TestCase):
     def save(self, *, base="main", **changes):
         mr = dict(mr=self.url, thread="one", head="b")
         issue = dict(path="driver.c", title="Lost update", description="Race at entry.")
-        return journal.add(journal.directory(), "driver", base, issue, "normal",
+        return journal.add("driver", base, issue, "normal",
                            "Reproduces on main.", mr={**mr, **changes})["id"]
 
     def test_inventory_does_not_claim_or_expose_human_feedback(self):
@@ -75,7 +76,7 @@ class AuthorTest(unittest.TestCase):
         self.assertEqual(result["language"], "en")
         self.assertEqual(list(self.db.iterdump()), before)
         self.assertFalse(self.author.state.lock_dir.exists())
-        self.assertFalse(journal.directory().exists())
+        self.assertFalse(database.path("driver").exists())
         for tid in ("mixed", "unknown", "human", "manual", "done"):
             self.cli("decline", tid, "--snapshot", self.snapshot(), status="FAIL")
 
@@ -127,7 +128,11 @@ class AuthorTest(unittest.TestCase):
         self.cli("defer", *args, status="FAIL")
         self.pin.return_value = {"base": "main"}
         for action in ("rejected", "close"):
-            journal.decide(journal.directory(), identity, action, "No longer relevant.")
+            with database.connect("driver", write=True) as db:
+                if action == "close":
+                    journal.transition(db, identity, action, "No longer relevant.")
+                else:
+                    journal.assess(db, "O-1", action, "No longer relevant.")
             self.cli("defer", *args, status="FAIL")
         self.assertEqual(len(self.notes), 1)
 
@@ -140,8 +145,8 @@ class AuthorTest(unittest.TestCase):
         self.assertEqual(self.save(base="advanced"), identity)
         self.assertEqual(self.save(base="advanced"), identity)
         self.assertTrue(self.cli("defer", *args)["resolved"])
-        item, = journal.select(journal.directory(), [identity])
-        self.assertEqual([n["base"] for n in item["notes"] if n["action"] == "found"],
+        item, = query.select([identity], project="driver")
+        self.assertEqual([n["base"] for n in item["observations"]],
                          ["main", "advanced"])
 
     def test_interrupted_defer_across_push_reuses_reply_only_after_recheck(self):
@@ -172,7 +177,7 @@ class AuthorTest(unittest.TestCase):
         self.assertTrue(result["resolved"])
         self.assertEqual(len(self.notes), 2)
         self.assertFalse(self.cli("threads")["threads"])
-        self.assertEqual(journal.select(journal.directory(), [identity])[0]["status"], "open")
+        self.assertEqual(query.select([identity], project="driver")[0]["status"], "open")
 
     def test_human_reply_before_resolution_stops_deferral(self):
         args = ("one", "--snapshot", self.snapshot(), "--finding", self.save())

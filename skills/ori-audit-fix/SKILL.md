@@ -9,7 +9,7 @@ Use `ori audit fix run` for accepted open findings in the current project.
 By default select high and normal priorities plus explicitly named IDs.
 Use `--priority high|normal|low` for a single level or `--priority all`
 to include all three levels.
-Narrow by paths, `--project NAME`, `--run AUDIT_ID` or global finding IDs.
+Narrow by paths, `--project NAME`, `--run AUDIT_ID` or qualified IDs like `sample:F-42`.
 Use `--all` only for an explicit cross-project request. Preview with `plan`.
 Include accepted findings from any source. Explain ineligible findings.
 Keep [audit assessment](../ori-audit-triage/SKILL.md) and direct decisions
