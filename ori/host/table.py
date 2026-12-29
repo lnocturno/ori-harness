@@ -3,11 +3,12 @@
 import time
 from collections import Counter, defaultdict
 from contextlib import contextmanager
+from pathlib import Path
 
 from rich.console import Group
 from rich.live import Live
 
-from ori.ui.console import console, context, text
+from ori.ui.console import console, context, link, text
 from ori.ui.status import mark, outcome
 from ori.ui.table import grid
 
@@ -121,15 +122,21 @@ def status_frame(frame, width):
         headers = ("Project", "Run", "Stage", "Jobs", "CPU now", "Avg", "GiB", "Elapsed")
         blocks.extend(["", grid(headers, stages, right=(3, 4, 5, 6, 7), width=width)])
     if frame["recent"]:
-        rows = []
-        for row in frame["recent"]:
-            end = time.strftime("%m-%d %H:%M:%S", time.localtime(row["finished_at"]))
-            rows.append((end, row["target"], row["project"], row["scope"], row["snapshot"][:8],
-                         outcome(row["state"]), duration(row["seconds"])))
-        headers = ("Finished", "Target", "Project", "Kind", "Snapshot", "Result", "Elapsed")
-        blocks.extend(["", text("Recent local reports", "heading"),
-                       grid(headers, rows, right=(6,), width=width)])
+        blocks.extend(["", text("Recent local reports · ori host stats --runs", "heading"),
+                       run_table(frame["recent"], width)])
     return Group(*blocks)
+
+
+def run_table(items, width):
+    rows = []
+    for row in items:
+        end = time.strftime("%m-%d %H:%M", time.localtime(row["finished_at"]))
+        snapshot = link(text(row["snapshot"][:8], "link"), Path(row["report"]).as_uri())
+        rows.append((end, row["project"], row["scope"], snapshot, row["target"],
+                     outcome(row["state"]), duration(row["seconds"]),
+                     ", ".join(row["failed_stages"])))
+    headers = ("Finished", "Project", "Kind", "Snapshot", "Target", "Result", "Elapsed", "Failed")
+    return grid(headers, rows, right=(6,), width=width)
 
 
 def display_status(frame):
@@ -211,9 +218,16 @@ def display_stats(result, hourly, stages):
     since = time.strftime("%Y-%m-%d %H:%M", time.localtime(result["since"]))
     out = console()
     context(out, ("Since", since), ("Project", result["project"]), ("Runs", str(result["count"])),
-            ("Run times", "mm:ss"), ("Percentiles", "PASS only"))
+            ("Run times", "mm:ss"), ("Percentiles", None if "runs" in result else "PASS only"))
     if result["skipped"]:
         out.print(text(f"Invalid or unsupported telemetry skipped: {result['skipped']}", "warning"))
+    if "runs" in result:
+        if result["runs"]:
+            out.print(run_table(result["runs"], out.width))
+        else:
+            out.print(text("No matching local reports.", "muted"))
+        return
+    out.print(text("Local reports · ori host stats --runs", "muted"))
     if not result["hosts"]:
         out.print(text("No matching telemetry. A fresh check or scan records new runs.", "muted"))
     for host in result["hosts"]:

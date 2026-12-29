@@ -1,43 +1,46 @@
 """Discover completed local telemetry for both the monitor and offline statistics."""
 
-import math
 from functools import lru_cache
+from heapq import nlargest
 
 from ori.check import telemetry
-from ori.check.history import report_root
+from ori.check.history import report_runs
 
 
 def folders():
     for osak in (False, True):
-        yield from report_root(osak).glob(f"*/*/????????-??????-*/{telemetry.FILENAME}")
+        for _, run in report_runs(osak):
+            path = run / telemetry.FILENAME
+            if path.is_file() and not path.is_symlink():
+                yield path
+
+
+def summary(data, path):
+    row = {k: data[k] for k in ("project", "scope", "snapshot", "target", "state")}
+    seconds = data["seconds"]
+    end = data["started_at"] + seconds
+    failed = [s["name"] for s in data["stages"] if s["state"] == "FAIL"]
+    if (not all(isinstance(s, str) and s for s in (*row.values(), *failed))
+            or row["state"] not in ("PASS", "FAIL", "INCOMPLETE")
+            or not 0 <= seconds <= end < 253402300800):
+        raise ValueError("invalid run metadata")
+    return dict(**row, seconds=seconds, finished_at=end, failed_stages=failed,
+                report=str(path.parent.absolute()))
 
 
 @lru_cache(maxsize=2048)
 def completed(path, modified_ns):
     """Reuse only compact metadata between frames, invalidated on report changes."""
-    data = telemetry.read(path)
-    row = {k: data[k] for k in ("project", "scope", "snapshot", "target", "state")}
-    seconds = float(data["seconds"])
-    if not all(isinstance(s, str) for s in row.values()) or not math.isfinite(seconds):
-        return None
-    return dict(**row, seconds=seconds, finished_at=modified_ns / 1e9)
+    return summary(telemetry.read(path), path)
 
 
 def recent(targets, limit=3):
-    reports = []
+    rows = []
     for path in folders():
         try:
-            reports.append((path.stat().st_mtime_ns, path))
-        except OSError:
-            continue
-    rows = []
-    for modified, path in sorted(reports, reverse=True):
-        try:
-            row = completed(path, modified)
+            row = completed(path, path.stat().st_mtime_ns)
         except (KeyError, OSError, TypeError, ValueError, OverflowError):
             continue
-        if row and row["target"] in targets:
+        if row["target"] in targets:
             rows.append(row)
-            if len(rows) == limit:
-                break
-    return rows
+    return nlargest(limit, rows, key=lambda row: row["finished_at"])

@@ -11,7 +11,7 @@ from statistics import mean, median
 from ori.check import telemetry
 from ori.common.git import CheckError
 
-from .history import folders
+from .history import folders, summary
 
 
 def window(value):
@@ -240,6 +240,9 @@ def host_stats(target, rows):
 
 
 def stats(args):
+    if args.runs and (args.hourly or args.stages):
+        raise CheckError("--runs cannot be combined with --hourly or --stages")
+    runs = []
     if not args.json:
         args.display = partial(args.display, hourly=args.hourly, stages=args.stages)
     now = time.time()
@@ -255,15 +258,26 @@ def stats(args):
                 continue
             if started < since and started + number(record["seconds"]) <= since:
                 continue
+            matches = started >= since and args.project in (None, record["project"])
+            if args.runs:
+                if matches:
+                    item = summary(record, path)
+                    if args.runs == "all" or item["state"] == "FAIL":
+                        runs.append(item)
+                continue
             row = run(record, path)
             target = record["target"]
-            row["selected"] = started >= since and args.project in (None, record["project"])
+            row["selected"] = matches
             if row["selected"]:
                 selected.add(target)
                 count += 1
             hosts[target].append(row)
         except (AttributeError, KeyError, TypeError, ValueError, ArithmeticError, OSError):
             skipped += 1
+    if args.runs:
+        runs.sort(key=lambda row: row["finished_at"], reverse=True)
+        return dict(status="INCOMPLETE" if skipped else "PASS", since=since, until=now,
+                    project=args.project, count=len(runs), skipped=skipped, runs=runs)
     results = [host_stats(k, hosts[k]) for k in sorted(selected)]
     incomplete = skipped or any(r["damaged_samples"] for r in results)
     return dict(status="INCOMPLETE" if incomplete else "PASS", since=since, until=now,

@@ -34,6 +34,27 @@ def report_root(osak):
     return state / ("ori-osak" if osak else "ori-check")
 
 
+def report_runs(osak, project=None):
+    """Enumerate default report locations, including interrupted runs."""
+    root = report_root(osak).absolute()
+    if not root.is_dir() or root.is_symlink():
+        return
+    for folder in root.iterdir():
+        if project is not None and folder.name != project:
+            continue
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        for revision in folder.iterdir():
+            if not re.fullmatch("[a-f0-9]{40,64}", revision.name):
+                continue
+            if revision.is_symlink() or not revision.is_dir():
+                continue
+            for run in revision.iterdir():
+                if (re.fullmatch("[0-9]{8}-[0-9]{6}-.+", run.name)
+                        and not run.is_symlink() and run.is_dir()):
+                    yield folder.name, run
+
+
 def report_directory(project, head):
     return report_root(project.osak_only) / project.name / head
 
