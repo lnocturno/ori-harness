@@ -18,6 +18,7 @@ from ori.check.rewrites import directory, record_rewrite
 from ori.cli import execute, parse_args
 from ori.osak import analyzers
 from ori.project import registry
+from ori.report.verify import check_report
 from tests.check.check_fixtures import KIT, fixture, read_export, read_response
 from tests.check.driver_reports import DriverReports, write_guest
 from tests.check.test_source import init
@@ -26,7 +27,8 @@ from tests.check.test_source import init
 class CheckHistory(unittest.TestCase):
     def setUp(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(tmp / "state")))
+        self.enterContext(patch.dict(os.environ, XDG_CONFIG_HOME=str(tmp / "config"),
+                                     XDG_STATE_HOME=str(tmp / "state")))
         self.enterContext(patch.object(analyzers.kit_reports, "verified", read_response))
         self.enterContext(patch("integrations.osa_k.compilation.verified", read_export))
         self.project = fixture("driver")
@@ -316,6 +318,70 @@ class CheckHistory(unittest.TestCase):
         git(self.repo, "branch", "-f", self.project.base_branch, base)
         record_rewrite(self.repo, base, previous, final, tree)
         return final
+
+    def test_project_reports_are_shared_across_worktrees_and_custom_output_is_explicit(self):
+        base = self.reports.base
+        project = Path(os.environ["XDG_STATE_HOME"]) / "ori/projects/driver"
+        self.assertEqual(report_directory(self.project, self.head), project / "check" / self.head)
+        self.assertEqual(report_directory(self.project.for_osak(), self.head),
+                         project / "osak" / self.head)
+        custom = self.save()
+        self.saved(0, custom)
+        result = check_report(self.repo, custom, self.head, None, base=base, for_publication=True)
+        self.assertEqual(result["report"], str(custom))
+        self.assertFalse(project.parent.parent.exists())
+
+        self.reports.root = project / "check" / self.head
+        self.reports.root.mkdir(parents=True)
+        report = self.save()
+        linked = self.repo.parent / "linked"
+        git(self.repo, "worktree", "add", "-q", "--detach", linked)
+        result = check_report(linked, None, self.head, None, base=base)
+        self.assertEqual(result["report"], str(report))
+        self.assertFalse(registry.state_file().exists())
+
+    def test_managed_output_claims_history_without_registering_a_checkout(self):
+        git(self.repo, "remote", "add", "origin", "git@github.com:org/driver.git")
+        args = self.options()
+        args.output = None
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(local(args), 0)
+        self.remote_run.assert_called_once()
+        self.assertNotIn("driver", registry.load().projects)
+        git(self.repo, "remote", "set-url", "origin", "git@github.com:other/driver.git")
+        with self.assertRaisesRegex(ValueError, "another repository"):
+            registry.register("driver", self.repo, "main")
+        with self.assertRaisesRegex(ValueError, "another repository"):
+            self.invoke("--output", str(report_directory(self.project, self.head)))
+        self.remote_run.assert_not_called()
+        self.fresh()
+        external = self.save()
+        self.saved(0, external)
+        self.saved(0, self.save())
+        result = check_report(self.repo, external, self.head, None, base=self.reports.base)
+        self.assertEqual(result["report"], str(external))
+
+    def test_owner_follows_pinned_history_then_registered_origin(self):
+        from ori.project import sources
+
+        git(self.repo, "branch", "stable", self.head)
+        git(self.repo, "switch", "--orphan", "independent")
+        git(self.repo, "commit", "--allow-empty", "-qm", "independent")
+        registry.register("driver", self.repo, "stable")
+        repos = sources.registry()
+        self.assertEqual(sources.pin(repos, "driver")["base"], self.head)
+        with self.assertRaisesRegex(ValueError, "another repository"):
+            sources.pin(repos, "driver", "independent")
+        git(self.repo, "switch", "stable")
+        report = self.save()
+        git(self.repo, "remote", "add", "origin", "git@github.com:org/driver.git")
+        result = check_report(self.repo, report, self.head, None, base=self.reports.base)
+        self.assertEqual(result["report"], str(report))
+        registry.unbind("driver", self.repo)
+        registry.register("driver", self.repo, "stable")
+        git(self.repo, "remote", "set-url", "origin", "git@github.com:other/driver.git")
+        with self.assertRaisesRegex(ValueError, "another repository"):
+            registry.verify_owner("driver", self.repo)
 
     def test_rewrite_reuses_original_evidence_from_the_checked_sha_directory(self):
         self.reports.root = report_directory(self.project, self.head)
