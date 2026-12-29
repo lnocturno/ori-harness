@@ -116,13 +116,12 @@ Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 | Path | Contents |
 | --- | --- |
 | `ori/registry.sqlite3` | Project identities, primary checkouts and branches |
-| `ori/mr-chats.sqlite3` | One development chat (provider and thread ID) per forge account, repository and request number |
 | `ori/delegate/ID/` | Original request, prompt, attempt records, workspace, answers and possible patch |
-| `ori/projects/PROJECT/journal.sqlite3` | Observations, assessments, findings, discussions, runs, assignments and attempts |
+| `ori/projects/PROJECT/journal.sqlite3` | Observations, assessments, findings, runs, assignments, attempts, MR claims, checkpoints, discussions, publication evidence and development chat links |
 | `ori/projects/PROJECT/runs/KIND/ID/` | Audit, assessment and repair plans, reports and unfinished workspaces |
-| `ori/reviews.sqlite3` | Review plans, checkpoints and publication receipts |
+| `ori/mr-locks/` | Per-request locks for review and author updates |
 | `ori/dispatcher.sqlite3` | Dispatcher tasks and their outcomes |
-| `ori/review-tasks/` | Private reviewer snapshots, grants and staged observations |
+| `ori/projects/PROJECT/review-tasks/` | Private reviewer snapshots, grants and staged observations |
 | `ori/projects/PROJECT/check/SHA/` | Project check reports, logs and possible source packs for recovery |
 | `ori/projects/PROJECT/osak/SHA/` | Analyzer reports and invocation archives |
 
@@ -137,6 +136,6 @@ them. A short error, the checked SHA and the failed stage often suffice.
 
 Before moving or removing state, finish active jobs, reconcile outstanding
 publications and preserve any needed evidence. Keep journal directories
-together, including SQLite side files. Losing the review journal also loses
+together, including SQLite side files. Losing a project journal also loses
 the local record of earlier posts. [Removing installed links](INSTALLATION.md#remove-the-installation)
 leaves this data in place.
