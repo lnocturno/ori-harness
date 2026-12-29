@@ -3,6 +3,7 @@
 import os
 import shutil
 import sys
+from pathlib import Path
 
 from rich.console import Console
 from rich.style import Style
@@ -35,6 +36,13 @@ def link(label, url):
 def text(value, style=""):
     """Never interpret values from a remote host as markup or terminal commands."""
     return Text(clean(value), style=style, overflow="fold")
+
+
+def path(value):
+    location = Path(value).absolute()
+    home = Path.home()
+    label = "~" / location.relative_to(home) if location.is_relative_to(home) else location
+    return link(text(label, "link"), location.as_uri())
 
 
 def context(out, *fields):

@@ -76,3 +76,18 @@ def grid(headers, rows, *, right=(), width=None, sections=()):
             view.add_section()
         view.add_row(*row)
     return view
+
+
+def grouped(headers, groups, *, width):
+    """Size all groups together, including headings and indented row labels."""
+    rows, breaks = [], []
+    for heading, items in groups.items():
+        if not items:
+            continue
+        if rows:
+            breaks.append(len(rows))
+        rows.append((text(heading, "heading"), *([""] * (len(headers) - 1))))
+        for label, *values in items:
+            cell = label if isinstance(label, Text) else text(label, "label")
+            rows.append((Text("  ") + cell, *values))
+    return grid(headers, rows, width=width, sections=breaks)

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from rich.table import Table
 
-from ori.ui.console import console, context, link, text
+from ori.ui.console import console, context, link, path, text
 from ori.ui.status import mark
 from ori.ui.table import Row, comparison, grid
 
@@ -118,13 +118,6 @@ def tracking(row):
     if ahead or behind:
         return text(f"ahead {ahead}" if ahead else f"behind {behind}", "warning")
     return text("synced", "ready")
-
-
-def path(value):
-    location = Path(value).absolute()
-    home = Path.home()
-    label = "~" / location.relative_to(home) if location.is_relative_to(home) else location
-    return link(text(label, "link"), location.as_uri())
 
 
 def section(out, heading, fields):
