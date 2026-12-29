@@ -265,6 +265,43 @@ class ReviewNoteTest(unittest.TestCase):
         self.assertIn("| Delta | ❌ Check interrupted |", final)
         self.assertTrue(final.endswith("— LLM Codex"))
 
+    def test_clean_delta_and_skipped_delta_use_distinct_outcomes(self):
+        delta = dict(coverage=dict(reviewed=["a", "b"]), models=["model-v1"])
+        threads = dict(thread_verdicts={"old": dict(status="fixed")})
+        passes = dict(required=["threads", "delta"], paths=["a", "b"], thread_ids=["old"],
+                      results=dict(threads=threads, delta=delta))
+
+        def render():
+            return MESSAGES.review_note(version(21), "old", passes=passes, published=0,
+                                        threads={"old": None})
+
+        note = render()
+        self.assertEqual(mr_passes.completeness(passes), "complete")
+        self.assertIn("✅ Все прежние треды ревьюера закрыты", note)
+        self.assertIn("✅ Новых замечаний нет", note)
+        self.assertNotIn("| Замечания |", note)
+        self.assertNotIn("файл", note)
+        self.assertTrue(note.endswith("— LLM Codex · `model-v1`"))
+        delta["coverage"] = dict(reviewed=["a"], skipped={"b": "private reason"})
+        note = render()
+        self.assertEqual(mr_passes.completeness(passes), "partial")
+        self.assertIn("🟠 Завершено частично", note)
+        self.assertIn("⚠️ Часть файлов пропущена", note)
+        self.assertIn("Автоповтора не будет", note)
+        self.assertNotIn("private reason", note)
+        self.assertNotIn("Новых замечаний нет", note)
+
+    def test_unverified_threads_use_the_latest_verdict_and_link_the_open_root(self):
+        passes = dict(required=["threads"], paths=[], thread_ids=["a"], results={
+            "threads": dict(thread_verdicts={"a": dict(status="unverified")}),
+        })
+        note = Messages("en").review_note(version(21), "old", passes=passes, published=0,
+                                          threads={"a": "root"})
+        self.assertIn("⚠️ [1 remaining](root) · 1 unverified", note)
+        self.assertIn("Verify the fixes manually", note)
+        passes["rechecked"] = {"a": "unchanged"}
+        self.assertEqual(mr_passes.completeness(passes), "complete")
+
     def test_empty_diff_with_markdown_in_target_keeps_two_columns(self):
         pinned = version(21, target="topic|a`b")
         passes = dict(paths=[], required=[], results={})

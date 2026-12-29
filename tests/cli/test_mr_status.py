@@ -586,6 +586,18 @@ class StatusOrderTest(unittest.TestCase):
                       "In state Runtime Last error", rendered)
         self.assertIn("!1 Retry — — — — ✗ ✗ 8 4 4 — — — cyber_policy", rendered)
 
+    def test_partial_review_has_a_distinct_style_and_separate_open_count(self):
+        row = dict(self.row(1, "partial"), created_at=None, author=dict(id=1, username="alice"))
+        row["agent"].update(started_at=None, attempts=1, failed=0, last_error=None,
+                            open=1, roles=[dict(role="delta", complete=True, partial=True)])
+        self.assertEqual(mr_table.labels(row, 100)[:2], ("Partial · 1 open", "partial"))
+        out = console()
+        out.width = 160
+        with out.capture() as result:
+            mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
+                                       last_round=None))
+        self.assertIn("!1 Partial — — — — ! — 1 1 0", " ".join(result.get().split()))
+
     def test_request_age_is_independent_of_phase_and_claim_times(self):
         now = 2000000
         row = dict(self.row(1, "series", since=now - 180), created_at=now - 12 * 86400,
@@ -673,6 +685,7 @@ class StatusOrderTest(unittest.TestCase):
         plain = render([group], width=80, now=7201, color=False, links=False)
         header, _, *lines = plain.splitlines()
         self.assertIn("↑ Yes", lines[0])
+        self.assertIn("◷ Pending 2h ● 2", lines[0])
         self.assertIn("└─1104", lines[4])
         self.assertLessEqual(len(header), 80)
         for line in lines[:5]:

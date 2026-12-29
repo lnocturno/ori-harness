@@ -293,6 +293,24 @@ class PartialReview(unittest.TestCase):
         self.record("code", "R-2")
         self.assertEqual(self.review.show(1, self.token)["ready_roles"], ["series"])
 
+    def test_interrupted_batch_recovers_one_note_after_all_threads(self):
+        for role in ("code", "tests"):
+            self.access[role].request("add", finding=dict(OBSERVATION, cause=role))
+            self.confirm(f"{role}-1", dict(finding=dict(priority="high", body=f"Check {role}.")))
+            receipt = publication.publish_ready(self.review, 1, self.token)
+            self.assertTrue(receipt["note_due"])
+            self.assertNotIn("status_note", receipt)
+        self.assertEqual([d["status"] for d in self.item["discussions"]], ["open", "open"])
+        self.review.release(1, self.token)
+        self.assertTrue(self.start()["publication_due"])
+        report = publication.publish_ready(self.review, 1, self.token)
+        first, second, note = self.item["discussions"]
+        self.assertEqual(report["status_note"], note["notes"][0]["id"])
+        for thread in (first, second):
+            self.assertIn(f"(mr/1#note_{thread['notes'][0]['id']})", note["notes"][0]["body"])
+        self.assertEqual(publication.publish_ready(self.review, 1, self.token), {})
+        self.assertFalse(self.review.show(1, self.token)["publication_due"])
+
     def test_lost_note_response_updates_only_the_existing_status(self):
         self.access["code"].request("add", finding=OBSERVATION)
         self.confirm()

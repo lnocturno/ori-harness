@@ -806,6 +806,9 @@ class DispatcherTest(unittest.TestCase):
         with self.codex:
             self.codex.execute("INSERT INTO threads (id,rollout_path) VALUES (?,?)",
                                (child, str(self.home / child)))
+        path = "/root/delta_123"
+        with self.codex:
+            self.codex.execute("UPDATE threads SET agent_path=? WHERE id=?", (path, child))
         self.event(child, "task_started")
         with (self.home / child).open("a") as out:
             print(json.dumps(dict(type="turn_context", payload=dict(turn_id=child, model="a"))),
@@ -813,8 +816,18 @@ class DispatcherTest(unittest.TestCase):
         self.event(child, "model_reroute", to_model="b")
         self.event(child, "task_complete")
         self.assertIsNone(runs.reviewer_model(child))
+        self.assertIsNone(runs.reviewer_model(path))
         with self.codex:
             self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?,?)", (THREAD, child))
+        self.assertEqual(runs.reviewer_model(child), "b")
+        self.assertEqual(runs.reviewer_model(path), "b")
+        with self.codex:
+            self.codex.execute("INSERT INTO threads (id,agent_path) VALUES ('other',?)", (path,))
+            self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?, 'other')", (child,))
+        self.assertEqual(runs.reviewer_model(path), "b")
+        with self.codex:
+            self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?, 'other')", (THREAD,))
+        self.assertIsNone(runs.reviewer_model(path))
         self.assertEqual(runs.reviewer_model(child), "b")
         self.event(child, "task_started")
         self.assertIsNone(runs.reviewer_model(child))
