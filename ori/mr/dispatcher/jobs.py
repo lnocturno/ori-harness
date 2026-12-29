@@ -151,12 +151,16 @@ def release(row, job):
         return result["released"]
 
 
+def interruption(reason, terminal):
+    if terminal == "cyber_policy" or (not reason and terminal != "idle"):
+        return terminal
+    return reason
+
+
 def finish(db, row, turn, terminal):
     job = task(row)
     info = store.attempt(row)
-    reason = row["reason"]
-    if terminal == "cyber_policy" or (not reason and terminal != "idle"):
-        reason = terminal
+    reason = interruption(row["reason"], terminal)
     if row["started"] and job.kind == "review":
         info["released"] = release(row, job)
         receipt = review_receipt(row, job)
@@ -180,16 +184,23 @@ def finish(db, row, turn, terminal):
     return dict(info, state=state, reason=reason)
 
 
-def record_runs(db, ident, results):
-    """Keep actual terminal outcomes even when the worker receipt takes precedence."""
+def review_turns(results):
+    """Only direct reviewer assignments can supply a role outcome."""
     turns = []
     for path, result in results:
         if path is None:
             role = "coordinator"
         else:
-            name = path.removeprefix("/root/").partition("_")[0]
-            role = name if name in ROLES else "other"
+            parent, _, name = path.rpartition("/")
+            name = name.partition("_")[0]
+            role = name if parent == "/root" and name in ROLES else "other"
         turns.append(dict(role=role, **result))
+    return turns
+
+
+def record_runs(db, ident, results):
+    """Keep actual terminal outcomes even when the worker receipt takes precedence."""
+    turns = review_turns(results)
     db.execute("INSERT INTO review_runs VALUES (?, ?)",
                (ident, json.dumps(turns, separators=(",", ":"))))
 
