@@ -322,12 +322,19 @@ For a project with a build target, append a separate job.
 
 ```toml
 [check.commands.library]
+description = "Build the shared library"
 component = "build"
 argv = ["make", "build"]
 tools = ["cc"]
 env = { V = "1" }
 max_jobs = 4
 ```
+
+Use an optional single-line `description` for the action in `ori check plan`.
+Without it the preview shows the command. The extended plan always includes
+the argument array. KUnit adapters can declare `build_template` and
+`guest_template` to illustrate commands with host-dependent arguments.
+Planning never invokes build or guest hooks.
 
 The default component is `test`. The default verifier expects exactly one
 Python unittest summary with a nonzero count and a plain `OK` on success.
