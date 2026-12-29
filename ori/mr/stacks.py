@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 
+from ori.agents import codex, profiles
 from ori.mr import inventory
 from ori.mr import state as mr_journal
 from ori.mr.observations import assess_requests
@@ -124,6 +125,7 @@ def assignments(data, *, handled=None):
 
 def discover(args):
     """Refresh once, then read the journal without taking a reviewer claim."""
+    dispatch = codex.agent_options(profiles.load()["autofix"])
     entries = inventory.registered(args.project)
     stacks, waiting, errors = [], [], []
     results = inventory.collect(entries, refresh=True, required=bool(args.project))
@@ -150,4 +152,4 @@ def discover(args):
         except inventory.ERRORS as exc:
             errors.append(dict(project=name, error=str(exc)))
     return dict(status="INCOMPLETE" if errors else "PASS",
-                stacks=stacks, waiting=waiting, errors=errors)
+                dispatch=dispatch, stacks=stacks, waiting=waiting, errors=errors)
