@@ -5,6 +5,7 @@ import time
 import uuid
 
 import ori.mr.review.candidates as mr_candidates
+import ori.mr.review.history as history
 import ori.mr.review.passes as mr_passes
 import ori.mr.review.plan as mr_plan
 import ori.mr.review.tasks as tasks
@@ -179,6 +180,7 @@ class Review(Claims):
             resume = not again and (status["reason"] == "unfinished" or token)
             if resume and saved.get("action") == action and "passes" in saved:
                 plan["passes"] = saved["passes"]
+                history.sample(self, iid, plan)
             elif carried := mr_candidates.carry(saved):
                 plan["carried_candidates"] = carried
             # A restored plan may predate the current project configuration.
@@ -311,6 +313,7 @@ class Review(Claims):
                             self.db.execute("UPDATE thread_reviews SET verdict=NULL "
                                             "WHERE scope=? AND iid=? AND discussion=?",
                                             (self.scope, iid, tid))
+            history.sample(self, iid, plan)
             self.state.save_plan(iid, token, plan)
             extra = {}
             if role == "threads":
@@ -337,6 +340,7 @@ class Review(Claims):
                 raise ValueError("expected an unfinished reviewer assignment")
             published = self.findings.published_discussions(iid, item["version"])
             mr_candidates.decide(passes, decisions, discussion_evidence(item), published)
+            history.sample(self, iid, plan)
             self.state.save_plan(iid, token, plan)
         return {"pending_candidates": mr_candidates.pending(passes)}
 
@@ -431,6 +435,8 @@ class Review(Claims):
                 raise ValueError("pending candidate decisions: " + ", ".join(pending))
             if plan["action"] == "follow_up":
                 passes = self.state.checkpoint(iid)["passes"]
+            elif not plan.get("finished"):
+                history.sample(self, iid, plan, complete=True)
             if plan["action"] != "follow_up" and item["completion_note_id"]:
                 # A repeat replaces the coverage even at the same revision. Keep
                 # publication pending until the visible summary matches this pass.
@@ -549,6 +555,7 @@ class Review(Claims):
                 raise ValueError("diff changed during placement, refresh the request")
             if not retry:
                 marker = self.findings.prepare(iid, version, pinned)
+                history.labels(self.db, plan["passes"]["sample"], marker, payload["finding"])
             receipt = self.findings.receipt(iid, marker)
             if receipt:
                 return receipt
