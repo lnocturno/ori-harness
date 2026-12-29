@@ -25,7 +25,7 @@ Start a fresh chat in the bound clone.
 
 1. Inspect `ori project doctor scst --json`, including the `review`, `publish` and
    `check` entries under `projects.scst.readiness`. Check the branch prefix and SCS wrapper. Confirm
-   `ori audit projects` points to the intended primary checkout and branch.
+   `ori project config scst` points to the intended primary checkout and branch.
 2. Use `$ori-dev` and `$ori-series` for a local change. Confirm the
    prepared tree matches the delivered tree, the branch points to the
    prepared head and the caller's edits are intact. Save the new head

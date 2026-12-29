@@ -30,8 +30,9 @@ commands. Configure [GitHub](INSTALLATION.md#connect-github) or
 monitor checks the binding and `review` capability before contacting
 the forge.
 
-Put options after the action. Use `--repository PATH` for one bound clone
-or `--all` with `next` for registered queues. Journal actions
+Put options after the action. For one bound clone, select a worktree with
+`--repo PATH` or its registered primary checkout with `--project NAME`.
+Use `--all` with `next` for registered queues. Journal actions
 accept `--database PATH` to select a different [journal](#shared-journal).
 
 `status` displays a table and `format-finding` prints the draft. Other
@@ -390,7 +391,7 @@ claim credentials. Start each manual or scheduled poll without it.
 
 An unavailable project appears in `errors` and other queues remain eligible.
 Errors name their own projects, which can differ from the claim.
-Use `--repository` and `--skip-iid` only in single-clone mode.
+Use `--repo`, `--project` and `--skip-iid` only in single-clone mode.
 
 ## Queue selection
 
@@ -485,7 +486,7 @@ target comes from `project.github_repository`. The local origin and contributor
 forks can differ from the target. To inspect a pull request and its queue, run
 
 ```sh
-ori mr review show 123 --repository ../sample
+ori mr review show 123 --repo ../sample
 ori mr review status --project sample
 ```
 

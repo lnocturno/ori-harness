@@ -691,6 +691,8 @@ name in the recorded result.
 
 ```sh
 ori report verify DIR --head SHA --base BASE
+ori report verify --project NAME --head SHA --base BASE
+ori report verify DIR --repo PATH --head SHA --base BASE
 ori report verify DIR --head SHA --base BASE --require osak --only csa,clang-tidy
 ```
 

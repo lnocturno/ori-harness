@@ -83,6 +83,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [Chat providers](../ori/agents/chats.py), [Codex threads](../ori/agents/codex/threads.py) | Identify the calling chat and resolve saved references to links and optional names. |
 | [Kimi CLI](../ori/agents/kimi/cli.py), [session.py](../ori/agents/kimi/session.py) | Select the Kimi model, prepare the sandbox and verify the answer and usage from the CLI session. |
 | [audit/cli.py](../ori/audit/cli.py), [investigation.py](../ori/audit/investigation.py) | [Static audit](AUDIT.md) selection and the shared audit prompt. |
+| [Checkout selection](../ori/project/selection.py) | Resolve a registered name, explicit path or current worktree. Each workflow selects its revision. |
 | [Project inventory](../ori/project/inventory.py) | Select all registrations, one primary checkout or the current worktree for configuration, skills and diagnostics. |
 | [Local storage](../ori/storage/cli.py) | Measure owned state paths and [report folders](../ori/check/history.py) without opening the stores. |
 | [Project readiness](../ori/project/readiness.py) and [workstation](../ori/project/workstation.py) | Share local prerequisites with setup, evaluate workflow dependencies and render [diagnostics](../ori/project/table.py). |
