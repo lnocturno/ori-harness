@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from ori.mr import inventory, stacks
 from ori.mr import state as journal
+from ori.mr.dispatcher import supports_autofix
 from ori.mr.model import digest
 from ori.mr.observations import assess
 from ori.mr.threads import missing_reason
@@ -76,7 +77,7 @@ def candidates(name, entry, project, data, state, *, errors=None):
 
 def autofixes(name, project, data, state):
     """Use the same stack identity at discovery and at worker start."""
-    if not {"dev", "series", "check", "publish"}.issubset(project.capabilities):
+    if not supports_autofix(project):
         return
     scope = data["scope"]
     prefix = "#" if project.forge == "github" else "!"

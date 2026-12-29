@@ -34,10 +34,14 @@ def git(
         raise CheckBlocked(git_failure(args, detail)) from exc
 
 
+def worktrees(path: Path):
+    listing = git(path, "worktree", "list", "--porcelain", "-z").stdout
+    return [Path(row[9:]) for row in listing.split("\0") if row.startswith("worktree ")]
+
+
 def main_checkout(path: Path) -> Path:
     """Use the main checkout even when setup runs from a disposable worktree."""
-    listing = git(path, "worktree", "list", "--porcelain", "-z").stdout
-    return Path(listing.split("\0", 1)[0].removeprefix("worktree ")).resolve()
+    return worktrees(path)[0].resolve()
 
 
 def git_predicate(repository: Path, *args: str) -> bool:

@@ -189,7 +189,7 @@ class LocalWorkflowTest(unittest.TestCase):
         self.ori("project", "show", "--require", "unknown", cwd=self.app, status="BLOCKED")
         (self.worktree / "app/Makefile").unlink()
         self.ori("project", "show", cwd=self.worktree, status="BLOCKED")
-        self.ori("project", "show", "--repository", self.app)
+        self.ori("project", "show", "app")
         self.git("-C", self.app, "config", "--add", "harness.project", "app")
         self.ori("project", "show", cwd=self.app, status="BLOCKED")
 
