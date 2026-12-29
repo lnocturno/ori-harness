@@ -109,7 +109,7 @@ class ProjectJournal(unittest.TestCase):
         self.assertEqual([n["action"] for n in item["history"]],
                          ["create", "assess", "close", "reopen"])
         self.assertNotIn("run", item)
-        self.assertFalse((project_registry.state_file().parent / "audit").exists())
+        self.assertFalse((database.path("sample").parent / "runs").exists())
         with database.connect("sample") as db:
             self.assertFalse(db.execute("SELECT 1 FROM runs").fetchone())
 

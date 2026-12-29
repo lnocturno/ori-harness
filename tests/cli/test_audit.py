@@ -10,13 +10,16 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 from ori import cli as ori_cli
 from ori.agents import execution
 from ori.audit import cli, records, runner
 from ori.common.git import CheckBlocked, CheckError, git
+from ori.investigation.runner import Assignment
 from ori.journal import cli as journal_cli
+from ori.journal import database
 from ori.project import sources as projects
 from tests.fixture_projects import FIXTURES, bind_fixture
 
@@ -627,6 +630,7 @@ class Audit(unittest.TestCase):
             second = self.audit_reply(job, [issue(TEST)], *tokens, report=first)
             self.assertEqual(second["status"], "waiting")
             self.assertEqual(self.call("resume", job["id"]), second)
+            self.assertEqual(self.submit(job, first, *tokens), second)
             with self.assertRaisesRegex(CheckError, "stale"):
                 self.submit(job, "duplicate submission")
         row = second["passes"]["A-1"]
@@ -1565,12 +1569,31 @@ class Audit(unittest.TestCase):
         job = runner.read(target / "job.json")
         job["status"] = "running"
         runner.save(target / "job.json", job)
+        attempt = target / job["history"][-1]["id"]
+        response = attempt / "response.txt"
+        response.write_text("First attempt")
+        usage = dict(execution_seconds=3, tokens=dict(input=4))
+        runner.save(attempt / "executor/usage.json", usage)
         state = self.call("status", a["id"])
         self.assertEqual(state["passes"]["A-1"]["controller"], "missing")
         resumed = self.call("resume", a["id"])
         self.assertFalse(self.discoveries()[0]["complete"])
-        self.submit(resumed, "Finished")
+        started = runner.read(target / "job.json")["history"][-1]["started"]
+        with patch("ori.agents.tasks.time.time", return_value=started + 5):
+            self.submit(resumed, "Finished", "--execution-seconds", "4")
+        row = self.call("status", a["id"])["passes"]["A-1"]
+        self.assertEqual(row["execution_seconds"], 7)
+        self.assertIsNone(row["elapsed_seconds"])
+        self.assertIsNone(row["coordination_seconds"])
         self.assertEqual(len(self.discoveries()), 1)
+        with database.connect("app") as db:
+            states = [s for s, in db.execute("SELECT status FROM attempts ORDER BY number")]
+            self.assertEqual(states, ["interrupted", "completed"])
+            first, second = db.execute("SELECT response,usage FROM attempts ORDER BY number")
+            self.assertEqual(first["response"], str(response))
+            self.assertEqual(json.loads(first["usage"]), usage)
+            self.assertNotEqual(second["response"], str(response))
+            self.assertNotIn("tokens", json.loads(second["usage"]))
 
     def test_overdue_resume_retains_original_deadline_and_pinned_model(self):
         a = self.call("run", *TASK, "--time", "1s", *NATIVE)
@@ -2196,7 +2219,7 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         wrapper.chmod(0o700)
         env = dict(os.environ, PATH=str(self.home) + os.pathsep + os.environ["PATH"])
         with subprocess.Popen(
-            [COMMAND, "audit", "run", *TASK, TEST, *BOTH],
+            [COMMAND, "audit", "run", *TASK, TEST, "--executor", "kimi,native"],
             cwd=self.repo,
             env=env,
             stdout=subprocess.PIPE,
@@ -2211,9 +2234,9 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
                 self.assertTrue((self.home / "active").exists())
                 (job,) = self.call("status")["runs"]
                 job = self.call("status", job["id"])
-                self.assertEqual(job["passes"]["A-2"]["status"], "running")
-                self.assertEqual(job["passes"]["A-1"]["status"], "waiting")
-                self.assertEqual(self.submit(job, "Assessment")["status"], "running")
+                self.assertEqual(job["passes"]["A-1"]["status"], "running")
+                self.assertEqual(job["passes"]["A-2"]["status"], "waiting")
+                self.assertEqual(self.submit(job, "Assessment", name="A-2")["status"], "running")
                 self.assertIsNone(proc.poll())
             finally:
                 (self.home / "release").touch()
@@ -2222,10 +2245,10 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         done = json.loads(stdout)
         self.assertEqual(done["status"], "completed")
         handoffs = [json.loads(line) for line in stderr.splitlines() if line.startswith("{")]
-        self.assertEqual(handoffs, [dict(id=job["id"], task=job["passes"]["A-1"]["task"])])
-        self.assertEqual(done["passes"]["A-2"]["tokens"], {"input": 10})
-        self.assertEqual(done["passes"]["A-2"]["effort"], "high")
-        self.assertEqual(done["passes"]["A-2"]["model"], model)
+        self.assertEqual(handoffs, [dict(id=job["id"], task=job["passes"]["A-2"]["task"])])
+        self.assertEqual(done["passes"]["A-1"]["tokens"], {"input": 10})
+        self.assertEqual(done["passes"]["A-1"]["effort"], "high")
+        self.assertEqual(done["passes"]["A-1"]["model"], model)
 
     def test_kimi_failure_keeps_work_and_settings_for_another_worktree(self):
         def fail(root, prompt, folder, settings):
@@ -2437,3 +2460,182 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         self.assertEqual((saved["duplicate_of"], saved["evidence"], saved["attribution"]),
                          ("O-2", "Trace", "introduced"))
         self.assertEqual(len(self.findings()), 1)
+
+    def test_two_auditors_keep_separate_attempts_on_the_same_snapshot(self):
+        pair = ("--executor", "native,native")
+        for value in ("ambiguous", "native=first", "A-3=unknown"):
+            with self.assertRaisesRegex(CheckError, "A-N"):
+                self.call("plan", *TASK, *pair, "--model", value)
+        job = self.call("run", *TASK, *pair, "--model", "A-1=first", "--model", "A-2=second",
+                        "--effort", "A-2=high")
+        a, b = job["passes"].values()
+        self.assertEqual((a["role"], b["role"]), ("auditor", "auditor"))
+        self.assertNotEqual(a["assignment"], b["assignment"])
+        self.assertNotEqual(a["task"]["attempt"], b["task"]["attempt"])
+        self.assertNotEqual(a["task"]["workspace"], b["task"]["workspace"])
+        with self.assertRaisesRegex(CheckError, "stale"):
+            self.submit(job, "misrouted", "--assignment", b["assignment"])
+        self.submit(job, "draft", "--paused")
+        record_findings(Path(b["task"]["workspace"]), issue(TEST))
+        measurements = ("--tokens", '{"output":3}', "--execution-seconds", "0")
+        partial = self.submit(job, "second answer", *measurements, name="A-2")
+        self.assertEqual(self.submit(job, "second answer", *measurements, name="A-2"), partial)
+        for body, extra in (("different", measurements), ("second answer", ())):
+            with self.assertRaisesRegex(CheckError, "conflicting"):
+                self.submit(job, body, *extra, name="A-2")
+
+        self.git("commit", "--allow-empty", "-qm", "new tip")
+        self.config.write_text('[audit]\nmodel = "replacement"\n')
+        resumed = self.call("resume", job["id"])
+        current, completed = resumed["passes"].values()
+        self.assertEqual(completed, partial["passes"]["A-2"])
+        self.assertEqual(current["assignment"], a["assignment"])
+        self.assertEqual(current["task"]["dispatch"]["model"], "first")
+        self.assertNotEqual(current["task"]["attempt"], a["task"]["attempt"])
+        with self.assertRaisesRegex(CheckError, "stale"):
+            self.submit(job, "draft", "--paused")
+        done = self.audit_reply(resumed, [issue(TEST)], report="first answer")
+        self.assertEqual(self.submit(resumed, "first answer"), done)
+        self.assertEqual(self.call("resume", job["id"]), done)
+        self.assertEqual(
+            {(o["assignment"], o["attempt"]) for o in self.discoveries()},
+            {(row["assignment"], row["task"]["attempt"]) for row in (current, b)},
+        )
+        with database.connect("app") as db:
+            self.assertEqual(db.execute("SELECT request FROM runs").fetchone()[0], TASK[1])
+            rows = db.execute(
+                """SELECT a.slot,a.base,a.model,t.number,t.status,t.usage,
+                          t.elapsed_seconds,t.execution_seconds
+                   FROM attempts t JOIN assignments a ON a.id=t.assignment
+                   ORDER BY a.slot,t.number"""
+            ).fetchall()
+            self.assertEqual([row[:5] for row in rows], [
+                ("A-1", self.base, "first", 1, "paused"),
+                ("A-1", self.base, "first", 2, "completed"),
+                ("A-2", self.base, "second", 1, "completed"),
+            ])
+            self.assertEqual(json.loads(rows[2]["usage"])["tokens"], {"output": 3})
+            self.assertTrue(all(row["elapsed_seconds"] >= 0 for row in rows))
+            self.assertEqual([row["execution_seconds"] for row in rows], [None, None, 0])
+
+    def test_recover_saved_answer_without_reissuing_a_task(self):
+        job = self.call("run", *TASK, *NATIVE)
+        original = Assignment.sync
+
+        def interrupt(task, saved):
+            if saved["status"] == "completed":
+                raise OSError("journal unavailable")
+            original(task, saved)
+
+        with patch.object(Assignment, "sync", interrupt):
+            with self.assertRaisesRegex(OSError, "journal unavailable"):
+                self.audit_reply(job, [issue(TEST)])
+        self.assertEqual(self.call("status", job["id"])["status"], "pending")
+        with patch.object(execution, "native_task", side_effect=AssertionError):
+            done = self.call("resume", job["id"])
+            self.assertEqual(done["status"], "completed")
+            self.assertEqual(self.submit(job, "Assessment"), done)
+            self.assertEqual(self.call("resume", job["id"]), done)
+        self.assertEqual(done["passes"]["A-1"]["attempts"], 1)
+        self.assertEqual(len(self.discoveries()), 1)
+
+    def test_stale_workspace_cannot_replace_a_completed_assignment(self):
+        job = self.call("run", *TASK, *NATIVE)
+        path = Path(job["folder"]) / "A-1/job.json"
+        waiting = runner.read(path)
+        self.submit(job, "completed")
+        runner.save(path, waiting)
+        with self.assertRaisesRegex(CheckError, "finished attempt"):
+            self.call("resume", job["id"])
+        waiting["settings"]["model"] = "another"
+        runner.save(path, waiting)
+        with self.assertRaisesRegex(CheckError, "pinned assignment"):
+            self.call("resume", job["id"])
+
+    def test_cannot_mix_efforts_for_one_kimi_alias(self):
+        with patch.object(execution, "invoke", side_effect=AssertionError):
+            with self.assertRaisesRegex(CheckError, "same effort"):
+                self.call("run", *TASK, "--executor", "kimi,kimi",
+                          "--effort", "A-1=high", "--effort", "A-2=medium")
+
+    def test_cannot_issue_unlocatable_runs(self):
+        runs = database.path("app").parent / "runs"
+        runs.parent.mkdir(parents=True, exist_ok=True)
+        for folder in (runs, runs / "audit"):
+            folder.parent.mkdir(exist_ok=True)
+            folder.symlink_to(self.home)
+            with self.assertRaisesRegex(CheckError, "linked run"):
+                self.call("run", *TASK, *NATIVE)
+            folder.unlink()
+
+    def test_paused_native_slot_resumes_when_another_checkout_changed(self):
+        job = self.call("run", *TASK, "--executor", "native,native")
+        a, b = job["passes"].values()
+        (Path(a["task"]["workspace"]) / TEST).write_text("modified")
+        with self.assertRaisesRegex(CheckError, "changed files"):
+            self.submit(job, "Invalid")
+        self.submit(job, "Partial", "--paused", name="A-2")
+        with self.assertRaisesRegex(CheckError, "A-1: read-only checkout changed"):
+            self.call("resume", job["id"])
+        new = self.call("status", job["id"])["passes"]["A-2"]
+        self.assertEqual(new["status"], "waiting")
+        self.assertNotEqual(new["task"]["attempt"], b["task"]["attempt"])
+
+    def test_assessments_remember_the_attempt_that_staged_them(self):
+        self.seed(TEST, SECOND)
+        first = self.triage()
+        with patch.object(records, "record", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                self.submit(first, self.decisions(first, "confirmed"), "--paused")
+        second = self.call("resume", first["id"], kind="triage")
+        self.submit(second, self.decisions(second, "confirmed"))
+        attempts = [o["assessments"][-1]["assessor"]["attempt"] for o in self.discoveries()]
+        self.assertEqual(attempts, [j["passes"]["A-1"]["task"]["attempt"] for j in (first, second)])
+
+    def test_cli_failure_does_not_block_another_slot_or_repeat_its_work(self):
+        started = Barrier(2, timeout=10)
+        calls = []
+
+        def execute(root, prompt, folder, settings):
+            slot = root.parent.name
+            calls.append(slot)
+            if calls.count(slot) == 1:
+                started.wait()
+                if slot == "A-1":
+                    raise CheckError("connection lost")
+            return "Done", {}
+
+        with patch.object(execution, "invoke", side_effect=execute):
+            with self.assertRaisesRegex(CheckError, "connection lost"):
+                self.call("run", *TASK, "--executor", "kimi,kimi")
+            run, = self.call("status")["runs"]
+            saved = self.call("status", run["id"])["passes"]
+            self.assertEqual(saved["A-1"]["status"], "paused")
+            self.assertEqual(saved["A-2"]["status"], "completed")
+            done = self.call("resume", run["id"])
+            self.assertEqual(done["status"], "completed")
+            self.assertEqual(done["passes"]["A-2"], saved["A-2"])
+        self.assertCountEqual(calls, ["A-1", "A-1", "A-2"])
+
+    def test_failed_workspace_write_keeps_the_waiting_attempt_submittable(self):
+        job = self.call("run", *TASK, *NATIVE)
+        original = runner.tasks.save
+        failed = False
+
+        def once(folder, saved):
+            nonlocal failed
+            if not failed:
+                failed = True
+                raise OSError("cannot save receipt")
+            original(folder, saved)
+
+        with patch("ori.agents.tasks.save", side_effect=once):
+            with self.assertRaisesRegex(OSError, "cannot save receipt"):
+                self.audit_reply(job, [issue(TEST)])
+        self.assertFalse(self.discoveries())
+        with database.connect("app") as db:
+            self.assertEqual(db.execute("SELECT status FROM attempts").fetchone()[0], "waiting")
+        done = self.submit(job, "Assessment")
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["passes"]["A-1"]["attempts"], 1)
+        self.assertEqual(len(self.discoveries()), 1)
