@@ -418,7 +418,7 @@ class Review(Claims):
             current = self.state.current_claim(iid)
             task = planner.issued(current[1] if current else {}, attempt)
             slot = task["slot"]
-            if task["executor"] != "native" and not usage:
+            if task["executor"] != "native" and not (usage or {}).get("session"):
                 raise ValueError("run this CLI reviewer with tasks --run")
         threads_pass = slot and task["role"] == "threads"
         item = (self.api.discussion_snapshot(iid) if scope is not None or threads_pass
