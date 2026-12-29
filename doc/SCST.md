@@ -74,10 +74,11 @@ manual reports and deferred reviews with `ori journal list --project scst`.
 
 ## SCST audits
 
-Binding SCST registers its primary clone
-and defaults to local `master`. An existing registration keeps its selected
-branch. Run `ori audit projects` to see the registered source. To examine
-a different committed series, specify its ref.
+Binding SCST registers its primary clone and defaults the repair branch to
+local `master`. An existing registration keeps its selected branch. Run
+`ori project config scst` to inspect it. A new audit uses committed HEAD
+in the selected checkout. Use `--ref master` to audit the local base branch
+or name a specific topic.
 
 ```sh
 ori audit plan --project scst --ref refs/heads/nightly/update \

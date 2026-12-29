@@ -185,8 +185,9 @@ and distinguishes a pushed branch from a confirmed request.
 
 ### Inspect the publication sequence
 
-Run these commands in the bound clone or add `--repository PATH` after
-the action. Keep the plan and any publication text in a private directory
+Run these commands in the bound clone or add `--repo PATH` or `--project NAME`
+after each action. With `--project`, always name the source branch in
+`prepare`. Keep the plan and any publication text in a private directory
 outside the checkout. Only `publish submit` writes to the remote.
 
 ```sh
@@ -495,7 +496,23 @@ The JSON object includes `status`. Exit codes are 0 for `PASS`, 1 for
 Use `ori journal list --all` for accepted open issues across projects.
 [`ori storage`](DATA.md#local-files) shows local databases, workspaces and reports.
 
-`ori project bind PROJECT [PATH]` registers a clone.
+Commands that work on one checkout use the current worktree by default.
+Choose a different worktree with `--repo PATH` or the registered primary
+checkout with `--project NAME`. Give the option after the action.
+
+| Workflow | How the revision is chosen |
+| --- | --- |
+| `check`, `osak` and their plans | Include edits in a worktree. Named projects use committed HEAD. `--ref REV` pins either source. |
+| `audit plan`, `audit run`, `delegate run` | Committed HEAD or `--ref REV`. Delegation also supports `--no-repo`. |
+| `report verify`, `snapshot verify` | Supply the full expected SHA with `--head`. |
+| `snapshot restore`, `branch` actions | The report or supplied commits pin the input. `--worktree` identifies the separate task directory. |
+| Single-checkout MR actions | The request, source branch or saved plan identifies the change. |
+
+For inventories and history, `--project` filters records. Triage uses the
+original finding revision. Repairs and manual findings use the registered branch.
+
+`ori project bind PROJECT [PATH]` registers a clone with its adapter.
+Use `ori project register NAME PATH [--ref BRANCH]` for a standalone audit source.
 [`ori project unbind NAME [PATH]`](CONFIGURATION.md#move-or-remove-a-project)
 removes a matching binding and registration.
 
@@ -543,7 +560,7 @@ the original `--only` list for a named analyzer selection. In JSON, compare
 From the harness root use `make lint` for instruction checks and Ruff.
 Run `./bin/harness_lint` alone for a JSON verdict. It inspects
 tracked working files including unstaged edits. Stage new files so it
-can discover them. Use `--repository PATH` to select another checkout.
+can discover them. Use `--repo PATH` to select another checkout.
 
 The linter checks required skills, metadata, invocation policies, references,
 roles and local inline Markdown link paths. It skips heading fragments

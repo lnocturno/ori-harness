@@ -12,8 +12,10 @@ a findings journal, [delegate a task](AGENT_WORKFLOW.md#delegate-a-task).
 
 ## Start in chat
 
-Try one question in a registered checkout. The default source is the
-registered local branch. To investigate a topic instead, name its ref.
+Try one question in a registered checkout. A new audit uses committed HEAD
+in the current worktree. Select another worktree with `--repo PATH` or the
+registered primary checkout with `--project NAME`. To investigate a specific
+commit in that checkout, supply `--ref REV`.
 
 ```text
 $ori-audit Do the tests cover empty configuration files?
@@ -38,7 +40,7 @@ another request.
 These commands start no model. Use `--full` for the entire selection.
 
 ```sh
-ori audit projects
+ori project config
 ori audit plan --project ori-harness --prompt 'Trace local setup.' ori/project
 ori audit plan --project ori-harness --executor native,kimi --prompt 'Assess the installation tests.'
 ori audit status
@@ -81,8 +83,8 @@ Triage and repair each have their own run ID, `status` and `resume`.
 Registration supports all three stages. Choose a local branch.
 
 ```sh
-ori audit register my-project /path/to/checkout --ref stable
-ori audit plan --project my-project --prompt 'Assess the build scripts.'
+ori project register my-project /path/to/checkout --ref stable
+ori audit plan --project my-project --ref stable --prompt 'Assess the build scripts.'
 ```
 
 Run `ori project doctor NAME` to verify the standalone entry.

@@ -207,12 +207,12 @@ autofix = false
 
 ```sh
 ori project doctor --json
-ori audit projects
+ori project config
 ori mr review status
 ```
 
 The first command checks local registrations, including offline or moved
-checkouts. The second lists audit paths. The third contacts the configured
+checkouts. The second lists project paths and automation. The third contacts the configured
 forges without claiming work. An empty inventory can pass. Check that the
 expected project names appear.
 
@@ -227,7 +227,7 @@ binding or missing branch blocks the inventory.
 After moving a bound clone, repeat `ori project bind PROJECT NEW_PATH`.
 When the old path is gone, the registration follows the move and retains
 its branch. Binding a second clone leaves the first live registration in
-place. Use `ori audit register NAME NEW_PATH` to choose another primary
+place. Use `ori project register NAME NEW_PATH` to choose another primary
 checkout explicitly or to move a standalone audit. Update explicit paths
 in `config.toml` yourself.
 
