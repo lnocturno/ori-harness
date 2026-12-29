@@ -61,8 +61,9 @@ passes. Return the formatted Markdown and any resolved position.
 
 ## Reviewer models
 
-The CLI reads the completed turn of the direct reviewer child or the
-current chat's active turn for a reply. A runtime reroute takes precedence.
+Pass the returned UUID or full agent path. The CLI reads the completed
+turn of the unique direct child or the current chat's active turn for a
+reply. A runtime reroute takes precedence.
 If local evidence is unavailable, supply `--model ID` only with independent
 verification. Omit unknown models. Do not search session logs manually.
 

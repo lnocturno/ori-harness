@@ -108,7 +108,7 @@ Unfinished autofixes wait until the next round.
 
 The interruption reason does not affect scheduling. The
 [review plan](MR_MONITOR.md#retry-and-completion-rules) determines which
-roles remain pending. A limited completion stops retries on the same
+roles remain pending. A partial completion stops retries on the same
 revision. Recheck the live revision before starting.
 Archive confirmation is independent of task completion. Missing
 acknowledgements appear in the report.
