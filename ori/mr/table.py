@@ -110,6 +110,15 @@ def fix_cell(row, now):
     return StatusCell(status_label(fix), status_time(fix, now), url=fix["chat_url"])
 
 
+def rebase_label(row):
+    rebase = row["rebase"]
+    if rebase["state"] == "inherited":
+        return text(f"↑ {row['reference'][0]}{rebase['ancestor']}", "warning")
+    if rebase["state"] == "direct":
+        return text("↑ Yes", "warning")
+    return text("?" if rebase["state"] == "unknown" else "—", "muted")
+
+
 def prefixes(rows):
     last = {row["parent"]: row["iid"] for row in rows}
     stems = {}
@@ -128,6 +137,7 @@ class Line(NamedTuple):
     fix: StatusCell
     review: StatusCell
     approval: Text
+    rebase: Text
 
     @property
     def number_width(self):
@@ -140,7 +150,7 @@ def request_lines(groups, now):
         project = group["name"]
         for row, prefix in zip(rows, prefixes(rows)):
             yield Line(project, row, prefix, fix_cell(row, now),
-                       review_cell(row["review"], now), approval_label(row))
+                       review_cell(row["review"], now), approval_label(row), rebase_label(row))
             project = ""
 
 
@@ -180,7 +190,8 @@ def requests(out, data):
     # Reserve all status columns before sharing the remaining width with chat.
     fix = max(7, status_width(line.fix for line in data))
     step = max(6, *(len(line.row["action"] or "") for line in data))
-    fixed = project + number + review + approval + ci + len("Rebase") + fix + step
+    rebase = max(len("Rebase"), *(line.rebase.cell_len for line in data))
+    fixed = project + number + review + approval + ci + rebase + fix + step
     wide = out.is_terminal and out.width >= 120
     gaps = 9
     compact = out.width - fixed < 3 * gaps + (48 if wide else 20)
@@ -243,10 +254,7 @@ def requests(out, data):
         if merge := row.get("synthetic_ci"):
             checks.append(" ")
             checks.append(check_label(merge, merge=True))
-        behind = row.get("needs_rebase")
-        rebase = text({True: "↑ Yes", False: "—", None: "?"}[behind],
-                      "warning" if behind else "muted")
-        values = (checks, rebase, line.review.render(review_width, digits),
+        values = (checks, line.rebase, line.review.render(review_width, digits),
                   line.approval, line.fix.render(fix), action_label(row["action"]))
         lead = text(line.project, "label"), ref, cell
         if without_empty:
@@ -555,9 +563,8 @@ def details(out, result):
                                    roles, width=out.width))
             else:
                 fix = row["autofix"]
-                rebase = {True: "yes", False: "no", None: "unknown"}[row["needs_rebase"]]
                 out.print(text("Action  "), action_label(row["action"]), text(" · Approval "),
-                          approval_label(row), text(f" · Rebase {rebase}"), sep="")
+                          approval_label(row), text(" · Rebase "), rebase_label(row), sep="")
                 for key, name in (("ci", "CI"), ("synthetic_ci", "Merge CI")):
                     if checks := row[key]:
                         state = checks["state"] if key == "synthetic_ci" or checks["current"] else (
