@@ -36,6 +36,20 @@ def filters(parser):
 def add_commands(group):
     actions = group.add_subparsers(dest="action", required=True)
 
+    review = actions.add_parser("review", help="use a private MR reviewer assignment")
+    review.add_argument("--assignment-file", required=True, type=Path)
+    operations = review.add_subparsers(dest="operation", required=True)
+    for name, description in (
+        ("list", "List observations and discussions in this assignment"),
+        ("search", "Search observations and discussions"),
+        ("show", "Read one R- observation or T- discussion"),
+        ("add", "Record one private observation from JSON on stdin"),
+    ):
+        parser = command(operations, name, description, run_review)
+        parser.set_defaults(display=print_payload)
+        if name in ("search", "show"):
+            parser.add_argument("selector", metavar="TEXT" if name == "search" else "ID")
+
     def action(name, help_text):
         parser = command(actions, name, help_text, run_journal)
         if name in {"list", "show"}:
@@ -166,3 +180,13 @@ def run_journal(args):
             args.display = print_payload
             return dict(status="PASS", **commands.dispatch(path.parent, args))
     return dict(status="PASS", **dispatch(cwd, args))
+
+
+def run_review(args):
+    from ori.mr.review.journal import request
+
+    finding = json.load(sys.stdin) if args.operation == "add" else None
+    result = request(args.assignment_file, args.operation, getattr(args, "selector", ""), finding)
+    if args.operation in ("list", "search"):
+        return dict(status="PASS", items=result)
+    return dict(status="PASS", **result)

@@ -257,12 +257,14 @@ class InstructionCheckTest(unittest.TestCase):
             errors = harness_lint.instruction_errors(root)
         self.assertTrue(any("description is empty" in error for error in errors))
 
-    def test_read_only_role_requires_read_only_sandbox(self) -> None:
+    def test_reviewer_uses_supported_capability_limits(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            self._write_role_config(root, sandbox_mode="workspace-write")
+            self._write_role_config(root, settings='sandbox_mode = "read-only"')
             errors = harness_lint.instruction_errors(root)
-        self.assertTrue(any("sandbox_mode must be read-only" in error for error in errors))
+        self.assertTrue(any("sandbox_mode is inherited" in error for error in errors))
+        for feature in ("apps", "plugins"):
+            self.assertTrue(any(f"disable features.{feature}" in error for error in errors))
 
     def test_implicit_skill_invocation_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -326,7 +328,7 @@ class InstructionCheckTest(unittest.TestCase):
         role_name: str = "ori_personal_reviewer",
         *,
         role_description: str = "Review one range.",
-        sandbox_mode: str = "read-only",
+        settings: str = "[features]\napps = false\nplugins = false",
         write_skill_metadata: bool = True,
     ) -> None:
         (root / "skills/ori-audit").mkdir(parents=True, exist_ok=True)
@@ -345,8 +347,8 @@ class InstructionCheckTest(unittest.TestCase):
         (agents / "ori_personal_reviewer.toml").write_text(
             f'name = "{role_name}"\n'
             f'description = "{role_description}"\n'
-            f'sandbox_mode = "{sandbox_mode}"\n'
-            'developer_instructions = "Review."\n',
+            'developer_instructions = "Review."\n'
+            f"{settings}\n",
             encoding="utf-8",
         )
         git(root, "init", "-q")

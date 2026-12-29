@@ -212,7 +212,7 @@ review_existing = false
         self.cli("tasks", "1", "--token", token, *repo)
         for role in ("code", "tests"):
             paths = plan["assigned_paths"][role]
-            report = json.dumps(dict(findings=[], coverage=dict(reviewed=paths)))
+            report = json.dumps(dict(ids=[], coverage=dict(reviewed=paths)))
             with patch.object(sys, "stdin", io.StringIO(report)):
                 result = self.cli("record-pass", "1", role, role, "--token", token, *repo)
         self.assertEqual(result["ready_roles"], ["series"])
@@ -280,7 +280,7 @@ review_existing = false
         # A failed report leaves its role pending. A sibling can still finish.
         with patch.object(sys, "stdin", io.StringIO('{"findings":[]}')):
             self.cli("record-pass", "1", "tests", "tester", "--token", token, *repo, status="FAIL")
-        report = json.dumps(dict(findings=[], coverage=dict(reviewed=["app.c"])))
+        report = json.dumps(dict(ids=[], coverage=dict(reviewed=["app.c"])))
         with patch.object(sys, "stdin", io.StringIO(report)):
             self.cli("record-pass", "1", "code", "prod", "--token", token, *repo)
         self.assertTrue(self.cli("release", "1", token, *repo)["released"])
@@ -315,7 +315,7 @@ review_existing = false
 
                 def record(role):
                     paths = plan["assigned_paths"][role]
-                    report = dict(findings=[], coverage=dict(reviewed=paths))
+                    report = dict(ids=[], coverage=dict(reviewed=paths))
                     return submit(report, "record-pass", role, role)
 
                 record(reports[0])
@@ -327,12 +327,9 @@ review_existing = false
                 result = record("series")
                 self.assertEqual(result["next_action"], "stop")
                 self.assertEqual(result["pending_roles"], [stopped])
-                publish = submit({}, "publish-thread", "--discussion-at", claim["discussion_at"],
-                                 status="FAIL")
                 complete = self.cli("complete", iid, "20", "--threads-at", claim["threads_at"],
                                     *args, status="FAIL")
-                for blocked in (publish, complete):
-                    self.assertIn(f"missing reviewer results: {stopped}", blocked["errors"])
+                self.assertIn(f"missing reviewer results: {stopped}", complete["errors"])
                 self.cli("release", iid, claim["token"], *repo)
                 resumed = self.cli("start", iid, *repo)
                 self.assertEqual(resumed["ready_roles"], [stopped])
@@ -444,7 +441,7 @@ review_existing = false
         again = self.cli("start", "1", "--again", "--version", str(first["version"]["id"]), *repo)
         self.assertNotIn("brief", again["review_plan"])
 
-    def test_role_files_and_summary_refresh_are_bound_to_the_claim(self):
+    def test_role_files_and_journal_snapshots_are_bound_to_the_claim(self):
         repo = ("--repository", str(self.app.repo))
         thread = dict(id="old", status="resolved", notes=[
             dict(id=1, author=dict(id=2), body="private explanation")
@@ -456,11 +453,7 @@ review_existing = false
         with patch("ori.mr.review.passes.changed_files", return_value=[(p, p) for p in paths]):
             preview = self.cli("plan-passes", "1", "kernel", *args)
         self.assertEqual(preview["assigned_paths"]["tests"], ["tests/check.c"])
-        request = self.cli("tasks", "1", *args)
-        self.assertEqual(request["next_action"], "summarize")
-        info = dict(instructions="Only regressions.", shared=["mixed.c"], summaries={
-            "old": dict(at=request["changed"]["old"]["at"], summary="Deferred wraparound.")
-        })
+        info = dict(instructions="Only regressions.", shared=["mixed.c"])
         with patch.object(sys, "stdin", io.StringIO(json.dumps(info))):
             result = self.cli("tasks", "1", "--input-stdin", *args)
         self.assertEqual(result["assigned_paths"]["kernel"], ["prod.c", "mixed.c"])
@@ -476,20 +469,36 @@ review_existing = false
             text = Path(task["prompt"]).read_text()
             self.assertTrue(text.startswith("# app review fixture\n\n## Your responsibility"))
             self.assertEqual(text.count("app review fixture"), 1)
-            self.assertIn("Deferred wraparound.", text)
+            self.assertNotIn("known", json.loads(text.split("## Review evidence\n\n")[1]
+                                                  .split("\n\n## Expected report")[0]))
             self.assertIn("Only regressions.", text)
             self.assertNotIn("private explanation", text)
             self.assertNotIn(token, text)
             self.assertEqual("review-core.md" in text, task["role"] == "kernel")
             self.assertEqual(task["dispatch"]["fork_turns"], "none")
-        invalid = dict(findings=[], coverage=dict(reviewed=["prod.c"]))
+        invalid = dict(ids=[], coverage=dict(reviewed=["prod.c"]))
         with patch.object(sys, "stdin", io.StringIO(json.dumps(invalid))):
             self.cli("record-pass", "1", "code", "a", *args, status="FAIL")
-        self.assertEqual(self.cli("tasks", "1", *args)["next_action"], "dispatch")
+        self.assertEqual(self.cli("tasks", "1", *args)["next_action"], "wait")
         thread["status"] = "open"
         updated = self.cli("tasks", "1", *args)
-        self.assertEqual(updated["changed"]["old"]["previous"], "Deferred wraparound.")
-        with patch.object(sys, "stdin", io.StringIO(json.dumps(info))):
-            self.cli("tasks", "1", "--input-stdin", *args, status="FAIL")
+
+        def assignment(issued):
+            text = Path(issued["tasks"][0]["prompt"]).read_text()
+            data = json.loads(text.split("## Review evidence\n\n")[1].split("\n\n## Expected")[0])
+            return data["assignment_file"]
+
+        def lookup(path, expected=0):
+            with patch.object(sys, "stdout", io.StringIO()) as out:
+                code = ori_cli.main(["journal", "review", "--assignment-file", path,
+                                     "show", "T-old", "--json"])
+            self.assertEqual(code, expected, out.getvalue())
+            return json.loads(out.getvalue())
+
+        original = assignment(result)
+        self.assertEqual(lookup(original)["discussion"]["status"], "resolved")
+        self.assertEqual(updated["tasks"], result["tasks"])
+        self.assertEqual(lookup(assignment(updated))["discussion"]["status"], "resolved")
         self.cli("release", "1", token, *repo)
+        self.assertEqual(lookup(original, 2)["status"], "BLOCKED")
         self.assertFalse(any(Path(t["prompt"]).exists() for t in result["tasks"]))

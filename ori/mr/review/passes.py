@@ -206,12 +206,9 @@ def validate_findings(findings):
 
 
 def report_fields(report):
-    if not isinstance(report, dict) or report.get("findings") is None:
-        raise ValueError(
-            "expected a pass report with findings and the assigned coverage or verdicts"
-        )
-    if set(report) - {"findings", "coverage", "thread_verdicts"}:
-        raise ValueError("unexpected pass report field")
+    if (not isinstance(report, dict) or not isinstance(report.get("ids"), list)
+            or set(report) not in ({"ids", "coverage"}, {"ids", "thread_verdicts"})):
+        raise ValueError("report journal ids and either coverage or thread verdicts")
     if "coverage" in report and not isinstance(report["coverage"], dict):
         raise ValueError("coverage must be a file report")
     return report

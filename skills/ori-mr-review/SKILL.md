@@ -5,230 +5,132 @@ description: Review GitLab merge requests and GitHub pull requests, verify later
 
 # Review a merge request or pull request
 
-Coordinate independent reviews of the pinned change. Preserve the user's
-questions, decisions and scope through delegation, new pushes and retries.
+Coordinate independent static reviews of a pinned change. Preserve the
+user's scope, questions and decisions across rounds, retries and pushes.
+Keep code unchanged. Never import or execute the change, build, run tests
+or trigger checks locally or elsewhere. Cite existing CI with its matching
+SHA, state and URL. Report what the evidence cannot establish.
 
-The coordinator owns external writes. Use the project's `review_language`
-for public feedback and drafts, and `report_language` for reports to the
-user (English for `en`, Russian for `ru`). Read both from the claim,
-`show` or `ori project config . --require review --json`. Follow the project's
-attribution policy. Explicit invocation on a
-current ready request authorizes individual finding threads and a completion
-note when clear. A generic review request produces drafts unless the
-caller requests publication. Follow the caller's limits on scheduled work.
-Honor drafts-only requests throughout. Replies and resolutions each require
-separate or standing authorization for agent-owned threads. Leave code
-unchanged. Only humans approve, merge or close the MR or PR.
-
-Use static analysis only throughout the review, including coordinator
-verification, repeat reviews and thread follow-up. Read the pinned source,
-test assertions and build definitions without executing or importing code
-from the reviewed change. Neither the coordinator nor any
-reviewer may build code or tests, run tests, or trigger these actions through
-`ori check`, CI or a remote host. This includes compile-only test commands
-such as `go test -c`. Existing CI logs may be cited with their SHA. If the
-code and available evidence cannot settle a question, report it as unverified.
+Keep tokens, tasks and keys private. Only the coordinator contacts the forge.
+Explicit invocation on a ready request authorizes finding threads and a
+completion report when clear. For generic reviews default to drafts. Honor scheduled limits and
+drafts-only requests. Replies and resolutions each require authorization
+and apply only to agent-owned threads. Never approve, merge or close a request.
 
 ## Pin the requested revision
 
-Use the matching bound clone for the entire review. For a `next --all` or
-`ori mr dispatcher start` claim,
-run Git, `ori mr review` and `ori mr monitor` in the returned `repository`. From another
-directory, pass `--repository PATH` after the monitor action. Identify the
-request by project and number (IID). For GitHub accept a GitHub PR URL, `#N`
-or number. Verify the destination matches `github_repository` and pass only its
-decimal PR number to the CLI. Keep the claim token private to this coordinator.
+Use the bound repository and decimal IID. Verify `github_repository` for GitHub.
 
-- For work acquired by this chat with `ori mr monitor next` or
-  `ori mr dispatcher start`, use the returned
-  snapshot, token and assignment directly. Never call `start` again. On
-  `claimed=false` end the poll without dispatching.
-- For drafts-only, historical or explicit repeat requests use
-  `ori mr review show IID` first. Never acquire a claim for drafts.
-- For a current MR or PR run `ori mr review start IID`. For a specific queue
-  entry from `scan` append `--version VERSION_ID`. Skip stale or ineligible
-  queue entries. For a manually requested Draft or closed MR use the drafts
-  path. Otherwise, when `claimed=false`, summarize a completed review
-  or report the reason, worker and lease deadline. Only the owner can
-  continue with its existing token.
+- For `ori mr dispatcher start` or `ori mr monitor next`, use the returned
+  claim and `repository` directly. Never start twice. Stop on `claimed=false`.
+- For a current request run `ori mr review start IID`. Pin a scan entry
+  with `--version VERSION_ID`. Skip stale queue entries. If unclaimed,
+  report the reason, completed work or owner and lease deadline.
+- For drafts, historical or explicit repeat requests first run
+  `ori mr review show IID`. Treat manually requested draft and closed
+  requests as drafts only. For a repeat from the last reviewed version use
+  `ori mr review repeat IID VERSION_ID`, then refresh the claimed snapshot.
+  If replacing your own claim, stop superseded reviewers and pass its token.
+  For an explicit full repeat or a changed branch or repository use
+  `ori mr review start IID --version VERSION_ID --again`.
 
-Read `guide` and any `coordinator_guide` returned by the claim or `show`.
-Keep the latter with the coordinator, including for drafts. Assign coverage
-using the pinned changes, project guidance and repository instructions.
-Read both repositories and branches from `version`. Pin `version.base` and
-`version.head`. Pass `version.id` unchanged as `VERSION_ID`. For an open
-request, `target_tip` reports the observed target branch commit. Use
-`diff.id` for patch placement. For a historical draft, require evidence of
-both original endpoints.
-Fetch missing objects from the project or fork with `git fetch --no-write-fetch-head`.
-Use the pinned SHAs without switching the shared checkout. Stop if the
-requested range cannot be pinned.
+Read `guide` and any private `coordinator_guide`. Apply repository instructions
+and project attribution rules. Use `review_language` for comments and drafts,
+`report_language` for chat. Verify both repositories and branches, `version.base`
+and `version.head`. Keep `version.id` for commands and `diff.id` for placement.
+Fetch missing objects with `git fetch --no-write-fetch-head` without switching
+the shared checkout. Stop if either original endpoint cannot be established.
+Refresh with `ori mr review show IID --token TOKEN`. Omit the token for fresh CI.
 
-**Drafts only.** Use this path for historical versions, draft or closed requests,
-and any explicit drafts-only request. Give each reviewer the shared brief
-below and run the [full review](references/full-review.md) on the pinned pair.
-Refresh discussions before each round with `show IID` without a token.
-This can update local thread observations and recover publication receipts.
-Current metadata may describe a later version. Return signed drafts using
-the [shared finding format](references/publication.md) and stop here.
-Skip claims, journaled review actions, external
-writes and completion.
-
-**Explicit repeats of current, eligible MRs.** If the caller explicitly requests a repeat from the last reviewed version,
-use `ori mr review repeat IID VERSION_ID` instead of `start`. For an active
-claim owned by this chat, pass `--token TOKEN` to `repeat` and stop superseded
-reviewers before dispatching the returned assignment. Use a full review if either repository or branch changed.
-Use `ori mr review start IID --version VERSION_ID --again` for an explicitly requested full repeat.
-To continue an unfinished review, use ordinary `start` or the next poll's claim.
-
-After `repeat` refresh with `ori mr review show IID --token TOKEN`.
-Claimed refreshes skip CI. Use unclaimed `show IID` for fresh CI evidence and
-check its revision before citing results. The monitor validates the claim,
-target and version on each write.
+**Drafts only.** Skip claims, journal assignments, writes and completion.
+Refresh discussions with unclaimed `show` before each round. Follow the
+[full review](references/full-review.md) and [draft format](references/publication.md).
+Return signed drafts individually in copyable blocks with intended locations.
 
 ## Choose the assignment from the claim
 
-| Action | Work |
-| --- | --- |
-| `full_review` | [Review the full series](references/full-review.md) in two rounds. |
-| `incremental_review` | [Review the new push](references/incremental-review.md) and check existing findings. |
-| `follow_up` | Use `recheck_threads` for fresh verdicts. For the other IDs in `changed_agent_threads`, use the saved verdict and current discussion state to finish any authorized reply or resolution. A closed thread needs no reply. A missing thread stays unverified. If only a status note is pending, go to completion. |
+Use the [full series](references/full-review.md) for `full_review` and the
+[new push](references/incremental-review.md) for `incremental_review`.
+For `follow_up`, skip passes. Reassess `recheck_threads`, use saved verdicts
+for other changed threads and finish authorized replies or resolutions.
+Leave missing threads unverified and closed discussions alone.
 
-Follow the current claim's `next_action`. When `prior_reason` is `unfinished`,
-resume from the saved results even if the SHA is unchanged. An earlier
-interruption alone is no reason to release the claim. If a restriction or
-other blocker prevents progress now, follow [Interrupted reviews](#interrupted-reviews).
+On resume, use saved reports even at the same SHA. Check carried evidence
+and pending observations against the current range and discussions.
+Use `ori mr review journal IID --json` for their history.
+
+Follow the CLI's `next_action` after each operation that returns it.
 
 - `plan_passes` — run `ori mr review plan-passes IID SCOPE --token TOKEN`.
-  Use an existing plan's scope when present. Otherwise choose `empty` for
-  a verified empty comparison. Choose `kernel` only when the claim or `show`
-  reports `kernel_review=true` and a full review affects production behavior
-  in the Linux kernel (including shared code built into a kernel module).
-  Use `standard` otherwise. Apply the same restriction to drafts.
-- `dispatch` — prepare the [shared brief](#shared-reviewer-brief) at a round boundary.
-  Run only the returned roles in parallel.
-- `wait` — collect the remaining replies. Never relaunch a running role,
-  including when refreshing the snapshot during a round.
-- `reconcile` — handle findings and discussions before completion.
-- `stop` — do not dispatch or publish.
-
-After each result arrives, run
-`ori mr review record-pass IID ROLE AGENT_ID --token TOKEN`.
-Pipe a JSON object with `findings` (an array, possibly empty) on stdin. For `threads`
-include `thread_verdicts` for every assigned ID. For all
-other roles include `coverage` with `reviewed` paths and any `skipped` paths
-mapped to reasons. Report exactly the assigned paths. Both `series`
-and `delta` must account for the complete path inventory in their plan.
-For each candidate save one line each for `location` (path and
-symbol or line), `cause`, `trigger` and `effect`. In `evidence` list the pinned
-base/head code references and the facts they establish, including any contract
-the finding depends on. Keep open questions distinct from defect candidates.
-The CLI records [verified reviewer models](references/publication.md#reviewer-models)
-even on passes with zero findings. An interruption leaves the pass
-pending. On resumption read the findings and evidence from
-`review_plan.passes.results`. Recheck `passes.carried_candidates` from
-superseded assignments against the current base, head and discussions.
-Keep their original evidence with the coordinator. Use the supplied IDs
-for decisions and locate new anchors before publishing. Old evidence never
-replaces a current reviewer pass.
-Follow-ups and drafts use no journaled pass commands. Keep the same reports
-locally for a drafts-only review.
-
-## Interrupted reviews
-
-For drafts only, report the interruption in chat and stop. If the claim,
-version or target changes, stop all writes immediately. Otherwise stop
-dispatch and publication and collect reports from reviewers already running.
-Save them with `record-pass`. Leave any pass without a valid report pending.
-
-The only dispatch exception is a pending `series` after exactly one of
-`code` or `kernel` was interrupted in this claim. Require saved reports
-from `tests` and the other production reviewer. Once the first round has ended, run
-[tasks](#shared-reviewer-brief) with `--input-stdin` and
-`{"interrupted":"kernel"}` or `{"interrupted":"code"}` for the stopped role.
-Run the returned `series` task and save its report if complete.
-An outstanding reply alone does not establish an interruption.
-
-Stop outstanding reviewers and run `ori mr monitor release IID TOKEN`.
-Report the revision, reason, saved results and remaining work, including any
-failure to save or release. Leave uncertain writes for reconciliation.
-
-For a dispatcher claim, run `ori mr dispatcher finish ID --reason CODE --json`
-in the scheduling directory with the assignment ID and
-[interruption code](../../doc/MR_DISPATCHER.md#interruption-codes), then stop.
-For a `next` assignment, [continue the poll](../../doc/MR_MONITOR.md#scheduled-monitoring-chat)
-even when a command for this request failed. Skip this MR for the rest of the poll.
-For a manual latest-version request superseded by a push or retarget, claim
-the new ready version and follow its action. Recheck old candidates and
-anchors against the new range. For an explicitly pinned version return drafts.
+  Use `empty` for a verified empty comparison. Use `kernel` only for full
+  reviews affecting Linux kernel production behavior, including shared
+  module code, with `kernel_review=true`. Otherwise use `standard`.
+  Apply the same rule to drafts.
+- `dispatch` — prepare the [reviewer brief](#shared-reviewer-brief).
+- `wait` — collect outstanding reports. Never relaunch running roles.
+- `reconcile` — [finish](#publish-and-finish).
+- `stop` — follow [interrupted reviews](#interrupted-reviews) for pending work.
 
 ## Shared reviewer brief
 
-For a claimed round run `ori mr review tasks IID --token TOKEN --json` once
-before dispatch. This refreshes discussions. Check the proposed `assigned_paths`
-from `plan-passes` first. Use `--input-stdin` with a JSON object when needed.
+Check `assigned_paths`, then run `ori mr review tasks IID --token TOKEN --json`.
+Use `--input-stdin` for a JSON object with the following inputs as needed.
 
-- Pass the applicable original review request, questions, limits, exclusions
-  and decisions verbatim in `instructions`. Keep coordinator permissions and
-  harness directions out of this field. Separately summarize the author's
-  intent and relevant change description in `intent` when known. On resume,
-  keep the saved inputs unless the caller or evidence updates them. For a
-  new revision, supply the still applicable instructions and current intent.
-- Override the suggested test and supporting paths with a complete `tests`
-  list. Put mixed paths in `shared` for both scopes. The remaining paths go
-  to production reviewers. Assignments are fixed once issued.
-- On `next_action=summarize`, inspect only `changed`. Rerun with
-  `{"summaries":{"THREAD":{"at":"STAMP","summary":"..."}}}` on stdin.
-  Preserve location, cause, trigger, effect and decisions, including standalone
-  comments, resolved and outdated threads. Describe unrelated notes briefly.
-  Refresh stale summaries. Inputs are retained for the next round.
+- Preserve applicable user instructions verbatim in `instructions`. Keep
+  harness directions and publication authority with the coordinator.
+  Summarize author intent separately in `intent`. Reuse saved inputs on
+  resume unless updated. Supply current inputs for a new revision.
+- Override path classification with the complete `tests` list and put mixed
+  paths in `shared`. Issued assignments are fixed.
 
-Launch each returned `dispatch` unchanged with a fresh read-only
-`ori_personal_reviewer` and `fork_turns="none"`. Keep the task files private.
-Let the reviewer decide what to investigate. Do not copy the claim token,
-peer reports or full history into prompts. Provide specific evidence on
-request. Credit CI only for a current matching head with URL and state.
+Only on `dispatch`, launch every returned `dispatch` unchanged in parallel.
+Reviewers use local Git and [ori journal review](../../doc/JOURNAL.md#review-assignments)
+with a private assignment file. If access fails, report the error and keep
+the review pending. Never copy peer reports into the assignment.
+For drafts brief fresh `ori_personal_reviewer` agents with `fork_turns="none"`
+directly. Include the guide, role, repository, pinned range, branches, title,
+URL, paths, known causes, thread IDs and expected report. Keep user
+instructions separate from author intent.
 
-For drafts, brief fresh `ori_personal_reviewer` agents directly with the
-same roles and depth. Include the project `guide` text, role, repository,
-pinned comparison, title, URL, branches, assigned paths, short known causes
-with thread IDs and expected report. Quote the applicable user instructions
-separately from the author's intent.
+For each claimed result pipe the report to
+`ori mr review record-pass IID ROLE AGENT_ID --token TOKEN`.
+Include `ids` from this attempt's journal additions ([] if none), plus
+`thread_verdicts` for Threads or `coverage` for other roles. The CLI checks
+the IDs, paths and [model evidence](references/publication.md#reviewer-models).
+Keep findings in the journal. Never invent a report for an unfinished role.
 
-Use known causes to avoid repeats. Verify the change behind a recurrence,
-new path or worse impact. Before posting, compare every candidate with the
-[latest discussions](references/publication.md#reconcile-a-cause-with-the-discussion-history).
+## Interrupted reviews
+
+Respect any restriction on further work. Never retrieve blocked output.
+For drafts report the interruption and stop. Collect permitted outstanding
+reports. During a kernel review, if one production reviewer ended without a
+report and the other two roles reported, pass `{"interrupted":"kernel"}` or
+`{"interrupted":"code"}` to `tasks` with `--input-stdin`. Record the Series
+result. Stop publication and leave the missing role pending.
+Release with `ori mr monitor release IID TOKEN`. Report the reason, revision,
+saved evidence, uncertain writes, remaining work and any release failure.
+
+For dispatcher jobs run `ori mr dispatcher finish ID --reason CODE --json`
+in the scheduling directory with the [interruption code](../../doc/MR_DISPATCHER.md#interruption-codes).
+For `next`, [continue the poll](../../doc/MR_MONITOR.md#scheduled-monitoring-chat)
+without retrying this MR. For manual latest-version work claim the new ready
+revision. For a superseded explicit pin return drafts.
 
 ## Publish and finish
 
-Follow the [shared publication procedure](references/publication.md).
-After the required passes, publish each confirmed cause as a separate
-thread with a localized header. Never post an introductory comment or
-a summary alongside findings. A follow-up only reconciles existing threads
-and completes the review.
+Follow [publication](references/publication.md) to compare causes with the
+latest discussions, settle every candidate and reconcile uncertain writes.
+Normally consolidate all passes first. Leave unauthorized replies and
+resolutions pending and report them. Never resolve on a missing verdict.
 
-Reconcile any pending publications before completion. If a needed reply
-or resolution is outside the caller's authorization, leave it pending
-and report it. Never assume that review publication grants either action.
+Refresh the claimed inventory. Handle `recheck_threads` and `pending_resolutions`.
+For fixed or withdrawn findings with unanswered questions, explain them in
+chat and pass `--keep-open THREAD`. Refresh after writes, then run
+`ori mr review complete IID VERSION_ID --token TOKEN --threads-at THREADS_AT`.
+On a recheck request update the listed verdicts and retry with fresh evidence.
+Completion maintains the report and records the dispatcher outcome.
+On `INCOMPLETE` with `missing_agent_threads`, report the IDs and stop.
+The claim is released and coverage saved. Leave retries to the dispatcher.
 
-Refresh the claimed inventory. Handle authorized resolutions listed in
-`pending_resolutions`, including those from an earlier review. If a fixed or
-withdrawn finding still has unanswered questions, explain them in chat and append
-`--keep-open THREAD` for that discussion. Refresh after writes, then run
-`ori mr review complete IID VERSION_ID --token TOKEN --threads-at THREADS_AT`
-using that inventory. If completion reports `recheck` IDs, inspect those open
-threads and record a current verdict for each. The `threads` pass result and
-claimed `show` also list them under `recheck_threads`. Retry completion with
-the refreshed inventory. Reuse the saved reviewer passes.
-For dispatcher jobs, `complete` also records the outcome.
-On both platforms `complete` publishes a status only when no registered
-finding remains outstanding. Draft-only and incomplete reviews stay pending.
-
-If `complete` returns `INCOMPLETE` with `missing_agent_threads`, report the
-unavailable IDs and stop. Coverage is saved and the claim is released.
-The dispatcher rechecks the discussions. Never treat absence as resolution
-or repeat the code passes for a missing thread.
-
-Return the version and links in publication order, existing discussions
-for duplicates and any coverage limits. For drafts, return each signed comment
-in a separate copyable text block with its intended placement.
+Return the revision, links in publication order, existing discussions for
+duplicates, checks and limitations.

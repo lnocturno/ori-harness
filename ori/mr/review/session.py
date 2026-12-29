@@ -6,6 +6,7 @@ import uuid
 
 import ori.mr.review.candidates as mr_candidates
 import ori.mr.review.history as history
+import ori.mr.review.journal as journal
 import ori.mr.review.passes as mr_passes
 import ori.mr.review.plan as mr_plan
 import ori.mr.review.tasks as tasks
@@ -21,22 +22,13 @@ class StaleReview(ValueError):
     """The requested revision is no longer reviewable."""
 
 
-def dispatch(plan, *, recording=False):
-    """Only hand off the cause index when the second round is dispatchable."""
-    step = mr_plan.next_step(plan, recording=recording)
-    if step["ready_roles"] == ["series"]:
-        step["series_brief"] = mr_passes.series_brief(
-            plan["passes"], interrupted=plan.get("interrupted")
-        )
-    return step
-
-
 def summarize_checkpoint(item):
     """Trim the completed review in this response only. Keep the active plan intact."""
     passes = (item.get("checkpoint") or {}).get("passes")
     if not passes:
         return
-    for key in ("carried_candidates", "decisions", "duplicate_snapshots", "paths", "carried_paths"):
+    for key in ("carried_candidates", "decisions", "duplicate_snapshots", "paths", "carried_paths",
+                "ids"):
         passes.pop(key, None)
     for receipt in passes["results"].values():
         for key in ("coverage", "findings", "thread_verdicts"):
@@ -59,6 +51,8 @@ class Claims:
                 "UPDATE claims SET token=NULL, expires=0 WHERE scope=? AND iid=? AND token=?",
                 (self.scope, iid, token),
             )
+            if result.rowcount:
+                self.db.execute("DELETE FROM review_access WHERE token=?", (token,))
         if result.rowcount:
             tasks.cleanup(self, iid, token)
         return {"released": bool(result.rowcount)}
@@ -72,6 +66,9 @@ class Review(Claims):
         self.messages = messages
         self.findings = FindingJournal(db, self.scope, api.user_id)
         self.threads = ThreadJournal(self.state, api, self.findings)
+
+    def journal(self, iid):
+        return dict(entries=journal.entries(self.db, self.scope, iid))
 
     def check_scope(self, scope):
         if scope == "kernel" and not self.kernel_review:
@@ -189,6 +186,7 @@ class Review(Claims):
                 plan["carried_candidates"] = carried
             # A restored plan may predate the current project configuration.
             self.check_scope(plan.get("passes", {}).get("scope"))
+            self.db.execute("DELETE FROM review_access WHERE scope=? AND iid=?", (self.scope, iid))
             token = token or uuid.uuid4().hex
             self.db.execute(
                 """INSERT OR REPLACE INTO claims(scope, iid, token, expires, plan)
@@ -241,6 +239,8 @@ class Review(Claims):
                 if carried := mr_candidates.carry(plan):
                     plan["carried_candidates"] = carried
                 plan.pop("passes", None)
+                plan.pop("issued", None)
+                plan.pop("assignment_ids", None)
             plan.update(action="full_review", reviewed_from=None)
             self.db.execute(
                 "UPDATE claims SET plan=? WHERE scope=? AND iid=? AND token=?",
@@ -251,7 +251,7 @@ class Review(Claims):
     @mr_write
     def review_passes(
         self, iid, token, *, scope=None, role=None, agent=None, models=None,
-        coverage=None, findings=None, thread_verdicts=None, issued=False,
+        coverage=None, findings=None, thread_verdicts=None, ids=None,
     ):
         self.check_scope(scope)
         item = (self.api.discussion_snapshot(iid) if scope is not None or role == "threads"
@@ -302,11 +302,15 @@ class Review(Claims):
                 raise ValueError("select the review scope once with plan-passes")
             if role is not None:
                 first_result = role not in passes["results"]
-                if issued and first_result and role not in plan.get("issued", ()):
-                    raise ValueError("prepare this round with ori mr review tasks first")
+                if ids is not None:
+                    if role not in plan.get("issued", {}):
+                        raise ValueError("prepare this round with ori mr review tasks first")
+                    findings = journal.report_findings(plan, role, ids)
                 mr_passes.record(passes, role, agent, models=models, coverage=coverage,
                                  findings=findings, thread_verdicts=thread_verdicts,
                                  interrupted=plan.get("interrupted"))
+                passes.get("in_progress", {}).pop(role, None)
+                self.db.execute("DELETE FROM review_access WHERE token=? AND role=?", (token, role))
                 if first_result:
                     passes.setdefault("recorded_at", {})[role] = int(time.time())
                 if role == "threads" and first_result:
@@ -331,7 +335,7 @@ class Review(Claims):
                            "carried_candidates") if key in passes})
         if role is None and passes.get("required"):
             extra["assigned_paths"] = passes.get("assigned_paths") or tasks.paths_for(passes, {})
-        return {**extra, **dispatch(plan, recording=role is not None),
+        return {**extra, **mr_plan.next_step(plan),
                 "pending_candidates": mr_candidates.pending(passes),
                 **mr_passes.coverage_summary(passes)}
 
@@ -365,7 +369,7 @@ class Review(Claims):
         iid = item["iid"]
         if token is not None:
             self.check_scope(item["review_plan"].get("passes", {}).get("scope"))
-            item.update(dispatch(item["review_plan"]))
+            item.update(mr_plan.next_step(item["review_plan"]))
             if (
                 item["review_plan"]["action"] == "incremental_review"
                 and mr_plan.can_review_incrementally(item["checkpoint"], item)
@@ -380,6 +384,7 @@ class Review(Claims):
                 if not item["review_plan"].get("finished") and mr_candidates.refresh_duplicates(
                     passes, snapshots
                 ):
+                    journal.save(self.db, self.scope, iid, item["review_plan"])
                     self.state.save_plan(iid, token, item["review_plan"])
                 item["pending_candidates"] = mr_candidates.pending(passes)
         record = item.get("review_plan", {})
@@ -461,8 +466,7 @@ class Review(Claims):
         if not note_id and not item["outstanding_agent_threads"]:
             note_id = self.publish_completion(item, token, since, passes)
         with self.db:
-            if plan["action"] != "follow_up":
-                tasks.remember_publications(self, item, passes)
+            self.db.execute("DELETE FROM review_access WHERE token=?", (token,))
             own = plan.get("passes")
             files = mr_passes.coverage_for(own)
             published = {d["discussion"] for d in (own or {}).get("decisions", {}).values()

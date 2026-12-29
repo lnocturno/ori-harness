@@ -25,8 +25,8 @@ Run only `ready_roles` with the [shared brief](../SKILL.md#shared-reviewer-brief
 Run `delta` and `threads` independently in parallel when the plan assigns both.
 Without open agent threads at planning time, run only `delta`.
 
-**`threads`** gets the full discussions and `seen_at` values for the plan's
-`thread_ids` from one claimed snapshot. The coordinator handles late
+**`threads`** reads the full discussions and `seen_at` values for the plan's
+`thread_ids` from the assignment journal using `show` with each `T-` ID. The coordinator handles late
 registrations and reopenings in `recheck_threads` separately. Reassess
 each original trigger at NEW, including fixes outside the commented lines.
 Return one verdict per thread (fixed, withdrawn, partial, unchanged or
