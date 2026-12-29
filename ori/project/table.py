@@ -182,9 +182,9 @@ def profile_sections(row, current):
         yield "Checks", [(key, ", ".join(names)) for key, names in checks.items()]
     if row.get("checks"):
         target = "" if current else f" --project {row['project']}"
-        plans = [("Project checks", f"ori check plan{target} --ref HEAD")]
+        plans = [("Project checks", f"ori check plan{target}")]
         if row.get("osak"):
-            plans.append(("Static analysis", f"ori osak plan{target} --ref HEAD"))
+            plans.append(("Static analysis", f"ori osak plan{target}"))
         yield "Execution plans", plans
     if "required_files" in row:
         yield "Checkout requirements", [

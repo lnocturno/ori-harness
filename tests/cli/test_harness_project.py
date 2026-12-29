@@ -209,7 +209,7 @@ class HarnessProject(unittest.TestCase):
         self.assertTrue(all("argv" not in row for row in self.ori(*args)["plan"]))
         task = self.task("branch")
         local = self.command("ori", "project", "config", ".", cwd=task)
-        self.assertIn("ori check plan --ref HEAD", local.stdout)
+        self.assertIn("ori check plan", local.stdout)
         named = self.command("ori", "project", "config", "ori-harness", cwd=self.home)
         self.assertIn("ori check plan --project ori-harness", named.stdout)
         self.assertNotIn("ori osak plan", named.stdout)
