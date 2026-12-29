@@ -428,12 +428,12 @@ class GitDelivery(unittest.TestCase):
 
     def test_plan_and_local_reuse_do_not_build_a_worker(self):
         config = Path(__file__).parent / "fixtures/vms.toml"
-        args = ["--repo", str(self.root), "--base", self.base, "--ref", "HEAD",
-                "--config", str(config)]
+        args = ["--repo", str(self.root), "--base", self.base, "--ref", "HEAD"]
         with (patch.object(controller, "build_runner") as build,
               patch.object(cli, "prior_result", return_value=0)):
             self.assertEqual(cli.local(parse_args(["check", "plan", *args])), 0)
-            self.assertEqual(cli.local(parse_args(["check", *args, "--reuse"])), 0)
+            run = parse_args(["check", *args, "--config", str(config), "--reuse"])
+            self.assertEqual(cli.local(run), 0)
             build.assert_not_called()
 
     def test_reuse_miss_checks_the_ref_resolved_before_lookup(self):

@@ -21,9 +21,9 @@ class Commands(unittest.TestCase):
     def test_check_and_scan_options_are_scoped_in_both_modes(self):
         for mode in ([], ["plan"]):
             with self.subTest(mode=mode):
-                checks = parse_args(["check", *mode, "--base", "main", "--reuse"])
+                checks = parse_args(["check", *mode, "--base", "main"])
                 scans = parse_args(["osak", *mode, "--only", "csa,sparse"])
-                self.assertEqual((checks.osak, checks.base, checks.reuse), (False, "main", True))
+                self.assertEqual((checks.osak, checks.base), (False, "main"))
                 self.assertEqual((scans.osak, scans.only), (True, ["csa", "sparse"]))
                 self.assertEqual(hasattr(checks, "json"), bool(mode))
                 self.assertEqual(hasattr(scans, "json"), bool(mode))
@@ -45,10 +45,15 @@ class Commands(unittest.TestCase):
                 with self.subTest(command=command, flag=flag), self.assertRaises(CheckError):
                     parse_args([command, flag, "3"])
 
-    def test_plan_retains_explicit_run_settings(self):
-        args = parse_args(["check", "--ref", "topic", "--cpu-quota", "300%", "plan",
-                           "--json"])
-        self.assertEqual((args.ref, args.cpu_quota, args.json), ("topic", "300%", True))
+    def test_plan_rejects_execution_settings_on_either_side_of_the_action(self):
+        for command in ("check", "osak"):
+            for options in (["--reuse"], ["--host", "lab"], ["--cpu-quota", "300%"]):
+                with self.subTest(command=command, options=options):
+                    with self.assertRaises(CheckError):
+                        parse_args([command, *options, "plan"])
+                    with self.assertRaises(CheckError):
+                        parse_args([command, "plan", *options])
+        self.assertTrue(parse_args(["check", "--reuse"]).reuse)
 
 
 class TerminalTables(unittest.TestCase):

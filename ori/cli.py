@@ -40,7 +40,11 @@ def parse_args(argv):
         group = groups.add_parser(name, help=description, description=description)
         if argv and name == argv[0]:
             import_module(f"ori.{name}.cli").add_commands(group)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    # A group with a default action must not consume flags for a different action.
+    if (action := getattr(args, "subcommand", None)) and argv[1] != action:
+        raise CheckError(f"ori {argv[0]} {action}: put options after {action}")
+    return args
 
 
 def main(argv):

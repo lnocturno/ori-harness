@@ -31,27 +31,29 @@ def add_commands(group):
 
 def check_options(p):
     p.add_argument("--base", help="committed series base for lint and Checkpatch")
-    p.add_argument("--kunit-cpus", type=positive, help="vCPUs for the KUnit VM")
-    p.add_argument("--kunit-memory-gib", type=positive, help="RAM for the KUnit VM in GiB")
 
 
 def run_commands(group, *, osak, options):
-    plan = group.add_subparsers().add_parser(
-        "plan", help="show the execution plan locally", argument_default=argparse.SUPPRESS,
+    plan = group.add_subparsers(dest="subcommand").add_parser(
+        "plan", help="show the execution plan locally",
     )
-    plan.add_argument("--json", action="store_true", default=False, help="print the plan as JSON")
+    plan.add_argument("--json", action="store_true", help="print the plan as JSON")
     plan.add_argument("--project", help="registered project instead of a worktree path")
     if not osak:
         plan.add_argument("--extended", action="store_true", help="include commands and tools")
+        group.add_argument("--kunit-cpus", type=positive, help="vCPUs for the KUnit VM")
+        group.add_argument("--kunit-memory-gib", type=positive, help="RAM for the KUnit VM in GiB")
     for parser in (group, plan):
-        run_options(parser)
+        parser.add_argument("--repo", type=Path, help="bound worktree (default: current directory)")
+        parser.add_argument("--ref", metavar="REV", help="local revision without worktree edits")
         options(parser)
+    run_options(group)
     group.set_defaults(entrypoint=run, reuse=False, osak=osak, only=None, base=None,
-                       config=config_path(), repo=None, timeout=10800)
+                       config=config_path(), project=None, timeout=10800)
 
 
 def source_root(args):
-    if getattr(args, "project", None) is None:
+    if args.project is None:
         return args.repo or Path.cwd()
     if not args.project:
         raise ValueError("expected a registered project name")
@@ -112,13 +114,6 @@ def run_options(p):
     )
     p.add_argument("--host", metavar="NAME", help="configured host (default: default_host)")
     p.add_argument("--config", type=Path)
-    p.add_argument(
-        "--repo", type=Path,
-        help="worktree of a clone bound by ori project bind (default: current directory)",
-    )
-    p.add_argument(
-        "--ref", metavar="REV", help="check this local Git revision, excluding worktree edits"
-    )
     p.add_argument("--output", type=Path, help="parent directory for unique local reports")
     p.add_argument("--cpu-quota", metavar="PERCENT", help="lower CPUQuota, e.g. 800%%")
     p.add_argument("--memory-max", metavar="SIZE", help="lower MemoryMax, e.g. 16G")
@@ -186,7 +181,7 @@ def local(args):
     root = Path(os.fsdecode(top).strip()).resolve()
     revision = input_revision(root, args.ref)
     project = bound_project(root, revision[0])
-    if getattr(args, "project", None) and args.project != project.name:
+    if args.project and args.project != project.name:
         raise ValueError(f"{root} is bound to {project.name}, expected {args.project}")
     if args.osak:
         project = project.for_osak()
@@ -195,7 +190,7 @@ def local(args):
     reject_private_inputs(root, revision, project.private_paths)
     policy = project.checks.plan(project.name)
     policy.validate_selection(args.only, pending=True)
-    if hasattr(args, "json"):
+    if args.subcommand == "plan":
         with tempfile.TemporaryDirectory(prefix="ori-check-plan-") as tmp:
             source = select_source(root, args.ref, Path(tmp) / "src", revision=revision)
             project.validate_revision(source.repo, source.commit)
