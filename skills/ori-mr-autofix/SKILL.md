@@ -26,7 +26,8 @@ If all registered projects are in scope, run `ori mr fix stacks --json`
 once. Otherwise use `--project NAME` for each authorized project. Report
 partial errors and leave `waiting` stacks for a later pass.
 
-Assign each stack to one fresh general-purpose executor (`fork_turns="none"`).
+Assign each stack to one fresh general-purpose executor. Use the top-level
+`dispatch` arguments from `stacks` unchanged. Add a task name and message.
 Run independent stacks in parallel as capacity permits. Give each executor
 the whole stack, the absolute path to this skill and the task of following
 the Executor section. Pass the caller's request, decisions and restrictions

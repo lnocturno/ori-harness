@@ -25,7 +25,8 @@ from tests.fixture_projects import fixture
 class StackTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home)))
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home),
+                                     XDG_CONFIG_HOME=str(self.home)))
         path = mr_journal.state_file()
         path.parent.mkdir()
         self.db = self.enterContext(closing(sqlite3.connect(path)))

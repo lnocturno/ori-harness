@@ -6,6 +6,7 @@ import shutil
 import time
 from pathlib import Path
 
+from ori.agents import codex, profiles
 from ori.agents.codex import threads
 from ori.agents.execution import write_prompt
 from ori.mr.model import digest
@@ -36,6 +37,11 @@ ROLES = {
                "Check the author's argument and whether the original failure remains possible, "
                "including fixes elsewhere. Return a verdict for every ID, even if missing.",
 }
+
+
+def reviewer_options(profile=None):
+    options = codex.agent_options(profile or profiles.load()["review"])
+    return dict(agent_type="ori_personal_reviewer", **options)
 
 
 def paths_for(saved, options):
@@ -169,6 +175,8 @@ def prepare(review, iid, token, project, options):
                     or review.state.checkpoint(iid)["version"])
     context.update(inputs)
     saved["assigned_paths"] = paths
+    if "reviewer" not in active:
+        active["reviewer"] = reviewer_options()
     records = journal.snapshot(review, item)
     folder = directory(review, iid, token)
     request = f"{project.name} {review.api.reference(iid)}"
@@ -188,7 +196,7 @@ def prepare(review, iid, token, project, options):
                 assignment.chmod(0o600)
                 json.dump(dict(database=str(review.state.path), key=access), output)
             tasks.append(dict(role=role, prompt=str(path), dispatch=dict(
-                agent_type="ori_personal_reviewer", fork_turns="none",
+                **active["reviewer"],
                 task_name=f"{role}_{folder.name[:10]}",
                 message=(f"Review {request} independently as {role}. Follow the assignment at "
                          f"{path} and report to the coordinator."),

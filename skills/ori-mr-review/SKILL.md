@@ -93,8 +93,10 @@ If tasks return `note_due`, refresh the existing report with authorized
 Reviewers use local Git and [ori journal review](../../doc/JOURNAL.md#review-assignments)
 with a private assignment file. If access fails, report the error and keep
 the review pending. Never copy peer reports into the assignment.
-For drafts brief fresh `ori_personal_reviewer` agents with `fork_turns="none"`
-directly. Include the guide, role, repository, pinned range, branches, title,
+For drafts use the first unclaimed `show` response's `reviewer` arguments
+unchanged for each fresh agent. If it returns `reviewer_error`, report the
+configuration problem and stop the draft. Add a task name and message.
+Include the guide, role, repository, pinned range, branches, title,
 URL, paths, known causes, thread IDs and expected report. Keep user
 instructions separate from author intent.
 

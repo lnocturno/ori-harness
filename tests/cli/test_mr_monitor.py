@@ -1323,7 +1323,8 @@ class InventoryTest(unittest.TestCase):
         token = first["token"]
         plan = self.monitor.review_passes(1, token, scope="kernel")
         self.assertEqual(plan["ready_roles"], ["code", "tests", "kernel"])
-        tasks.prepare(self.monitor, 1, token, fixture("app"), {})
+        with patch.dict("os.environ", XDG_CONFIG_HOME=str(home)):
+            tasks.prepare(self.monitor, 1, token, fixture("app"), {})
         for role in plan["ready_roles"]:
             saved = self.monitor.review_passes(
                 1, token, role=role, agent=role, ids=[],

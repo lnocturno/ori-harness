@@ -216,6 +216,8 @@ class Review(Claims):
                 plan["order"] = item["order"]
             mr_candidates.refresh_duplicates(saved.get("passes"), discussion_evidence(item))
             resume = not again and (status["reason"] == "unfinished" or token)
+            if resume and "reviewer" in saved:
+                plan["reviewer"] = saved["reviewer"]
             if resume and saved.get("action") == action and "rechecked" in saved:
                 plan["rechecked"] = saved["rechecked"]
             if resume and saved.get("action") == action and "passes" in saved:

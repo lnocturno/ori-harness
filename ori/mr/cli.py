@@ -268,6 +268,11 @@ def dispatch(args):
     # Resolve the local policy before taking a claim.
     snapshot = args.command in {"start", "next", "repeat", "show"}
     context = project.review_context() if snapshot else None
+    if args.command == "show" and args.token is None:
+        try:
+            context["reviewer"] = mr_tasks.reviewer_options()
+        except (CheckError, OSError, ValueError) as exc:
+            context["reviewer_error"] = str(exc)
     with journal(args) as db:
         review = Review(api, db, review_messages(project), kernel_review=project.kernel_review)
         result = review_action(review, project, args)
