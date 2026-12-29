@@ -17,6 +17,7 @@ required_files = ["osa-k", "ruff.toml"]
 required_submodules = []
 
 [check.commands.python]
+description = "Run the OSA-K self-tests"
 argv = ["./osa-k", "self-test", "--result-file", "../reports/python/result.json"]
 
 [setup]

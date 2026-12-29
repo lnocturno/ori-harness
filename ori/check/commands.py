@@ -62,6 +62,7 @@ class Command:
     env: dict[str, str] = field(default_factory=dict)
     max_jobs: int | None = None
     hooks: CommandHooks = CommandHooks()
+    description: str = ""
 
     @property
     def required_tools(self):

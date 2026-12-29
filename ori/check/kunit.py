@@ -121,6 +121,8 @@ class KUnit:
     probe: Callable | None = None
     boot_args: tuple[str, ...] = ()
     guest_artifacts: tuple[str, ...] = ()
+    build_template: str = ""
+    guest_template: str = ""
 
 
 @dataclass(frozen=True)
