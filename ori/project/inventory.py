@@ -33,11 +33,16 @@ def matching(root, name):
     return entry if entry.repository.resolve() in worktrees(root) else None
 
 
-def resolve(name, entry, *, capability=None):
+def checkout(entry):
     if not (entry.repository / ".git").exists():
         raise ValueError(f"missing checkout at {entry.repository}")
     paths = worktrees(entry.repository)
     root = paths[0].resolve()
+    return root, len(paths)
+
+
+def resolve(name, entry, *, capability=None):
+    root, _ = checkout(entry)
     bound = projects.binding(root)
     if bound == name:
         project = projects.select(root, capability=capability)
@@ -48,7 +53,19 @@ def resolve(name, entry, *, capability=None):
         raise ValueError(f"{name} is registered for audit only")
     else:
         project = None
-    return root, project, len(paths)
+    return root, project
+
+
+def registered(inspect):
+    rows = {}
+    for name, entry in sorted(entries().items()):
+        row = rows[name] = dict(repository=str(entry.repository))
+        try:
+            row.update(inspect(name, entry))
+        except ERRORS as exc:
+            row["error"] = str(exc)
+    incomplete = any("error" in row for row in rows.values())
+    return dict(status="INCOMPLETE" if incomplete else "PASS", projects=rows)
 
 
 def policy(name, entry, project):
@@ -62,7 +79,7 @@ def policy(name, entry, project):
 def show(args):
     if args.name:
         entry = entries(args.name)[args.name]
-        root, project, _ = resolve(args.name, entry, capability=args.require)
+        root, project = resolve(args.name, entry, capability=args.require)
         if not project:
             return dict(status="PASS", project=args.name, repository=str(root),
                         audit_only=True, capabilities=[], registered=True,

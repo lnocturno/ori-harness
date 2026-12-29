@@ -2,8 +2,6 @@
 
 import subprocess
 
-from ori.mr.dispatcher import supports_autofix
-
 from . import inventory
 
 
@@ -40,20 +38,10 @@ def snapshot(root):
                 changed=changed, untracked=untracked)
 
 
+def inspect(name, entry):
+    root, count = inventory.checkout(entry)
+    return dict(repository=str(root), worktrees=count, **snapshot(root))
+
+
 def status(args):
-    rows = {}
-    for name, entry in sorted(inventory.entries().items()):
-        row = rows[name] = dict(repository=str(entry.repository), monitor=entry.monitor)
-        try:
-            root, project, count = inventory.resolve(name, entry)
-            row.update(repository=str(root), worktrees=count, audit_only=not project,
-                       **inventory.policy(name, entry, project))
-            if project:
-                row.update(forge=project.forge, base_branch=project.base_branch,
-                           review="review" in project.capabilities,
-                           autofix=supports_autofix(project))
-            row.update(snapshot(root))
-        except inventory.ERRORS as exc:
-            row["error"] = str(exc)
-    incomplete = any("error" in row for row in rows.values())
-    return dict(status="INCOMPLETE" if incomplete else "PASS", projects=rows)
+    return inventory.registered(inspect)

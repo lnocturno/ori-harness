@@ -159,7 +159,7 @@ def inspect_projects(args):
     else:
         for name, entry in sorted(inventory.entries(args.name).items()):
             try:
-                root, project, _ = inventory.resolve(name, entry)
+                root, project = inventory.resolve(name, entry)
                 rows[name] = diagnose(root, project, station, entry=entry, name=name)
             except inventory.ERRORS as exc:
                 row = dict(project=name, repository=str(entry.repository))
