@@ -6,11 +6,6 @@ import time
 from ori.common.task_tree import require
 from ori.journal import database, query
 from ori.journal import store as journal
-from ori.storage import paths
-
-
-def run_root():
-    return paths.state() / "audit/runs"
 
 
 def audit_brief(project, run):
