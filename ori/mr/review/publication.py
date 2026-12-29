@@ -108,14 +108,13 @@ def record_receipt(review, item, plan, receipt):
 
 @mr_write
 def publish_ready(review, iid, token, retry=None):
-    """Deliver a saved authorization or repair its receipt and status note."""
+    """Deliver one confirmed finding, or flush the report after a batch."""
     item = review.api.discussion_snapshot(iid)
     plan, _ = review.observe_claimed_threads(item, token)
     passes = plan.get("passes")
     if not passes or plan.get("finished"):
         raise ValueError("expected an active code review")
     ready = passes.get("ready")
-    result = {}
     if retry and (not ready or ready.get("marker") != retry):
         raise ValueError("expected this decision's pending marker")
     if ready:
@@ -132,17 +131,20 @@ def publish_ready(review, iid, token, retry=None):
         item = review.api.discussion_snapshot(iid)
         plan, _ = review.observe_claimed_threads(item, token)
         passes = plan["passes"]
-        result.update(receipt)
         with review.db:
             record_receipt(review, item, plan, receipt)
             review.state.save_plan(iid, token, plan)
-    if passes.get("note_due") and (pending := mr_plan.next_step(plan)["pending_roles"]):
-        result["status_note"] = publish_status(
-            review, item, token, passes, plan["reviewed_from"], pending=pending)
-        with review.db:
-            del passes["note_due"]
-            review.state.save_plan(iid, token, plan)
-    return result
+        # A later claim can finish the batch even if this worker stops here.
+        return dict(receipt, note_due=bool(passes.get("note_due")))
+
+    pending = mr_plan.next_step(plan)["pending_roles"]
+    if not passes.get("note_due") or not pending:
+        return {}
+    note = publish_status(review, item, token, passes, plan["reviewed_from"], pending=pending)
+    with review.db:
+        del passes["note_due"]
+        review.state.save_plan(iid, token, plan)
+    return dict(status_note=note)
 
 
 def deliver(review, iid, token, inspected, payload, *, ready=None):

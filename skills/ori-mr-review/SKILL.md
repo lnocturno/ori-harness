@@ -111,7 +111,7 @@ once per issued reviewer that ended without a usable report. Exclude
 launch failures, pending responses and coordinator failures. Follow `next_action`.
 
 On `stop` with pending roles, publish only independently verified, authorized
-journal findings and refresh a due partial report with `publish-ready`.
+journal findings. Run `publish-ready` after the batch for a due partial report.
 Leave other observations pending. Skip completion. On claim, version or
 target change stop writes and outstanding reviewers immediately.
 Release with `ori mr monitor release IID TOKEN`. Report the reason, revision,
