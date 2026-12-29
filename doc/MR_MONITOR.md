@@ -18,6 +18,7 @@ selected project.
 | Find author work during review | [`ori mr fix stacks`](AGENT_WORKFLOW.md#fix-stacks-autonomously) | Refresh the inventory and group author work without taking review claims. |
 | Inspect one request | `ori mr review show 123` | Read the remote state and reconcile local observations. |
 | Inspect monitored projects | `ori mr review status` | See queue status without taking work. |
+| Compare reviewer contributions | `ori mr review stats` | Count attempts, interruptions and findings from local history. |
 | Establish a baseline | [`scan`](#queue-selection) | Record what was already open. |
 | Take one assignment | [`next`](#take-the-next-available-mr) | Acquire a claim if work is available. |
 | Coordinate regular polling | [Scheduled monitoring chat](#scheduled-monitoring-chat) | Set the schedule, scope and permitted actions. |
@@ -247,7 +248,10 @@ worker interruptions.
   holds the claim. Syncing means the local review is newer than the
   conflicting discussion or completion note snapshot. The next sync
   checks the result. Retry shows an interruption or a missing discussion.
-- **Passes** counts recorded results against required roles. **Try** counts
+- **Code**, **Tests**, **Kernel**, **Series**, **Delta** and **Threads** show
+  ✓ for an accepted report, · for a required report still missing and —
+  for no assignment on the displayed revision. A check mark says nothing
+  about whether the pass found problems. **Try** counts
   dispatcher attempts for the observed revision, including start failures.
   Manual claims can have progress with no dispatcher attempt.
 - **Age** measures time since request creation, **State** measures time
@@ -634,6 +638,38 @@ resolved, including reviews with zero findings. The note names the target,
 reviewed head, base and scope. Its signature lists each verified reviewer model for
 that revision once, even when thread resolution delayed publication. It
 records the state at publication. Approval stays with the human reviewer.
+
+## Review statistics
+
+Run `ori mr review stats` for all local history or
+`ori mr review stats --project sample 123 --json` for one request.
+The project filter uses the account in the local inventory. Run `ori mr sync`
+if that inventory is missing. Closed requests remain in the statistics.
+
+- **Attempts** counts reconciled review jobs, including startup failures.
+  **Blocked** counts jobs with a final `cyber_policy` reason. **With role data**
+  counts attempts with terminal measurements. Several roles can stop in one
+  attempt. Each role's **Runs**, **Blocked** and **Errors** count observed
+  dispatcher turns, including retries. Errors exclude policy stops.
+- **Reports** and **Candidates** count accepted results, including manual
+  reviews and unfinished plans. Resuming a plan reuses its results.
+  A fresh review creates a new plan. Follow-ups only update discussions.
+- **Published** counts confirmed discussions once overall. At completion each
+  contributing role gets credit once per discussion, including duplicates of
+  another candidate. **Solo** requires one current role and no other role
+  among carried candidates. **Solo blockers** uses the publication label.
+  **Unattributed** includes publications still awaiting a decision or with
+  no current candidate. **Rejected** counts explicit candidate rejections.
+
+JSON includes role overlaps, the last recorded discussion verdicts, coverage,
+elapsed seconds and token totals where available. Cached input is part of
+input. Compare `first_blocked` with `first_runs` to count just the first
+observed turn per role, account, request and revision. A closed discussion
+alone does not demonstrate a fix.
+
+The journal keeps compact plan and publication measurements. The queue keeps
+turn measurements alongside the attempt. Collection starts with new work.
+Reports never scan old chats or copy prompts, patches or finding bodies.
 
 ## Shared journal
 
