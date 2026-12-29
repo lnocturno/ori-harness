@@ -9,7 +9,7 @@ from . import author, jobs, plan, report, store, tick
 
 
 def run(args):
-    with store.ledger() as db:
+    with store.ledger(preview=args.action == "plan") as db:
         if args.action == "plan":
             return tick.schedule(db, plan.observe())
         if args.action == "tick":

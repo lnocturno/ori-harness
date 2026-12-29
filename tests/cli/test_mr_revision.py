@@ -103,7 +103,7 @@ class TwoVersionReview(unittest.TestCase):
                 [*MR_CLI, "review", "series-brief", "--json"],
                 cwd=temp, input=json.dumps(passes), text=True, env=env,
             )
-            self.assertFalse((Path(temp) / "ori-mr-monitor").exists())
+            self.assertFalse((Path(temp) / "ori").exists())
         self.assertEqual(json.loads(out), {"status": "PASS", "candidates": [
             {"ids": ["code-1", "kernel-1"], **summary},
             {"ids": ["tests-1"], **{k: v for k, v in test.items() if k != "evidence"}},

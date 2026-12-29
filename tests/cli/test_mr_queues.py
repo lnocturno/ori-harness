@@ -21,7 +21,7 @@ from tests.fixture_projects import bind_fixture, fixture
 class RegisteredQueuesTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.db = self.home / "ori-mr-monitor/reviews.sqlite3"
+        self.db = self.home / "ori/reviews.sqlite3"
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.home)))
         self.config = self.home / "ori-harness/config.toml"
         self.config.parent.mkdir()

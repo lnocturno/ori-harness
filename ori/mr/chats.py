@@ -4,11 +4,11 @@ import sqlite3
 from contextlib import closing
 
 from ori.agents import chats as agent_chats
-from ori.project import registry as project_registry
+from ori.storage import paths
 
 
 def database():
-    return project_registry.state_file().with_name("mr-chats.sqlite3")
+    return paths.state() / "mr-chats.sqlite3"
 
 
 def publication_chat(scope):
