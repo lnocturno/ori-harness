@@ -14,12 +14,12 @@ from unittest.mock import Mock, patch
 
 import ori.mr.review.passes as mr_passes
 from ori.common.git import CheckError
-from ori.journal import database
+from ori.journal import database, stats
 from ori.mr.forge.gitlab import GitLab, discussion_item, note_item
 from ori.mr.forge.origin import project_from_origin
 from ori.mr.inventory import fetch
 from ori.mr.monitor import Monitor
-from ori.mr.review import publication, stats, tasks
+from ori.mr.review import publication, tasks
 from ori.mr.review.messages import Messages
 from ori.mr.review.session import CLAIM_SECONDS, Review
 from ori.mr.state import digest
@@ -1555,11 +1555,11 @@ class InventoryTest(unittest.TestCase):
         fresh.complete(1, 22, token, snap["threads_at"])
         row = Monitor(fresh).scan(summary=True)["merge_requests"][0]
         self.assertNotIn("carried_candidates", row["checkpoint"]["passes"])
-        result = stats.report([self.db], None)
+        result = stats.report([self.db])
         self.assertEqual(result["reviews"]["plans"], 2)
         self.assertEqual(result["reviews"]["finished"], 1)
-        self.assertEqual(result["roles"]["code"]["candidates"], 3)
-        self.assertEqual(result["roles"]["code"]["rejected"], 1)
+        self.assertEqual(result["roles"]["code"]["observations"], 3)
+        self.assertEqual(result["roles"]["code"]["rejected"], 3)
 
     def test_stats_keep_one_sample_across_resume_and_group_confirmed_causes(self):
         item = self.api.add(1)
@@ -1573,8 +1573,8 @@ class InventoryTest(unittest.TestCase):
                    coverage={"reviewed": plan["paths"]})
             if role == "code":
                 self.monitor.release(1, token)
-                partial = stats.report([self.db], None)
-                self.assertEqual(partial["roles"]["code"]["candidates"], 2)
+                partial = stats.report([self.db])
+                self.assertEqual(partial["roles"]["code"]["observations"], 2)
                 self.assertEqual(partial["reviews"]["finished"], 0)
                 token = self.monitor.start(1)["token"]
         assess(self.monitor, token, {
@@ -1585,16 +1585,14 @@ class InventoryTest(unittest.TestCase):
         shared = self.approve(token, "O-3", first)["discussion"]
         self.approve(token, "O-4", dict(finding=dict(priority="medium", body="second")))
         self.monitor.complete(1, 20, token, self.monitor.show(1, token)["threads_at"])
-        result = stats.report([self.db], None)
-        self.assertEqual(result["reviews"], dict(plans=1, finished=1, published=2, blockers=1,
-                                                  unattributed=0))
+        result = stats.report([self.db])
+        self.assertEqual(result["reviews"], dict(plans=1, finished=1, published=2, blockers=1))
         self.assertEqual(result["overlap"], {"code,kernel": 1, "series": 1})
         self.assertEqual(result["roles"]["code"]["rejected"], 1)
         self.assertEqual(result["roles"]["code"]["blockers"], 1)
         self.assertEqual(result["roles"]["series"]["solo"], 1)
         self.assertEqual(result["roles"]["kernel"]["solo"], 0)
-        self.assertNotIn("private", self.db.execute("SELECT reports FROM review_samples")
-                         .fetchone()[0])
+        self.assertNotIn("private", json.dumps(result))
 
         item["version"] = version(21, head="next")
         token = self.monitor.start(1)["token"]
@@ -1605,7 +1603,7 @@ class InventoryTest(unittest.TestCase):
                                    verdict=dict(status="fixed", evidence="guard", remaining=None))
         self.monitor.update_thread(1, token, shared)
         self.monitor.complete(1, 21, token, self.monitor.show(1, token)["threads_at"])
-        later = stats.report([self.db], None)
+        later = stats.report([self.db])
         self.assertEqual(later["reviews"]["finished"], 2)
         self.assertEqual(later["overlap"], result["overlap"])
         self.assertEqual(later["verdicts"], {"fixed": 1, "unchanged": 1})

@@ -8,7 +8,7 @@ from pathlib import Path
 from ori.common.cli import command
 from ori.common.git import git
 from ori.common.task_tree import require
-from ori.journal import database
+from ori.journal import database, stats
 from ori.journal import query as queries
 from ori.journal import store as journal
 from ori.project import registry
@@ -50,11 +50,21 @@ def add_commands(group):
 
     def action(name, help_text):
         parser = command(actions, name, help_text, run_journal)
-        if name in PAGE_SIZES:
+        if name in ("status", "stats"):
+            parser.set_defaults(view="ori.journal.table." + name)
+        elif name in PAGE_SIZES:
             parser.set_defaults(view="ori.journal.table.display")
         else:
             parser.set_defaults(display=print_payload)
         return parser
+
+    for name, help_text in (("status", "Show pending observations and tracked findings"),
+                            ("stats", "Summarize investigation outcomes and contributions")):
+        sub = action(name, help_text)
+        sub.add_argument("--project", help="limit reporting to one local project")
+        if name == "stats":
+            sub.add_argument("--source", choices=(*SOURCES, "fix"))
+            sub.add_argument("--mr", type=int, help="review number in the selected project")
 
     for name, description in (
         ("list", "List finding titles"),
@@ -186,6 +196,10 @@ def add(cwd, args):
 
 
 def dispatch(cwd, args):
+    if args.action == "status":
+        return stats.status(args.project)
+    if args.action == "stats":
+        return stats.run(args.project, args.source, args.mr)
     if args.action == "add":
         return add(cwd, args)
     if args.action in PAGE_SIZES:
@@ -210,6 +224,7 @@ def print_payload(result):
 
 def run_journal(args):
     if args.journal_assignment is not None:
+        require(args.action not in ("status", "stats"), "reports require a project journal")
         from ori.investigation import commands
 
         args.display = print_payload

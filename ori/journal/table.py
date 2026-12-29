@@ -52,3 +52,47 @@ def display(result):
                 out.print(text(f"{event['action']}  {event['reason']}"))
     if result["next_page"]:
         out.print(text(f"Next page  {result['next_page']}", "muted"))
+
+
+def status(result):
+    out = console()
+    fields = ("pending", "high", "normal", "low", "closed")
+    rows = [(name, *(counts[k] for k in fields)) for name, counts in result["projects"].items()]
+    rows.append(("Total", *(result["total"][k] for k in fields)))
+    headers = ("Project", *(k.title() for k in fields))
+    out.print(grid(headers, rows, right=range(1, len(headers)), width=out.width,
+                   sections=[len(rows) - 1] if len(rows) > 1 else []))
+
+
+def stats(result):
+    out = console()
+    fields = ("observations", "pending", "rejected", "duplicate", "confirmed", "published",
+              "withdrawn")
+    for title, key in (("Project", "projects"), ("Source", "sources"), ("Role", "roles"),
+                       ("Model", "models")):
+        values = sorted(result[key].items())
+        if key == "projects":
+            values.append(("Total", result["total"]))
+        if not values:
+            continue
+        columns = fields + (("solo",) if key in ("roles", "models") else ())
+        headers = (title, *(k.title() for k in columns))
+        rows = [(name, *(counts[k] for k in columns)) for name, counts in values]
+        out.print(grid(headers, rows, right=range(1, len(headers)), width=out.width))
+        out.print()
+    total = result["total"]
+    out.print(text(f"Assignments {total['assignments']} · Completed {total['completed']} · "
+                   f"Interrupted {total['interrupted']} · Attempts {total['attempts']}", "heading"))
+    if total["attempts"]:
+        rows = []
+        for name, counts in [*sorted(result["models"].items()), ("Total", total)]:
+            tokens = " · ".join(f"{k} {v:,}" for k, v in sorted(counts["tokens"].items()))
+            runtime = f"{counts['execution_seconds']:.1f}s" if counts["measured"] else "—"
+            rows.append((name, counts["attempts"], counts["measured"], runtime,
+                         counts["metered"], tokens or "—"))
+        out.print(grid(("Model", "Attempts", "Timed", "Runtime", "Metered", "Tokens"),
+                       rows, right=range(1, 5), width=out.width))
+    dispatch = result.get("dispatch")
+    if dispatch and dispatch["attempts"]:
+        out.print(text(f"Dispatcher attempts {dispatch['attempts']} · "
+                       f"Interrupted {dispatch['interrupted']} · Blocked {dispatch['blocked']}"))

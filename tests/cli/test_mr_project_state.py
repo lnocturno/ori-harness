@@ -5,12 +5,11 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace
 from unittest.mock import patch
 
-from ori.journal import database, store
+from ori.journal import database, stats, store
 from ori.mr import chats, state, threads
-from ori.mr.review import stats, tasks
+from ori.mr.review import tasks
 from ori.mr.review.findings import FindingJournal
 from ori.mr.review.session import Review
 from tests.cli.test_mr_github import MESSAGES
@@ -63,7 +62,7 @@ class ProjectReviews(unittest.TestCase):
         with database.connect("app") as db:
             self.assertEqual(db.execute("SELECT title FROM observations").fetchone()[0], "Manual")
             self.assertEqual(db.execute("SELECT count(*) FROM claims").fetchone()[0], 1)
-        result = stats.run(SimpleNamespace(project=None, iid=None))
+        result = stats.run(None, "review", None)
         self.assertEqual(result["reviews"]["plans"], 2)
 
     def test_lost_publication_response_can_only_be_recovered_by_the_original_account(self):
