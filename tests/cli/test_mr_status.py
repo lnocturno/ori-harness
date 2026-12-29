@@ -500,6 +500,25 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual("".join(m.plain for m in marks), "✓✓✓✓✓·")
         self.assertEqual([m.style for m in marks], ["muted"] * 4 + ["ready", "warning"])
 
+    def test_retry_shows_open_count_and_red_crosses_only_on_stopped_roles(self):
+        row = dict(self.row(1, "retry"), created_at=None, author=dict(id=1, username="alice"))
+        row["agent"].update(started_at=None, attempts=4, failed=4, last_error="cyber_policy",
+                            open=8, roles=[dict(role=r, complete=False, interrupted=True)
+                                           for r in ("threads", "delta")])
+        self.assertEqual(mr_table.labels(self.row(2, "findings"), 100)[1], "warning")
+        self.assertEqual(mr_table.labels(row, 100)[1], "blocked")
+        marks = list(mr_table.role_marks(row["agent"]))
+        self.assertEqual([m.style for m in marks[-2:]], ["blocked", "blocked"])
+        out = console()
+        out.width = 160
+        with out.capture() as result:
+            mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
+                                       last_round=None))
+        rendered = " ".join(result.get().split())
+        self.assertIn("MR Status Code Tests Kernel Series Delta Threads Tries Failed Age "
+                      "In state Runtime Last error", rendered)
+        self.assertIn("!1 Retry (8) — — — — ✗ ✗ 4 4 — — — cyber_policy", rendered)
+
     def test_request_age_is_independent_of_phase_and_claim_times(self):
         now = 2000000
         row = dict(self.row(1, "series", since=now - 180), created_at=now - 12 * 86400,

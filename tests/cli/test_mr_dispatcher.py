@@ -74,7 +74,7 @@ class DispatcherTest(unittest.TestCase):
         return launch["id"]
 
     def event(self, thread, event, **info):
-        payload = dict(type=event, turn_id=thread, started_at=1, completed_at=2, **info)
+        payload = dict(type=event, turn_id=thread, started_at=1, completed_at=2) | info
         with (self.home / thread).open("a") as out:
             print(json.dumps(dict(type="event_msg", payload=payload)), file=out)
 
@@ -104,10 +104,12 @@ class DispatcherTest(unittest.TestCase):
         row, = self.status(reviews=True)
         self.assertEqual(row["agent"]["state"], "starting")
         self.assertEqual(row["agent"]["attempts"], 2)
+        self.assertEqual(row["agent"]["failed"], 1)
         self.assertEqual(row["agent"]["last_error"], "cyber_policy")
         self.lab.items[1]["version"] = version(21, head="next")
         row, = self.status(reviews=True, iid=1)
         self.assertEqual(row["agent"]["attempts"], 0)
+        self.assertEqual(row["agent"]["failed"], 0)
         self.assertIsNone(row["agent"]["last_error"])
         self.assertEqual(len(row["history"]), 2)
 
@@ -258,9 +260,13 @@ class DispatcherTest(unittest.TestCase):
 
     def test_child_policy_error_releases_claim_and_retries_same_revision_next_round(self):
         ident = self.worker()
-        self.assertTrue(jobs.start(self.db, ident)["claimed"])
+        token = jobs.start(self.db, ident)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            self.review.review_passes(1, token, scope="kernel")
         jobs.owner(self.db, ident, THREAD)
-        jobs.report(self.db, ident, "interrupted")
+        with self.assertRaises(ValueError):
+            jobs.report(self.db, ident, "stopped by cyber_policy")
+        jobs.report(self.db, ident, "interrupted", "no report")
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
         with self.codex:
@@ -276,13 +282,34 @@ class DispatcherTest(unittest.TestCase):
         self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["finished"])
         expires, saved = self.review.state.current_claim(1)
         self.assertGreater(expires, time.time())
-        self.event("child", "task_complete", error={"codex_error_info": "cyber_policy"})
+        row, = self.status(reviews=True, iid=1)
+        self.assertEqual(row["agent"]["last_error"], "interrupted")
+        self.assertTrue(row["agent"]["since"])
+        self.assertFalse(any(r["interrupted"] for r in row["agent"]["roles"]))
+        stopped = saved["passes"]["planned_at"]
+        self.event("child", "task_complete", completed_at=stopped,
+                   error={"codex_error_info": "cyber_policy"})
+        before, = self.status(reviews=True, iid=1)
+        self.assertEqual(before["agent"]["last_error"], "cyber_policy")
+        self.assertEqual(before["agent"]["state"], "retry")
+        self.assertIsNone(before["agent"]["started_at"])
+        self.assertEqual(before["agent"]["since"], stopped)
+        self.assertEqual(before["history"][0]["detail"], "no report")
+        self.assertIsNone(before["history"][0]["reconciled"])
+        roles = before["agent"]["roles"]
+        self.assertEqual([r["role"] for r in roles if r["interrupted"]], ["kernel"])
+        self.assertEqual(self.review.state.current_claim(1), (expires, saved))
         result = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(result["finished"][0]["reason"], "cyber_policy")
         self.assertEqual(result["pending"][0]["reason"], "cyber_policy")
         self.assertEqual(result["archive"][0]["thread"], THREAD)
         self.assertEqual(self.review.state.current_claim(1), (0, saved))
         self.assertFalse(result["launch"])
+        with patch.object(runs, "observed", side_effect=AssertionError):
+            after, = self.status(reviews=True, iid=1)
+        self.assertEqual(after["agent"]["roles"], roles)
+        self.assertEqual(after["agent"]["since"], stopped)
+        self.assertTrue(after["history"][0]["reconciled"])
         retry, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual(retry["task"], result["finished"][0]["task"])
         self.assertEqual(retry["number"], 2)
@@ -294,6 +321,24 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(summary["roles"]["kernel"]["blocked"], 1)
         self.assertEqual(summary["roles"]["kernel"]["input_tokens"], 1200)
         self.assertNotIn(THREAD, json.dumps(summary))
+        token = self.review.start(1)["token"]
+        self.review.review_passes(1, token, role="kernel", agent="fresh", findings=[],
+                                  coverage={"reviewed": ["f"]})
+        row, = self.status(reviews=True)
+        kernel = next(r for r in row["agent"]["roles"] if r["role"] == "kernel")
+        self.assertTrue(kernel["complete"])
+        self.assertFalse(kernel["interrupted"])
+        self.assertEqual(row["agent"]["failed"], 1)
+
+    def test_coordinator_failure_does_not_fail_reviewers(self):
+        token = jobs.start(self.db, self.worker())["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            self.review.review_passes(1, token, scope="standard")
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "turn_aborted")
+        row, = self.status(reviews=True)
+        self.assertEqual(row["agent"]["last_error"], "turn_aborted")
+        self.assertFalse(any(r["interrupted"] for r in row["agent"]["roles"]))
 
     def test_stats_separate_retries_from_first_turns_and_ignore_author_work(self):
         self.worker()
