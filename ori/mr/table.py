@@ -304,7 +304,7 @@ def role_marks(agent):
     complete = {r["role"]: r["complete"] for r in agent["roles"] if agent.get("current", True)}
     for role in ROLES:
         if role not in complete:
-            yield text("—", "muted")
+            yield text("✓" if role in agent.get("previous_roles", ()) else "—", "muted")
         elif complete[role]:
             yield mark("PASSED")
         else:
@@ -391,6 +391,8 @@ def details(out, result):
                 if agent["started_at"]:
                     out.print(text(f"Started  {timestamp(agent['started_at'])} · "
                                    f"{age(agent['started_at'], now)}"))
+                if previous := agent.get("previous_roles"):
+                    out.print(text("Previous full review  " + ", ".join(previous), "muted"))
                 if agent["roles"]:
                     roles = []
                     for r in agent["roles"]:
