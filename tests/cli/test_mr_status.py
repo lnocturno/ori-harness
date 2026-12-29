@@ -615,7 +615,7 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 ◷ Pending Threads — — — ✓ ✗2/3 0 5/1", " ".join(result.get().split()))
+        self.assertIn("!1 — ◷ Pending Threads — — — ✓ ✗2/3 0 5/1", " ".join(result.get().split()))
 
     def test_every_review_counts_once_including_waiting_and_unavailable(self):
         states = ["running"] * 5
@@ -672,9 +672,9 @@ class StatusOrderTest(unittest.TestCase):
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
         rendered = " ".join(result.get().split())
-        self.assertIn("MR Status Step Code Tests Kernel Series Threads Open "
-                      "Failed/Done Age Last error", rendered)
-        self.assertIn("!1 ◷ Pending — — — — ✗ ✗ 8 4/1 — cyber_policy", rendered)
+        self.assertIn("MR Age Status Step Code Tests Kernel Series Threads Open "
+                      "Failed/Done", rendered)
+        self.assertIn("!1 — ◷ Pending — — — — ✗ ✗ 8 4/1", rendered)
 
     def test_partial_review_has_a_distinct_style_and_separate_open_count(self):
         row = dict(self.row(1, "partial"), created_at=None, author=dict(id=1, username="alice"))
@@ -686,7 +686,7 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 ! Partial — — — — ! — 1 0/1", " ".join(result.get().split()))
+        self.assertIn("!1 — ! Partial — — — — ! — 1 0/1", " ".join(result.get().split()))
 
     def test_request_age_is_independent_of_review_and_claim_times(self):
         now = 2000000
@@ -703,7 +703,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 200
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
-        self.assertIn("!1 ↻ Running 3m Series — — — — — 0 1/1 12d cyber_policy",
+        self.assertIn("!1 12d ↻ Running 3m Series — — — — — 0 1/1",
                       " ".join(result.get().split()))
         row["version"]["base"] = "base"
         row.update(history=[])
@@ -806,7 +806,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 180
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=1021, projects=groups, last_round=None))
-        self.assertIn("!483 … Waiting Autofix — — — — — 1 3/1 — cyber_policy",
+        self.assertIn("!483 — … Waiting Autofix — — — — — 1 3/1",
                       " ".join(result.get().split()))
 
     def test_autofix_waits_show_the_native_parent_and_keep_the_worker_link(self):
