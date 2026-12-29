@@ -2,13 +2,13 @@
 
 import hashlib
 import json
-import os
 import re
-from pathlib import Path
 
 from integrations.osa_k import discovery
 from integrations.osa_k import reports as kit_reports
 from ori.osak import analyzers
+from ori.project import registry
+from ori.storage import paths
 
 from . import kunit
 from .commands import build_warnings
@@ -29,19 +29,14 @@ from .report import (
 from .rewrites import report_heads
 
 
-def report_root(osak):
-    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    return state / ("ori-osak" if osak else "ori-check")
+def report_root(name, osak):
+    return paths.project(name) / ("osak" if osak else "check")
 
 
 def report_runs(osak, project=None):
     """Enumerate default report locations, including interrupted runs."""
-    root = report_root(osak).absolute()
-    if not root.is_dir() or root.is_symlink():
-        return
-    for folder in root.iterdir():
-        if project is not None and folder.name != project:
-            continue
+    for directory in paths.projects(project):
+        folder = report_root(directory.name, osak)
         if folder.is_symlink() or not folder.is_dir():
             continue
         for revision in folder.iterdir():
@@ -52,11 +47,11 @@ def report_runs(osak, project=None):
             for run in revision.iterdir():
                 if (re.fullmatch("[0-9]{8}-[0-9]{6}-.+", run.name)
                         and not run.is_symlink() and run.is_dir()):
-                    yield folder.name, run
+                    yield directory.name, run
 
 
 def report_directory(project, head):
-    return report_root(project.osak_only) / project.name / head
+    return report_root(project.name, project.osak_only) / head
 
 
 def same_run_settings(reference, manifest):
@@ -351,6 +346,14 @@ def lookup(
     roots.update(report_directory(project, old).resolve() for old in heads if old != head)
     if additional_parent is not None:
         roots.add(additional_parent.resolve())
+    try:
+        registry.verify_owner(project.name, repo, head)
+    except registry.OwnerMismatch:
+        # Only an explicitly supplied external directory is usable in this clone.
+        managed = [report_root(project.name, osak).resolve() for osak in (False, True)]
+        roots = {root for root in roots if not any(root.is_relative_to(p) for p in managed)}
+        if not roots or (folder and any(folder.resolve().is_relative_to(p) for p in managed)):
+            raise
     paths = ([folder / "input.json"] if folder is not None else
              (run / "input.json" for root in roots for run in root.glob("*/")))
     candidates = []

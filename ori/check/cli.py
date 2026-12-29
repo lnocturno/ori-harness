@@ -9,10 +9,10 @@ import time
 from pathlib import Path
 
 from ori.common.git import CheckBlocked, CheckError
-from ori.project import selection
+from ori.project import registry, selection
 
 from .common import command_errors, dump, read_object, say
-from .history import lookup, report_directory, same_run_settings
+from .history import lookup, report_directory, report_root, same_run_settings
 from .hosts import config_path, run_settings
 from .project import bound_project
 from .snapshot import input_revision, reject_private_inputs, select_source, series_base
@@ -191,6 +191,11 @@ def local(args):
         if saved is not None:
             say(f"Reused report in {timer.finish()[0]:.2f}s")
             return saved
+    if not args.output or any(parent.is_relative_to(report_root(project.name, osak).resolve())
+                              for osak in (False, True)):
+        # A clone may have been bound before this workstation's first run.
+        with registry.writable() as db:
+            registry.check_owner(db, project.name, root, head, claim=True)
     parent.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=parent))
     say(f"Local reports: {out}")

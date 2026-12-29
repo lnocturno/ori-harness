@@ -71,11 +71,11 @@ def inspect(args):
             rows.append(dict(group=group, name=name, path=str(path), bytes=size))
     for osak in (False, True):
         projects = {}
-        root = report_root(osak).absolute()
         try:
             for name, run in report_runs(osak, args.project):
                 item = projects.setdefault(name, dict(
-                    project=name, scope="osak" if osak else "check", path=str(root / name),
+                    project=name, scope="osak" if osak else "check",
+                    path=str(report_root(name, osak)),
                     bytes=0, runs=0, repair_packs=0, latest=run.name[:8],
                 ))
                 item["runs"] += 1
