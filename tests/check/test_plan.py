@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from ori.check import kunit
+from ori.check import kunit, preview
 from ori.check.commands import unittest_count
 from ori.check.plan import Coverage, Job, RunPlan, SharedBuild, Stage
 from ori.check.project import ProjectChecks, assignment_key
@@ -148,6 +148,7 @@ class NamedChecks(unittest.TestCase):
             ("unit", dict(max_jobs=0)), ("unit", dict(osa_k=1)), ("unit", dict(shell=True)),
             ("unit", dict(env={"OSA_K": "/other"})), ("unit", dict(env={"BUILD_JOBS": "9"})),
             ("unit", dict(env={"KUNIT_TEST": True})),
+            ("unit", dict(description="  ")), ("unit", dict(description="a\nb")),
         ):
             commands = {name: dict(argv=["make"], **changes)}
             with self.subTest(commands=commands), self.assertRaises(ValueError):
@@ -155,6 +156,35 @@ class NamedChecks(unittest.TestCase):
 
 
 class OsaKPlanTest(unittest.TestCase):
+    def test_preview_uses_only_selected_inputs_and_shared_dependencies(self):
+        project = fixture("osak:app")
+        data = validation()
+        checks = data["plan"]["checks"]
+        checks["csa"]["targets"] = {"all": "all"}
+        checks["cppcheck"]["targets"] = {"app": "cli"}
+        planner = project.checks.plan(project.name, data)
+        source = SimpleNamespace(commit="a" * 40, head="a" * 40)
+        args = SimpleNamespace(ref="main", extended=True)
+
+        def selected(*names):
+            run = planner.resolve(list(names))
+            meta = dict(scope="selected", plan=run.describe(), osa_k_project=data,
+                        osa_k="b" * 40, osa_k_config="policy")
+            result = preview.describe(project, source, args, meta)
+            rows = {step["name"]: step for step in result["plan"]}
+            self.assertEqual({name: row["after"] for name, row in rows.items() if row["after"]},
+                             run.dependencies)
+            return result["targets"], rows
+
+        targets, rows = selected("sparse", "csa")
+        self.assertEqual(targets, data["targets"])
+        self.assertEqual(rows["csa"]["action"], checks["csa"]["description"])
+        self.assertEqual(rows["sparse"]["family"], "kbuild")
+        self.assertEqual(rows["analyzer-build"]["group"], "preparation")
+        self.assertEqual(selected("cppcheck")[0], {"cli": "userspace"})
+        targets, rows = selected("sparse")
+        self.assertEqual((targets, set(rows)), ({}, {"sparse"}))
+
     def test_selected_consumers_depend_on_the_planned_export(self):
         data = validation()
         data["project"] = "sample"

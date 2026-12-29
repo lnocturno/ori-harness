@@ -72,6 +72,13 @@ class HarnessProject(unittest.TestCase):
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text('[projects.ori-harness]\nrepository = "~/ori-harness"\n'
                           'review = "all"\n')
+        profile = self.command("ori", "project", "config", "ori-harness").stdout
+        offsets = [len(line) - len(line.removeprefix(key).lstrip())
+                   for line in profile.splitlines()
+                   for key in ("Repository", "Base branch", "Project checks", "Existing requests")
+                   if line.startswith(key)]
+        self.assertEqual(len(offsets), 4)
+        self.assertEqual(len(set(offsets)), 1)
         task = self.task("topic")
         here = self.ori("project", "config", ".", cwd=task)
         named = self.ori("project", "config", "ori-harness", cwd=self.home)
@@ -193,12 +200,19 @@ class HarnessProject(unittest.TestCase):
         self.assertEqual(steps["lint"]["lint"], profile["lint"])
         self.assertEqual(steps["python"]["argv"], ["make", "test"])
         self.assertNotIn("tools", plan)
+        self.assertEqual((plan["base"], plan["changed_files"]), (self.base, 0))
+        output = self.command("ori", *args, cwd=self.home).stdout
+        for label in ("Empty diff", "Independent stages run in parallel", "Requires"):
+            self.assertIn(label, output)
+        for label in ("Component", "Executor", "Tools"):
+            self.assertNotIn(label, output)
         self.assertTrue(all("argv" not in row for row in self.ori(*args)["plan"]))
         task = self.task("branch")
         local = self.command("ori", "project", "config", ".", cwd=task)
         self.assertIn("ori check plan --ref HEAD", local.stdout)
         named = self.command("ori", "project", "config", "ori-harness", cwd=self.home)
         self.assertIn("ori check plan --project ori-harness", named.stdout)
+        self.assertNotIn("ori osak plan", named.stdout)
         error = self.command("ori", *args, "--repo", self.root, status=1)
         self.assertIn("either --repo or --project", error.stderr)
 
