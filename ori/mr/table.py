@@ -36,7 +36,7 @@ def freshness(groups):
 STATES_BY_ACTIVITY = {
     "pending": ("◷ Pending", "waiting"),
     "running": ("↻ Running", "active"),
-    "waiting": ("… Waiting", "waiting"),
+    "waiting": ("…", "waiting"),
     "complete": ("✓ Complete", "ready"),
     "partial": ("! Partial", "partial"),
     "published": ("✓ Published", "ready"),
@@ -46,10 +46,10 @@ STATES_BY_ACTIVITY = {
 }
 
 
-def status_label(activity, *, compact=False):
+def status_label(activity):
     label, style = STATES_BY_ACTIVITY[activity["state"]]
-    if compact and activity["state"] == "waiting":
-        label = "… " + title(activity["waiting_for"])
+    if activity["state"] == "waiting":
+        label += " " + title(activity["waiting_for"])
     return text(label, style)
 
 
@@ -87,7 +87,7 @@ def status_width(cells):
 
 
 def review_cell(review, now):
-    return StatusCell(status_label(review, compact=True), status_time(review, now),
+    return StatusCell(status_label(review), status_time(review, now),
                       str(review["open"] or ""))
 
 
@@ -107,7 +107,7 @@ def fix_cell(row, now):
     fix = row["autofix"]
     if fix["state"] is None:
         return StatusCell(text("—", "muted"))
-    return StatusCell(status_label(fix, compact=True), status_time(fix, now), url=fix["chat_url"])
+    return StatusCell(status_label(fix), status_time(fix, now), url=fix["chat_url"])
 
 
 def prefixes(rows):
@@ -370,15 +370,6 @@ def open_count(count):
     return text(count, "warning" if count else "ready")
 
 
-def review_totals(failed, done):
-    if not (failed or done):
-        return text("—", "muted")
-    failures = "blocked" if failed >= 3 else "warning" if failed else "muted"
-    revisions = ("partial" if done >= 10 else "warning" if done >= 5
-                 else "ready" if done else "muted")
-    return Text.assemble(text(failed, failures), text("/", "muted"), text(done, revisions))
-
-
 def role_mark(check, count):
     if check["complete"]:
         label = text("!", "partial") if check.get("partial") else mark("PASSED")
@@ -416,9 +407,9 @@ def role_marks(review):
 
 
 def review_grid(out, rows, sections):
-    """Keep the stage visible when the checks need to share a column."""
+    """Keep individual checks and their counters visible while they fit."""
     names = [name.title() for name in ROLES]
-    headers = ["Project", "Author", "MR", "Age", "Status", "Step", *names, "Open", "Failed/Done"]
+    headers = ["Project", "Author", "MR", "Age", "Status", *names, "Open"]
     checks = slice(headers.index(names[0]), headers.index("Open"))
     status_index = headers.index("Status")
     clock_end = status_width(row[status_index] for row in rows)
@@ -440,20 +431,18 @@ def review_grid(out, rows, sections):
     if width() > out.width:
         headers[checks] = [name[:3] for name in names]
     author_width = max(len("Author"), *(row[1].cell_len for row in rows))
-    if out.width < 120 or width() - author_width + len("Author") > out.width:
+    if out.width < 100 or width() - author_width + len("Author") > out.width:
         headers[checks] = ["Checks"]
         for row in rows:
             row[checks] = [Text().join(cell[:1] for cell in row[checks])]
     if out.width < 100:
         omit("Author")
         omit("Age")
-    if width() > out.width:
-        headers[headers.index("Failed/Done")] = "Fail/Done"
     if out.width >= 100 and (extra := width() - out.width) > 0:
         limit = max(len("Author"), author_width - extra)
         for row in rows:
             row[1].truncate(limit, overflow="ellipsis")
-    numeric = [headers.index("Open"), len(headers) - 1]
+    numeric = [headers.index("Open")]
     if "Age" in headers:
         numeric.append(headers.index("Age"))
     out.print(grid(headers, rows, right=numeric, width=out.width, sections=sections))
@@ -482,11 +471,8 @@ def reviews(out, result):
             author = text(status.author(row) if row["author"]["id"] != previous else "")
             since = None if review["state"] == "waiting" else review["since"]
             cell = StatusCell(status_label(review), age(since, now) if since is not None else "")
-            step = review["waiting_for"] or review["step"]
             rows.append([project, author, ref, age(row["created_at"], now), cell,
-                         text(title(step), cell.status.style) if step else text("—", "muted"),
-                         *role_marks(review), open_count(review["open"]),
-                         review_totals(review["failed"], row["rounds"])])
+                         *role_marks(review), open_count(review["open"])])
             project = ""
             previous = row["author"]["id"]
     if rows:
@@ -531,7 +517,8 @@ def details(out, result):
                 out.print(text(f"Base  {version['base']}"))
             review = row["review"]
             out.print(text("Review  "), review_cell(review, now).render(),
-                      text(f" · {review['reason']} · {row['rounds']} reviewed revisions"), sep="")
+                      text(f" · {review['reason']}"), sep="")
+            out.print(text(f"Reviewed revisions  {row['rounds']}"))
             if step := review["step"]:
                 out.print(text("Step  " + title(step)))
             if review["last_error"]:
@@ -539,6 +526,8 @@ def details(out, result):
             if detail := review.get("error_detail"):
                 out.print(text(detail))
             if result["reviews"]:
+                out.print(text(f"Recorded review attempts  {review['attempts']}"))
+                out.print(text(f"Interrupted attempts  {review['failed']}"))
                 if review["action"]:
                     step = review.get("next_action")
                     out.print(text(f"Mode  {review['action']}" + (f" · {step}" if step else "")))
