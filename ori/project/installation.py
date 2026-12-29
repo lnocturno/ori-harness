@@ -9,24 +9,29 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def personal_links(home, bindir):
-    links = [(ROOT / "bin/ori", bindir / "ori")]
-    for name in sorted(HARNESS_ENTRY_POINTS):
-        skill = ROOT / "skills" / name
-        links.append((skill, home / ".agents/skills" / name))
-    return links
+    return [(ROOT / "bin/ori", bindir / "ori"), *skill_links(home)]
+
+
+def skill_links(home, project=None):
+    if project:
+        directory = project.directory or ROOT / "projects" / project.name
+        names = project.prerequisites.skills
+    else:
+        directory = ROOT
+        names = sorted(HARNESS_ENTRY_POINTS)
+    for name in names:
+        if project and name in HARNESS_ENTRY_POINTS:
+            raise ValueError(f"reserved harness skill: {name}")
+        yield directory / "skills" / name, home / ".agents/skills" / name
 
 
 def project_links(home, project):
     if not project:
         return
-    for name in project.prerequisites.skills:
-        if name in HARNESS_ENTRY_POINTS:
-            raise ValueError(f"reserved harness skill: {name}")
-        directory = project.directory or ROOT / "projects" / project.name
-        source = directory / "skills" / name
+    for source, target in skill_links(home, project):
         if source.resolve() != source or not (source / "SKILL.md").is_file():
             raise ValueError(f"expected project skill at {source}")
-        yield source, home / ".agents/skills" / name
+        yield source, target
 
 
 def role_copy(body):
