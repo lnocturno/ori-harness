@@ -471,7 +471,7 @@ class StatusOrderTest(unittest.TestCase):
         row["autofix"].update(state="retry", last_error="system_error")
         self.assertEqual(mr_status.decision(row), "wait")
         row["ci"] = dict(current=True, state="failed", commit="head", url="ci")
-        self.assertEqual(mr_status.decision(row), "ci")
+        self.assertEqual(mr_status.decision(row), "wait")
         row["human"]["open"] = 1
         self.assertEqual(mr_status.decision(row), "feedback")
 

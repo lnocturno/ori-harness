@@ -159,10 +159,6 @@ def decision(row):
         return "inspect"
     if fix["state"] in ("running", "starting", "wait_parent"):
         return "fixing"
-    if stacks.failed_ci(row):
-        return "ci"
-    if row["needs_rebase"]:
-        return "rebase"
     if agent["state"] == "findings" and fix["state"] == "no_changes":
         return "inspect"
     if (agent["state"] == "passed" and row["human"]["approved"]
@@ -175,7 +171,7 @@ def decision(row):
     return "wait"
 
 
-PRIORITY = ("feedback", "inspect", "ci", "rebase", "merge", "fixing", "wait", "draft")
+PRIORITY = ("feedback", "inspect", "merge", "fixing", "wait", "draft")
 
 
 def request_order(row):

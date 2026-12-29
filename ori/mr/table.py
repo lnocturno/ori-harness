@@ -175,10 +175,10 @@ def requests(out, data):
         fix = row["autofix"]
         action = row["action"]
         color = "ready" if action == "merge" else (
-            "warning" if action in status.PRIORITY[:4] else "muted")
+            "warning" if action in ("feedback", "inspect") else "muted")
         values = (checks, rebase, text(line.agent, line.style), text(line.human, feedback),
                   link(text(line.fix, "link" if fix["chat_url"] else ""), fix["chat_url"]),
-                  text(action.upper() if action == "ci" else action.title(), color))
+                  text(action.title(), color))
         lead = text(line.project, "label"), ref, text(line.age), cell
         if stacked:
             fields = ("CI", "Rebase", "Agent", "Human", "Autofix", "Action")
