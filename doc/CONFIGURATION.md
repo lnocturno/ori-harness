@@ -9,7 +9,7 @@ Create the files below as you enable features.
 | --- | --- |
 | The local branch prefix or adapter for a clone | [Git settings](#clone-settings) |
 | The language of reports in chat | [Personal report language](#personal-report-language) |
-| The model for delegation, audit, assessment or repair | [`ori-harness/execution.toml`](#executors) |
+| The model and reasoning effort for new assignments | [`ori-harness/execution.toml`](#executors) |
 | The checkout used for audits or the review queue | [`ori-harness/config.toml`](#local-project-registry) |
 | The machines that run tests and scans | [`ori-check/config.toml`](#hosts) |
 | The base branch, commands, forge, languages or contribution rules | [Project manifest and guides](PROJECTS.md) |
@@ -54,64 +54,58 @@ and worker inputs unchanged.
 
 ## Executors
 
-The coordinator is the agent running the skill. The executor does the
-assigned work. `ori-harness/execution.toml` selects an executor for
-delegation, audit, assessment and repair. MR and PR review uses a separate
-[Codex reviewer role](../agents/ori_personal_reviewer.toml).
+ORI requests `gpt-6.3-astra` with Extra High reasoning (`xhigh`) for new
+native assignments. This includes delegation, audits, assessment, repair,
+MR reviewers, manual autofix agents and the Desktop workers created by
+[the dispatcher](MR_DISPATCHER.md). The client controls the model of an
+already open chat. You can preview the audit selection without starting an
+agent with `ori audit plan --project ori-harness --prompt 'Check setup.'`.
 
-With no configuration file, all four roles use `native`. The coordinator
-starts a fresh agent with the calling model and reasoning effort. No Kimi
-account is needed.
-
-To run investigation and edits through Kimi while keeping independent
-assessment in the chat, create `~/.config/ori-harness/execution.toml`
-(adjust for XDG). Set the four keys **before** any TOML table.
+The defaults need no configuration file or Kimi installation. If you have
+an existing `ori-harness/execution.toml`, move it aside before upgrading.
+Only the profile tables below are accepted. To customize a workflow, create
+`$XDG_CONFIG_HOME/ori-harness/execution.toml` (normally
+`~/.config/ori-harness/execution.toml`). For example, to opt into Kimi for
+audits and lower the reasoning effort for delegation, use
 
 ```toml
-delegate = "kimi"
-audit = "kimi"
-triage = "native"
-fix = "kimi"
+[audit]
+executor = "kimi"
 
-[kimi]
+[delegate]
 effort = "high"
 ```
 
-Each role accepts `native` or `kimi`. Omit any role to use `native`. The
-optional tables `[native]` and `[kimi]` each accept `model` and `effort`
-as nonempty strings. A model in one table applies to every role using that
-executor. Leave the native model unset to follow the chat across turns.
+| Profile | Applies to | Executor |
+| --- | --- | --- |
+| `[default]` | Shared native model and effort | `native` |
+| `[delegate]`, `[audit]`, `[triage]`, `[fix]` | One workflow each | `native` or `kimi` |
+| `[review]` | Review workers and all [reviewer roles](../agents/ori_personal_reviewer.toml), including drafts | `native` |
+| `[autofix]` | Scheduled and manual stack executors | `native` |
+
+Desktop workers require a supported `thinking` value for the effective
+review and autofix effort. If the profiles are invalid, the dispatcher
+still collects stopped workers and reports the error. Correct the file
+before the next round. A launch that never started picks up the correction.
 
 ### How a new run chooses a model
 
-1. An explicit `--executor` chooses the executor for this run. Otherwise
-   the role selects it. An audit can request both with `--executor native,kimi`.
-   Use `--triage native`, `--triage kimi` or `--triage none` for its handoff.
-2. `--model` and `--effort` override the corresponding table values
-   independently. For a mixed audit, qualify each override, for example
-   `--model native=MODEL_ID` and `--effort kimi=high`.
-3. For remaining native values, the skill passes `ORI_CALLER_MODEL` and
-   `ORI_CALLER_EFFORT` from the active turn when available. If a new run
-   still needs a model, the harness looks up `CODEX_THREAD_ID` in the
-   local Codex state database. It reads only `model` and `reasoning_effort`
-   for that thread, filling an unset effort. The final effort fallback is
-   `xhigh`.
-4. For Kimi, the defaults are the latest eligible local alias and `high`.
-   The adapter checks the provider settings and verifies session records.
-   A mismatch stops the job.
+Each table accepts optional `executor`, `model` and `effort` strings.
+Native workflows inherit each omitted field from `[default]`. Kimi uses
+its own model catalog and defaults to `high`. Its settings stay separate
+when an audit uses both executors.
 
-The chosen settings stay with the job on resume. Updating the file affects
-new jobs. A failed executor never triggers an automatic switch.
+For delegation and audits, explicit `--executor`, `--model` and `--effort`
+options take precedence. An audit can request both executors with
+`--executor native,kimi`. Qualify overrides such as `--model native=MODEL_ID`
+and `--effort kimi=high`. Use `--triage native`, `--triage kimi` or
+`--triage none` for the assessment handoff.
 
-**If the caller is unavailable.** The CLI lookup opens the newest numbered
-`state_*.sqlite` read-only under `CODEX_SQLITE_HOME`, which defaults to
-`CODEX_HOME` or `~/.codex`. It depends on the local Codex schema. Ephemeral
-sessions, inaccessible state or a schema change can prevent lookup.
-Provide the verified
-model and effort through `ORI_CALLER_MODEL` and `ORI_CALLER_EFFORT`,
-pass `--model` and `--effort` for a single task, or set `[native]` in
-`execution.toml` for a fixed choice. An unresolved model stops dispatch.
-Offline plans and resumed jobs skip the lookup.
+Resuming a job reuses its settings. Reviewers keep their selection across
+rounds and interruptions. The dispatcher reuses the worker profile when
+retrying the same assignment. A failed launch never selects another
+executor. Review signatures use [verified model IDs](../skills/ori-mr-review/references/publication.md#reviewer-models)
+from completed turns.
 
 **Running from a shell.** A native run prepares an assignment and returns
 `waiting`. An active coordinator must dispatch the agent and submit its
