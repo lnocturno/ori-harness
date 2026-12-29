@@ -249,8 +249,11 @@ worker interruptions.
   conflicting discussion or completion note snapshot. The next sync
   checks the result. Retry shows an interruption or a missing discussion.
 - **Code**, **Tests**, **Kernel**, **Series**, **Delta** and **Threads** show
-  ✓ for an accepted report, · for a required report still missing and —
-  for no assignment on the displayed revision. A check mark says nothing
+  a green ✓ for an accepted report on this revision, · for a pending
+  report and — for an unassigned role. A muted ✓ marks a completed pass
+  from the last full review. These marks persist across successive deltas
+  until the next full review. Request details list previous roles separately
+  and JSON exposes them in `agent.previous_roles`. A check mark says nothing
   about whether the pass found problems. **Try** counts
   dispatcher attempts for the observed revision, including start failures.
   Manual claims can have progress with no dispatcher attempt.
