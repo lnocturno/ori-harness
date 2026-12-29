@@ -19,7 +19,7 @@ from ori import cli as ori_cli
 from ori.agents.chats import ChatRef
 from ori.mr import chats, stacks
 from ori.mr.forge.gitlab import GitLab
-from ori.mr.inventory import fetch
+from ori.mr.inventory import fetch, observation_times
 from ori.mr.model import digest
 from ori.mr.observations import assess_requests, compact
 from ori.mr.review.messages import signature
@@ -146,6 +146,23 @@ class PersonalStatusTest(unittest.TestCase):
             third = fetch(api, everyone=True, previous=second)
         self.assertEqual(third["requests"][0]["observed_since"],
                          dict(revision=300, discussions=300))
+
+    def test_diff_and_release_clocks_require_a_matching_observation(self):
+        item = dict(draft=False, reason="diff_pending", version=None, target_tip="a",
+                    assignment=None)
+        for now, tip, start in ((100, "a", 100), (130, "a", 100), (160, "b", 160)):
+            previous = item.copy()
+            item["target_tip"] = tip
+            item["observed_since"] = observation_times(item, previous, now)
+            review = mr_status.review_phase(item, True, {}, None, None)
+            self.assertEqual((review["waiting_for"], review["since"]), ("diff", start))
+        item.update(reason="in_progress", version=dict(id="new"),
+                    assignment=dict(current=False, started_at=150))
+        review = mr_status.review_phase(item, True, {}, None, None)
+        self.assertIsNone(review["since"])
+        item["observed_since"] = dict(revision=180)
+        review = mr_status.review_phase(item, True, {}, None, None)
+        self.assertEqual((review["waiting_for"], review["since"]), ("release", 180))
 
     def test_changes_to_registered_discussions_need_follow_up(self):
         self.complete()
@@ -699,6 +716,9 @@ class StatusOrderTest(unittest.TestCase):
                                        last_round=None))
         rendered = " ".join(result.get().split())
         self.assertIn("MR Age Status Code Tests Kernel Series Threads Open", rendered)
+        self.assertNotIn("Failed/Done", rendered)
+        self.assertNotIn("Step", rendered)
+        self.assertNotIn("4/1", rendered)
         self.assertIn("!1 — ◷ Pending — — — ✗ ✗ 8", rendered)
 
     def test_partial_review_has_a_distinct_style_and_separate_open_count(self):
@@ -736,6 +756,10 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.details(out, dict(observed_at=now, projects=groups, reviews=True))
         self.assertIn("Age 12d", result.get())
+        self.assertIn("Step  Series", result.get())
+        self.assertIn("Reviewed revisions  1", result.get())
+        self.assertIn("Recorded review attempts  2", result.get())
+        self.assertIn("Interrupted attempts  1", result.get())
         self.assertIn("HEAD  a12345678b", result.get())
         self.assertRegex(result.get(), r"Started  .* · 20m")
         self.assertEqual(row["review"]["last_error"], reason)
@@ -745,12 +769,14 @@ class StatusOrderTest(unittest.TestCase):
         partial = self.row(2, "partial", since=181)
         running = self.row(3, "running", since=541)
         running["review"]["step"] = "full"
-        for row in (complete, partial, running):
+        waiting = self.row(4, "waiting", since=301)
+        waiting["review"]["waiting_for"] = "autofix"
+        for row in (complete, partial, running, waiting):
             row.update(created_at=None, author=dict(id=1, username="alice"))
             row["review"].update(failed=0, last_error=None, roles=[])
-        groups = [self.group("app", complete, partial), self.group("lib", running)]
+        groups = [self.group("app", complete, partial), self.group("lib", running, waiting)]
         out = console()
-        for width, checks in ((80, "Checks"), (160, "Code")):
+        for width, checks in ((80, "Checks"), (110, "Code"), (160, "Code")):
             out.width = width
             with out.capture() as result:
                 mr_table.reviews(out, dict(observed_at=601, projects=groups, last_round=None))
@@ -761,7 +787,7 @@ class StatusOrderTest(unittest.TestCase):
             status = slice(header.index("Status"), header.index(checks))
             cells = [line[status].rstrip() for line in output.splitlines() if "!" in line]
             self.assertEqual([" ".join(cell.split()) for cell in cells],
-                             ["✓ Complete 10m", "! Partial 7m", "↻ Running 1m"])
+                             ["✓ Complete 10m", "! Partial 7m", "↻ Running 1m", "… Autofix 5m"])
             self.assertEqual(len({len(cell) for cell in cells}), 1)
 
     def test_personal_clocks_and_findings_do_not_depend_on_terminal_width(self):
@@ -817,7 +843,7 @@ class StatusOrderTest(unittest.TestCase):
         rich = render(groups, width=180, now=601, color=True, links=True)
         self.assertRegex("".join(labels(rich, url)), r"^↻ Running +7m$")
 
-    def test_dependency_age_is_not_a_wait_timer(self):
+    def test_unknown_wait_start_never_uses_the_running_author_clock(self):
         row = dict(self.row(483, "waiting"), created_at=None,
                    author=dict(id=1, username="alice"))
         row["review"].update(waiting_for="autofix", open=1, attempts=3, failed=3,
