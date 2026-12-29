@@ -328,7 +328,7 @@ class HostInventory(HostCommands):
         with self.config.open("a") as out:
             out.write('[hosts.two.systemd]\nCPUQuota = "3200%"\nMemoryMax = "48G"\n')
         with (patch.object(inspection, "inspect_hosts") as inspect,
-              patch.object(history, "report_root") as reports):
+              patch.object(history, "report_runs") as reports):
             result = self.command("config")
         inspect.assert_not_called()
         reports.assert_not_called()
