@@ -268,3 +268,44 @@ def autofix(row, waiting, history, work):
     return dict(status, attempts=len(jobs), result=latest.get("result"),
                 reason=latest.get("reason"), parent=latest.get("parent"),
                 chat_url=latest.get("chat_url"), sha=latest.get("sha"))
+
+
+def review_stats(db, *, project=None, scope=None, iid=None):
+    """Keep terminal worker turns separate from project assignment measurements."""
+    roles = defaultdict(Counter)
+    totals = dict(attempts=0, interrupted=0, blocked=0, measured=0, roles=roles)
+    if db is None:
+        return totals
+    where = """WHERE t.kind='review' AND a.ended IS NOT NULL
+               AND (? IS NULL OR t.project=?) AND (? IS NULL OR t.scope=?)
+               AND (? IS NULL OR t.iid=?)"""
+    params = project, project, scope, scope, iid, iid
+    totals["attempts"], totals["interrupted"], totals["blocked"] = db.execute(f"""
+        SELECT count(*), count(a.reason), count(*) FILTER (WHERE a.reason='cyber_policy')
+        FROM attempts a JOIN tasks t ON t.id=a.task {where}
+    """, params).fetchone()
+    seen = set()
+    for name, account, request, version, data in db.execute(f"""
+        SELECT t.project,t.scope,t.iid,json_extract(a.spec,'$.version'),r.turns
+        FROM attempts a JOIN tasks t ON t.id=a.task JOIN review_runs r ON r.attempt=a.id
+        {where} ORDER BY a.id
+    """, params):
+        totals["measured"] += 1
+        for turn in json.loads(data):
+            role = role_of(turn["role"])
+            stats = roles[role]
+            blocked = turn["outcome"] == "cyber_policy"
+            stats["runs"] += 1
+            stats["blocked"] += blocked
+            stats["errors"] += turn["outcome"] not in ("idle", "cyber_policy")
+            key = name, account, request, version, role
+            if key not in seen:
+                stats["first_runs"] += 1
+                stats["first_blocked"] += blocked
+                seen.add(key)
+            stats["seconds"] += turn["seconds"]
+            if "input_tokens" in turn:
+                stats["metered"] += 1
+                for field in ("input_tokens", "cached_input_tokens", "output_tokens"):
+                    stats[field] += turn.get(field, 0)
+    return totals

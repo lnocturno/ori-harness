@@ -15,7 +15,7 @@ from unittest.mock import call, patch
 from ori.agents.codex import runs
 from ori.mr import activity, inventory, state, status
 from ori.mr.dispatcher import author, jobs, plan, queue, report, store, tick
-from ori.mr.review import stats, tasks
+from ori.mr.review import tasks
 from ori.mr.review.session import Review
 from ori.project.registry import LocalProject, Registry
 from tests.cli.mr_database import submit
@@ -741,8 +741,8 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(retry["task"], result["finished"][0]["task"])
         self.assertEqual(retry["number"], 2)
         self.assertIsNone(retry["reason"])
-        summary = stats.report([self.journal], self.db)
-        self.assertEqual(summary["dispatch"],
+        summary = activity.review_stats(self.db)
+        self.assertEqual({k: v for k, v in summary.items() if k != "roles"},
                          dict(attempts=1, interrupted=1, blocked=1, measured=1))
         self.assertEqual(summary["roles"]["coordinator"]["blocked"], 0)
         self.assertEqual(summary["roles"]["kernel"]["blocked"], 1)
@@ -828,21 +828,16 @@ class DispatcherTest(unittest.TestCase):
                 jobs.finish(self.db, row, 1, outcome)
                 if outcome == "cyber_policy":
                     queue.reserve(self.db, row["task"], 2)
-        args = SimpleNamespace(project="app", iid=1)
-        data = inventory.fetch(self.lab, everyone=True)
-        with patch.object(inventory, "collect", return_value=iter([
-            ("app", (self.home, self.project, data), None)
-        ])):
-            summary = stats.run(args)
+        summary = activity.review_stats(self.db, project="app", iid=1)
         series = summary["roles"]["series"]
         self.assertEqual((series["runs"], series["blocked"], series["seconds"]), (2, 1, 6))
         self.assertEqual((series["first_runs"], series["first_blocked"]), (1, 1))
         code = summary["roles"]["code"]
         self.assertEqual((code["runs"], code["first_runs"], code["first_blocked"]), (4, 1, 0))
-        self.assertFalse(stats.report([self.journal], self.db, self.lab.scope, 2)["roles"])
-        self.assertFalse(stats.report([self.journal], self.db, "another", 1)["roles"])
+        self.assertFalse(activity.review_stats(self.db, scope=self.lab.scope, iid=2)["roles"])
+        self.assertFalse(activity.review_stats(self.db, scope="another", iid=1)["roles"])
         self.db.execute("UPDATE tasks SET kind='autofix'")
-        self.assertEqual(stats.report([self.journal], self.db)["dispatch"]["attempts"], 0)
+        self.assertEqual(activity.review_stats(self.db)["attempts"], 0)
 
     def test_replaced_owner_and_pinned_chat_are_untouched(self):
         ident = self.worker()
@@ -983,7 +978,7 @@ class DispatcherTest(unittest.TestCase):
                     ("/root/series_1234567890", dict(outcome=outcome, seconds=3)),
                 ]))
                 jobs.finish(self.db, row, 1, outcome)
-        series = stats.report([self.journal], self.db)["roles"]["series"]
+        series = activity.review_stats(self.db)["roles"]["series"]
         self.assertEqual((series["first_runs"], series["first_blocked"]), (2, 1))
 
     def test_committed_release_and_completion_report_linked_workspace(self):

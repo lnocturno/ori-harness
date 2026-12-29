@@ -90,12 +90,12 @@ CREATE TABLE claims (
 );
 CREATE TABLE review_samples (
     id INTEGER PRIMARY KEY, scope TEXT, iid INTEGER, version TEXT, base TEXT, head TEXT,
-    action TEXT, kind TEXT, planned INTEGER, finished INTEGER, files INTEGER, request_url TEXT, reports TEXT
+    action TEXT, kind TEXT, planned INTEGER, finished INTEGER, files INTEGER, request_url TEXT
 );
 CREATE TABLE finding_stats (
     marker TEXT PRIMARY KEY, sample INTEGER, priority TEXT, blocker INTEGER,
     attribution TEXT, test INTEGER, prepared INTEGER DEFAULT (unixepoch()),
-    roles TEXT, carried TEXT, verdict TEXT
+    verdict TEXT
 ) WITHOUT ROWID;
 CREATE TABLE review_decisions (
     observation INTEGER NOT NULL REFERENCES observations,
