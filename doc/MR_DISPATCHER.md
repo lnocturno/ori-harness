@@ -96,7 +96,9 @@ A task belongs to one account, repository, role and request or stack root.
 - `RUNNING` reserves one attempt and its exact inputs. The dispatcher waits
   for terminal events from the worker and all descendants before releasing
   a matching claim. Unbound launches expire after ten minutes.
-- `DONE` requires successful receipts. New work reopens the task. Previous attempts
+- `DONE` requires successful receipts. The monitor can request another
+  follow-up even with the same task key if the completion note is missing.
+  A completed autofix still suppresses unchanged work. Previous attempts
   retain their revision, number, thread, timestamps and interruption reason.
 
 An interrupted review returns to the tail of the queue in the round that

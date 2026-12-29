@@ -118,7 +118,7 @@ the plan. The earlier `No changes` remains in the attempt history.
 A changed revision waits for review first unless its stack needs a rebase
 or has failing checks. An active review keeps its slot until it finishes.
 
-Merge advice requires a passed agent review, human approval, no open human
+Merge advice requires a complete review, human approval, no open agent or human
 threads, an up-to-date branch, passing reported checks and no outstanding
 autofix work. The forge may enforce additional rules.
 
@@ -136,15 +136,13 @@ and native forge references.
   this request's target branch, even for a clean merge. A child compares
   against its direct parent. A dash means the branch includes the target
   tip and `?` means the comparison is unavailable.
-- **Agent** shows `Pending`, `Reviewing` or `Recheck` while work is outstanding.
-  The open count includes unresolved agent threads from prior revisions.
-  Narrow personal tables abbreviate the count as `● 2` for two threads.
-  `Passed` requires a completed review of the current revision, its visible
-  completion note and no outstanding agent findings or follow-up.
-  `Partial` means the review ended with gaps in its checks. Next
-  shows Inspect even when the remaining merge conditions are satisfied. A missing
-  tracked thread stays unverified. `Disabled` means scheduling excludes
-  this request. A manual review can still supply a result.
+- **Agent** shows the same state and stage as `ori mr review status`.
+  The yellow open count includes unresolved agent threads from prior
+  revisions. Narrow tables abbreviate two open threads as `● 2` and
+  keep the stage in place of its age when both would compete for space.
+  A complete review can leave findings for the author. Check **Next**
+  for the recommended action. Partial coverage calls for inspection even
+  when all threads are closed. Disabled scheduling still allows manual review.
 - **Human** shows approval and the open human thread count independently.
   An open discussion counts once by its root. Only a root from your
   authenticated account with a journal receipt or agent signature counts
@@ -264,21 +262,32 @@ the same order. Status transitions leave rows in place during `--watch`.
 
 The last dispatch timestamp and result describe the whole round. The
 summary counts each visible request once and omits empty categories.
-Inventory errors appear separately from
-worker interruptions.
+The dispatch result describes scheduling. Individual attempts may still
+fail. Open findings counts outstanding agent threads across visible requests.
 
-- **Status** distinguishes startup, full review, incremental work (Delta),
-  Series, Reconcile and Follow up. Releasing means another revision still
-  holds the claim. Syncing means the local review is newer than the
-  conflicting discussion or completion note snapshot. The next sync
-  checks the result. Yellow **Findings** means the review finished with open
-  findings. Orange **Partial** means the review finished with gaps. Blue
-  **Retry** indicates another attempt is due. Red **Error** marks an inventory
-  failure. **Open** counts outstanding agent threads. The fraction
-  in `Retry 2/4` counts unsuccessful Threads runs on this revision.
+- **HEAD** shows the first nine characters of the current commit.
+- **Status** reports progress independently of open findings. Cyan Queued
+  awaits dispatch. Waiting indicates a dependency. Running is bold blue.
+  Blue Retry means another attempt is due. Green Complete means the checks
+  finished and the report is confirmed. Orange Partial means checks ended
+  with gaps. Syncing waits for an inventory at least as recent as the local
+  review. Red Error marks an inventory failure.
+- **Stage** names the current or next step. Full and Delta come from the
+  review plan. A changed target may require a new full review. Series
+  can proceed after a waived check. Autofix means the stack must be free
+  before review. Releasing waits for the previous revision's claim.
+  Follow up checks discussions or restores a missing report, including
+  on a revision with open findings. `Threads 2/4` counts interrupted
+  Threads runs on this revision. Series has no such limit.
+- **Open** counts outstanding agent threads. Zero is green, positive
+  counts are yellow and a dash indicates unavailable data.
 - **Code**, **Tests**, **Kernel**, **Series**, **Delta** and **Threads** show
   a green ✓ for a complete report, an orange ! for gaps, a red ✗ for an
-  interrupted reviewer, · for a pending report and — for an unassigned role.
+  interrupted reviewer, a blue ↻ for a confirmed live reviewer, · for a
+  pending report and — for an unassigned role. Narrow tables pack these
+  marks in the order shown below the table. Below 100 columns the table
+  omits author, age and runtime. Both JSON views expose `agent.state`,
+  `agent.stage` and the `running` flag on each role.
   Only a terminal event from the assigned reviewer can mark that role
   interrupted. An accepted report takes precedence. A muted ✓ marks a completed pass
   from the last full review. These marks persist across successive deltas
@@ -288,9 +297,13 @@ worker interruptions.
 - **Tries** counts dispatcher attempts for the observed revision, including
   start failures. **Failed** counts interrupted attempts once each, even
   when several reviewers stopped. A running attempt counts only in Tries.
-  Manual claims can have progress with no dispatcher attempt.
+  Manual claims can have progress with no dispatcher attempt. One to three
+  failures appear in yellow. Four or more appear in red. This color
+  threshold has no effect on dispatch.
 - **Age** measures time since request creation, **In state** measures time
   in the current phase and **Runtime** measures the current live claim.
+  For unscheduled requests the clock starts with the first cached
+  observation of the relevant revision, discussion or dependency change.
   A dash means no known timestamp or no active claim.
 - **Last error** shows the interruption code during retries on this revision.
   Request history and JSON include the worker's optional explanation.
