@@ -92,21 +92,20 @@ database only for saved IDs in visible rows. Opening a chat in ChatGPT
 Desktop requires a terminal that supports
 [`codex://` links](https://learn.chatgpt.com/docs/app/commands#deep-links).
 
-Within a project, **Next** puts work that needs your attention first.
-The detail view shows the same step. JSON exposes it as `next` in lower
-snake case, for example `await_ci`. The review mode remains in `agent.action`.
+Within a project, **Action** puts requests that need your attention first.
+The detail view shows the same decision. JSON exposes it as `action` in
+lowercase, or `null` when you have nothing to do. Drafts appear last
+with a single marker in the title.
 
-| Color | Next | Meaning |
-|---|---|---|
-| Yellow | Reply | A human discussion is open. It takes precedence on a ready request. |
-| Yellow | Inspect | Check a prepared fix, an interruption without a retry, incomplete evidence or an unresolved problem after Autofix. |
-| Yellow | Fix, Rebase | A finding, failed check or outdated branch needs manual work. |
-| Yellow | Manual review | Automatic review excludes the request and a review is still needed. |
-| Green | Merge | Check final eligibility on the forge. |
-| Blue | Reviewing, Fixing, Rebasing | A worker is starting or working. Rebasing identifies an author assignment on an outdated branch. |
-| Cyan | Await review, Await fix | The next step depends on a review or an author assignment, including retries. |
-| Cyan | Await CI, Await approval | Wait for current checks or human approval. |
-| Dim | Draft | The request is a draft. |
+| Action | What to do |
+|---|---|
+| Reply | Respond to an open discussion outside the automated review. |
+| Inspect | Check a prepared fix, incomplete coverage, unavailable evidence or a problem left after Autofix. |
+| Fix | Address an outstanding finding or failed check. |
+| Rebase | Update the branch against its direct target. |
+| Review | Review manually when the project excludes this request from automatic review. |
+| Merge | Check final eligibility on the forge. |
+| — | No manual action is due. The other columns show work in progress and dependencies. |
 
 Status reads the [dispatcher plan](MR_DISPATCHER.md#queue-and-recovery)
 without reserving a worker. Autofix can show `Pending` before the next
@@ -114,8 +113,12 @@ poll. A new eligible discussion on the same commit puts a fix back in
 the plan. The earlier `No changes` remains in the attempt history.
 A changed revision waits for review first unless its stack needs a rebase
 or has failing checks. An active review keeps its slot until it finishes.
-After a push, both status views can show the next review before the
-next dispatcher poll. This requires confirmed results for the whole
+If a confirmed push supersedes the cached HEAD, both views wait for Sync.
+JSON keeps the observed `version` and identifies the newer `published_head`.
+Until refresh, the old checks, thread counts and approval are unavailable
+and cannot prompt a manual action. Once the new HEAD appears, both views
+can show the next review before the next dispatcher poll. This requires
+confirmed results for the whole
 Autofix stack and evidence that the worker and its children have stopped.
 Only the dispatcher releases the reservation.
 
@@ -137,30 +140,31 @@ and native forge references.
   this request's target branch, even for a clean merge. A child compares
   against its direct parent. A dash means the branch includes the target
   tip and `?` means the comparison is unavailable.
-- **Agent** shows the same state and stage as `ori mr review status`.
-  The table aligns elapsed times and open thread counts across projects.
-  A yellow `● 2` means two unresolved agent threads, including any from
-  prior revisions. The count disappears when all threads are closed.
-  The Findings label already has a dot, so the count appears on its own.
-  Check **Next** for the recommended action. Partial coverage calls for inspection even
-  when all threads are closed. Disabled scheduling still allows manual review.
-- **Human** shows approval and the open human thread count independently.
-  An open discussion counts once by its root. Only a root from your
-  authenticated account with a journal receipt or agent signature counts
-  as an agent finding. A reply does not change the root's category.
-  A signature alone grants no permission to edit or resolve a thread.
-- **Autofix** links to the worker in its own cell. A stack can have a
-  published parent and a waiting or running child. Only actionable
-  members receive a status. Publication follows the output SHA when
-  the new head appears. A prepared commit still needs attention.
+- **Review** shows the same state as `ori mr review status`. A yellow
+  `● 2` means two unresolved agent threads, including any from prior
+  revisions. Complete coverage can still leave findings for the author.
+  A dash means no review activity applies to the request.
+  JSON separates coverage in `review.state` from the finished outcome
+  in `review.outcome` (clean, findings or partial). Both `review` and
+  `autofix` use `null` for absent states, steps and dependencies.
+- **Approval** shows another participant's approval (✓), no approval yet
+  (◷), unknown approval (?) or a draft (—). The yellow count shows other
+  open discussions independently, even on a draft. Each discussion counts
+  once by its root. Only a root from your authenticated account with a
+  journal receipt or agent signature counts as an agent finding. A reply
+  leaves the category unchanged. A signature alone grants no permission
+  to edit or resolve a thread.
+- **Autofix** links to the worker without changing the state symbol.
+  `✓ Published` confirms a push. `! Prepared` identifies unpublished work.
+  An interruption with no automatic continuation shows `✗ Error`. A dash
+  means no current work. Details retain the reason for a no-change result.
   JSON keeps `autofix.chat_url` separate from the development `chat_url`.
-- Agent and Autofix color the state and stage together. Each column
-  right-aligns its dim timers across projects. Timers show elapsed time
-  for queued work, startup, running work and retries.
-  Published shows time since publication. Cyan
-  `◷ Waiting Review` and `◷ Waiting Autofix` identify the dependency.
-  A child waiting for its parent shows `◷ Waiting #482` on GitHub or
-  `◷ Waiting !482` on GitLab. The start of a dependency wait is unknown.
+- Both columns show `◷ Pending` before launch, including retries, and
+  `↻ Running` from launch through completion. Dependency waits show the
+  prerequisite directly, for example `… Review`, `… Autofix`, `… Sync`
+  or a parent such as `… #482` or `… !482`. Right-aligned timers show
+  time pending, running or since publication. Unknown durations stay blank.
+  **Autofix retries** groups pending attempts by interruption reason.
 - Use `ori mr status --project sample 123` to see the branch, checks,
   both chat links and per-member attempt history, including reasons
   and prepared or published commits. The detail also counts distinct
@@ -224,7 +228,7 @@ Keep the journal itself.
 
 An unavailable project, snapshot or approval produces an incomplete result with exit code 2
 and preserves the other rows. JSON includes links, authors, branch and revision
-coordinates, parent numbers, separate agent and human signals, and errors
+coordinates, parent numbers, separate `review` and `approval` objects, and errors
 per project. Unknown approvals appear as `null`. Personal status also includes
 `target_tip`, `needs_rebase` (true, false or null) and the separate `ci` and
 `synthetic_ci` summaries. Check `ci.current` before using a head result.
@@ -273,24 +277,25 @@ summary counts each visible request once and omits empty categories.
 The dispatch result describes scheduling. Individual attempts may still
 fail. Open findings counts outstanding agent threads across visible requests.
 
-- **Status** shows progress and the final outcome. Cyan Queued awaits
-  dispatch. Waiting indicates a dependency. Running and Starting are bold
-  blue. Yellow Retry means another attempt is due. After full coverage,
-  green `✓ Clean` means no open agent findings and yellow `● Findings`
-  means some remain. Orange `! Partial` takes precedence for any gaps.
-  Syncing waits for an inventory at least
-  as recent as the local review. Red Error marks an inventory failure.
-  The current or next stage shares the state's color, as in
-  `↻ Running Series` or `↻ Retry Threads`. Full and Series come from the
-  review plan. A changed target may require a new full review. Series
-  can proceed after a waived check. Autofix means the stack must be free
-  before review. Releasing waits for the previous revision's claim.
-  Follow up checks discussions or reconciles a missing report.
-  A dim timer at the right edge of Status shows time in the current
-  phase, including time since a Clean, Findings or Partial review. For unscheduled
-  requests the clock starts with the first cached observation of the
-  relevant revision or discussion. The timer stays blank for dependency
-  waits and other states with no known start time.
+- **Status** reports review activity independently of open findings.
+  `◷ Pending` awaits launch, including retries. `↻ Running` includes startup.
+  `… Waiting` requires a dependency. `✓ Complete` confirms full coverage of
+  the assigned checks. `! Partial` is a finished review with gaps.
+  `✗ Error` indicates unavailable data or a missing revision source.
+  A dash means no applicable review.
+- **Step** identifies the current or next work. Start covers launch, Full
+  covers the first file checks and Series covers the series pass, including
+  incremental updates. Threads appears when only that pass remains.
+  Follow up handles
+  discussion changes or a missing report. Reconcile brings the results
+  together. For waiting reviews, Step names the dependency instead.
+  Autofix needs the stack, Release waits for an older claim, Diff waits
+  for consistent revision data, Discussion waits for a missing thread
+  and Sync waits for fresh observations.
+- The timer at the right edge of Status continues across steps of a run.
+  Pending uses the interruption time, queue entry or first observation
+  of the revision or discussion. Complete and Partial show time since
+  completion. Dependency waits and unknown start times stay blank.
 - **Open** counts outstanding agent threads. Zero is green, positive
   counts are yellow and a dash indicates unavailable data.
 - **Code**, **Tests**, **Kernel**, **Series** and **Threads** show
@@ -304,13 +309,13 @@ fail. Open findings counts outstanding agent threads across visible requests.
   A resumed reviewer shows `↻2/6` and a successful one shows `✓2`.
   Narrow tables pack just the symbols in the order shown below the table.
   Request details retain the counters. Below 100 columns the table omits
-  author and age. Both JSON views expose `agent.state`, `agent.stage`,
-  `agent.interruptions` and the `running` and `waived` flags on each role.
+  author and age. Both JSON views expose `review.state`, `review.step`,
+  `review.waiting_for`, `review.interruptions` and the `running` and `waived` flags on each role.
   Only a terminal event from the assigned reviewer can mark that role
   interrupted. An accepted report takes precedence. A muted ✓ marks a completed pass
   from the last full review. These marks persist across successive pushes
   until the next full review. Request details list previous roles separately
-  and JSON exposes them in `agent.previous_roles`. A check mark says nothing
+  and JSON exposes them in `review.previous_roles`. A check mark says nothing
   about whether the pass found problems.
 - **Failed/Done** shows two independent totals across all recorded
   revisions of the request. A dash means both counts are zero.
@@ -322,13 +327,15 @@ fail. Open findings counts outstanding agent threads across visible requests.
   One to four revisions are green, five to nine yellow and ten or more
   orange. For example, `5/1` means five interruptions and one reviewed
   revision. The local review journal may predate the dispatcher history.
-  JSON exposes these counts as `agent.failed` and `rounds`. The total
-  dispatcher attempt count in `agent.attempts` also spans revisions.
+  JSON exposes these counts as `review.failed` and `rounds`. The total
+  dispatcher attempt count in `review.attempts` also spans revisions.
   Colors have no effect on dispatch.
 - **Age** measures time since request creation. A dash means the creation
   time is unavailable.
-- **Last error** shows the interruption code during retries on this revision.
-  Request history and JSON include the worker's optional explanation.
+- **Retries** groups pending reviews by interruption reason below the
+  table. A new launch clears the previous reason. Request details show
+  the interruption counts for individual roles. History retains the worker's
+  optional explanation.
 - Supply a project and positive request number for the full HEAD and base,
   live claim duration, role times and dispatch history across revisions. Role elapsed
   time runs from assignment issue to result recording. An attempt runs
