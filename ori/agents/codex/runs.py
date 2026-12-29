@@ -58,6 +58,8 @@ def read_turn(path, inode, size, modified):
         fields = ("input_tokens", "cached_input_tokens", "output_tokens")
         return dict(outcome="cyber_policy" if blocked else end, seconds=elapsed, ended=ended,
                     **{k: tokens[k] for k in fields if type(tokens.get(k)) is int})
+    if start and type(start.get("started_at")) is int:
+        return dict(outcome="running", started=start["started_at"])
 
 
 def terminal(db, thread):
@@ -73,7 +75,7 @@ def terminal(db, thread):
     results = []
     for tid, path, agent_path in rows:
         result = last_turn(path)
-        if not result:
+        if not result or result["outcome"] == "running":
             return None
         results.append((None if tid == thread else agent_path or "", result))
     outcomes = [result["outcome"] for _, result in results]
@@ -89,6 +91,20 @@ def observed(thread):
             return terminal(db, thread)
     except (OSError, ValueError, sqlite3.Error):
         return None
+
+
+def running_children(thread):
+    """Only a live turn in a direct child confirms that an assignment started."""
+    try:
+        with state.reader() as db:
+            rows = db.execute("""
+                SELECT t.agent_path, t.rollout_path FROM thread_spawn_edges e
+                JOIN threads t ON t.id=e.child_thread_id WHERE e.parent_thread_id=?
+            """, (thread,))
+            return [(name, turn) for name, path in rows if name and
+                    (turn := last_turn(path)) and turn["outcome"] == "running"]
+    except (OSError, ValueError, sqlite3.Error):
+        return []
 
 
 def turn_model(path, *, completed):
