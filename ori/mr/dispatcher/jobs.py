@@ -107,7 +107,7 @@ def acquire(db, ident, thread, job):
             context = project.review_context()
             try:
                 result = review.start(job.iid, job.version, worker=label(ident, thread),
-                                      include_own=entry.include_own,
+                                      scheduled=True, include_own=entry.include_own,
                                       review_existing=entry.review_existing)
             except StaleReview:
                 result = {"claimed": False, "reason": "revision changed"}

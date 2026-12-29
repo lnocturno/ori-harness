@@ -186,9 +186,12 @@ def prepare(review, iid, token, project, options):
                 message=(f"Review {request} independently as {role}. Follow the assignment at "
                          f"{path} and report to the coordinator."),
             )))
+        if saved.get("partial"):
+            saved["note_due"] = True
         active["coordinator"] = threads.current_thread()
         active.setdefault("issued", {}).update({task["role"]: task for task in tasks})
         for role in ready:
             active["passes"].setdefault("issued_at", {}).setdefault(role, int(time.time()))
         review.state.save_plan(iid, token, active)
-    return dict(next_action="dispatch", tasks=tasks, assigned_paths=paths)
+    return dict(next_action="dispatch", tasks=tasks, assigned_paths=paths,
+                note_due=bool(saved.get("note_due")))

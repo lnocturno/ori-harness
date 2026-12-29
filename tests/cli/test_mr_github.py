@@ -356,7 +356,7 @@ class GitHubReviewTest(unittest.TestCase):
         self.ready()
         self.publish()
         self.finish()
-        self.assertIn("| Findings | 1 new · [1 open](comment) |", self.api.issues[0]["body"])
+        self.assertIn("| Findings | [1 open](comment) |", self.api.issues[0]["body"])
         self.api.resolved = True
         follow = self.monitor.start(1)
         self.assertEqual(follow["action"], "follow_up")
@@ -439,7 +439,7 @@ class GitHubReviewTest(unittest.TestCase):
         self.assertNotIn("side", payload)
         self.assertIn("Location — <code>old.c</code>", payload["body"])
         self.assertEqual(self.finish()["completion_note_id"], 20)
-        self.assertIn("| Findings | 1 new · [1 open](comment) |", self.api.issues[0]["body"])
+        self.assertIn("| Findings | [1 open](comment) |", self.api.issues[0]["body"])
 
     def test_missing_clean_status_schedules_follow_up(self):
         self.ready()

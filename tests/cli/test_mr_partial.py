@@ -166,7 +166,7 @@ class PartialReview(unittest.TestCase):
         self.confirm("tests-1", dict(finding=dict(priority="low", body="Missing test.")))
         second = self.publish_batch()
         self.assertEqual(second["status_note"], receipt["status_note"])
-        self.assertIn("| Series | ⏳ Ожидает отчёта |", status["notes"][0]["body"])
+        self.assertIn("| Series | ⏳ Не начата |", status["notes"][0]["body"])
         series = self.issue()["series"]
         self.assertEqual(len(series.request("search", "lag ignored")), 1)
         self.review.review_passes(1, self.token, role="series", agent="series", ids=[],
@@ -174,7 +174,7 @@ class PartialReview(unittest.TestCase):
         snap = self.review.show(1, self.token)
         end = self.review.complete(1, 20, self.token, snap["threads_at"])
         self.assertEqual(end["completion_note_id"], receipt["status_note"])
-        self.assertIn("| Замечания | 2 новых · Открыто 2 · [1](mr/1#note_100) "
+        self.assertIn("| Замечания | Открыто 2 · [1](mr/1#note_100) "
                       "[2](mr/1#note_102) |", status["notes"][0]["body"])
         self.assertNotIn("Продолжается", status["notes"][0]["body"])
         self.assertEqual(len(self.item["discussions"]), 3)
@@ -198,7 +198,7 @@ class PartialReview(unittest.TestCase):
         end = self.review.complete(1, 20, token, snap["threads_at"])
         self.assertEqual(end["completion_note_id"], receipt["status_note"])
         self.assertEqual(len(self.item["discussions"]), 2)
-        self.assertIn("🟢 Завершено", self.item["discussions"][1]["notes"][0]["body"])
+        self.assertIn("📝 Завершено с замечаниями", self.item["discussions"][1]["notes"][0]["body"])
 
     def test_duplicates_cannot_reopen_publication_or_add_another_status(self):
         self.access["code"].request("add", finding=OBSERVATION)

@@ -41,3 +41,16 @@ def finding_models(passes, key):
     role = key.partition("-")[0]
     return entry_models(passes["ids"][key], passes.get("attempts", {}).values(),
                         passes["results"].get(role, {}))
+
+
+def progress(plan, pending):
+    """Distinguish a live turn, an issued task and a retry between claims."""
+    phases = {}
+    for role in pending:
+        if role in plan.get("issued", {}) and role not in plan.get("stopped", ()):
+            phases[role] = "running" if observe(plan, role) == "running" else "awaiting"
+        elif role in plan["passes"].get("interruptions", {}):
+            phases[role] = "retry"
+        else:
+            phases[role] = "waiting"
+    return phases
