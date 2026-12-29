@@ -613,13 +613,30 @@ structured findings and marker retries.
 
 ## Reviewer passes and interruptions
 
-For a claimed code review, `plan-passes` selects roles and suggests paths.
+For a claimed code review, `plan-passes` assigns one reviewer per required
+role and suggests paths. Each slot pins a model and effort when planned.
+To request a second independent Code reviewer alongside the configured
+native reviewer, use the following command.
+
+```sh
+ori mr review plan-passes "$IID" standard --extra-reviewer code=kimi --token "$TOKEN"
+```
+
+Use a native model ID in place of `kimi` for a native reviewer. Repeat the
+option for further assignments. Role progress fields list slots such as
+`code` and `code2`. Each task gives its role, slot, assignment ID and attempt.
+Launch native tasks with their returned dispatch arguments. For a CLI
+reviewer use `tasks IID --run ATTEMPT --token TOKEN` once. It runs the
+selected executor read-only and records its report. If the executor fails,
+collect any saved evidence and follow the interruption rules below.
+
 At each round boundary [prepare the tasks](../skills/ori-mr-review/SKILL.md#shared-reviewer-brief)
 with `ori mr review tasks IID --token TOKEN --json`. Supply path corrections,
 the user's applicable instructions verbatim in `instructions`, the author's
 intent in `intent` with `--input-stdin`.
 Resuming an unfinished plan on the same revision keeps those inputs and
-completed passes. A fresh plan needs fresh inputs. Keep claim tokens and
+completed passes. An unfinished review keeps the user's instructions
+across pushes. Refresh author intent for the new version. Keep claim tokens and
 publication permissions with the coordinator. Assigned paths specify what
 to account for in coverage. Reviewers can trace dependencies beyond them.
 
@@ -629,14 +646,18 @@ Reviewers use `ori journal --assignment FILE add --json` with
 one observation on stdin. The file grants access to the assigned view
 and private additions. Each addition returns a local `C-` receipt.
 The coordinator imports valid checkpoints once and exposes their durable
-`R-` IDs. Release revokes the grant and keeps damaged files for inspection.
-Archive previous MR journals before switching to the new schema.
+`O-` IDs. A replacement sees its slot's observations. Parallel reviewers
+cannot read each other's new evidence, even within the same role. Series
+can see the first round. Unresolved observations retain their IDs across
+pushes without transferring any coverage. Release revokes the grant and
+keeps damaged files for inspection. Start with a fresh project journal
+after archiving the previous one.
 
 While reviewers are running, `show` and repeated `tasks` return `wait`.
 The latter returns the original outstanding tasks with the same keys and
 snapshots. A new claim issues fresh keys for the remaining roles.
 
-`record-pass IID ROLE AGENT --token TOKEN` reads `ids` and coverage or thread
+`record-pass IID ATTEMPT AGENT --token TOKEN` reads `ids` and coverage or thread
 verdicts on stdin. Include each ID returned by `add` for that assignment once,
 or an empty list. The CLI verifies these receipts and the assigned paths
 and looks up the direct child's model locally by UUID or unique full agent
@@ -648,7 +669,8 @@ After release and reclaim,
 `show IID --token TOKEN` returns the reports under `review_plan.passes.results`.
 The `threads` report also persists `thread_verdicts` by assigned discussion ID
 with the reviewed discussion's `seen_at`, status, evidence and remaining
-trigger. Only `unverified` may omit `seen_at` when the thread was missing
+trigger. When several Threads reviewers disagree on status or the inspected
+snapshot, recheck the discussion before resolving it. Only `unverified` may omit `seen_at` when the thread was missing
 at inspection. Resolution
 requires a verdict bound to the current snapshot. Completion checks that
 assigned open threads still have current verdicts. A registered thread that
@@ -680,9 +702,9 @@ the assignment journal. For drafts, the offline
 ### Retry and completion rules
 
 After an issued reviewer stops without a usable report, run
-`ori mr review interrupt IID ROLE --token TOKEN`. Never count a pending
-reply or a failed launch. A repeated signal for that role in the same
-claim counts once. The journal keeps `interruptions` by role for this
+`ori mr review interrupt IID ATTEMPT --token TOKEN`. Never count a pending
+reply or a failed launch. Repeated signals for the same attempt count once.
+The journal keeps `interruptions` by slot for this
 review. A new revision starts a fresh count. Accepted reports remain in
 `completed_roles`. A role in `waived_roles` contributes no file coverage
 or verdicts and no longer blocks completion.
