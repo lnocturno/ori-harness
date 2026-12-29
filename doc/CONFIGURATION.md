@@ -143,6 +143,23 @@ Binding a primary clone registers its path and default branch in
 to the primary checkout. Audits and the monitor share this inventory.
 The registry does not enable scheduled reviews by itself.
 
+Use `ori project status` from any directory for a local summary. Git compares
+the current branch with its locally stored upstream without fetching.
+An asterisk marks a branch other than the project base or a detached HEAD.
+`M` counts changed tracked files, `?` counts untracked files and `WT` counts
+worktrees including the primary checkout. An unavailable checkout leaves
+other rows visible and returns `INCOMPLETE`.
+
+Review shows `all` when the monitor includes your own requests, `others`
+when it excludes them, `off` when monitoring is disabled and `—` when
+unsupported. Autofix indicates workflow support. Author assignments are
+independent of the review filter and require separate [dispatcher
+permissions](MR_DISPATCHER.md#desktop-setup).
+
+Use `ori project show NAME` for the registered branch, adapter and effective
+monitor settings. Without a name, `show` describes the current worktree.
+A second clone of the same project has its own binding.
+
 Use `ori-harness/config.toml` for explicit locations and queue policy.
 This example assumes you have already bound a review-capable project
 named `sample`. The keys under `projects` match manifest names.
@@ -174,7 +191,7 @@ monitor = true
   in the monitoring chat separately.
 
 ```sh
-ori project doctor --all --json
+ori project doctor --json
 ori audit projects
 ori mr review status
 ```
@@ -201,7 +218,7 @@ in `config.toml` yourself.
 
 ```sh
 ori project unbind sample
-ori project doctor --all
+ori project doctor
 ```
 
 `unbind NAME` targets the registered checkout, even from outside Git.
