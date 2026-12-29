@@ -50,11 +50,9 @@ def task_state(db, job):
     return "NEW"
 
 
-def workflow(db, reviews, groups, *, active=None):
+def workflow(db, reviews, groups, *, active):
     """Plan dependencies without reserving workers or changing the queue."""
     waiting = {(job.scope, job.iid) for job in reviews}
-    if active is None:
-        active = [store.task(r) for r in store.active(db)] if db is not None else []
     deferred_reviews = {member for job in active if job.kind == "autofix"
                         for member in job.identities()}
     for job, group in groups:

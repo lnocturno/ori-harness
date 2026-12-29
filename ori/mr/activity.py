@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from contextlib import closing, contextmanager
 
 from ori.agents.codex import runs, threads
-from ori.mr.dispatcher import jobs, store
+from ori.mr.dispatcher import author, jobs, store
 from ori.mr.review.tasks import ROLES
 
 
@@ -30,6 +30,20 @@ def last_round(db):
         """).fetchone()
         if row:
             return dict(row)
+
+
+def active_autofixes(db, scope):
+    """Project completed author stacks between polls without releasing reservations."""
+    if db is None:
+        return
+    for row in store.active(db):
+        job = store.task(row)
+        if job.scope != scope or job.kind != "autofix":
+            continue
+        if (row["thread"] and not author.interruption(author.outcomes(db, row["id"]))
+                and runs.observed(row["thread"])):
+            continue
+        yield job
 
 
 def targets(job):
@@ -155,6 +169,10 @@ def failure(attempts):
 def autofix(row, waiting, history, work):
     version = row["version"]
     current_jobs = current(history[row["iid"]], version)
+    # While the previous author still owns the stack, show its result
+    # instead of the prospective fix that would follow the blocked review.
+    if work and work.deferred and row["agent"]["stage"] == "autofix":
+        work = None
     # A new stack can share the previous head without sharing its findings.
     # Keep live workers and unpublished commits visible across input changes.
     if work:
