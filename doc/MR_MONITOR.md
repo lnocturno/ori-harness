@@ -528,8 +528,9 @@ waiting. This writes a single report after the threads.
 The `finding` object contains priority, unsigned `body`, optional attribution,
 likelihood and boolean `blocker` and `test` flags. The shared formatter writes
 a bold header, the explanation, a fallback location if needed and a signature.
-Likelihood defaults to `unknown`. The journal supplies the model IDs from
-completed passes. Use `format-finding` offline for drafts.
+Likelihood defaults to `unknown`. The journal supplies verified model IDs for
+the contributing observation, even if its reviewer later stopped. Confirmation
+freezes that attribution for delivery. Use `format-finding` offline for drafts.
 
 For placement add an `anchor` alongside `finding` with `path`, an exact
 full-line `quote` and an optional `symbol`. A unique match in the entire
@@ -684,8 +685,10 @@ After any [interruption](../skills/ori-mr-review/SKILL.md#interrupted-reviews),
 the journal retains individual observations and accepted passes. Check
 `publication_due` before dispatch. With publication authority, independently
 verified findings can be delivered before the last pass. Only a confirmed
-delivery makes a partial status note due. The next coordinator can recover
-a lost response by marker and finish the batch before dispatch. Never infer authorization from a retry. Once the claim is released or
+delivery starts a progress report. The next coordinator can recover a lost
+response by marker and finish the batch before dispatch. Reuse that report
+as new rounds start and results arrive. Never infer authorization from a
+retry. Once the claim is released or
 expires, `start` and `next` resume an `unfinished` review of the same revision
 with its saved results and decisions. Dispatch only `ready_roles`. A pass
 that still needs a report runs from the beginning. When no roles remain
@@ -706,13 +709,23 @@ and acknowledges inspected discussions with
 `threads_at` from `show`. The claim records the review scope and previous head.
 Use `promote-full IID --token TOKEN` before expanding an incremental assignment
 to a full review. Both platforms use one Markdown table per revision
-and target. The header distinguishes ongoing work, partial completion and
-completion. The report links open agent threads and counts actual closures,
-including cases where an acknowledged fix stays open for discussion.
-It shows retries and any remaining manual checks. File counts, private
-skip reasons and internal interruption codes stay local. The footer lists
-verified models. Completion updates the same report even with no new
-findings. An unchanged report produces no write.
+and target. Completion updates the same report even with no new findings.
+An unchanged report produces no write. After a push, the next authorized
+`publish-ready` or `complete` can mark an untouched, owned progress report
+as superseded. Reading status never edits the forge.
+
+| Report | Meaning |
+|---|---|
+| Header | 🟡 In progress, 🟠 partial, 📝 completed with open findings, 🟢 completed without open findings or ⚪ superseded. |
+| Checks | ✅ Accepted, ⚠️ incomplete coverage, ❌ interrupted, 🔵 observed running at publication or ⏳ waiting. |
+| Threads | Verification and actual closures are independent. Closing a discussion cannot prove a fix. |
+| Delta | Counts only confirmed publications attributed to this revision's Delta. |
+| Findings | Lists open agent threads once. Shows the publication count for this revision when the two sets differ. |
+| Next | 🔄 identifies retries. Only dispatcher claims announce automatic retries. A terminal gap calls for manual review. |
+
+File counts, private skip reasons and interruption codes stay local. The
+footer lists verified models, including those observed on interrupted
+attempts. An unknown model contributes no ID.
 
 The checkpoint and dispatcher receipt distinguish `completeness=complete`
 from `partial`. Missing reports, explicit file skips and unverified thread
