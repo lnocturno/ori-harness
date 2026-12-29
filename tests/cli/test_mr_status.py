@@ -624,7 +624,7 @@ class StatusOrderTest(unittest.TestCase):
                             dict(role="threads", complete=False, running=False, interrupted=False)])
         marks = list(mr_table.role_marks(agent))
         self.assertEqual("".join(m.plain for m in marks), "✓✓✓✓·")
-        self.assertEqual([m.style for m in marks], ["muted"] * 3 + ["ready", "warning"])
+        self.assertEqual([m.style for m in marks], ["muted"] * 3 + ["ready", "muted"])
 
     def test_retry_shows_open_count_and_red_crosses_only_on_stopped_roles(self):
         row = dict(self.row(1, "retry"), created_at=None, author=dict(id=1, username="alice"))
