@@ -102,7 +102,7 @@ class HarnessProject(unittest.TestCase):
         text = self.command("ori", "project", "doctor", cwd=self.home, status=1).stdout
         data = self.ori("project", "doctor", cwd=self.home, status=1)
         row = data["projects"]["ori-harness"]
-        self.assertIn("FAIL", text)
+        self.assertIn("Blocked", text)
         self.assertIn("Check", text)
         self.assertIn("ori-series-finish", "".join(text.split()))
         self.assertNotIn(self.base, text)
@@ -148,14 +148,14 @@ class HarnessProject(unittest.TestCase):
     def test_readiness_tracks_live_links_across_checkout_updates(self):
         report = self.ori("project", "doctor", "--extended", status=1)
         self.assertEqual(set(report["projects"]), {"ori-harness"})
-        self.assertEqual(report["checkout"]["harness"], self.base)
+        self.assertEqual(report["components"]["ori-harness"]["head"], self.base)
         harness = report["projects"]["ori-harness"]
         self.assertEqual(harness["readiness"]["check"], "BLOCKED")
         self.assertEqual(harness["review"], "off")
         (self.root / "example").touch()
         updated = self.commit(self.root)
         current = self.ori("project", "doctor", "--extended", status=1)
-        self.assertEqual(current["checkout"]["harness"], updated)
+        self.assertEqual(current["components"]["ori-harness"]["head"], updated)
         self.assertEqual(current["projects"]["ori-harness"]["readiness"], harness["readiness"])
 
     def test_single_and_all_agree_on_missing_check_skill(self):

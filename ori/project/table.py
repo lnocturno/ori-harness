@@ -1,11 +1,12 @@
 """Present local checkout state and readiness independently of SSH hosts."""
 
+from collections import Counter
 from pathlib import Path
 
 from rich.table import Table
 
 from ori.ui.console import console, context, link, text
-from ori.ui.status import mark, outcome, ratio
+from ori.ui.status import mark
 from ori.ui.table import Row, comparison, grid
 
 CAPABILITIES = ("dev", "series", "lint", "check", "merge", "review", "publish")
@@ -13,33 +14,31 @@ CAPABILITIES = ("dev", "series", "lint", "check", "merge", "review", "publish")
 
 def overview(out, projects):
     rows = []
-    counts = {key: [] for key in CAPABILITIES}
     for name, row in projects.items():
         cells = []
         for key in CAPABILITIES:
             state = row["readiness"].get(key)
             if state:
-                counts[key].append(state)
                 cells.append(mark(state))
             elif "capabilities" not in row:
                 cells.append(mark("UNKNOWN"))
             else:
                 cells.append(text("—", "muted"))
         label = f"{name} (audit)" if row.get("audit_only") else name
-        rows.append(Row(label, cells, mark(row["status"])))
-    totals = [ratio(values.count("READY"), len(values)) if values else text("—", "muted")
-              for values in counts.values()]
-    rows.append(Row("Ready", totals, section=True))
-    comparison(out, "Project", [key.title() for key in CAPABILITIES], rows, summary="Status")
+        rows.append(Row(label, cells))
+    comparison(out, "Project", [key.title() for key in CAPABILITIES], rows)
+    out.print()
+    context(out, ("", mark("READY", full=True)), ("", mark("BLOCKED", full=True)),
+            ("", mark("UNKNOWN", full=True)), ("", text("— Unsupported", "muted")))
 
 
 def focused(out, row):
-    out.print(text(row["repository"], "label"))
+    out.print(path(row["repository"]))
     if row.get("audit_only"):
         out.print(text("Audit only", "muted"))
     cells = [(key.title(), mark(state, full=True)) for key, state in row["readiness"].items()]
     if cells:
-        out.print(grid(("Capability", "Status"), cells, width=out.width))
+        out.print(grid(("Workflow", "Readiness"), cells, width=out.width))
 
 
 def problems(out, projects):
@@ -63,23 +62,27 @@ def problems(out, projects):
 
 def extended(out, result):
     out.print()
-    out.print(text("Installation", "heading"))
-    out.print(text(result["bin_dir"]))
-    for label, revision in result["checkout"].items():
-        out.print(text(f"{label}  {revision or 'unknown'}", "muted"))
-    tools = [(name, item.get("version", ""), item["path"] or "missing")
-             for name, item in sorted(result["tools"].items())]
-    if tools:
-        out.print(grid(("Tool", "Version", "Path"), tools, width=out.width))
-    for name, row in result["projects"].items():
-        out.print()
-        out.print(text(f"{name}  {row['repository']}", "label"))
-        if row.get("project_dir"):
-            out.print(text(row["project_dir"], "muted"))
-        if row.get("revision"):
-            out.print(text(f"{row['ref']}  {row['revision']}", "muted"))
-        for detail in row.get("details", ()):
-            out.print(text(detail))
+    section(out, "Installation", [(key.title(), path(value))
+                                  for key, value in result["paths"].items()])
+    rows = []
+    for name, item in result["components"].items():
+        state = item.get("state", "checkout")
+        label = text(state, "warning" if state in ("missing", "mismatch") else "")
+        rows.append((name, (item["head"] or "—")[:10], (item.get("pin") or "—")[:10], label))
+    out.print(grid(("Component", "HEAD", "Pinned", "State"), rows, width=out.width))
+    out.print()
+    rows = []
+    for name, item in sorted(result["tools"].items()):
+        version = item.get("version") or "—"
+        rows.append((name, version[:10] if name == "ori" else version,
+                     path(item["path"]) if item["path"] else "missing"))
+    out.print(grid(("Tool", "Version", "Path"), rows, width=out.width))
+    out.print()
+    states = ("installed", "missing", "invalid")
+    rows = [(name, *(counts.get(key, 0) for key in states))
+            for name, counts in result["skills"].items()]
+    out.print(grid(("Skills", "Installed", "Missing", "Invalid"), rows,
+                   right=(1, 2, 3), width=out.width))
 
 
 def doctor(result):
@@ -89,15 +92,18 @@ def doctor(result):
             out.print(text(error, "blocked"))
         return
     projects = result["projects"]
-    title = (("Project", next(iter(projects))) if result["focused"]
-             else ("Projects", str(len(projects))))
-    context(out, title, ("", outcome(result["status"])))
     if result["focused"]:
-        focused(out, next(iter(projects.values())))
-    elif projects:
-        overview(out, projects)
+        name, row = next(iter(projects.items()))
+        context(out, ("Project", name), ("", mark(row["status"], full=True)))
+        focused(out, row)
+    else:
+        counts = Counter(row["status"] for row in projects.values())
+        context(out, ("Projects", str(len(projects))), ("Ready", str(counts["READY"])),
+                ("Blocked", str(counts["BLOCKED"])), ("Unknown", str(counts["UNKNOWN"])))
+        if projects:
+            overview(out, projects)
     problems(out, projects)
-    if "checkout" in result:
+    if "components" in result:
         extended(out, result)
 
 

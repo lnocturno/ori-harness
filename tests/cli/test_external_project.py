@@ -105,7 +105,7 @@ class ExternalProject(unittest.TestCase):
         self.assertEqual(result["projects"]["other"]["status"], "UNKNOWN")
         self.assertEqual(result["projects"]["sample"]["readiness"]["dev"], "READY")
 
-    def test_doctor_groups_shared_failures_and_counts_only_supported_workflows(self):
+    def test_doctor_groups_shared_failures_and_counts_blocked_projects(self):
         self.command(sys.executable, self.install, "setup", "--project", self.directory)
         other = self.home / "other"
         self.git("clone", "-q", self.repo, other)
@@ -116,18 +116,18 @@ class ExternalProject(unittest.TestCase):
         (self.home / ".agents/skills/ori-dev").unlink()
         text = self.command("ori", "project", "doctor", status=1).stdout
         self.assertEqual(text.count("ori-dev"), 1)
-        self.assertIn("0/2", text)
-        self.assertIn("2/2", text)
-        self.assertIn("1/1", text)
-        self.assertNotIn("0/0", text)
+        self.assertIn("Ready 0 Blocked 2 Unknown 0", " ".join(text.split()))
+        self.assertIn("Unsupported", text)
+        self.assertNotIn("Status", text)
         self.assertIn("—", text)
         (self.home / ".agents/skills/ori-delegate").unlink()
         shared = self.command("ori", "project", "doctor", status=1).stdout
         self.assertEqual(shared.count("ori-delegate"), 1)
         detail = self.command("ori", "project", "doctor", "sample", "--extended", status=1)
         self.assertIn("Blocked", detail.stdout)
-        self.assertIn(str(self.directory), detail.stdout)
-        self.assertIn(self.base, detail.stdout)
+        self.assertIn("Installation", detail.stdout)
+        self.assertIn("Component", detail.stdout)
+        self.assertNotIn(self.base, detail.stdout)
 
     def test_inventory_lists_only_registered_clones_and_reports_missing_ones(self):
         self.command(sys.executable, self.install, "setup")
