@@ -491,6 +491,14 @@ class StatusOrderTest(unittest.TestCase):
         agent.update(current=False)
         self.assertEqual("".join(m.plain for m in mr_table.role_marks(agent)), "——————")
 
+    def test_previous_full_review_checks_are_muted(self):
+        agent = dict(previous_roles=["code", "tests", "kernel", "series"],
+                     roles=[dict(role="delta", complete=True),
+                            dict(role="threads", complete=False)])
+        marks = list(mr_table.role_marks(agent))
+        self.assertEqual("".join(m.plain for m in marks), "✓✓✓✓✓·")
+        self.assertEqual([m.style for m in marks], ["muted"] * 4 + ["ready", "warning"])
+
     def test_request_age_is_independent_of_phase_and_claim_times(self):
         now = 2000000
         row = dict(self.row(1, "series", since=now - 180), created_at=now - 12 * 86400,
