@@ -46,6 +46,13 @@ def compact(item):
     return row
 
 
+def assess_requests(state, data, *, review_existing=False):
+    """Read each request once before applying separate review and author policies."""
+    for item in data["requests"]:
+        if "error" not in item:
+            assess(state, item, data, review_existing=review_existing)
+
+
 def assess(state, item, data, *, review_existing, include_own=True):
     """Combine the last remote observation with current local ownership and progress."""
     user_id = data["user_id"]

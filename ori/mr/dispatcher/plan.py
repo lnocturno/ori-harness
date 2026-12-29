@@ -7,7 +7,7 @@ from ori.mr import inventory, stacks
 from ori.mr import state as journal
 from ori.mr.dispatcher import supports_autofix
 from ori.mr.model import digest
-from ori.mr.observations import assess
+from ori.mr.observations import assess_requests
 from ori.mr.threads import missing_reason
 from ori.project import registry
 
@@ -32,20 +32,24 @@ class Task:
         return {(self.scope, iid) for iid in self.members}
 
 
+def monitored(entry, own):
+    return entry.reviews and (entry.include_own or not own)
+
+
 def candidates(name, entry, project, data, state, *, errors=None):
     """Retain the monitor filters. Author work has a separate project scope."""
     scope = data["scope"]
     prefix = "#" if project.forge == "github" else "!"
+    assess_requests(state, data, review_existing=entry.review_existing)
     reviews, busy = [], set()
     for row in data["requests"]:
         iid = row["iid"]
         if row["draft"] or row.get("error"):
             continue
-        assess(state, row, data, review_existing=entry.review_existing,
-               include_own=entry.include_own)
         if row["claim_expires_at"]:
             busy.add((scope, iid))
-        if not entry.reviews or not row["review_needed"]:
+        own = row["author"]["id"] == data["user_id"]
+        if not monitored(entry, own) or not row["review_needed"]:
             continue
         version = row["version"]["id"]
         # Progress in a partial round is not new work. A follow-up on the same
@@ -69,7 +73,7 @@ def candidates(name, entry, project, data, state, *, errors=None):
     # A missing edge makes the author graph unsafe to split. Independently
     # pinned reviews can still proceed.
     try:
-        fixes = list(autofixes(name, project, data, state))
+        fixes = list(autofixes(name, project, data))
     except inventory.ERRORS as exc:
         if errors is None:
             raise
@@ -78,14 +82,14 @@ def candidates(name, entry, project, data, state, *, errors=None):
     return reviews, fixes, busy
 
 
-def autofixes(name, project, data, state):
+def autofixes(name, project, data):
     """Use the same stack identity at discovery and at worker start."""
     if not supports_autofix(project):
         return
     scope = data["scope"]
     prefix = "#" if project.forge == "github" else "!"
     rows = {r["iid"]: r for r in data["requests"]}
-    for group in stacks.assignments(state, data):
+    for group in stacks.assignments(data):
         if any(r["reason"] == "target_moved" for r in group):
             continue
         root = group[0]
