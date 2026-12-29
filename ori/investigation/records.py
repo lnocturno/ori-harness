@@ -28,33 +28,6 @@ def audit_brief(project, run):
         return dict(request=row["request"], scope=json.loads(row["scope"]))
 
 
-def selection(items, *, repair=False):
-    """Keep provenance and prior decisions out of independent assessment."""
-    keys = ("id", "project", "path", "title", "description", "cause", "trigger", "effect")
-    rows = []
-    for item in items:
-        row = {k: item[k] for k in keys if k in item}
-        observations = [item]
-        if repair:
-            observations = item["observations"]
-            latest = max((o["assessments"][-1] for o in observations), key=lambda a: a["id"])
-            fields = (*keys, "base", "head", "mr", "thread", "evidence")
-            reports = []
-            for obs in observations:
-                report = {k: obs[k] for k in fields if k in obs}
-                decision = obs["assessments"][-1]
-                report["assessment"] = {k: decision[k] for k in ("reason", "evidence")
-                                        if k in decision}
-                reports.append(report)
-            row.update(reports[0], id=item["id"], priority=item["priority"],
-                       assessment_reason=latest["reason"], observations=reports)
-        evidence = [o["evidence"] for o in observations if o.get("evidence")]
-        if evidence:
-            row["evidence"] = evidence
-        rows.append(row)
-    return rows
-
-
 def import_observations(db, plan, assignment, actor, data):
     known = set(plan.get("known_ids", ()))
     known.update(item["id"] for item in plan.get("earlier_findings", ()))

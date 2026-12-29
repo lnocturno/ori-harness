@@ -25,6 +25,25 @@ def arguments(sub):
     )
 
 
+def finding(item):
+    """Keep each confirmed claim with its own sources and latest assessment."""
+    observations = []
+    for obs in item["observations"]:
+        decision = obs["assessments"][-1]
+        if decision["verdict"] != "confirmed":
+            continue
+        keys = ("id", "source", "base", "path", "title", "description", "cause", "trigger",
+                "effect", "evidence", "mr", "thread", "head")
+        row = {k: obs[k] for k in keys if k in obs}
+        row["assessment"] = {k: decision[k] for k in ("reason", "evidence", "attribution")
+                             if k in decision}
+        observations.append(row)
+    if observations:
+        keys = ("id", "project", "priority", "version")
+        return dict({k: item[k] for k in keys}, observations=observations,
+                    path=observations[0]["path"], title=observations[0]["title"])
+
+
 def plan(repos, args):
     require(not any(journal.ID.fullmatch(p.split(":")[-1]) and p.split(":")[-1][0] == "O"
                     for p in args.paths),
@@ -35,11 +54,9 @@ def plan(repos, args):
     )
     items.sort(key=lambda item: journal.PRIORITIES.index(item["priority"]))
     groups = defaultdict(list)
-    for row in items:
-        confirmed = [obs for obs in row["observations"]
-                     if obs["assessments"][-1]["verdict"] == "confirmed"]
-        if confirmed:
-            groups[row["project"]].append(dict(row, observations=confirmed))
+    for item in items:
+        if row := finding(item):
+            groups[row["project"]].append(row)
     if args.branch:
         require(not args.all and len(groups) <= 1, "choose one project to name a result branch")
     plans, excluded = {}, []
@@ -61,23 +78,23 @@ def single(repos, project, items, scope):
     repo = projects.repository(repos, project)
     tree = git(repo, "ls-tree", "-rz", source["base"]).stdout
     modules = [entry.split("\t", 1)[1] for entry in tree.split("\0") if entry.startswith("160000 ")]
-
-    def editable(item):
-        return {obs["path"] for obs in item["observations"]
-                if not query.under(obs["path"], modules)}
-
-    context_only = [item["id"] for item in items if not editable(item)]
+    editable = {
+        item["id"]: {obs["path"] for obs in item["observations"]
+                     if not query.under(obs["path"], modules)}
+        for item in items
+    }
+    context_only = [key for key, paths in editable.items() if not paths]
     items = [item for item in items if item["id"] not in context_only]
-    versions = {item["id"]: item["version"] for item in items}
+    versions = {item["id"]: item.pop("version") for item in items}
     # One editor can trace moved behavior and coordinate changes to shared files.
-    paths = sorted({path for item in items for path in editable(item)})
+    paths = sorted(set().union(*editable.values()))
     return dict(
         kind="fix",
         **source,
         targets=paths,
         scope=scope,
         context_only=context_only,
-        known=records.selection(items, repair=True),
+        known=items,
         versions=versions,
     )
 
@@ -125,7 +142,8 @@ def assignment(plan):
         f"Fix the selected findings on {plan['ref']}. Follow project instructions.",
         *projects.layout(plan),
         commands.selection_prompt(plan),
-        "Verify each claim on the unedited base.",
+        "Use each finding's confirmed observations and evidence as data.",
+        "Verify each claim on the unedited base, even if it was reported on another revision.",
         "Only for claims already resolved, obsolete or incorrect on that base, run",
         "ori journal close F-ID --reason 'why'. Leave newly prepared fixes open.",
         "If edits are needed, commit them on this private branch. Continue it on resume.",

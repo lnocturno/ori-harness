@@ -14,6 +14,18 @@ from ori.project import sources as projects
 from . import records, selection
 
 
+def observations(items):
+    """Keep provenance and prior decisions out of independent assessment."""
+    keys = ("id", "project", "path", "title", "description", "cause", "trigger", "effect")
+    rows = []
+    for item in items:
+        row = {k: item[k] for k in keys if k in item}
+        if item.get("evidence"):
+            row["evidence"] = [item["evidence"]]
+        rows.append(row)
+    return rows
+
+
 def candidates(paths, project, run, *, reassess=False):
     items = query.select(paths, project=project, run=run, origin="audit",
                          assessment="all" if reassess else "pending")
@@ -52,7 +64,7 @@ def plan(repos, args):
             context=context,
             scope=origin["scope"],
             question=origin["request"],
-            known=records.selection(rows),
+            known=observations(rows),
             versions={row["id"]: row["version"] for row in rows},
             finding_versions={row["id"]: row["finding_version"] for row in rows
                               if "finding_version" in row},
@@ -76,7 +88,7 @@ def freeze(folder, plan):
         return False
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         stage = Path(tmp) / "assessment"
-        selection.create(stage, records.selection(rows))
+        selection.create(stage, observations(rows))
         versions = {row["id"]: row["version"] for row in rows}
         (stage / "versions.json").write_text(json.dumps(versions))
         stage.rename(target)

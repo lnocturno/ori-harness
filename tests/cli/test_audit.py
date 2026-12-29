@@ -827,7 +827,7 @@ class Audit(unittest.TestCase):
         self.assertNotIn("F-2", prompt)
         done = self.submit(job, "Leave open")
         (kept,) = self.full_plan("F-1", fix=True)["known"]
-        self.assertEqual(kept["assessment_reason"], "confirmed")
+        self.assertEqual(kept["observations"][0]["assessment"]["reason"], "confirmed")
         self.assertFalse({"model", "executor", "notes"} & kept.keys())
         self.assertNotIn("branch", done)
         self.assertEqual(len(self.full_plan(*TASK)["known"]), 2)
@@ -2056,7 +2056,8 @@ class Audit(unittest.TestCase):
         (brief,) = self.journal(work, "list")["items"]
         self.assertEqual(brief["id"], "F-1")
         self.journal(work, "show", "F-2", ok=False)
-        self.assertEqual(self.journal(work, "show")["items"][0]["base"], self.base)
+        finding, = self.journal(work, "show")["items"]
+        self.assertEqual(finding["observations"][0]["base"], self.base)
         (work / TEST).write_text("first")
         first = commit_series(work, [TEST])
         self.assertEqual(git(work, "show", "-s", "--format=%an", first).stdout.strip(), "Test")
@@ -2433,9 +2434,10 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         (item,) = self.full_plan(fix=True)["known"]
         self.assertNotIn("notes", item)
         self.assertNotIn("model", item)
-        self.assertEqual(item["base"], self.base)
-        self.assertTrue(item["assessment_reason"])
-        self.assertEqual(item["description"], issue(TEST)["description"])
+        observation, = item["observations"]
+        self.assertEqual(observation["base"], self.base)
+        self.assertTrue(observation["assessment"]["reason"])
+        self.assertEqual(observation["description"], issue(TEST)["description"])
         self.assertEqual([x["action"] for x in self.findings()[0]["history"]], ["create"])
 
     def test_confirmation_and_adoption_are_separate_and_repairs_use_current_evidence(self):
@@ -2468,12 +2470,12 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
         self.assertEqual(self.full_plan(SECOND, fix=True)["targets"], [SECOND])
         selected, = self.full_plan(fix=True)["known"]
         self.assertEqual(selected["id"], "F-1")
-        self.assertEqual(selected["evidence"], ["second"])
-        self.assertEqual(selected["description"], "Corrected steps")
-        self.assertEqual(selected["observations"][0]["path"], SECOND)
-        self.assertEqual(selected["assessment_reason"], "Reproduced")
-        self.assertEqual(selected["observations"][0]["assessment"]["evidence"],
-                         "Run the reproducer")
+        observation, = selected["observations"]
+        self.assertEqual(observation["path"], SECOND)
+        self.assertEqual(observation["description"], "Corrected steps")
+        self.assertEqual(observation["evidence"], "second")
+        self.assertEqual(observation["assessment"]["reason"], "Reproduced")
+        self.assertEqual(observation["assessment"]["evidence"], "Run the reproducer")
         self.entry("assess", "O-2", "pending", "--reason", "Need a new trace")
         self.assertEqual(self.full_plan(fix=True)["targets"], 0)
         self.assertEqual(len(self.findings()[0]["observations"]), 2)
