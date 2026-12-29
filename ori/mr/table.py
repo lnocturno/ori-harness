@@ -33,42 +33,69 @@ def freshness(groups):
     return f" · oldest sync {label} ago{suffix}"
 
 
-REVIEW_STYLES = {
+STATUS_STYLES = {
     "queued": "waiting", "waiting": "waiting", "running": "active",
-    "retry": "running", "complete": "ready", "partial": "partial",
+    "retry": "warning", "complete": "ready", "partial": "partial",
     "syncing": "muted", "disabled": "muted", "draft": "muted",
     "unknown": "muted", "error": "blocked",
+    "starting": "active", "pending": "waiting", "published": "ready",
+    "prepared": "warning", "interrupted": "blocked", "no_changes": "muted",
 }
 
 
-def stage_label(agent):
-    stage = agent["stage"]
-    if not stage:
-        return "—"
-    if agent["state"] == "retry" and stage == "threads":
-        if count := agent["interruptions"].get("threads"):
-            return f"Threads {count}/{THREAD_LIMIT}"
-    return title(stage)
+def status_label(state, stage, since, now, url=None):
+    """Keep the state recognizable with or without a worker link."""
+    prefix = {"queued": "◷ ", "waiting": "◷ ", "pending": "◷ ",
+              "running": "↻ ", "starting": "↻ ", "retry": "↻ ",
+              "complete": "✓ ", "error": "✗ ", "interrupted": "✗ "}.get(state, "")
+    if url and state != "waiting":
+        prefix = "↗ "
+    label = text(prefix + title(state), STATUS_STYLES[state])
+    if stage:
+        label = Text.assemble(label, " ", text(stage))
+    if (now is not None and since is not None
+            and state in ("queued", "pending", "starting", "running", "retry", "published")):
+        label.append(" " + age(since, now))
+    return link(label, url)
 
 
-def labels(row, now, *, compact=False):
-    agent, human = row["agent"], row["human"]
-    state = agent["state"]
-    color = REVIEW_STYLES[state]
-    prefix = {"queued": "◷ ", "waiting": "◷ ", "running": "↻ ", "retry": "↻ ",
-              "complete": "✓ ", "error": "✗ "}.get(state, "")
-    label = text(prefix + title(state), color)
-    if agent["stage"]:
-        label.append(" " + stage_label(agent))
-    if agent["since"] is not None and not (compact and agent["stage"]):
-        label.append(" " + elapsed(max(0, now - agent["since"])))
+def review_label(agent, now=None):
+    state, stage = agent["state"], agent["stage"]
+    if stage == "starting":
+        state, stage = "starting", None
+    elif state == "retry" and stage == "threads" and (count := agent["interruptions"].get(stage)):
+        stage = f"Threads {count}/{THREAD_LIMIT}"
+    elif stage:
+        stage = title(stage)
+    return status_label(state, stage, agent["since"], now)
+
+
+def agent_label(agent, now):
+    label = review_label(agent, now)
     if agent["open"]:
-        count = f" ● {agent['open']}" if compact else f" · {agent['open']} open"
-        label.append(text(count, "warning"))
+        label.append(text(f" ● {agent['open']}", "warning"))
+    return label
+
+
+def human_label(human):
     feedback = {True: "✓", False: "", None: "?"}[human["approved"]]
     if human["open"]:
         feedback = f"{feedback} ● {human['open']}".strip()
-    return label, color, feedback or "—"
+    return feedback or "—"
+
+
+def fix_label(row, now):
+    fix = row["autofix"]
+    state, stage = fix["state"], None
+    if state == "idle":
+        return text("—", "muted")
+    if state == "wait_review":
+        state, stage = "waiting", "Review"
+    elif state == "wait_parent":
+        state, stage = "waiting", f"{row['reference'][0]}{fix['parent']}"
+    elif state == "retry":
+        stage = f"#{fix['attempts']}"
+    return status_label(state, stage, fix["since"], now, fix["chat_url"])
 
 
 def prefixes(rows):
@@ -86,10 +113,8 @@ class Line(NamedTuple):
     project: str
     row: dict
     prefix: str
-    age: str
-    fix: str
+    fix: Text
     agent: Text
-    style: str
     human: str
 
     @property
@@ -97,13 +122,13 @@ class Line(NamedTuple):
         return len(self.prefix + str(self.row["iid"]))
 
 
-def request_lines(groups, now, *, compact=False):
+def request_lines(groups, now):
     for group in groups:
         rows = group["merge_requests"]
         project = group["name"]
         for row, prefix in zip(rows, prefixes(rows)):
-            yield Line(project, row, prefix, age(row.get("created_at"), now),
-                       fix_label(row["autofix"], now), *labels(row, now, compact=compact))
+            yield Line(project, row, prefix, fix_label(row, now),
+                       agent_label(row["agent"], now), human_label(row["human"]))
             project = ""
 
 
@@ -136,17 +161,17 @@ def next_label(step):
 def requests(out, data):
     project = max(7, *(text(line.project).cell_len for line in data))
     number = max(2, *(line.number_width for line in data))
-    agent = max(5, *(len(line.agent) for line in data))
+    agent = max(5, *(line.agent.cell_len for line in data))
     human = max(5, *(len(line.human) for line in data))
     ci = 4 if any(line.row.get("synthetic_ci") for line in data) else 2
     # Reserve all status columns before sharing the remaining width with chat.
-    fix = max(7, *(len(line.fix) for line in data))
+    fix = max(7, *(line.fix.cell_len for line in data))
     step = max(4, *(len(line.row["next"]) for line in data))
-    age_width = max(3, *(len(line.age) for line in data))
-    fixed = project + number + age_width + agent + human + ci + len("Rebase") + fix + step
+    fixed = project + number + agent + human + ci + len("Rebase") + fix + step
     wide = out.is_terminal and out.width >= 120
-    compact = out.width - fixed < 30 + (48 if wide else 20)
-    room = out.width - fixed - (10 if compact else 30)
+    gaps = 9
+    compact = out.width - fixed < 3 * gaps + (48 if wide else 20)
+    room = out.width - fixed - gaps * (1 if compact else 3)
     names = {}
     chat_width = 4
     if wide and room >= 42:
@@ -157,7 +182,7 @@ def requests(out, data):
             chat_width = min(34, 12 + (room - 42) // 2, max(4, 2 + longest))
     title_limit = room - chat_width
     fix_header = "Autofix"
-    if title_limit < 8 and fix == 7 and all(len(line.fix) <= 3 for line in data):
+    if title_limit < 8 and fix == 7 and all(line.fix.cell_len <= 3 for line in data):
         fix_header = "Fix"
         title_limit += 4
     if 5 <= title_limit < 8:
@@ -165,11 +190,10 @@ def requests(out, data):
         title_limit += 3
     # A deep stack can still fit on one line without two empty columns.
     without_empty = (title_limit < 8 <= room + fix + 2 and
-                     all(not line.row.get("chat") and line.fix == "—" for line in data))
+                     all(not line.row.get("chat") and line.fix.plain == "—" for line in data))
     if without_empty:
         title_limit = room + fix + 2
     view = table("Project", "MR", compact=compact)
-    view.add_column("Age", justify="right")
     if not without_empty:
         view.add_column("↗" if chat_width == 1 else "Chat")
     stacked = title_limit < 8
@@ -188,7 +212,7 @@ def requests(out, data):
         if (line.project or stacked) and view.row_count:
             view.add_section()
         row = line.row
-        style = "warning" if row["human"]["open"] else line.style
+        style = "warning" if row["human"]["open"] else STATUS_STYLES[row["agent"]["state"]]
         ref = text(line.prefix, "muted")
         ref.append(web_link(text(row["iid"], style), row["web_url"]))
         chat = row.get("chat")
@@ -208,11 +232,9 @@ def requests(out, data):
                       "warning" if behind else "muted")
         feedback = "warning" if row["human"]["open"] else (
             "ready" if row["human"]["approved"] else "muted")
-        fix = row["autofix"]
-        values = (checks, rebase, line.agent, text(line.human, feedback),
-                  link(text(line.fix, "link" if fix["chat_url"] else ""), fix["chat_url"]),
+        values = (checks, rebase, line.agent, text(line.human, feedback), line.fix,
                   next_label(row["next"]))
-        lead = text(line.project, "label"), ref, text(line.age), cell
+        lead = text(line.project, "label"), ref, cell
         if without_empty:
             lead = lead[:-1]
             values = (*values[:4], values[-1])
@@ -234,7 +256,7 @@ def overview(out, groups, now):
     if not groups:
         out.print(text("No registered projects with review support.", "muted"))
         return
-    data = list(request_lines(groups, now, compact=out.width < 120))
+    data = list(request_lines(groups, now))
     if data:
         requests(out, data)
     for group in groups:
@@ -308,22 +330,10 @@ def age(since, now):
     return elapsed(max(0, now - since)) if since is not None else "—"
 
 
-def fix_label(fix, now):
-    state = fix["state"]
-    if state == "idle":
-        return "—"
-    name = "Wait " + str(fix["parent"]) if state == "wait_parent" else title(state)
-    if state == "retry":
-        name += f" #{fix['attempts']}"
-    if fix["since"]:
-        name += " " + age(fix["since"], now)
-    return ("↗ " if fix["chat_url"] else "") + name
-
-
 def review_counts(groups):
     counts = Counter(row["agent"]["state"] for group in groups for row in group["merge_requests"])
     labels = [text(f"{title(key)} {counts[key]}", style)
-              for key, style in REVIEW_STYLES.items() if counts[key]]
+              for key, style in STATUS_STYLES.items() if counts[key]]
     labels.append(text(f"Total {counts.total()}", "heading"))
     return text(" · ", "muted").join(labels)
 
@@ -334,11 +344,12 @@ def open_count(count):
     return text(count, "warning" if count else "ready")
 
 
-def failed_count(agent):
+def attempt_count(agent):
     failed = agent["failed"]
     if not agent["attempts"]:
         return text("—", "muted")
-    return text(failed, "blocked" if failed >= 4 else "warning" if failed else "muted")
+    style = "blocked" if failed >= 4 else "warning" if failed else "muted"
+    return Text.assemble(text(failed, style), f"/{agent['attempts']}")
 
 
 def role_marks(agent):
@@ -359,10 +370,11 @@ def role_marks(agent):
 
 
 def review_grid(out, rows, sections):
-    """Fit the actual values before Rich starts folding revision IDs and stages."""
+    """Keep the stage visible when the checks need to share a column."""
     names = [name.title() for name in ROLES]
-    headers = ["Project", "Author", "MR", "HEAD", "Status", "Stage", *names,
-               "Open", "Tries", "Failed", "Age", "In state", "Runtime", "Last error"]
+    headers = ["Project", "Author", "MR", "Status", *names,
+               "Open", "Failed/Tries", "Age", "In state", "Last error"]
+    checks = slice(headers.index(names[0]), headers.index("Open"))
 
     def width():
         return len(headers) - 1 + sum(
@@ -377,18 +389,19 @@ def review_grid(out, rows, sections):
             row.pop(index)
 
     if width() > out.width:
-        headers[-5:] = ["Fail", "Age", "Phase", "Live", "Error"]
-        headers[6:-7] = [name[:3] for name in names]
+        headers[checks] = [name[:3] for name in names]
     author_width = max(len("Author"), *(row[1].cell_len for row in rows))
     if out.width < 120 or width() - author_width + len("Author") > out.width:
-        headers[6:-7] = ["Checks"]
+        headers[checks] = ["Checks"]
         for row in rows:
-            row[6:-7] = [Text().join(row[6:-7])]
+            row[checks] = [Text().join(row[checks])]
     if out.width < 100:
-        headers[-6] = "Try"
-        for name in ("Author", "Age", "Live"):
-            omit(name)
-    elif (extra := width() - out.width) > 0:
+        omit("Author")
+        omit("Age")
+    if width() > out.width:
+        headers[headers.index("Failed/Tries")] = "Fail/Try"
+        headers[-2:] = ["Phase", "Error"]
+    if out.width >= 100 and (extra := width() - out.width) > 0:
         limit = max(len("Author"), author_width - extra)
         for row in rows:
             row[1].truncate(limit, overflow="ellipsis")
@@ -417,18 +430,15 @@ def reviews(out, result):
             sections.add(len(rows))
         for row in group["merge_requests"]:
             agent = row["agent"]
-            state = agent["state"]
             reason = agent["last_error"]
             error = text(reason or "—", "" if reason else "muted")
             ref = web_link(text(row["reference"], "link"), row["web_url"])
-            head = row["version"]["head"][:9] if row["version"] else "—"
             author = text(status.author(row) if row["author"]["id"] != previous else "")
-            rows.append([project, author, ref, text(head, "muted"),
-                         text(title(state), REVIEW_STYLES[state]), stage_label(agent),
-                         *role_marks(agent), open_count(agent["open"]),
-                         agent["attempts"] or text("—", "muted"), failed_count(agent),
-                         age(row["created_at"], now), age(agent["since"], now),
-                         age(agent["started_at"], now), error])
+            # The first observation of a dependency is not the start of the wait.
+            since = None if agent["state"] == "waiting" else agent["since"]
+            rows.append([project, author, ref, review_label(agent), *role_marks(agent),
+                         open_count(agent["open"]), attempt_count(agent),
+                         age(row["created_at"], now), age(since, now), error])
             project = ""
             previous = row["author"]["id"]
     if rows:
@@ -466,8 +476,8 @@ def details(out, result):
                 out.print(text(f"HEAD  {version['head']}"))
                 out.print(text(f"Base  {version['base']}"))
             agent = row["agent"]
-            out.print(text(f"Review  {labels(row, now)[0]} · {agent['reason']} · "
-                           f"{row['rounds']} reviewed revisions"))
+            out.print(text("Review  "), agent_label(agent, now),
+                      text(f" · {agent['reason']} · {row['rounds']} reviewed revisions"), sep="")
             if agent["last_error"]:
                 out.print(text("Last error  " + agent["last_error"]))
                 if detail := agent.get("error_detail"):
@@ -501,14 +511,15 @@ def details(out, result):
                 fix = row["autofix"]
                 rebase = {True: "yes", False: "no", None: "unknown"}[row["needs_rebase"]]
                 out.print(text("Next  "), next_label(row["next"]),
-                          text(f" · Human {labels(row, now)[2]} · Rebase {rebase}"), sep="")
+                          text(f" · Human {human_label(row['human'])} · Rebase {rebase}"), sep="")
                 for key, name in (("ci", "CI"), ("synthetic_ci", "Merge CI")):
                     if checks := row[key]:
                         state = checks["state"] if key == "synthetic_ci" or checks["current"] else (
                             "unknown")
                         label = text(f"{name}  {state}  {checks['url']}")
                         out.print(web_link(label, checks["url"]))
-                out.print(text(f"Autofix  {fix_label(fix, now)} · attempts {fix['attempts']}"))
+                out.print(text("Autofix  "), fix_label(row, now),
+                          text(f" · attempts {fix['attempts']}"), sep="")
                 for name, url in (("Development", row["chat_url"]), ("Autofix", fix["chat_url"])):
                     if url:
                         out.print(link(text(f"{name}  {url}", "link"), url))
