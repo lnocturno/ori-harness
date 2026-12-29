@@ -81,7 +81,14 @@ class ExternalProject(unittest.TestCase):
         self.assertEqual((own["group"], own["description"]), ("sample", "Inspect a sample"))
         self.assertEqual((own["state"], own["path"]), ("installed", str(guide)))
         self.assertIn("ori-mr-publish", all_skills)
-        self.assertEqual(all_skills["ori-journal-triage"]["group"], "Audit")
+        plain = self.home / "standalone"
+        self.git("clone", "-q", str(self.repo), str(plain))
+        self.ori("project", "register", "plain", str(plain), "--ref", "trunk")
+        self.assertIn("ori-journal-fix", catalog("plain"))
+        self.assertNotIn("ori-audit-fix", all_skills)
+        for name in ("ori-journal-fix", "ori-journal-triage"):
+            self.assertEqual(all_skills[name]["group"], "Journal")
+            self.assertEqual(all_skills[name]["state"], "installed")
         view = self.command("ori", "project", "skills").stdout
         self.assertIn("Inspect a sample", view)
         self.assertEqual(view.count("Description"), 1)
