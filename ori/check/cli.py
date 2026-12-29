@@ -1,6 +1,8 @@
 import argparse
 import json
 import os
+import shlex
+import sqlite3
 import subprocess as sp
 import sys
 import tempfile
@@ -37,12 +39,32 @@ def run_commands(group, *, osak, options):
     plan = group.add_subparsers().add_parser(
         "plan", help="show the execution plan locally", argument_default=argparse.SUPPRESS,
     )
-    plan.add_argument("--format", choices=("text", "json"), default="text")
+    plan.add_argument("--json", action="store_true", default=False, help="print the plan as JSON")
+    plan.add_argument("--project", help="registered project instead of a worktree path")
+    if not osak:
+        plan.add_argument("--extended", action="store_true", help="include commands and tools")
     for parser in (group, plan):
         run_options(parser)
         options(parser)
     group.set_defaults(entrypoint=run, reuse=False, osak=osak, only=None, base=None,
-                       config=config_path(), repo=Path.cwd(), timeout=10800)
+                       config=config_path(), repo=None, timeout=10800)
+
+
+def source_root(args):
+    if getattr(args, "project", None) is None:
+        return args.repo or Path.cwd()
+    if not args.project:
+        raise ValueError("expected a registered project name")
+    if args.repo is not None:
+        raise ValueError("choose either --repo or --project")
+    from ori.project import inventory
+
+    try:
+        entry = inventory.entries(args.project)[args.project]
+        root, _ = inventory.checkout(entry)
+    except (*inventory.ERRORS, sqlite3.Error) as exc:
+        raise ValueError(str(exc)) from exc
+    return root
 
 
 def display_plan(meta):
@@ -52,13 +74,21 @@ def display_plan(meta):
     except ModuleNotFoundError as exc:
         if exc.name != "rich":
             raise
-        raise ValueError("Install Rich from requirements.txt or use --format json") from exc
+        raise ValueError("Install Rich from requirements.txt or use --json") from exc
     out = console()
     context(out, ("Project", meta["project"]), ("Scope", meta["scope"]),
             ("Snapshot", meta["snapshot"]))
     rows = [(step["component"], step["name"], step["executor"], step["after"] or "—")
             for step in meta["plan"]]
     out.print(grid(("Component", "Stage", "Executor", "After"), rows, width=out.width))
+    if "commands" in meta:
+        out.print()
+        commands = [(name, shlex.join(argv)) for name, argv in meta["commands"].items()]
+        if commands:
+            out.print(grid(("Stage", "Command"), commands, width=out.width))
+        out.print()
+        out.print("Lint     ", ", ".join(meta["lint"]))
+        out.print("Tools    ", ", ".join(meta["tools"]))
 
 
 def run(args):
@@ -152,9 +182,12 @@ def local(args):
     timer = Timeline()
     # Pin and export only objects already present on the workstation.
     os.environ["GIT_NO_LAZY_FETCH"] = "1"
-    root = Path(os.fsdecode(git(args.repo, "rev-parse", "--show-toplevel")).strip()).resolve()
+    top = git(source_root(args), "rev-parse", "--show-toplevel")
+    root = Path(os.fsdecode(top).strip()).resolve()
     revision = input_revision(root, args.ref)
     project = bound_project(root, revision[0])
+    if getattr(args, "project", None) and args.project != project.name:
+        raise ValueError(f"{root} is bound to {project.name}, expected {args.project}")
     if args.osak:
         project = project.for_osak()
     else:
@@ -162,7 +195,7 @@ def local(args):
     reject_private_inputs(root, revision, project.private_paths)
     policy = project.checks.plan(project.name)
     policy.validate_selection(args.only, pending=True)
-    if hasattr(args, "format"):
+    if hasattr(args, "json"):
         with tempfile.TemporaryDirectory(prefix="ori-check-plan-") as tmp:
             source = select_source(root, args.ref, Path(tmp) / "src", revision=revision)
             project.validate_revision(source.repo, source.commit)
@@ -172,7 +205,12 @@ def local(args):
             meta.pop("osa_k_project", None)
             if not args.osak:
                 meta["base"] = args.base
-            if args.format == "json":
+            if getattr(args, "extended", False):
+                checks = project.checks
+                meta.update(commands={name: cmd.argv for name, cmd in checks.commands.items()},
+                            tools=checks.worker_tools,
+                            lint=project.lint.names if project.lint else [])
+            if args.json:
                 print(json.dumps(meta, indent=2))
             else:
                 display_plan(meta)

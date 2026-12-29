@@ -25,8 +25,8 @@ class Commands(unittest.TestCase):
                 scans = parse_args(["osak", *mode, "--only", "csa,sparse"])
                 self.assertEqual((checks.osak, checks.base, checks.reuse), (False, "main", True))
                 self.assertEqual((scans.osak, scans.only), (True, ["csa", "sparse"]))
-                self.assertEqual(hasattr(checks, "format"), bool(mode))
-                self.assertEqual(hasattr(scans, "format"), bool(mode))
+                self.assertEqual(hasattr(checks, "json"), bool(mode))
+                self.assertEqual(hasattr(scans, "json"), bool(mode))
                 with self.assertRaises(CheckError):
                     parse_args(["check", *mode, "--only", "csa"])
                 with self.assertRaises(CheckError):
@@ -47,8 +47,8 @@ class Commands(unittest.TestCase):
 
     def test_plan_retains_explicit_run_settings(self):
         args = parse_args(["check", "--ref", "topic", "--cpu-quota", "300%", "plan",
-                           "--format", "json"])
-        self.assertEqual((args.ref, args.cpu_quota, args.format), ("topic", "300%", "json"))
+                           "--json"])
+        self.assertEqual((args.ref, args.cpu_quota, args.json), ("topic", "300%", True))
 
 
 class TerminalTables(unittest.TestCase):

@@ -95,7 +95,7 @@ head -1 "$3" >> "$CALLS"
 
         # Plan through the installed launcher without contacting a worker.
         plan = json.loads(subprocess.check_output(
-            [bindir / "ori", "check", "plan", "--ref", "HEAD", "--format", "json"],
+            [bindir / "ori", "check", "plan", "--ref", "HEAD", "--json"],
             env=env, cwd=self.root / "scst",
         ))
         self.assertEqual((plan["project"], plan["snapshot"], plan["scope"]),
