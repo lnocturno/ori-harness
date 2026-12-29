@@ -500,6 +500,37 @@ review_existing = false
             self.assertNotIn(str(coordinator), assignment)
             self.assertNotIn(coordinator.read_text().strip(), assignment)
 
+    def test_only_requested_extra_reviewer_uses_the_cli_executor(self):
+        repo = ("--repo", str(self.library.repo))
+        token = self.cli("start", "1", *repo)["token"]
+        args = ("--token", token, *repo)
+        with (patch("ori.mr.review.passes.changed_files", return_value=[("lib.c", "lib.c")]),
+              patch("ori.agents.kimi.cli.latest_model", return_value="kimi-code/k2")):
+            self.cli("plan-passes", "1", "standard", "--extra-reviewer", "delta=kimi",
+                     *args, status="FAIL")
+            self.cli("plan-passes", "1", "standard", "--extra-reviewer", "code=kimi", *args)
+        batch = self.cli("tasks", "1", *args)["tasks"]
+        extra, = [t for t in batch if t["executor"] == "kimi"]
+        self.assertNotIn("dispatch", extra)
+        self.assertEqual(sum("dispatch" in t for t in batch), 2)
+        report = json.dumps(dict(ids=[], coverage=dict(reviewed=["lib.c"])))
+        usage = dict(model="kimi-code/k2", effort="high", session="session_kimi")
+        with patch("ori.agents.execution.invoke", return_value=(report, usage)) as invoke:
+            step = self.cli("tasks", "1", "--run", extra["attempt"], *args)
+            self.assertEqual(step["completed_roles"], ["code2"])
+            self.assertEqual(step["next_action"], "wait")
+            self.cli("tasks", "1", "--run", extra["attempt"], *args, status="FAIL")
+            invoke.assert_called_once()
+            settings = invoke.call_args.args[-1]
+            self.assertEqual(settings["model"], usage["model"])
+            self.assertEqual(settings["review_repository"], str(self.library.repo))
+            prompt = invoke.call_args.args[1]
+            self.assertIn("AGENTS.md", prompt)
+            self.assertIn("pinned base and head Git objects", prompt)
+            self.assertIn("static review only", prompt)
+            self.assertIn("run tests", prompt)
+            self.assertTrue(settings["read_only"])
+
     def test_reacquire_keeps_review_inputs_but_a_fresh_plan_starts_clean(self):
         repo = ("--repo", str(self.library.repo))
         first = self.cli("start", "1", *repo)

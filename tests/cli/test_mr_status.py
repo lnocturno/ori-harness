@@ -715,6 +715,15 @@ class StatusOrderTest(unittest.TestCase):
         agent.update(current=False)
         self.assertEqual("".join(m.plain for m in mr_table.role_marks(agent)), "—————")
 
+    def test_code_mark_waits_for_both_reviewer_slots(self):
+        second = dict(role="code2", complete=False, running=True)
+        agent = dict(roles=[dict(role="code", complete=True), second])
+        self.assertEqual(next(mr_table.role_marks(agent)).style, "running")
+        second.update(running=False, interrupted=True)
+        self.assertEqual(next(mr_table.role_marks(agent)).style, "blocked")
+        second.update(complete=True, interrupted=False)
+        self.assertEqual(next(mr_table.role_marks(agent)).style, "ready")
+
     def test_previous_full_review_checks_are_muted(self):
         agent = dict(previous_roles=["code", "tests", "kernel", "series"],
                      roles=[dict(role="series", complete=True),

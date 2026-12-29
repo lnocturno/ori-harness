@@ -816,6 +816,8 @@ class DispatcherTest(unittest.TestCase):
                 jobs.record_runs(self.db, row["id"], jobs.review_turns([
                     (None, dict(outcome="idle", seconds=4)),
                     ("/root/series_1234567890", dict(outcome=outcome, seconds=3)),
+                    ("/root/code_1234567890", dict(outcome="idle", seconds=2)),
+                    ("/root/code2_1234567890", dict(outcome=outcome, seconds=1)),
                 ]))
                 jobs.finish(self.db, row, 1, outcome)
                 if outcome == "cyber_policy":
@@ -829,6 +831,8 @@ class DispatcherTest(unittest.TestCase):
         series = summary["roles"]["series"]
         self.assertEqual((series["runs"], series["blocked"], series["seconds"]), (2, 1, 6))
         self.assertEqual((series["first_runs"], series["first_blocked"]), (1, 1))
+        code = summary["roles"]["code"]
+        self.assertEqual((code["runs"], code["first_runs"], code["first_blocked"]), (4, 1, 0))
         self.assertFalse(stats.report([self.journal], self.db, self.lab.scope, 2)["roles"])
         self.assertFalse(stats.report([self.journal], self.db, "another", 1)["roles"])
         self.db.execute("UPDATE tasks SET kind='autofix'")
@@ -1366,6 +1370,22 @@ class DispatcherTest(unittest.TestCase):
         item["version"] = version(22, head="new")
         updated = retry()
         self.assertEqual(updated["profile"], profiles[2])
+        next_thread = THREAD[:-1] + "3"
+        with self.codex:
+            self.codex.execute("""
+                INSERT INTO threads (id,cwd,name,created_at,thread_source,rollout_path)
+                VALUES (?,?,?,unixepoch(),'agent_created_thread',?)
+            """, (next_thread, str(Path.cwd()), updated["title"], str(self.home / next_thread)))
+        with patch.dict(os.environ, CODEX_THREAD_ID=next_thread):
+            token = jobs.start(self.db, updated["id"])["token"]
+        self.review.promote_full(1, token)
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            self.review.review_passes(1, token, scope="standard")
+        batch = tasks.prepare(self.review, 1, token, self.project, {})
+        self.assertTrue(batch["tasks"])
+        for task in batch["tasks"]:
+            dispatch = task["dispatch"]
+            self.assertEqual((dispatch["model"], dispatch["reasoning_effort"]), ("next", "xhigh"))
 
     def test_follow_up_reply_does_not_change_the_resumed_profile(self):
         item = self.lab.add(1)
@@ -1577,6 +1597,10 @@ class DispatcherTest(unittest.TestCase):
             self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?,?)", (THREAD, child))
         self.assertEqual(runs.reviewer_model(child), "b")
         self.assertEqual(runs.reviewer_model(path), "b")
+        for selector in (child, path):
+            self.assertEqual(runs.dispatched_child(THREAD, selector, "series_123"), child)
+            with self.assertRaisesRegex(ValueError, "issued task"):
+                runs.dispatched_child(THREAD, selector, "series2_456")
         with self.codex:
             self.codex.execute("INSERT INTO threads (id,agent_path) VALUES ('other',?)", (path,))
             self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?, 'other')", (child,))
