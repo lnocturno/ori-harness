@@ -105,6 +105,42 @@ head -1 "$3" >> "$CALLS"
             "checkpatch": None, "userspace": None,
         })
 
+    def test_plan_selects_primary_head_or_worktree_contents(self):
+        def plan(*args, cwd=self.task):
+            data = subprocess.check_output(
+                [sys.executable, "-B", HARNESS / "bin/ori", "check", "plan", *args, "--json"],
+                cwd=cwd, env=self.env,
+            )
+            return json.loads(data)
+
+        self.git("switch", "-qc", "topic", cwd=self.task)
+        head = self.patch("committed")
+        (self.root / "primary").touch()
+        (self.task / "extra").touch()
+        named = plan("--project", "scst")
+        self.assertEqual((named["ref"], named["branch"], named["snapshot"]),
+                         ("HEAD", "master", self.base))
+        self.assertEqual(named["changed_files"], 0)
+        local = plan()
+        self.assertIsNone(local["ref"])
+        self.assertEqual((local["branch"], local["head"], local["changed_files"]),
+                         ("topic", head, 2))
+        self.assertNotEqual(local["snapshot"], head)
+        self.assertEqual(plan("--repo", self.task, cwd=self.home), local)
+        pinned = plan("--repo", self.task, "--ref", "HEAD", cwd=self.home)
+        self.assertEqual((pinned["snapshot"], pinned["changed_files"]), (head, 1))
+        selected = plan("--project", "scst", "--ref", "topic", "--base", "master")
+        self.assertEqual((selected["ref"], selected["head"], selected["snapshot"]),
+                         ("topic", head, head))
+        self.assertEqual((selected["base_ref"], selected["base"]), ("master", self.base))
+        view = subprocess.check_output(
+            [sys.executable, "-B", HARNESS / "bin/ori", "check", "plan"],
+            cwd=self.task, env=self.env, text=True,
+        )
+        self.assertIn(f"Worktree  topic  {head[:8]}", view)
+        self.assertIn("includes local changes", view)
+        self.assertNotIn(local["snapshot"][:8], view)
+
     def test_project_links_and_selected_scan_preview(self):
         rules = self.root / "scripts/policy"
         (rules / "checkpatch").mkdir()
@@ -124,9 +160,16 @@ head -1 "$3" >> "$CALLS"
             self.assertIn(f"ori {command} plan", card)
         named = output("project", "config", "scst")
         self.assertIn("ori osak plan --project scst", named)
-        args = ("osak", "plan", "--ref", "HEAD", "--only", "checkpatch")
+        self.assertNotIn("--ref", card + named)
+        (self.root / "extra").touch()
+        args = ("osak", "plan", "--project", "scst", "--only", "checkpatch")
         result = json.loads(output(*args, "--extended", "--json"))
         self.assertEqual((result["scope"], result["config"]), ("selected", "scripts/policy"))
+        self.assertEqual((result["ref"], result["snapshot"]),
+                         ("HEAD", self.git("rev-parse", "HEAD")))
+        local = json.loads(output("osak", "plan", "--json"))
+        self.assertIsNone(local["ref"])
+        self.assertNotEqual(local["snapshot"], result["snapshot"])
         step, = result["plan"]
         self.assertEqual((step["name"], step["max_jobs"]), ("checkpatch", 1))
         self.assertNotIn("max_jobs", json.loads(output(*args, "--json"))["plan"][0])

@@ -191,7 +191,7 @@ class HarnessProject(unittest.TestCase):
         self.assertFalse((self.home / "state/ori-harness/journal").exists())
 
     def test_named_plan_matches_the_project_profile_outside_a_checkout(self):
-        args = ("check", "plan", "--project", "ori-harness", "--ref", "HEAD")
+        args = ("check", "plan", "--project", "ori-harness")
         profile = self.ori("project", "config", "ori-harness", cwd=self.home)
         plan = self.ori(*args, "--extended", cwd=self.home)
         self.assertEqual(plan["snapshot"], self.base)
@@ -210,9 +210,15 @@ class HarnessProject(unittest.TestCase):
         task = self.task("branch")
         local = self.command("ori", "project", "config", ".", cwd=task)
         self.assertIn("ori check plan", local.stdout)
+        self.assertNotIn("--project", local.stdout)
+        self.assertNotIn("--ref", local.stdout)
         named = self.command("ori", "project", "config", "ori-harness", cwd=self.home)
         self.assertIn("ori check plan --project ori-harness", named.stdout)
         self.assertNotIn("ori osak plan", named.stdout)
+        self.assertNotIn("--ref", named.stdout)
+        for group in ("check", "osak"):
+            dot = self.command("ori", group, "plan", "--project", ".", status=1)
+            self.assertIn("omit --project", dot.stderr)
         error = self.command("ori", *args, "--repo", self.root, status=1)
         self.assertIn("either --repo or --project", error.stderr)
 
