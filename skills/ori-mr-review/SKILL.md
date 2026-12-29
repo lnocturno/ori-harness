@@ -55,13 +55,11 @@ For `follow_up`, dispatch only the Threads task if requested. It returns
 verdicts only. Reassess `recheck_threads` and finish authorized replies or resolutions.
 Leave missing threads unverified and closed discussions alone.
 
-Reuse saved reports even at the same SHA. Check `pending_publications` and
-`publication_due` under the current authority, including on a new push.
-Before dispatch, reconcile
-saved decisions and independently verify pending observations, including
-those from unfinished passes. Use `ori mr review journal IID --json` for history.
-Check carried evidence against the current range and discussions. Follow
-[publication](references/publication.md) for verified, permitted findings.
+On resume, use saved reports even at the same SHA. Check `pending_publications`
+and `publication_due` under the current authority, including on a new push.
+Before resuming interrupted
+coverage, reconcile receipts and [assess outstanding observations](#independent-triage)
+from unfinished passes. Use `ori mr review journal IID --json` for history.
 
 Follow the CLI's `next_action` after each operation that returns it.
 
@@ -72,6 +70,7 @@ Follow the CLI's `next_action` after each operation that returns it.
   Apply the same rule to drafts. Add `--extra-reviewer ROLE=MODEL` only
   on explicit request. Each additional reviewer has its own slot.
 - `dispatch` — prepare the [reviewer brief](#shared-reviewer-brief).
+- `triage` — run [independent triage](#independent-triage).
 - `wait` — collect outstanding reports. Never relaunch running roles.
 - `reconcile` — [finish](#publish-and-finish), including with `waived_roles`.
 - `stop` — follow [interrupted reviews](#interrupted-reviews) for pending work.
@@ -113,6 +112,20 @@ Include `ids` with this attempt's private `C-` receipts ([] if none), plus
 the IDs, paths and [model evidence](references/publication.md#reviewer-models).
 Keep findings in the journal. Never invent a report for an unfinished role.
 
+## Independent triage
+
+Run `ori mr review triage IID --token TOKEN --json` for new evidence, including
+before partial publication. Only on `dispatch` launch `task.dispatch` unchanged
+as a fresh agent. Keep reviewer identities, models, prior verdicts and your
+recommendations private. On `wait` collect the existing assessor. Record success
+with `ori mr review record-triage IID ATTEMPT AGENT_ID --token TOKEN`.
+If interrupted, stop the assessor and use `interrupt` with its attempt.
+Release when blocked. Saved decisions survive and remaining IDs can resume.
+
+Use each confirmed cause and attribution to apply [publication policy](references/publication.md).
+Keep insufficient evidence pending. Retry `triage` for pending evidence only
+when further investigation is warranted. Skip this stage for thread-only follow-up.
+
 ## Interrupted reviews
 
 Respect any restriction on further work. Never retrieve blocked output.
@@ -121,7 +134,7 @@ outstanding results. Run `ori mr review interrupt IID ATTEMPT --token TOKEN`
 once per issued reviewer that ended without a usable report. Exclude
 launch failures, pending responses and coordinator failures. Follow `next_action`.
 
-On `stop` with pending roles, publish only independently verified, authorized
+On `stop` with pending roles, publish only independently assessed, authorized
 journal findings. Run `publish-ready` after the batch for a due partial report.
 Leave other observations pending. Skip completion. On claim, version or
 target change stop writes and outstanding reviewers immediately.

@@ -14,8 +14,7 @@ Keep all other findings private.
 - `unrelated` identifies a separate defect found while tracing the series.
   Keep these private where the project requires it.
 
-If the origin is unclear, explain the uncertainty and omit attribution
-where project policy permits it. Keep hypotheses among open questions.
+Keep unclear origins pending. Use the independent attribution for publication.
 
 Use `high` priority for a reachable failure with serious consequences,
 `medium` for a material correctness or coverage gap and `low` for a defect
@@ -124,16 +123,16 @@ the same line as the diff hunk.
   fall back to a PR summary or guess a line.
 
 Before each confirmation read `ori mr review show IID --token TOKEN`.
-Compare the pinned proof with current code and all discussions. Handle
-`recheck_threads` first. Group duplicates. Confirm one pending candidate
+Check the independent assessment against the current discussions and project
+rules. Handle `recheck_threads` first. Approve one confirmed cause
 with the envelope on stdin and the top-level `discussion_at` from that read.
 
 ```sh
-ori mr review confirm IID CANDIDATE --token TOKEN --discussion-at DIGEST --reason "Evidence checked"
+ori mr review confirm IID CANDIDATE --token TOKEN --discussion-at DIGEST --reason "Introduced defect within scope"
 ori mr review publish-ready IID --token TOKEN
 ```
 
-Explain the verification in the private reason. Confirmation saves the exact
+Explain why project policy permits publication. Confirmation saves the exact
 draft, location and inspected revision locally. Delivery records the
 published decision. Refresh after each write. Link to the root URL on
 GitHub or `<MR URL>#note_<root_note>` on GitLab.
@@ -157,33 +156,23 @@ Leave uncertain outcomes pending. Never transfer authorization across pushes.
 
 ## Account for candidates
 
-For a claimed code review, settle every ID in the claimed `show.pending_candidates`
-before completion. After reconciling publications, pipe a batch of decisions
-to `ori mr review decide IID --token TOKEN`. Copy each exact ID from
-`show.pending_candidates` for undecided observations. For a duplicate of
-an already decided primary, look up its `candidate` ID in
-`show.review_plan.passes.decisions`. Journal numbers can span multiple requests.
+Settle every ID in `show.pending_candidates` before completion. Triage records
+rejections, groups observations under a confirmed primary and links existing
+discussions. Only `publish-ready` records publication from a forge receipt.
+For confirmed defects excluded by policy or already covered by a discussion
+found during reconciliation, pipe decisions to `ori mr review decide IID --token TOKEN`.
+Copy the exact journal IDs from the pending list.
 
 ```json
 {
-  "O-1": {"status":"published","discussion":"discussion-id-from-receipt"},
-  "O-2": {"status":"duplicate","candidate":"O-1"},
   "O-3": {"status":"duplicate","discussion":"existing-discussion-id","discussion_at":"inspected-digest"},
-  "O-4": {"status":"rejected","reason":"The caller already checks lag."},
-  "O-5": {"status":"deferred","reason":"Need the pinned caller contract."}
+  "O-4": {"status":"private","reason":"This project excludes preexisting defects."}
 }
 ```
 
-For `published`, use the confirmed publication receipt on this version even
-if the discussion has since disappeared. Completion reports missing threads.
-For `duplicate`, use a decided primary candidate or a visible discussion with
-non-system messages. Copy its `id` and `discussion_at` from the same claimed
-`show` that you read. If the discussion changes or disappears before
-completion, inspect the current messages and reassess the affected IDs in
-claimed `show` before resubmitting the decision.
-Explain each rejection or deferral.
-A deferred ID stays pending until replaced with a final decision. If blocked,
-release the claim and report what evidence is missing.
+Copy the discussion's `id` and `discussion_at` from the same claimed `show`.
+A changed or missing discussion reopens dependent observations for triage.
+Leave unconfirmed causes pending. If blocked, release and report missing evidence.
 
 For an authorized reply, pipe unsigned Markdown to
 `ori mr review reply IID THREAD --token TOKEN --seen-at SEEN_AT [--model ID]`.

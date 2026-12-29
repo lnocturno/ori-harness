@@ -4,6 +4,9 @@ import json
 import sqlite3
 from functools import lru_cache
 from pathlib import Path
+from uuid import UUID
+
+from ori.common.git import CheckError
 
 from . import state, threads
 
@@ -139,11 +142,26 @@ def turn_evidence(path):
         return phase, routed or model
 
 
-def dispatched_child(owner, agent, task_name):
-    """Match either selector to the issued direct child when local evidence exists."""
-    if not owner or not agent:
-        return agent
+class ChildUnavailable(CheckError):
+    """The issued child cannot yet be verified from local records."""
+
+
+def dispatched_child(owner, agent, task_name, *, verify=False):
+    """Require evidence for a native assessor UUID even when the reader is unavailable."""
     path = "/root/" + task_name
+    if verify and agent != path:
+        try:
+            UUID(agent)
+        except ValueError:
+            raise ValueError("expected the issued child path or UUID") from None
+
+    def unresolved():
+        if verify and agent != path:
+            raise ChildUnavailable("cannot verify the issued child, retry when available")
+        return agent
+
+    if not owner or not agent:
+        return unresolved()
     try:
         with state.reader() as db:
             rows = db.execute("""
@@ -152,9 +170,9 @@ def dispatched_child(owner, agent, task_name):
                 AND (t.id=? OR t.agent_path=? OR t.agent_path=?)
             """, (owner, agent, agent, path)).fetchall()
     except (OSError, sqlite3.Error, ValueError):
-        return agent
+        return unresolved()
     if not rows:
-        return agent
+        return unresolved()
     matches = [(key, name) for key, name in rows if agent in (key, name)]
     if len(matches) != 1 or matches[0][1] != path:
         raise ValueError("reviewer does not match the issued task")
