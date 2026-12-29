@@ -6,29 +6,35 @@ from ori.audit import records
 from ori.check.history import report_root, report_runs
 from ori.delegate.jobs import job_root
 from ori.journal import store as journal
-from ori.mr import chats, inventory, state
+from ori.mr import chats, state
 from ori.mr.dispatcher import store as dispatcher
 from ori.project import registry
+from ori.storage import paths
 
 
 def add_commands(group):
     group.add_argument("--json", action="store_true", help="print a machine-readable result")
-    group.add_argument("--project", help="limit report usage to one project, omit shared stores")
+    group.add_argument("--project", help="limit reports and cached inventory to one project")
     group.set_defaults(handler=inspect, view="ori.storage.table.display")
 
 
-def stores():
-    projects = registry.state_file()
+def shared_stores():
     reviews = state.state_file()
-    yield "Databases", "Projects", projects
+    yield "Databases", "Projects", registry.state_file()
     yield "Databases", "Findings journal", journal.directory() / journal.DB
     yield "Databases", "Reviews", reviews
     yield "Databases", "Dispatcher", dispatcher.path()
     yield "Databases", "MR chats", chats.database()
-    yield "Cache", "MR inventory", inventory.cache_path()
     yield "Workspaces", "Audit runs", records.run_root()
     yield "Workspaces", "Delegation", job_root()
     yield "Workspaces", "Review tasks", state.task_root(reviews.parent)
+
+
+def stores(project):
+    if project is None:
+        yield from shared_stores()
+    for folder in paths.projects(project, cached=True):
+        yield "Cache", f"MR inventory ({folder.name})", paths.inventory(folder.name)
 
 
 def allocated(path, seen):
@@ -61,14 +67,16 @@ def inspect(args):
             errors.append(str(error))
             return None
 
-    if args.project is None:
-        for group, name, path in stores():
-            paths = [path]
+    try:
+        for group, name, path in stores(args.project):
+            files = [path]
             if path.suffix == ".sqlite3":
-                paths.extend(path.with_name(path.name + s) for s in ("-wal", "-shm", "-journal"))
-            sizes = [measure(p) for p in paths]
+                files.extend(path.with_name(path.name + s) for s in ("-wal", "-shm", "-journal"))
+            sizes = [measure(p) for p in files]
             size = None if None in sizes else sum(sizes)
             rows.append(dict(group=group, name=name, path=str(path), bytes=size))
+    except OSError as error:
+        errors.append(str(error))
     for osak in (False, True):
         projects = {}
         try:

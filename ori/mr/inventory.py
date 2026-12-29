@@ -12,8 +12,8 @@ from ori.common.git import CheckBlocked, CheckError, git
 from ori.mr.forge import bind
 from ori.mr.model import InventoryForge, digest
 from ori.mr.observations import compact
-from ori.mr.state import state_file
 from ori.project import registry as project_registry
+from ori.storage import paths
 
 ERRORS = (CheckBlocked, CheckError, OSError, ValueError, KeyError, TypeError, sqlite3.Error,
           subprocess.SubprocessError)
@@ -78,21 +78,17 @@ def fetch(api: InventoryForge, *, everyone, previous=None):
                 everyone=everyone, observed_at=observed_at, updated_at=time.time())
 
 
-def cache_path(database=None):
-    db = (database or state_file()).resolve()
-    return db.parent / (db.name + ".inventory") / "cache.sqlite3"
-
-
 class Inventory:
     """One local binding, one writer. Readers can use the last complete list during sync."""
 
-    def __init__(self, root, project, database=None):
+    def __init__(self, root, project):
+        project_registry.verify_owner(project.name, root)
         self.root = root
         self.project = project
         origin = git(root, "remote", "get-url", "origin", check=False).stdout.strip()
         self.key = digest([str(root), project.name, project.forge,
                            project.github_repository, origin])
-        self.path = cache_path(database)
+        self.path = paths.inventory(project.name)
         self.directory = self.path.parent
 
     def read(self):
@@ -195,7 +191,7 @@ def sync(args):
     return dict(status="INCOMPLETE" if incomplete else "PASS", projects=groups)
 
 
-def collect(entries, *, refresh=False, queue=False, sync_monitored=False, database=None,
+def collect(entries, *, refresh=False, queue=False, sync_monitored=False,
             required=False, local=False):
     """Read projects concurrently and return in registry order. Keep errors project-local."""
     def read(name, entry):
@@ -207,7 +203,7 @@ def collect(entries, *, refresh=False, queue=False, sync_monitored=False, databa
             if required or queue:
                 raise CheckError(f"{name} does not support review")
             return None
-        cache = Inventory(root, project, database)
+        cache = Inventory(root, project)
         everyone = queue or (sync_monitored and entry.reviews)
         if local:
             data = cache.read()
