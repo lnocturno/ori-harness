@@ -18,7 +18,7 @@ selected project.
 | Find author work | [`ori mr fix stacks`](AGENT_WORKFLOW.md#fix-stacks-autonomously) | Refresh the inventory and group author work without taking review claims. |
 | Inspect one request | `ori mr review show 123` | Read the remote state and reconcile local observations. |
 | Inspect monitored projects | `ori mr review status` | See queue status without taking work. |
-| Compare reviewer contributions | `ori mr review stats` | Count attempts, interruptions and findings from local history. |
+| Compare reviewer contributions | `ori journal stats --source review` | Count attempts, interruptions and findings from local history. |
 | Establish a baseline | [`scan`](#queue-selection) | Record what was already open. |
 | Take one assignment | [`next`](#take-the-next-available-mr) | Acquire a claim if work is available. |
 | Coordinate regular polling | [Scheduled monitoring chat](#scheduled-monitoring-chat) | Set the schedule, scope and permitted actions. |
@@ -850,35 +850,10 @@ Approval stays with the human reviewer.
 
 ## Review statistics
 
-Run `ori mr review stats` for all local history or
-`ori mr review stats --project sample 123 --json` for one request.
-The project filter uses the account in the local inventory. Run `ori mr sync`
-if that inventory is missing. Closed requests remain in the statistics.
-
-- **Attempts** counts reconciled review jobs, including startup failures.
-  **Blocked** counts jobs with a final `cyber_policy` reason. **With role data**
-  counts attempts with terminal measurements. Several roles can stop in one
-  attempt. Each role's **Runs**, **Blocked** and **Errors** count observed
-  dispatcher turns, including retries. Errors exclude policy stops.
-- **Reports** and **Candidates** count accepted results, including manual
-  reviews and unfinished plans. Resuming a plan reuses its results.
-  A fresh review creates a new plan. Discussion-only checks preserve accepted file evidence.
-- **Published** counts confirmed discussions once overall. At completion each
-  contributing role gets credit once per discussion, including duplicates of
-  another candidate. **Solo** requires one current role and no other role
-  among carried candidates. **Solo blockers** uses the publication label.
-  **Unattributed** includes publications still awaiting a decision or with
-  no current candidate. **Rejected** counts explicit candidate rejections.
-
-JSON includes role overlaps, the last recorded discussion verdicts, coverage,
-elapsed seconds and token totals where available. Cached input is part of
-input. Compare `first_blocked` with `first_runs` to count just the first
-observed turn per role, local project, account, request and revision.
-A closed discussion alone does not demonstrate a fix.
-
-The journal keeps compact plan and publication measurements. The queue keeps
-turn measurements alongside the attempt. Collection starts with new work.
-Reports never scan old chats or copy prompts, patches or finding bodies.
+Use [journal statistics](JOURNAL.md#status-and-statistics) for reviewer contributions
+and measured work. Run `ori journal show --project sample --mr 123 --json` for
+saved observations, assessments, publication decisions and discussion receipts
+across revisions. These reports work offline and include closed requests.
 
 ## Project journal
 

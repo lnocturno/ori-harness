@@ -63,9 +63,12 @@ Use `rejected` for a disproved observation and `pending` for missing evidence.
 Include the reason for every verdict and pinned evidence for each settled one.
 A review confirmation records attribution without assigning a tracking priority.
 
-Use `ori mr review journal IID --json` in the bound repository to inspect
-the evidence and decisions over successive reviews. This history belongs
-to the MR. An approved deferral to the project journal below links back to
+Use `ori journal show --mr IID --json` in the registered repository or add
+`--project NAME` to inspect the saved review history offline. Each observation
+lists its assessments and a `reviews` entry for each revision and review plan,
+including the account scope, decision, receipt and latest known thread verdict.
+A carried observation can be pending on a new head after an earlier confirmation.
+Use claimed `ori mr review show` first to collect live reviewer checkpoints. An approved deferral to the project journal below links back to
 the published discussion. A private observation alone never enters the
 project repair queue.
 
@@ -91,7 +94,7 @@ The caller is responsible for confirming the behavior on that revision.
 | --- | --- | --- |
 | `manual` | Direct entry | Confirmed |
 | `mr` | Explicitly deferred MR or PR finding | Confirmed |
-| `review` | Observation collected from a review assignment | Pending |
+| `review` | Private observation from a review assignment | Pending independent assessment |
 | `audit` | Observation collected by the [audit controller](AUDIT.md#findings) | Pending independent assessment |
 
 Direct entries default to `normal`. Choose `--priority high|normal|low` and
@@ -134,6 +137,46 @@ existing open finding. A thread stays on its original finding. Inspect
 `created` and `state` and verify the corresponding observation with `show`.
 Deferral requires a current confirmation for that exact head and base.
 
+## Status and statistics
+
+```sh
+ori journal status
+ori journal stats --project sample
+ori journal stats --source audit
+ori journal stats --source review --project sample --mr 123 --json
+```
+
+Both reports read existing local journals, including unbound projects.
+Use `--project NAME` to select one. Status counts observations awaiting
+assessment, open findings by priority and closed findings. A private
+confirmation does not enter the repair queue automatically.
+
+Statistics group outcomes by project, source, role and model. The `review`
+source includes its assessor. The `audit` source includes audit triage.
+Use `fix` for repair assignments, `mr` for explicit deferrals and `manual`
+for direct entries. A request number selects all local accounts for that
+project. Reports need no inventory, forge connection or chat logs.
+
+- Each observation contributes once using its current verdict and original
+  attempt, even after a push. A confirmed cause groups observations linked
+  by a tracked finding, duplicate reference or the same scoped discussion.
+  Each contributing role and model gets credit once per cause. Solo counts
+  confirmed causes attributable to just one known role or model. Adding
+  rows can overcount shared work.
+- Published causes require a recorded receipt. Withdrawn causes remain in
+  the published count and have a latest recorded verdict of `withdrawn`.
+  A closed discussion alone says nothing about the fix. JSON separates
+  review plan and receipt counts, role overlap and discussion verdicts.
+- Assignment counts reflect the latest state. Attempts include retries.
+  Elapsed time sums recorded attempt durations. Runtime and token counters
+  include only measured attempts. Check `measured` and `metered` in JSON
+  for coverage. Token keys follow the executor. Cached input can be part
+  of input. Missing or ambiguous model evidence appears as `unknown`.
+- The separate `dispatch` section counts reconciled worker attempts and
+  observed turns by role, including interruptions. These can overlap with
+  assignment measurements. Compare `first_blocked` with `first_runs` for
+  first turns per role, local project, account, request and revision.
+
 ## Inspect and decide
 
 ```sh
@@ -147,7 +190,8 @@ ori journal show --run "$AUDIT_ID" --assessment all --page 1 --json
 ori journal show --closed F-8
 ```
 
-Open findings are the default. `--assessment all` selects observations,
+Open findings are the default. `--mr IID` and `--source review` select review
+observations. `--assessment all` selects observations from any source,
 including those that have never been assessed. Source and run filters on
 findings match any linked observation. Paths select a file or directory.
 Search matches a substring of the path, title or description ignoring case.
