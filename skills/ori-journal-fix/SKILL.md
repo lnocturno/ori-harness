@@ -16,9 +16,12 @@ Keep [audit assessment](../ori-journal-triage/SKILL.md) and direct decisions
 with `ori journal assess` separate from repairs.
 
 Follow the [model and handoff protocol](../ori-audit/handoff.md).
-One editor per project checks the unedited base and prepares its own
-commits. Honor `--branch NAME` for one project. After a branch conflict
-use `resume ID --branch FREE_NAME` to deliver the saved series.
+One editor per project checks the clean registered base before editing
+and commits changes on the assigned private branch. Honor `--branch NAME`
+for one project. If the name is taken at launch, retry `run` with a free
+name. For a conflict during delivery, check `ori journal fix status ID`
+for `prepared_head` and the workspace. Use
+`ori journal fix resume ID --branch FREE_NAME` to deliver those commits.
 
 Read each project's report and delivery result. Give the base, branch,
 head, changes, unresolved issues and actual closures from `findings`.

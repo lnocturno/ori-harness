@@ -166,41 +166,47 @@ decisions and closures. Routine journal use needs no assignment or executor.
 
 ## Repair accepted findings
 
-[`$ori-journal-fix`](../skills/ori-journal-fix/SKILL.md) selects only accepted,
-open findings from every source. Repair defaults to the current project. Select relative paths, `--project NAME`, `--run AUDIT_ID`, qualified
-IDs or explicitly `--all` across projects. An empty selection costs no call.
-
-Repairs default to high and normal priorities, highest first. Explicit
-finding IDs bypass this default. An explicit `--priority high`, `normal`
-or `low` restricts the whole selection, including IDs. Use `--priority all`
-to include all three levels. The same filters
-work with `ori journal list` and `show`, which default to all levels.
-
-In chat, use `$ori-journal-fix F-48` with the requested finding ID.
-For a shell run with Kimi, inspect the selection and then use the returned
-repair ID for status.
+Ask [`$ori-journal-fix`](../skills/ori-journal-fix/SKILL.md) to prepare
+local commits for accepted open findings. The editor sees each observation
+whose latest assessment confirms the issue, with its description, evidence
+and decision. Manual entries, deferred review comments and audit results
+can support the same finding. An empty selection starts no editor.
 
 ```sh
 ori journal fix plan --project sample
-ori journal fix plan --project sample --priority high
-ori journal fix run --run "$AUDIT_ID" --executor kimi
+ori journal fix plan --priority high
+ori journal fix run sample:F-48
 ori journal fix status "$FIX_ID" --reports
 ```
 
-The editor uses the private assignment file supplied as `$FILE`. It checks `ori journal --assignment "$FILE" show` against the current registered base
-in a private checkout. It prepares its own commits. The controller transfers
-them unchanged to a new local branch per project. Checks, review, publication
-and integration are separate. Submodule findings in `context_only` stay open.
+Use relative paths or IDs in the current project, `--project NAME`,
+qualified IDs or `--all` for several projects. Use `--run AUDIT_ID` for
+issues linked to a particular audit. By default repair selects high and
+normal priorities, highest first, plus explicit IDs. Use `--priority low`
+for low priority alone or `--priority all` for every priority. A specific
+priority also filters explicit IDs.
 
-**Preparing a fix leaves the finding open.** After integration, run repair
-again. Only an issue already resolved, obsolete or incorrect on the unedited
-base qualifies for `ori journal --assignment "$FILE" close F-ID --reason '...'` inside the assignment.
-The successful attempt's closures apply if the base, registration and
-finding still match. Inspect `findings` for actual outcomes.
+Each editor starts from the project's registered local branch at launch.
+The plan pins its commit, checkout and finding versions. Inspect the
+frozen selection with `ori journal --assignment "$FILE" show` in the
+assigned workspace. Findings inside submodules appear in `context_only`
+and stay open.
 
-Use `--branch NAME` for one project. On a name conflict, retry delivery with
-`ori journal fix resume ID --branch FREE_NAME`. This reuses the saved commits.
-Check each group's warnings and retained workspace for undelivered work.
+**Preparing a fix leaves the finding open.** After integration run
+`ori journal fix run F-48` again to check the new base. For claims already
+resolved, obsolete or incorrect on that base, the editor records
+`ori journal --assignment "$FILE" close F-48 --reason '...'` before editing.
+A retry with private commits can verify the pinned base in a clean linked
+worktree. Only the successful attempt's closures apply, and only while
+registration, branch tip and finding version still match.
+
+The controller transfers the assigned branch's commits unchanged to
+`fix-PROJECT-RUN_ID` under the configured branch prefix. Use `--branch NAME`
+for one project. If the name is taken at launch, retry `run` with a free
+name. If a collision occurs during delivery, `status` shows `prepared_head` and
+the private workspace. `ori journal fix resume ID --branch FREE_NAME`
+delivers that exact tip. Check `findings`, warnings and retained workspaces
+for each project. Validation, publication and integration are separate.
 
 ## Storage
 
