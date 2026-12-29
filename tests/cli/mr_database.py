@@ -59,12 +59,12 @@ def transport(review, iid, token, inspected, payload):
         return publication._deliver(review, iid, token, inspected, payload)
 
 
-def assess(review, token, decisions=None):
+def assess(review, token, decisions=None, *, iid=1):
     """Run a fresh independent assignment with scripted observation verdicts."""
     with tempfile.TemporaryDirectory() as tmp, patch.object(
         review.state, "directory", review.state.directory or Path(tmp)
     ):
-        prepared = triage.prepare(review, 1, token, fixture("app"))
+        prepared = triage.prepare(review, iid, token, fixture("app"))
         if "task" not in prepared:
             return prepared
         task = prepared["task"]
@@ -78,5 +78,5 @@ def assess(review, token, decisions=None):
                 key, verdict, None, row.get("reason", "checked the caller"),
                 row.get("duplicate_of"), attribution, "head:a.c:4",
             )], task["attempt"], review=True, discussion=row.get("discussion"))
-        return triage.record(review, 1, token, task["attempt"],
+        return triage.record(review, iid, token, task["attempt"],
                              "/root/" + task["dispatch"]["task_name"])
