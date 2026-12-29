@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 from ori.common.task_tree import require
 from ori.storage import paths
 
-VERSION = 4
+VERSION = 5
 SCHEMA = """
 CREATE TABLE owner (project TEXT PRIMARY KEY);
 CREATE TABLE runs (
@@ -99,7 +99,8 @@ CREATE TABLE finding_stats (
 ) WITHOUT ROWID;
 CREATE TABLE review_decisions (
     observation INTEGER NOT NULL REFERENCES observations,
-    sample INTEGER NOT NULL REFERENCES review_samples, decision TEXT, marker TEXT UNIQUE,
+    sample INTEGER NOT NULL REFERENCES review_samples,
+    assessment INTEGER REFERENCES assessments, decision TEXT, marker TEXT UNIQUE,
     PRIMARY KEY (observation,sample)
 );
 CREATE INDEX by_sample ON review_decisions(sample);

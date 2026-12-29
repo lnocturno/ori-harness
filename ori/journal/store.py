@@ -2,6 +2,7 @@
 
 import json
 import re
+import sqlite3
 import time
 
 from ori.common.task_tree import require
@@ -118,7 +119,9 @@ def assess(db, identity, verdict, reason, *, priority=None, assessor=MANUAL, ass
     """Record a verdict. Supplying a priority also accepts the issue for tracking."""
     validate_decision(verdict, priority, reason, duplicate_of)
     obs = number(identity, "O")
-    row = db.execute(
+    cursor = db.cursor()
+    cursor.row_factory = sqlite3.Row
+    row = cursor.execute(
         """SELECT o.*, l.finding FROM observations o LEFT JOIN links l ON o.id=l.observation
            WHERE o.id=?""", (obs,),
     ).fetchone()
@@ -164,7 +167,8 @@ def assess(db, identity, verdict, reason, *, priority=None, assessor=MANUAL, ass
             db.execute("INSERT INTO links VALUES (?,?)", (obs, target))
     if target:
         event(db, target, action, assessor, reason, assessment=decision, assignment=assignment)
-    return dict(id=identity, verdict=verdict, finding=f"F-{target}" if target else None,
+    return dict(id=identity, assessment_id=decision, verdict=verdict,
+                finding=f"F-{target}" if target else None,
                 created=action == "create")
 
 
