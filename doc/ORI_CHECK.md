@@ -12,6 +12,8 @@ for the exact snapshot they examined.
 | --- | --- |
 | Preview the current worktree | `ori check plan` |
 | Preview a registered checkout's local HEAD | `ori check plan --project NAME` |
+| Run checks from any directory | `ori check --project NAME` |
+| Scan a registered project | `ori osak --project NAME` |
 | Check a topic without switching branches | `ori check --ref alice/empty-config` |
 | Include current worktree edits | `ori check` |
 | Inspect running checks and scans | [Monitor hosts](#monitor-hosts) |
@@ -82,7 +84,7 @@ Checkpatch policies, command arguments and KUnit templates. The worker
 resolves runtime values such as `{jobs}`. Inspect actual prerequisites with
 `ori host doctor --project NAME --extended`.
 
-Both plans use the same [source selection](#choose-the-source). In `--json`,
+Plans and runs share [source selection](#choose-the-source). In `--json`,
 each entry of `plan` has a stage `name`, display `group`, `action` and
 `after` (the prerequisite name or null). Extended details such as `argv`
 and `lint` belong to the relevant stage. Put options after `plan`.
@@ -99,14 +101,27 @@ ori check --ref HEAD
 
 The runner uses `~/.config/ori-check/config.toml` by default, or
 `$XDG_CONFIG_HOME/ori-check/config.toml` when set. Use `--config FILE`
-for a single invocation. The first line of a fresh run identifies the
-local report directory. Open `report.txt` and compare the reported
-snapshot with `git rev-parse HEAD`. For a failure, start with the
+for a single invocation. The runner shows the project, source and host
+before checking for a saved report or contacting the host. A fresh run
+also prints the local report directory and full snapshot ID. Open
+`report.txt` to inspect that snapshot. For a failure, start with the
 [first affected stage](#read-the-result).
 
 ### Choose the source
 
-| Arguments to `ori check plan` or `ori osak plan` | Source |
+Use the same arguments for `ori check` and `ori osak` with or without
+`plan`. Remove `plan` and any display options (`--json`, `--extended`)
+to run the selection on the configured host.
+
+```sh
+ori check plan --project NAME
+ori check --project NAME
+
+ori osak plan --project NAME --only csa,clang-tidy
+ori osak --project NAME --only csa,clang-tidy
+```
+
+| Arguments | Source |
 | --- | --- |
 | None | Current worktree, including local edits |
 | `--repo PATH` | Worktree at PATH, including local edits |
@@ -114,9 +129,10 @@ snapshot with `git rev-parse HEAD`. For a failure, start with the
 | `--ref REV` with any of the above | Commit resolved in the selected checkout, excluding edits |
 
 Choose either a project name or a path. Omit the selector for the current
-worktree. Only previews accept `--project`. A named preview uses the checked
-out commit even if the primary checkout is on a topic branch. It never
-fetches or switches branches.
+worktree. Even inside a linked worktree, `--project NAME` selects the
+primary checkout. Its HEAD can be on a topic branch. Neither command
+fetches or switches branches. Each invocation resolves its own input.
+Pass the same `--ref SHA` to both commands to pin a commit across calls.
 
 The **Source** row shows the starting commit and identifies local changes.
 In preview JSON, `ref` is null for a worktree, `HEAD` for the default named
@@ -128,8 +144,8 @@ the explicit `base_ref` or the branch used for the automatic merge base.
 The controller resolves the revision once, including for local branches you have
 not pushed. With `--reuse`, a cache miss runs the same commit used for the lookup
 even if the branch moves. The selected host receives that commit and its recorded submodule revisions.
-Your current edits are excluded. To check the current worktree including edits, run
-`ori check` without `--ref`. A clean worktree uses `HEAD` directly. For local changes,
+
+A clean worktree uses `HEAD` directly. For local changes,
 the controller makes a temporary commit containing the current contents of tracked
 files, deletions, nonignored new files and changes inside initialized submodules.
 The source branch and index stay intact. For an uninitialized submodule,
@@ -140,7 +156,7 @@ Worktree checks stop on `assume-unchanged` entries or populated paths marked
 include edits or use `--ref HEAD` to check only committed files.
 
 In `input.json`, `ref` is
-the requested revision or `null` for worktree mode. `head` is its starting commit,
+the effective revision or `null` for worktree mode. `head` is its starting commit,
 `snapshot` the checked commit, and `tree` its Git tree.
 Project-defined gitlink fields record additional submodule revisions.
 `working_changes` lists paths that differ between `head` and `snapshot`.
@@ -462,7 +478,7 @@ ori osak --ref HEAD --only smatch
 ori report verify --require osak --head "$(git rev-parse HEAD)"
 ```
 
-For a worktree run, omit `--ref` to include local edits. The default runs all analyzers
+To include local edits, omit both `--project` and `--ref`. The default runs all analyzers
 enabled by the selected snapshot. The adapter sets `check.config_dir`
 when its policy lives outside `scripts/analyzers`. This plan excludes
 project tests, guests and lint. Scans may still cover test sources.
