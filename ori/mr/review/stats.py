@@ -8,13 +8,14 @@ from ori.mr import activity, inventory, state
 from ori.storage import paths
 
 
-def attempts(db, scope, iid, roles):
+def attempts(db, project, scope, iid, roles):
     totals = Counter(attempts=0, interrupted=0, blocked=0, measured=0)
     if db is None:
         return totals
-    where = """WHERE t.kind='review' AND a.ended IS NOT NULL AND (? IS NULL OR t.scope=?)
+    where = """WHERE t.kind='review' AND a.ended IS NOT NULL
+               AND (? IS NULL OR t.project=?) AND (? IS NULL OR t.scope=?)
                AND (? IS NULL OR t.iid=?)"""
-    params = scope, scope, iid, iid
+    params = project, project, scope, scope, iid, iid
     totals["attempts"], totals["interrupted"], totals["blocked"] = db.execute(f"""
         SELECT count(*), count(a.reason), count(*) FILTER (WHERE a.reason='cyber_policy')
         FROM attempts a JOIN tasks t ON t.id=a.task {where}
@@ -22,8 +23,8 @@ def attempts(db, scope, iid, roles):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='review_runs'").fetchone():
         return totals
     seen = set()
-    for project, request, version, data in db.execute(f"""
-        SELECT t.scope,t.iid,json_extract(a.spec,'$.version'),r.turns
+    for name, account, request, version, data in db.execute(f"""
+        SELECT t.project,t.scope,t.iid,json_extract(a.spec,'$.version'),r.turns
         FROM attempts a JOIN tasks t ON t.id=a.task JOIN review_runs r ON r.attempt=a.id
         {where} ORDER BY a.id
     """, params):
@@ -35,7 +36,7 @@ def attempts(db, scope, iid, roles):
             stats["runs"] += 1
             stats["blocked"] += blocked
             stats["errors"] += turn["outcome"] not in ("idle", "cyber_policy")
-            key = project, request, version, role
+            key = name, account, request, version, role
             if key not in seen:
                 stats["first_runs"] += 1
                 stats["first_blocked"] += blocked
@@ -48,11 +49,11 @@ def attempts(db, scope, iid, roles):
     return totals
 
 
-def report(journals, ledger, scope=None, iid=None):
+def report(journals, ledger, scope=None, iid=None, *, project=None):
     roles = defaultdict(lambda: Counter(runs=0, blocked=0, errors=0, first_runs=0, first_blocked=0,
                                         reports=0, candidates=0, published=0, blockers=0, solo=0,
                                         solo_blockers=0, rejected=0, metered=0))
-    dispatch = attempts(ledger, scope, iid, roles)
+    dispatch = attempts(ledger, project, scope, iid, roles)
     reviews = Counter(plans=0, finished=0, published=0, blockers=0, unattributed=0)
     overlap, verdicts = Counter(), Counter()
     for db in journals:
@@ -111,4 +112,4 @@ def run(args):
             raise CheckError(error)
         scope = result[2]["scope"]
     with activity.reader() as ledger:
-        return report(journals(args.project), ledger, scope, args.iid)
+        return report(journals(args.project), ledger, scope, args.iid, project=args.project)

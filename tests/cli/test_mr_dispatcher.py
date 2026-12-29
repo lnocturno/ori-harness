@@ -620,7 +620,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(reads.call_args_list, [call(1), call(2)])
         self.assertTrue(root["fix_snapshot"])
         self.assertNotIn("feedback", root)
-        self.assertEqual(author.current(self.db, self.lab.scope, 1),
+        self.assertEqual(author.current(self.db, "app", self.lab.scope, 1),
                          (ident, dict(root, feedback={})))
         self.assertEqual((leaf["iid"], leaf["parent"]), (2, 1))
         self.assertTrue(leaf["actionable"])

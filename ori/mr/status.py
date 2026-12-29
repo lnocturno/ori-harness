@@ -262,9 +262,9 @@ def review_order(row):
 
 def fill(group, state, data, entry, project, args, links, ledger=None):
     rows = []
-    clocks = activity.wait_clocks(ledger)
+    clocks = activity.wait_clocks(ledger, project.name)
     user = data["user_id"]
-    waiting, history = activity.project(ledger, state, "review")
+    waiting, history = activity.project(ledger, project.name, state, "review")
     if not args.reviews:
         data = dict(data, requests=[r for r in data["requests"] if r["author"]["id"] == user])
     reviews, groups, _ = plan.candidates(project.name, entry, project, data, state,
@@ -274,7 +274,7 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
     review_jobs = {w.job.iid: w for w in workflow if w.job.kind == "review"}
     if not args.reviews:
         planned = {iid: w for w in workflow if w.job.kind == "autofix" for iid, *_ in w.job.targets}
-    fixes, attempts_by_member = activity.project(ledger, state, "autofix")
+    fixes, attempts_by_member = activity.project(ledger, project.name, state, "autofix")
     for item in data["requests"]:
         if args.reviews and item["draft"]:
             continue

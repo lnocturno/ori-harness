@@ -56,6 +56,21 @@ def mr_write(operation):
     return run
 
 
+def review_leases(errors):
+    """Include manual reviews even when their project's forge scan failed."""
+    now = time.time()
+    for folder in paths.projects():
+        try:
+            with database.connect(folder.name) as db:
+                if db is not None:
+                    for scope, iid in db.execute(
+                        "SELECT scope,iid FROM claims WHERE expires>?", (now,)
+                    ):
+                        yield folder.name, scope, iid
+        except (CheckError, OSError, sqlite3.Error, ValueError) as exc:
+            errors.append(f"{folder.name}: cannot read review leases: {exc}")
+
+
 def full_review_roles(checkpoint):
     """Keep the initial file checks separate from the current assignments."""
     if checkpoint["reviewed_from"] is not None:
@@ -85,19 +100,21 @@ class ReviewJournal:
             plan = json.loads(row[1])
             if (plan["action"] not in ("full_review", "incremental_review", "follow_up")
                     or "worker" not in plan or not isinstance(plan["started_at"], (int, float))
-                    or not all(plan["version"][k] for k in (*LINEAGE, "id", "base", "head"))
-                    or ("passes" in plan and (not isinstance(plan["passes"], dict)
-                                              or not isinstance(plan["passes"].get("results"),
-                                                                dict)))):
+                    or not all(plan["version"][k] for k in (*LINEAGE, "id", "base", "head"))):
                 raise ValueError("incomplete plan")
+            if "passes" in plan:
+                passes = plan["passes"]
+                if (not isinstance(passes, dict) or not isinstance(passes.get("results"), dict)
+                        or not isinstance(passes.get("required"), list)
+                        or not all(isinstance(role, str) for role in passes["required"])
+                        or not isinstance(passes.get("interruptions", {}), dict)):
+                    raise ValueError("invalid review passes")
         except (ValueError, KeyError, TypeError) as exc:
             raise CheckError(f"invalid review claim for request {iid}: {exc}") from exc
         return row[0], plan
 
     def active_elsewhere(self, iid):
         """Another project can hold the same remote review between MR writes."""
-        if self.directory is None:
-            return False
         for folder in paths.projects():
             if folder == self.directory:
                 continue

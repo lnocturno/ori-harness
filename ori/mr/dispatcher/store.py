@@ -28,14 +28,16 @@ def ledger(*, preview=False):
                 report TEXT
             );
             CREATE TABLE IF NOT EXISTS tasks (
-                id INTEGER PRIMARY KEY, scope TEXT, kind TEXT, iid INTEGER, spec TEXT NOT NULL,
+                id INTEGER PRIMARY KEY, project TEXT NOT NULL, scope TEXT NOT NULL,
+                kind TEXT, iid INTEGER, spec TEXT NOT NULL,
                 state TEXT NOT NULL CHECK(state IN ('PENDING','RUNNING','DONE')),
                 queued INTEGER NOT NULL, visible INTEGER DEFAULT 1, tries INTEGER DEFAULT 0,
-                reason TEXT, UNIQUE(scope,kind,iid)
+                reason TEXT, UNIQUE(project,scope,kind,iid)
             );
             CREATE TABLE IF NOT EXISTS waits (
-                task_key TEXT, iid INTEGER, dependency TEXT, since INTEGER NOT NULL,
-                PRIMARY KEY(task_key,iid,dependency)
+                project TEXT NOT NULL, task_key TEXT, iid INTEGER, dependency TEXT,
+                since INTEGER NOT NULL,
+                PRIMARY KEY(project,task_key,iid,dependency)
             );
             CREATE TABLE IF NOT EXISTS attempts (
                 id INTEGER PRIMARY KEY, task INTEGER NOT NULL, round INTEGER NOT NULL,
