@@ -35,24 +35,32 @@ def reader(project):
         yield db
 
 
+@contextmanager
+def request_lock(scope, iid, *, skip_locked=False):
+    directory = paths.state() / "mr-locks"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if directory.is_symlink():
+        raise ValueError("refusing linked MR lock directory")
+    with (directory / digest([scope, iid])).open("a") as guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | (fcntl.LOCK_NB if skip_locked else 0))
+        except BlockingIOError:
+            if not skip_locked:
+                raise
+            yield False
+            return
+        yield True
+
+
 def mr_write(operation):
     """Serialize writes and ownership changes for one MR across forge requests."""
     @wraps(operation)
     def run(self, iid, *args, skip_locked=False, **kwargs):
         if self.state.lock_dir is None:  # Private in-memory journal.
             return operation(self, iid, *args, **kwargs)
-        self.state.lock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if self.state.lock_dir.is_symlink():
-            raise ValueError("refusing linked MR lock directory")
-        with (self.state.lock_dir / digest([self.scope, iid])).open("a") as guard:
-            if skip_locked:
-                try:
-                    fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return None
-            else:
-                fcntl.flock(guard, fcntl.LOCK_EX)
-            return operation(self, iid, *args, **kwargs)
+        with request_lock(self.scope, iid, skip_locked=skip_locked) as acquired:
+            if acquired:
+                return operation(self, iid, *args, **kwargs)
     return run
 
 

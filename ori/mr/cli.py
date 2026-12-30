@@ -5,6 +5,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import ori.mr.autofix as mr_autofix
 import ori.mr.dispatcher.cli as mr_dispatcher
 import ori.mr.fix as mr_fix
 import ori.mr.publish as mr_publication
@@ -43,6 +44,12 @@ def add_commands(group):
     ))
     mr_fix.add_commands(subgroup("fix", "address review findings, CI failures and rebases"),
                         print_payload)
+    autofix = subgroup("autofix", "manage local autofix selection for individual requests")
+    for action in ("enable", "disable"):
+        parser = command(autofix, action, f"{action} autofix for this request", mr_autofix.change)
+        parser.add_argument("iid", type=int)
+        selection.arguments(parser)
+        parser.set_defaults(display=print_payload)
     monitor = subgroup("monitor", "inspect and coordinate review queues")
     review = subgroup("review", "review a specific merge or pull request")
     review_commands(monitor, review)

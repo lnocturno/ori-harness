@@ -5,6 +5,7 @@ import re
 import sqlite3
 import subprocess
 import tomllib
+from collections import defaultdict
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -21,6 +22,10 @@ class LocalProject:
     autofix: bool = False
     review_existing: bool = False
     ref: str | None = None
+    autofix_requests: frozenset[tuple[str, int]] = frozenset()
+
+    def selected(self, scope):
+        return {iid for owner, iid in self.autofix_requests if owner == scope and self.autofix}
 
     @property
     def reviews(self):
@@ -278,6 +283,18 @@ def unbind(name, repository):
                 unregistered=matches, unbound=bound)
 
 
+def set_autofix(project, scope, iid, enabled):
+    with writable() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS autofix (
+                      project TEXT NOT NULL, scope TEXT NOT NULL, iid INTEGER NOT NULL,
+                      PRIMARY KEY(project, scope, iid))""")
+        if enabled:
+            db.execute("INSERT OR IGNORE INTO autofix VALUES (?, ?, ?)", (project, scope, iid))
+        else:
+            db.execute("DELETE FROM autofix WHERE project=? AND scope=? AND iid=?",
+                       (project, scope, iid))
+
+
 def load() -> Registry:
     projects = configuration()
     file = state_file()
@@ -293,6 +310,13 @@ def load() -> Registry:
                     entry.repository.resolve() == Path(path) or not Path(path).exists()
                 ):
                     projects[name] = replace(entry, ref=ref)
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE name='autofix'").fetchone():
+                marked = defaultdict(set)
+                for name, scope, iid in db.execute("SELECT project,scope,iid FROM autofix"):
+                    if name in projects:
+                        marked[name].add((scope, iid))
+                for name, requests in marked.items():
+                    projects[name] = replace(projects[name], autofix_requests=frozenset(requests))
     return Registry(projects)
 
 
