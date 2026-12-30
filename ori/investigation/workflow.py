@@ -40,7 +40,11 @@ def lock(folder, *, wait=False, shared=False):
             fcntl.flock(out, mode if wait else mode | fcntl.LOCK_NB)
         except BlockingIOError:
             raise CheckError(f"already running: {folder}") from None
-        yield
+        try:
+            yield
+        finally:
+            # A subprocess forked by another slot may still hold a copy until exec.
+            fcntl.flock(out, fcntl.LOCK_UN)
 
 
 def report_path(folder):
