@@ -435,14 +435,14 @@ class DispatcherTest(unittest.TestCase):
         review, = self.status(reviews=True)
         for agent in (row["review"], review["review"]):
             self.assertEqual((agent["state"], agent["step"]), ("pending", "full"))
-        self.assertEqual((row["autofix"]["state"], row["action"]), ("waiting", None))
+        self.assertEqual((row["autofix"]["state"], row["action"]), ("published", None))
         self.assertEqual(row["history"][0]["sha"], "updated")
         self.assertEqual(store.path().read_bytes(), before)
         launch, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         self.assertEqual((launch["kind"], launch["head"]), ("review", "updated"))
         row, = self.status()
-        self.assertEqual(row["autofix"]["waiting_for"], "review")
-        self.assertIsNotNone(row["autofix"]["since"])
+        self.assertEqual(row["autofix"]["state"], "published")
+        self.assertIsNone(row["autofix"]["waiting_for"])
 
     def test_new_feedback_on_the_same_revision_reopens_author_work_before_poll(self):
         self.entry = LocalProject(self.home, autofix=True)
@@ -546,7 +546,9 @@ class DispatcherTest(unittest.TestCase):
             root, leaf = jobs.start(self.db, ident)["requests"]
         self.assertEqual(reads.call_args_list, [call(1), call(2)])
         self.assertTrue(root["fix_snapshot"])
-        self.assertEqual(author.current(self.db, self.lab.scope, 1), (ident, root))
+        self.assertNotIn("feedback", root)
+        self.assertEqual(author.current(self.db, self.lab.scope, 1),
+                         (ident, dict(root, feedback={})))
         self.assertEqual((leaf["iid"], leaf["parent"]), (2, 1))
         self.assertTrue(leaf["actionable"])
         self.assertTrue(leaf["fix_snapshot"])

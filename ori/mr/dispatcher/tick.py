@@ -71,7 +71,7 @@ def schedule(db, observed, local=None):
         db.execute("BEGIN IMMEDIATE")
         turn = db.execute("INSERT INTO rounds DEFAULT VALUES").lastrowid
         result = jobs.reconcile(db, local, turn) if local is not None else None
-        work = queue.schedule(db, plan.evaluate(*observed), turn)
+        work = queue.schedule(db, plan.evaluate(*observed, ledger=db), turn)
         if local is None:
             db.rollback()
             return dict(work, status="INCOMPLETE" if work["errors"] else "PASS")

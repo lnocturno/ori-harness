@@ -4,7 +4,7 @@ import time
 
 from ori.mr.review.messages import signed_finding
 from ori.mr.review.plan import classify
-from ori.mr.threads import completion_marker, fingerprint, summarize_threads
+from ori.mr.threads import completion_marker, conversation, fingerprint, summarize_threads
 
 
 def compact(item):
@@ -32,6 +32,7 @@ def compact(item):
         row["discussions"].append(dict(
             id=discussion["id"], status=status, signed=signed_finding(root["body"]),
             mixed=any(n["author"]["id"] != root["author"]["id"] for n in notes),
+            conversation=conversation(notes),
             fingerprint=fingerprint(item["version"], status, notes, discussion.get("outdated")),
             notes=[dict(id=root["id"], author=root["author"], system=root.get("system"),
                         body=marker if completed else "", created_at=root.get("created_at"))],

@@ -76,7 +76,12 @@ def failed_ci(item):
     return failed
 
 
-def assignments(data):
+def findings(item):
+    return [d for d in item["discussions"]
+            if d["agent_created"] and d["status"] == "open" and not d["mixed"]]
+
+
+def assignments(data, *, handled=None):
     """Keep related requests together even when only some can publish."""
     user = data["user_id"]
     rows = []
@@ -91,8 +96,8 @@ def assignments(data):
             raise ValueError(f"{item['reference']} {reason}")
         if version["source_repository"] != version["target_repository"]:
             continue
-        threads = [d["id"] for d in item["discussions"]
-                   if d["agent_created"] and d["status"] == "open" and not d["mixed"]]
+        covered = (handled or {}).get(item["iid"], ())
+        threads = [d["id"] for d in findings(item) if d["id"] not in covered]
         rows.append(dict(iid=item["iid"], web_url=item["web_url"], version=version,
                          target_tip=target, failed_ci=failed_ci(item),
                          threads=threads, reason=item["reason"],
