@@ -24,8 +24,12 @@ review, edit, change settings or use subagents.
    Pass its `create_thread` object unchanged to `codex_app.create_thread`.
    Immediately run `ori mr dispatcher bind ID UUID --json` with the
    attempt ID and returned chat UUID. Continue after individual errors.
-   Do not wait for workers to finish.
-4. Always run `ori mr dispatcher report ROUND` with the saved number, even
+4. While the response has `refill=true`, run
+   `ori mr dispatcher refill ROUND --json` with the original round number.
+   Let the command wait for a completion. Process only its returned archive
+   and launch entries as in steps 2 and 3. Stop refilling on a command or
+   Desktop error. Never repeat a launch or run a second tick.
+5. Always run `ori mr dispatcher report ROUND` with the saved number, even
    after Desktop errors or an empty round. Return the complete report
    verbatim, including links, numbers and line breaks. Exit code 2 still
    carries a report. Append only Desktop errors missing from it. If the

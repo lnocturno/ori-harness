@@ -28,8 +28,10 @@ def render(data, ru):
     pending = data["pending"]
     retries = [item for item in pending if item["reason"]]
     launched = [item for item in data["launch"] if item["thread"]]
-    active = [item for item in data["active"] if item["thread"]] + launched
-    unbound = len(data["active"]) + len(data["launch"]) - len(active)
+    finished = {item["id"] for item in data["finished"]}
+    reserved = [item for item in data["active"] + data["launch"] if item["id"] not in finished]
+    active = [item for item in reserved if item["thread"]]
+    unbound = len(reserved) - len(active)
     released = sum(bool(item.get("released")) for item in data["finished"])
     lines = [
         f"**ORI MR DISPATCHER · {tr('round', 'раунд')} {data['round']}**",
