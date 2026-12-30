@@ -333,7 +333,7 @@ def fill(group, state, data, entry, project, args, links, ledger=None, *, stoppe
     if args.reviews:
         rows.sort(key=review_order)
     else:
-        refresh = not entry.reviews and not entry.autofix and group["stale"]
+        refresh = not plan.polls(entry) and group["stale"]
         group["refresh_required"] = refresh
         rows = stacks.stack(rows, order=partial(order_requests, refresh=refresh))
     if args.iid:
