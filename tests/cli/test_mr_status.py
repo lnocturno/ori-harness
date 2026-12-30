@@ -234,8 +234,8 @@ class PersonalStatusTest(unittest.TestCase):
         github = Fixture()
         self.enterContext(patch("ori.mr.forge.bind.GitHub", return_value=github))
         self.enterContext(patch.object(LocalProject, "checkout", return_value=self.home))
-        self.enterContext(patch("ori.mr.forge.bind.projects.select",
-                                     return_value=fixture("driver")))
+        self.enterContext(patch("projects.binding", return_value="driver"))
+        self.enterContext(patch("projects.select", return_value=fixture("driver")))
         self.enterContext(patch.object(github, "commit_checks", side_effect=AssertionError))
         self.enterContext(patch.object(github, "merge_checks", side_effect=AssertionError))
         config.write_text(f'[projects.driver]\nrepository = "{self.home}"\nreview = "others"\n')
@@ -270,8 +270,8 @@ class PersonalStatusTest(unittest.TestCase):
         registry = project_registry.Registry(dict(driver=self.entry))
         self.enterContext(patch("ori.mr.inventory.project_registry.load", return_value=registry))
         self.enterContext(patch.object(LocalProject, "checkout", return_value=self.home))
-        self.enterContext(patch("ori.mr.forge.bind.projects.select",
-                                     return_value=fixture("driver")))
+        self.enterContext(patch("projects.binding", return_value="driver"))
+        self.enterContext(patch("projects.select", return_value=fixture("driver")))
         self.enterContext(patch("ori.mr.forge.bind.GitHub", return_value=github))
         provider = chat_provider(self)
         provider.names.return_value = {"author": "Patch work"}
@@ -327,7 +327,8 @@ class PersonalStatusTest(unittest.TestCase):
         registry = project_registry.Registry(dict(driver=entry))
         with (patch("ori.mr.inventory.project_registry.load", return_value=registry),
               patch.object(LocalProject, "checkout", return_value=self.home),
-              patch("ori.mr.forge.bind.projects.select", return_value=fixture("driver")),
+              patch("projects.binding", return_value="driver"),
+              patch("projects.select", return_value=fixture("driver")),
               patch("ori.mr.forge.bind.GitHub", return_value=Fixture()) as client,
               patch.object(Fixture, "feedback", side_effect=ValueError("incomplete page")),
               redirect_stdout(io.StringIO()) as out):
@@ -345,7 +346,8 @@ class PersonalStatusTest(unittest.TestCase):
         github.pr["user"] = VIEWER
         with (patch("ori.mr.inventory.project_registry.load", return_value=registry),
               patch.object(LocalProject, "checkout", return_value=self.home),
-              patch("ori.mr.forge.bind.projects.select", return_value=fixture("driver")),
+              patch("projects.binding", return_value="driver"),
+              patch("projects.select", return_value=fixture("driver")),
               patch("ori.mr.forge.bind.GitHub", return_value=github),
               patch.object(github, "feedback",
                            side_effect=ValueError("incomplete page"))):
@@ -403,7 +405,8 @@ class PersonalStatusTest(unittest.TestCase):
         )
         with (patch("ori.mr.inventory.project_registry.load", return_value=registry),
               patch.object(LocalProject, "checkout", return_value=self.home),
-              patch("ori.mr.forge.bind.projects.select", return_value=fixture("app")),
+              patch("projects.binding", return_value="app"),
+              patch("projects.select", return_value=fixture("app")),
               patch("ori.mr.forge.bind.GitLab", return_value=self.api),
               patch.object(self.api, "discussions", live.discussions),
               patch("ori.mr.forge.reads.time.sleep") as delay,
