@@ -7,14 +7,17 @@ Check [reviewer journal permissions](JOURNAL.md#review-assignments).
 Configure the [local registry](CONFIGURATION.md#local-project-registry) and
 [establish a baseline](MR_MONITOR.md#queue-selection) for monitored clones.
 Preview with `ori mr dispatcher plan --json`. It refreshes the inventory but
-reserves no work. Optional limits in `ori-harness/config.toml` default to
+reserves no work. Review and Autofix share ten worker slots across all
+projects. Each assignment uses one slot, including any child reviewers.
+To change the default, set the single limit in `ori-harness/config.toml`
 
 ```toml
 [dispatcher]
-max_reviews = 10
-max_autofixes = 3
-max_workers = 12
+max_workers = 10
 ```
+
+Remove separate role limits when updating. Refresh the inventory with
+the first dispatcher round before relying on cached status.
 
 ## Desktop setup
 
@@ -38,6 +41,15 @@ Set the recurring prompt to invoke
 Name the local project and explicitly request creating assigned chats,
 forwarding the configured role instructions and archiving finished workers.
 
+With a 15-minute schedule, the skill can reuse slots during the first
+12 minutes of a round. After processing the initial batch, it follows
+`refill=true` with `ori mr dispatcher refill ROUND --json`. This waits
+for local terminal evidence from the whole worker tree, checking every
+15 seconds without holding the queue lock. A completion triggers a fresh
+inventory and scheduling decision. Only the new Desktop actions are
+returned. The next scheduled tick recovers work after the window ends
+or the dispatcher stops. Closing the report also ends refills.
+
 Use `ori mr review status` for monitored reviews and `ori mr status` for
 your requests and autofixes. After the round,
 `ori mr dispatcher report ROUND` reads its saved report. Add `--json` for
@@ -51,11 +63,11 @@ snapshot in [ori-mr-review](../skills/ori-mr-review/SKILL.md). For an author
 stack follow [Executor](../skills/ori-mr-autofix/SKILL.md#executor) in
 parent-first order. Use the returned repository for all project commands.
 
-The dispatcher discovers stacks once per round. An autofix worker reads
+The dispatcher discovers stacks before each scheduling decision. An autofix worker reads
 only its assigned requests, including dependencies it cannot edit. It
 rechecks the account, branch relationships, revisions, target tips, failed
 checks and eligible findings. A changed assignment returns to the queue
-before any edits. The next round discovers new requests and dependencies.
+before any edits. The next scan discovers new requests and dependencies.
 
 After an interruption the next assigned coordinator checks `publication_due`
 and current permissions before dispatching reviewers. It can deliver an
@@ -109,8 +121,9 @@ previewing a round leave the clocks and queue priorities unchanged.
 An interrupted review returns to the tail of the queue in the round that
 detects the interruption. After releasing stopped workers' claims, the
 dispatcher checks which requests still need review. An eligible review can
-start again in that round if a slot is free, even on the same revision.
-The report lists the interrupted attempt and the new launch separately.
+start again if a slot is free and the task has not already launched in
+this round. A refill never launches the same task twice. The single round
+report includes every batch and counts only outstanding workers as running.
 Unfinished autofixes wait until the next round.
 
 The interruption reason does not affect scheduling. The
@@ -130,7 +143,16 @@ The dispatcher skips projects with both workflows off. Set `review` to
 in each participating project's registry entry. The worker checks its
 grant again at startup. Author work follows the
 [stack rules](AGENT_WORKFLOW.md#fix-stacks-autonomously). Reserve the whole
-stack for one author. Live review and publication guards still apply.
+stack for one author on selection. A pending feedback fix blocked by
+another member leaves other requests available for review. Live review
+and publication guards still apply.
+
+After a confirmed push, the dispatcher compares open findings on that
+head with the conversations handled by the author. A moved line anchor
+or an interrupted review alone does not trigger another fix. New or
+edited feedback and a fresh `partial` or `unchanged` thread verdict can
+reopen work. A verified `no_changes` also acknowledges the current
+verdict. The author still pins the full discussion snapshot for writes.
 
 Schedule rebases and confirmed CI failures first. While such a stack waits
 for an autofix slot or its next retry, defer new reviews of the entire

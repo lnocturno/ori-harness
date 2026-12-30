@@ -282,11 +282,11 @@ the same order. Status transitions leave rows in place during `--watch`.
 The last dispatch timestamp and result describe the whole round. The
 summary counts each visible request once and omits empty categories.
 The dispatch result describes scheduling. Individual attempts may still
-fail. **Review slots** shows occupied dispatcher review slots and the
-configured maximum across all projects, even with `--project`. A reservation
-counts from scheduling until the dispatcher releases it. Manual reviews
-and Autofix use no review slots. JSON exposes `active_reviews` and
-`limits.review`. **Open findings** totals outstanding agent threads across
+fail. **Worker slots** counts Review and Autofix reservations against
+the [shared limit](MR_DISPATCHER.md) across all projects, even with
+`--project`. A reservation counts until the dispatcher releases it.
+Manual reviews use no slots. JSON exposes `active_workers` and
+`limits.total`. **Open findings** totals outstanding agent threads across
 visible requests.
 
 - **Status** reports review activity independently of open findings.
