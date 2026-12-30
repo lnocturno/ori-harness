@@ -33,10 +33,11 @@ report. The coordinator imports each observation into the project journal
 with a durable `O-` ID. Use the same ID in decisions across revisions.
 Review and publication decisions remain local to each review. An observation
 alone does not create an open finding.
-A reviewer sees the assigned snapshot and its own additions. Parallel
-observations become visible in the next round. The CLI cannot publish or
-decide findings through this interface. Completing a pass, stopping the
-reviewer, releasing the claim or letting it expire revokes access.
+A reviewer sees the assigned snapshot and its own additions. Reviewers can
+consult earlier revisions. Concurrent assignments stay isolated on retries.
+The CLI cannot publish or decide findings through this interface.
+Completing a pass, stopping the reviewer, releasing the claim or letting
+it expire revokes access.
 
 Reviewers need read access to the snapshot and write access only to their
 private `observations/` directory. The controller owns the [MR journal](MR_MONITOR.md#completion-and-local-state).
