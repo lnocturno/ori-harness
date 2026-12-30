@@ -699,6 +699,26 @@ class StatusOrderTest(unittest.TestCase):
         self.assertIn("Dispatch #7 · 2m ago · PASS · Worker slots 2/5 · Open findings 12",
                       result.get())
 
+    def test_both_totals_distinguish_unknown_counts_from_zero(self):
+        known = dict(self.row(1, "complete"), created_at=None, author=dict(id=1))
+        known["review"].update(roles=[], open=12)
+        stale = dict(self.row(2, "waiting"), created_at=None, author=dict(id=1))
+        stale["review"].update(roles=[], open=None, waiting_for="sync", threads_syncing=True)
+        groups = [self.group("app", known, stale)]
+        expected = "Open findings 12 known · 1 request unknown"
+        self.assertIn(expected, render(groups, width=180, now=180, color=False, links=False))
+        out = console()
+        out.width = 180
+        with out.capture() as result:
+            mr_table.reviews(out, dict(observed_at=180, projects=groups,
+                                       last_round=dict(id=8, created=60, status="DISPATCHING",
+                                                       waiting_tasks=4),
+                                       active_workers=7, finished_workers=3,
+                                       oldest_finished_at=120, limits=dict(total=10)))
+        self.assertIn(expected, result.get())
+        self.assertIn("Worker slots 7/10 (3 awaiting release, oldest 1m)", result.get())
+        self.assertIn("Waiting on dependencies 4", result.get())
+
     def test_every_review_counts_once_including_waiting_and_unavailable(self):
         states = ["running"] * 5
         states += ["pending"] * 4 + ["complete"] * 7 + ["waiting"]

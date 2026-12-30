@@ -600,6 +600,17 @@ class DispatcherTest(unittest.TestCase):
         self.journal.commit()
         return self.launch()
 
+    def test_stale_manual_project_needs_a_refresh_before_review(self):
+        self.entry = LocalProject(self.home)
+        self.lab.add(1, author=dict(id=1), target_tip="a")
+        data = inventory.fetch(self.lab, "app", everyone=False)
+        data["updated_at"] -= 120
+        result = self.status_result(data=data)
+        self.assertTrue(result["projects"][0]["refresh_required"])
+        self.assertEqual(result["projects"][0]["merge_requests"][0]["action"], "refresh")
+        row, = self.status()
+        self.assertEqual(row["action"], "review")
+
     def test_disabled_projects_are_not_fetched_or_assigned(self):
         self.entry = LocalProject(self.home)
         with patch.object(inventory, "collect", return_value=[]) as collect:
@@ -1138,6 +1149,25 @@ class DispatcherTest(unittest.TestCase):
                                                reviewed=1, total=1))
         self.assertFalse(entry["released"])
 
+    def test_registration_after_scan_is_unknown_even_on_an_unfinished_review(self):
+        item = self.lab.add(1, author=dict(id=1), target_tip="a")
+        token = self.review.start(1)["token"]
+        old = inventory.fetch(self.lab, "app", everyone=True)
+        register_thread(self.review, 1, "new", 41)
+        self.review.release(1, token)
+        for reviews in (True, False):
+            row, = self.status(reviews=reviews, data=old)
+            self.assertTrue(row["review"]["threads_syncing"])
+            self.assertIsNone(row["review"]["open"])
+            self.assertIsNone(row["approval"]["open"])
+            self.assertNotIn("error_detail", row["review"])
+        row, = self.status(reviews=True)
+        self.assertIn("new", row["review"]["error_detail"])
+        item["discussions"].append(dict(id="new", status="open", notes=[note(41, 1)]))
+        row, = self.status(reviews=True)
+        self.assertEqual(row["review"]["open"], 1)
+        self.assertFalse(row["review"]["threads_syncing"])
+
     def test_inventory_older_than_publication_preserves_passes_until_sync(self):
         ident = self.worker()
         token = jobs.start(self.db, ident)["token"]
@@ -1151,6 +1181,9 @@ class DispatcherTest(unittest.TestCase):
         row, = self.status(reviews=True, data=old)
         agent = row["review"]
         self.assertEqual((agent["state"], agent["attempts"]), ("waiting", 1))
+        self.assertEqual(agent["waiting_for"], "sync")
+        self.assertIsNone(agent["open"])
+        self.assertNotIn("error_detail", agent)
         self.assertEqual(agent["since"], int(self.review.state.checkpoint(1)["reviewed_at"]))
         self.assertTrue(agent["roles"] and all(r["complete"] for r in agent["roles"]))
         self.assertIsNone(agent["last_error"])
