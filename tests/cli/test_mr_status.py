@@ -790,7 +790,7 @@ class StatusOrderTest(unittest.TestCase):
         self.assertIn("!1 12d ↻ Running 3m 0 — — — — —",
                       " ".join(result.get().split()))
         row["version"]["base"] = "base"
-        row.update(history=[])
+        row.update(history=[], head_changes=dict(total=1, without_completion=1))
         row["review"].update(action="full_review", reason="in_progress")
         with out.capture() as result:
             mr_table.details(out, dict(observed_at=now, projects=groups, reviews=True))

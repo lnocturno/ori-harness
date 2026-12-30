@@ -551,6 +551,10 @@ def details(out, result):
             if result["reviews"]:
                 out.print(text(f"Recorded review attempts  {review['attempts']}"))
                 out.print(text(f"Interrupted attempts  {review['failed']}"))
+                changes = row["head_changes"]
+                if changes["total"]:
+                    out.print(text(f"Dispatched HEAD changes  {changes['total']} · "
+                                   f"{changes['without_completion']} without a completed review"))
                 if review["action"]:
                     step = review.get("next_action")
                     out.print(text(f"Mode  {review['action']}" + (f" · {step}" if step else "")))

@@ -4,6 +4,7 @@ import json
 import sqlite3
 from collections import Counter, defaultdict
 from contextlib import closing, contextmanager
+from itertools import groupby
 
 from ori.agents.codex import runs, threads
 from ori.mr.dispatcher import author, jobs, store
@@ -193,6 +194,14 @@ def project(db, name, journal, kind, stopped):
 def phase(state=None, *, since=None, step=None, waiting_for=None, last_error=None):
     """Shared display fields for review and author work."""
     return dict(state=state, since=since, step=step, waiting_for=waiting_for, last_error=last_error)
+
+
+def head_changes(history):
+    """Count transitions between dispatched heads, folding consecutive retries."""
+    completed = [any(a["result"] == "completed" for a in attempts)
+                 for _, attempts in groupby(history, key=lambda a: a["head"])]
+    previous = completed[:-1]
+    return dict(total=len(previous), without_completion=previous.count(False))
 
 
 def current(history, version):
