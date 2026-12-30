@@ -968,7 +968,7 @@ class PartialReview(unittest.TestCase):
         snap = self.review.show(1, self.token)
         return self.review.complete(1, snap["version"]["id"], self.token, snap["threads_at"])
 
-    def repeat(self, with_threads=True, extras=()):
+    def repeat(self, with_threads=True, extras=(), scope="standard"):
         ids = []
         if with_threads:
             ids.append(self.request(self.access["code"], "add", finding=OBSERVATION)["id"])
@@ -980,7 +980,7 @@ class PartialReview(unittest.TestCase):
         self.complete()
         self.item["version"] = version(21, head="second")
         self.start()
-        self.review.review_passes(1, self.token, scope="standard", extras=extras)
+        self.review.review_passes(1, self.token, scope=scope, extras=extras)
         return self.issue()
 
     def test_incremental_code_retry_cannot_read_parallel_thread_observations(self):
@@ -1028,6 +1028,19 @@ class PartialReview(unittest.TestCase):
         self.record("code")
         self.record("tests")
 
+    def test_third_code_attempt_can_finish_with_the_first_test_report(self):
+        self.record("tests")
+        for count in (1, 2):
+            step = self.review.interrupt(1, self.token, self.files["code"].stem)
+            self.assertEqual(step["pending_roles"], ["code"])
+            self.assertEqual(step["interruptions"], {"code": count})
+            self.assertFalse(step["waived_roles"])
+            self.review.release(1, self.token)
+            self.assertEqual(self.start()["ready_roles"], ["code"])
+            self.issue()
+        self.record("code")
+        self.assertEqual(self.complete()["completeness"], "complete")
+
     def exhaust(self, *roles, limit=3, between="stop"):
         for attempt in range(1, limit + 1):
             for role in roles:
@@ -1040,6 +1053,22 @@ class PartialReview(unittest.TestCase):
                 self.assertCountEqual(self.start()["ready_roles"], roles)
                 self.issue()
         return step
+
+    def test_all_file_slots_exhaust_together(self):
+        self.review.release(1, self.token)
+        self.token = self.review.start(1, 20, again=True)["token"]
+        self.review.review_passes(1, self.token, scope="kernel")
+        self.issue()
+        first = ["code", "tests", "kernel"]
+        step = self.exhaust(*first, limit=3)
+        self.assertCountEqual(step["waived_roles"], first)
+        self.assertEqual(step["next_action"], "reconcile")
+        self.assertEqual(step["ready_roles"], [])
+        self.assertEqual(step["interruptions"], dict.fromkeys(first, 3))
+        self.assertEqual(self.complete()["outcome"], "partial")
+        body = self.item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("❌ Code (3/3) · ❌ Tests (3/3) · ❌ Kernel (3/3)", body)
+        self.assertIn("Лимит попыток исчерпан", body)
 
     def verify_new_revision(self):
         self.assertFalse(self.review.start(1)["claimed"])
@@ -1079,6 +1108,43 @@ class PartialReview(unittest.TestCase):
         self.assertIn("❌ Code (3/3)", body)
         self.assertIn("Лимит попыток исчерпан. Нужна ручная проверка (Code).", body)
         self.verify_new_revision()
+
+    def test_fixed_threads_do_not_waive_interrupted_code(self):
+        code = self.repeat()["code"]
+        self.record("tests")
+        broken = code.parent / "observations/broken.json"
+        broken.write_text("{")
+        snap = self.review.show(1, self.token)
+        root = self.item["discussions"][0]
+        tid = root["id"]
+        self.review.interrupt(1, self.token, self.files["code"].stem)
+        with self.assertRaisesRegex(ValueError, "missing reviewer results: code, threads"):
+            self.complete()
+        verdict = dict(status="fixed", evidence="guard restored", remaining=None,
+                       seen_at=snap["discussions"][0]["seen_at"])
+        step = submit(self.review, 1, self.token, role="threads", agent="t", ids=[],
+                                         thread_verdicts={tid: verdict})
+        self.assertEqual(step["waived_roles"], [])
+        self.assertEqual(step["next_action"], "stop")
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["ready_roles"], ["code"])
+        self.issue()
+        self.record("code")
+        with self.assertRaisesRegex(ValueError, "resolve fixed threads"):
+            self.complete()
+        self.review.update_thread(1, self.token, tid)
+        result = self.complete()
+        self.assertEqual(result["completeness"], "complete")
+        self.assertEqual(result["file_coverage"]["reviewed"], 1)
+        self.assertEqual(broken.read_text(), "{")
+        diagnostic, = code.parent.parent.glob("*.errors.json")
+        self.assertIn("broken.json", diagnostic.read_text())
+        self.assertFalse(self.review.start(1)["claimed"])
+        body = self.item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("| Повторное ревью | 🟢 Завершено |", body)
+        self.assertIn("| Threads | ✅ Все прежние треды ревьюера закрыты |", body)
+        self.assertIn("| Файлы | ✅ Code · ✅ Tests |", body)
+        self.assertNotIn("a.c", body)
 
     def test_update_without_threads_still_requires_both_file_reviewers(self):
         self.assertEqual(list(self.repeat(with_threads=False)), ["code", "tests"])
@@ -1120,6 +1186,34 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(step["interruptions"], {})
         self.assertCountEqual(step["ready_roles"], ["code", "tests", "threads"])
 
+    def test_joint_interruptions_preserve_pending_observations(self):
+        access = self.repeat()
+        self.record("tests")
+        self.request(access["code"], "add", finding=OBSERVATION)
+        step = self.exhaust("code", "threads", between="triage")
+        self.assertEqual(step["waived_roles"], ["code", "threads"])
+        with self.assertRaisesRegex(ValueError, "pending candidate decisions"):
+            self.complete()
+        self.assertEqual(step["next_action"], "triage")
+        assess(self.review, self.token, {"O-2": dict(verdict="rejected")})
+        self.assertEqual(self.complete()["completeness"], "partial")
+
+    def test_only_confirmed_interruptions_charge_a_slot(self):
+        for n in range(3):
+            self.review.interrupt(1, self.token, self.files["code"].stem)
+            if n == 1:
+                self.review.interrupt(1, self.token, self.files["tests"].stem)
+            self.review.release(1, self.token)
+            step = self.start()
+            self.assertEqual(step["interruptions"].get("code"), n + 1)
+            if n == 2:
+                self.assertEqual(step["waived_roles"], ["code"])
+                self.assertEqual(step["ready_roles"], ["tests"])
+                self.assertEqual(step["interruptions"]["tests"], 1)
+            self.issue()
+        self.record("tests")
+        self.assertEqual(self.complete()["outcome"], "partial")
+
     def test_resume_after_unstarted_batch_charges_only_terminal_results(self):
         self.review.release(1, self.token)
         self.assertEqual(self.start()["interruptions"], {})
@@ -1159,6 +1253,23 @@ class PartialReview(unittest.TestCase):
         self.review.interrupt(1, self.token, self.files["code"].stem)
         self.review.release(1, self.token)
         self.assertEqual(self.start()["ready_roles"], ["code"])
+
+    def test_each_update_compares_with_the_last_completed_revision(self):
+        self.repeat()
+        for n in (21, 22):
+            previous = self.item["version"]
+            self.record("tests")
+            self.record_threads()
+            self.exhaust("code")
+            self.assertEqual(self.complete()["outcome"], "partial")
+            self.item["version"] = version(n + 1, head=f"new{n}")
+            start = self.start()
+            self.assertEqual(start["previous_version"], previous)
+            self.review.review_passes(1, self.token, scope="standard")
+            self.issue()
+        self.record_files()
+        self.record_threads()
+        self.assertEqual(self.complete()["completeness"], "complete")
 
     def test_reply_only_follow_up_preserves_file_coverage_and_limits_threads(self):
         self.repeat()
@@ -1202,6 +1313,43 @@ class PartialReview(unittest.TestCase):
         self.issue()
         self.record_threads()
         self.assertEqual(self.complete()["outcome"], "partial")
+
+    def test_kernel_and_threads_retry_together_after_a_push(self):
+        access = self.repeat(scope="kernel")
+        self.assertCountEqual(access, ["code", "tests", "kernel", "threads"])
+        for path in access.values():
+            self.assertIn("O-1", [row["id"] for row in self.request(path, "list")])
+        self.record("code")
+        self.review.interrupt(1, self.token, self.files["kernel"].stem)
+        self.review.interrupt(1, self.token, self.files["threads"].stem)
+        self.record("tests")
+        self.review.release(1, self.token)
+        snap = self.start()
+        self.assertEqual(snap["ready_roles"], ["kernel", "threads"])
+        self.assertEqual(snap["interruptions"], {"kernel": 1, "threads": 1})
+        self.issue()
+        self.record("kernel")
+        self.record_threads()
+        self.assertEqual(self.complete()["completeness"], "complete")
+        self.item["version"] = version(22, head="third")
+        self.start()
+        update = self.review.review_passes(1, self.token, scope="kernel")
+        self.assertEqual(update["interruptions"], {})
+        self.assertEqual(update["ready_roles"], ["code", "tests", "kernel", "threads"])
+
+    def test_push_does_not_inherit_coverage_from_a_numbered_reviewer(self):
+        self.review.release(1, self.token)
+        self.token = self.review.start(1, 20, again=True)["token"]
+        self.review.review_passes(1, self.token, scope="standard", extras=["code=other"])
+        access = self.issue()
+        self.record("tests")
+        self.record("code2")
+        self.review.interrupt(1, self.token, access["code"].stem)
+        self.review.release(1, self.token)
+        self.item["version"] = version(21, head="next")
+        self.assertEqual(self.start()["completed_roles"], [])
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["completed_roles"], [])
 
     def test_empty_codex_state_does_not_prevent_native_submission(self):
         with patch.dict(os.environ, CODEX_THREAD_ID="00000000-0000-0000-0000-000000000001",

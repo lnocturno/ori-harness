@@ -1904,6 +1904,16 @@ class InventoryTest(unittest.TestCase):
         done = self.monitor.complete(1, 22, token, self.monitor.show(1, token)["threads_at"])
         self.assertEqual(done["file_coverage"]["unreviewed"], {})
 
+    def test_update_reviews_unchanged_and_dropped_paths_but_excludes_target_only_changes(self):
+        changes = [
+            [("stable.c", "stable.c")],
+            [("gone.c", "gone.c"), ("stable.c", "stable.c")],
+            [("gone.c", "gone.c"), ("target.c", "target.c")],
+        ]
+        with patch("ori.mr.review.passes.changed_files", side_effect=changes):
+            files = mr_passes.revision_changes(".", version(21, head="new"), version(20))
+        self.assertEqual(files, [("stable.c", "stable.c"), ("gone.c", "gone.c")])
+
     def test_draft_and_published_finding_share_the_same_format(self):
         item = self.api.add(1)
         token = self.monitor.claim(1, 20)["token"]
