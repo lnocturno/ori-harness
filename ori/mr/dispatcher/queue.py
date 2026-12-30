@@ -113,9 +113,8 @@ def reserve(db, task, turn):
     return dict(store.attempt(attempt), profile=job.profile)
 
 
-def dependencies(pending, owners, busy):
+def dependencies(pending, owners, reserved):
     """Include reservations made this turn, even for work that was eligible at selection."""
-    reserved = plan.Reservations(busy, owners)
     running = {(job.project, job.key) for job in owners}
     for work in pending:
         job = work.job
@@ -137,12 +136,17 @@ def dependencies(pending, owners, busy):
 
 def record_waits(db, pending, owners, busy, turn, partial):
     """Keep the first observation of each continuous wait separate from queue priority."""
-    current = set(dependencies(pending, owners, busy))
+    reserved = plan.Reservations(busy, owners)
+    current = set(dependencies(pending, owners, reserved))
     previous = {tuple(row) for row in db.execute(
         "SELECT project,task_key,iid,dependency FROM waits")}
     if partial:
         observed = {(work.job.project, work.job.key) for work in pending}
-        previous = {key for key in previous if key[:2] in observed}
+        # Even when inventory is incomplete, the ledger knows every author reservation.
+        blocked = {(job.project, job.key) for job in map(store.task, store.pending(db))
+                   if job.kind == "autofix" and reserved.blocked_tree(job)}
+        previous = {key for key in previous if key[:2] in observed
+                    or (key[3] == "stack" and key[:2] not in blocked)}
     db.executemany("DELETE FROM waits WHERE project=? AND task_key=? AND iid=? AND dependency=?",
                    previous - current)
     db.executemany("INSERT INTO waits SELECT ?,?,?,?,created FROM rounds WHERE id=?",
