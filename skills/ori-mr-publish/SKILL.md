@@ -60,6 +60,11 @@ Submit once. If interrupted after the attempt file was saved, use
 Require PASS from submission or readback before reporting a confirmed
 request. Distinguish a pushed branch from a confirmed request.
 
+Publication leaves autofix selection unchanged. Only if the user explicitly
+requests autofix, run `ori mr autofix enable IID` on the confirmed request
+in the bound project. Report any selection failure separately. Never
+repeat publication to change the selection.
+
 Report the URL, action, final SHA, base, draft state, `ori check` result,
 report path and checked SHA if different. If asked for the published
 text, read it back from the forge and return it verbatim.

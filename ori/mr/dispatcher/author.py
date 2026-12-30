@@ -1,11 +1,13 @@
 """Bind a scheduled author to one immutable stack and its confirmed updates."""
 
 import json
+import sqlite3
 
 from ori.agents.codex import threads
-from ori.common.git import git, git_predicate
+from ori.common.git import CheckBlocked, CheckError, git, git_predicate
 from ori.common.task_tree import require
 from ori.mr import state
+from ori.mr.autofix import require_enabled
 from ori.mr.forge import bind
 from ori.mr.observations import assess_requests, compact
 from ori.mr.threads import conversation
@@ -143,21 +145,36 @@ def record(db, ident, iid, result, sha=None, reason=None):
     require(saved.rowcount, "author result already recorded")
 
 
+def save_prepared(repo, ref, previous, head, target_tip):
+    sha = resolve_commit(repo, head)
+    require(git_predicate(repo, "merge-base", "--is-ancestor", target_tip, sha),
+            "prepared result does not include its assigned target")
+    git(repo, "update-ref", "--no-deref", ref, sha, previous)
+    return sha
+
+
+def remove_prepared(api, project, iid, ref, previous, published_head):
+    require(git_predicate(api.repo, "merge-base", "--is-ancestor", previous, published_head),
+            "prepared commit outside the published history")
+    with state.request_lock(api.scope, iid):
+        require_enabled(project, api.scope, iid)
+        removed = git(api.repo, "update-ref", "--no-deref", "-d", ref, previous, check=False)
+        require(not removed.returncode, "prepared ref changed or could not be removed")
+
+
 def published(api, plan, work):
     ident, pin = work
     with ledger() as db, db:
         require(current(db, plan["local_project"], api.scope, pin["iid"]) == work,
                 "author assignment changed")
         record(db, ident, pin["iid"], "published", plan["head"])
-    # A concurrent replacement belongs to someone else. Never delete it.
+    # The push is confirmed even if selection was revoked during readback.
     if pin["prepared_sha"]:
-        if not git_predicate(api.repo, "merge-base", "--is-ancestor",
-                             pin["prepared_sha"], plan["head"]):
-            return "retained a prepared commit outside the published history"
-        removed = git(api.repo, "update-ref", "--no-deref", "-d", pin["prepared_ref"],
-                      pin["prepared_sha"], check=False)
-        if removed.returncode:
-            return "prepared ref changed or could not be removed"
+        try:
+            remove_prepared(api, plan["local_project"], pin["iid"], pin["prepared_ref"],
+                            pin["prepared_sha"], plan["head"])
+        except (CheckBlocked, CheckError, OSError, sqlite3.Error, ValueError) as exc:
+            return f"retained prepared ref: {exc}"
 
 
 def result(db, args):
@@ -170,7 +187,7 @@ def result(db, args):
         item = api.discussion_snapshot(args.iid)
         with state.reader(project.name) as source:
             snapshot = Author(api, source).inspect_snapshot(args.iid, item)
-    with db:
+    with state.request_lock(api.scope, args.iid), db:
         db.execute("BEGIN IMMEDIATE")
         require(current(db, project.name, api.scope, args.iid) == work, "author assignment changed")
         require(work, "expected a scheduled author")
@@ -179,16 +196,14 @@ def result(db, args):
         require(args.reason.strip(), "explain the member outcome")
         sha = None
         if args.result in ("prepared", "no_changes"):
+            require_enabled(project.name, api.scope, args.iid)
             expected = (pin["target_tip"] if args.result == "prepared"
                         else target(db, ident, pin))
             require(not snapshot["draft"] and snapshot["fix_snapshot"] == pin["fix_snapshot"]
                     and snapshot["target_tip"] == expected, "author request changed")
             if args.head:
-                sha = resolve_commit(api.repo, args.head)
-                require(git_predicate(api.repo, "merge-base", "--is-ancestor", expected, sha),
-                        "prepared result does not include its assigned target")
-                git(api.repo, "update-ref", "--no-deref", pin["prepared_ref"],
-                    sha, pin["prepared_sha"])
+                sha = save_prepared(api.repo, pin["prepared_ref"], pin["prepared_sha"],
+                                    args.head, expected)
         record(db, ident, args.iid, args.result, sha, args.reason)
     return dict(status="PASS", project=project.name, iid=args.iid, result=args.result, sha=sha)
 

@@ -6,12 +6,14 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 from ori.agents import chats as agent_chats
 from ori.common.git import CheckBlocked, CheckError, git, git_predicate
 from ori.mr import chats
 from ori.mr import state as mr_journal
+from ori.mr.autofix import require_enabled
 from ori.mr.dispatcher import author
 from ori.mr.fix import Author
 from ori.mr.forge.bind import open_forge
@@ -187,9 +189,14 @@ def confirm(api, plan, request, iid, action, *, read_only=False, autofix=False):
     row = read_pinned_mr(api, iid, plan)
     if not read_only:
         if row.get("squash"):
-            if autofix and row["draft"]:
-                raise CheckError(f"{row['web_url']}: request returned to draft")
-            api.disable_squash(iid)
+            # Selection can change while GitLab prepares the post-push diff.
+            guard = mr_journal.request_lock(api.scope, iid) if autofix else nullcontext()
+            with guard:
+                if autofix:
+                    if row["draft"]:
+                        raise CheckError(f"{row['web_url']}: request returned to draft")
+                    require_enabled(plan["local_project"], api.scope, iid)
+                api.disable_squash(iid)
             row = read_pinned_mr(api, iid, plan)
         if action == "reused" and "title" in request:
             changes = {key: request[key] for key in ("title", "description") if not matches(key)}

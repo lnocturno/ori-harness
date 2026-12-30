@@ -11,11 +11,13 @@ from ori.common.cli import command
 from ori.common.git import CheckError
 from ori.common.task_tree import require
 from ori.journal import query, store
+from ori.mr.autofix import require_enabled
 from ori.mr.dispatcher import author
 from ori.mr.model import LINEAGE, digest
 from ori.mr.review.messages import signed_finding
 from ori.project import selection
 from ori.project import sources as project_sources
+from ori.snapshot.worktree import resolve_commit
 
 
 def add_commands(actions, print_payload):
@@ -23,6 +25,17 @@ def add_commands(actions, print_payload):
                      mr_stacks.discover)
     stacks.add_argument("--project", help="only this registered project")
     stacks.set_defaults(display=print_payload)
+    prepared = command(actions, "prepared", "Save or retire a manual autofix candidate",
+                       update_prepared)
+    prepared.add_argument("iid", type=int)
+    prepared.add_argument("--fix-snapshot", required=True, help="original discussion pin")
+    prepared.add_argument("--target-tip", required=True, help="original target SHA")
+    prepared.add_argument("--previous", required=True, help="inspected SHA or empty for creation")
+    action = prepared.add_mutually_exclusive_group(required=True)
+    action.add_argument("--head", help="save this provisional commit")
+    action.add_argument("--published", help="remove a candidate included in this confirmed head")
+    selection.arguments(prepared)
+    prepared.set_defaults(display=print_payload)
     for name, description in (
         ("threads", "Inspect open agent findings on your request"),
         ("decline", "Reply to a contested agent finding and leave it open"),
@@ -30,6 +43,8 @@ def add_commands(actions, print_payload):
     ):
         parser = command(actions, name, description, run)
         parser.add_argument("iid", type=int)
+        parser.add_argument("--autofix", action="store_true",
+                            help="require current project and request autofix selection")
         selection.arguments(parser)
         parser.set_defaults(display=print_payload)
         if name != "threads":
@@ -54,6 +69,40 @@ def fix_snapshot(scope, iid, source, owned, discussions):
         for d in discussions if d["id"] in owned
     }
     return digest([scope, iid, [source[k] for k in LINEAGE], source["head"], owned, notes])
+
+
+def prepared_ref(iid, pin, target):
+    return f"refs/ori-harness/autofix/{iid}/{digest([pin, target])}"
+
+
+def update_prepared(args):
+    iid = args.iid
+    require(iid > 0, "expected a positive request number")
+    project, api = mr_forge.open_forge(selection.checkout(args), "review")
+    require(not author.assignment(project.name, api.scope, iid),
+            "scheduled authors must use dispatcher results and publication")
+    ref = prepared_ref(iid, args.fix_snapshot, args.target_tip)
+    if args.previous or args.published is not None:
+        resolve_commit(api.repo, args.previous)
+    if args.head is not None:
+        item = api.discussion_snapshot(iid)
+        with mr_journal.reader(project.name) as db:
+            current = Author(api, db).inspect_snapshot(iid, item)
+        version = current["version"]
+        require(not current["draft"] and current["prepared_ref"] == ref
+                and version["source_repository"] == version["target_repository"],
+                "author request changed")
+        with mr_journal.request_lock(api.scope, iid):
+            require_enabled(project.name, api.scope, iid)
+            author.save_prepared(api.repo, ref, args.previous, args.head, current["target_tip"])
+    else:
+        item, _ = api.read(iid)
+        require(item["state"] == "open" and not item["draft"]
+                and item["source_repository"] == item["target_repository"]
+                and item["author"]["id"] == api.user_id and item["head"] == args.published,
+                "expected the confirmed publication")
+        author.remove_prepared(api, project.name, iid, ref, args.previous, args.published)
+    return dict(status="PASS", project=project.name, iid=iid, prepared_ref=ref, head=args.head)
 
 
 def require_deferral(project, item, tid, identity):
@@ -116,7 +165,7 @@ class Author:
         pin = fix_snapshot(self.scope, iid, item["version"], owned, item["discussions"])
         # A saved local result depends on the direct target as well as the
         # source and conversations. Starting or finishing a review alone is fine.
-        key = digest([pin, item["target_tip"]])
+        ref = prepared_ref(iid, pin, item["target_tip"])
         prior = {}
         if undo:
             thread = next((d for d in item["discussions"] if d["id"] == undo["thread"]), None)
@@ -132,7 +181,7 @@ class Author:
                     draft=item["draft"],
                     account=user, target_tip=item["target_tip"], threads=threads, blocked=blocked,
                     fix_snapshot=pin,
-                    prepared_ref=f"refs/ori-harness/autofix/{iid}/{key}")
+                    prepared_ref=ref)
 
     def review_active(self, iid):
         claim = self.state.current_claim(iid)
@@ -158,6 +207,7 @@ class Author:
                 "publication does not match the pinned author request")
         require(fix_snapshot(self.scope, iid, item, owned, discussions) == expected,
                 "request or discussions changed before publication")
+        require_enabled(plan["local_project"], self.scope, iid)
         send()
 
     def checked(self, iid, tid, expected, body, deferral):
@@ -172,7 +222,7 @@ class Author:
         return item, notes[0]["id"], notes[-1]["id"] if sent else None
 
     @mr_journal.mr_write
-    def respond(self, iid, tid, expected, body, project, finding=None):
+    def respond(self, iid, tid, expected, body, project, finding=None, *, autofix=False):
         require(not self.review_active(iid), "reviewer is active, retry after release")
         # A rechecked deferral can reuse the same explanation after a push.
         # The snapshot and journal evidence must still match the live revision.
@@ -186,6 +236,9 @@ class Author:
                     "author discussions changed before reply")
         if finding is not None:
             require_deferral(project, item, tid, finding)
+        if work or autofix:
+            require(not item["draft"], "autofix requires a ready request")
+            require_enabled(project, self.scope, iid)
         if not reply:
             marked = marked_reply(body, deferral or expected)
             response = self.api.reply(iid, tid, marked)
@@ -199,6 +252,9 @@ class Author:
             fresh, _, last = self.checked(iid, tid, expected, body, deferral)
             require(last == reply, "expected the approved reply at the end of the discussion")
             require_deferral(project, fresh, tid, finding)
+            if work or autofix:
+                require(not fresh["draft"], "autofix requires a ready request")
+                require_enabled(project, self.scope, iid)
             resolved = self.api.resolve(iid, tid)
             require(resolved["id"] == tid and resolved["status"] == "resolved"
                     and mr_threads.owns({tid: root}, resolved, self.api.user_id),
@@ -216,6 +272,8 @@ def run(args):
         require(args.iid > 0, "expected a positive request number")
         project, api = mr_forge.open_forge(selection.checkout(args), "review")
         if args.command == "threads":
+            if args.autofix:
+                require_enabled(project.name, api.scope, args.iid)
             item = api.discussion_snapshot(args.iid)
             with mr_journal.reader(project.name) as db:
                 author = Author(api, db)
@@ -226,7 +284,7 @@ def run(args):
             with mr_journal.writer(project.name) as db:
                 result = Author(api, db).respond(
                     args.iid, args.thread, args.snapshot, body, project.name,
-                    getattr(args, "finding", None),
+                    getattr(args, "finding", None), autofix=args.autofix,
                 )
         return dict(status="PASS", project=project.name, language=project.review_language, **result)
     except (ValueError, KeyError, TypeError) as exc:
