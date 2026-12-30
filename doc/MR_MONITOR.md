@@ -313,19 +313,23 @@ visible requests.
   positive counts are yellow and a dash indicates unavailable data.
   **Threads** reports the discussion check. A successful check can leave
   findings open.
-- **Rounds** shows file review rounds used on this revision, for example
-  `2/6`. The number beside Code, Tests or Kernel counts interruptions of
-  that reviewer. Two interruptions can come from the same round. Threads
-  has a separate counter such as `✗2/3`.
+- **Rounds** shows the shared file rounds used on this revision, for example
+  `2/6`. A discussion follow-up keeps the file checks and rounds visible.
+  At `6/6` the final reports can still be in flight. Status tells you when
+  the review has finished.
 - **Code**, **Tests**, **Kernel** and **Threads** show
   a green ✓ for a complete report, an orange ! for gaps, a blue ↻ for a
   confirmed live reviewer, · for a pending report and — for an unassigned
-  role. A stopped file reviewer shows `✗2` after two interruptions, `↻2`
-  on resume and `✓2` after a successful retry.
-  Narrow tables pack just the symbols in the order shown below the table.
-  Request details retain the counters. Below 100 columns the table omits
+  role. A yellow ✗ marks an interruption and a red ✗ marks exhaustion.
+  Threads shows `✗ 3/3` if an open discussion ran out of attempts, or
+  `↻ 3/3` while other discussions are being checked. Each discussion has
+  its own budget, so there is no shared intermediate count.
+  Narrow tables pack the symbols in the order shown below the table and
+  keep the limit visible. Request details show interruption counts by
+  reviewer. Below 100 columns the table omits
   author and age. Both JSON views expose `review.state`, `review.step`,
-  `review.waiting_for`, `review.file_rounds`, `review.interruptions` and
+  `review.waiting_for`, `review.file_rounds`, `review.thread_limit_reached`,
+  `review.interruptions` and
   the `running` and `waived` flags on each role.
   Only a terminal event from the assigned reviewer can mark that role
   interrupted. An accepted report takes precedence. A check mark records
@@ -736,9 +740,12 @@ or verdicts and no longer blocks completion.
   `file_rounds` advances by one. Retry only Code and Kernel. In round six,
   collect every outstanding report before finishing. Missing reports leave
   partial coverage.
-- Threads gets three attempts independently of the file rounds. Leave
-  unverified discussions open. A new reply can require a fresh check of
-  the affected discussion. Neither Threads nor triage spends a file round.
+- Threads gets three attempts per discussion snapshot. One interrupted batch
+  spends one attempt on each assigned discussion, even with multiple Threads
+  reviewers. On resume, exclude closed and exhausted discussions. A new
+  discussion or a new reply starts with its own full budget. Other discussions
+  keep their counts. Leave unverified discussions open. Neither Threads nor
+  triage spends a file round.
 - A lost coordinator leaves recorded evidence in the journal. The next
   coordinator resumes at `next_action`. A `reconcile` result still requires
   current discussions, authorized writes and decisions on all candidates.
