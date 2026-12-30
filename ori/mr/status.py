@@ -67,11 +67,8 @@ def review_phase(item, enabled, last, queued, work):
         worker = assignment["worker"] or ""
         if not last or not worker.startswith(f"dispatcher-{last['id']}@"):
             return activity.phase("running", since=assignment["started_at"])
-        # A stopped worker may hold its claim until the next round.
-        if result == "interrupted":
-            return activity.phase("waiting", waiting_for="dispatcher", since=last["ended"],
-                                  last_error=last["reason"])
-        return activity.phase("running", since=last["created"], last_error=last["reason"])
+        if result != "interrupted":
+            return activity.phase("running", since=last["created"], last_error=last["reason"])
     elif reason == "syncing":
         since = int(item["checkpoint"].get("reviewed_at", 0)) or None
         return activity.phase("waiting", waiting_for="sync", since=since)
@@ -83,6 +80,10 @@ def review_phase(item, enabled, last, queued, work):
         return activity.phase(checkpoint["completeness"], since=since or None)
     elif not enabled or not item["review_needed"]:
         return activity.phase()
+    # A worker can stop before acquiring a lease or after releasing it.
+    if result == "interrupted" and last["reconciled"] is None and reason != "missing_threads":
+        return activity.phase("waiting", waiting_for="dispatcher", since=last["ended"],
+                              last_error=last["reason"])
     if work and work.deferred:
         return activity.phase("waiting", waiting_for="autofix")
     if result in ("starting", "running"):

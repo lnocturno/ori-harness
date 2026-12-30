@@ -257,10 +257,16 @@ def author_phase(row, waiting, work, latest, parent):
     return phase()
 
 
+def owns_stack(attempt):
+    """An interrupted worker retains its reservation until the dispatcher releases it."""
+    return (attempt["reconciled"] is None and
+            attempt["result"] in ("starting", "running", "interrupted"))
+
+
 def follows_parent(row, active, parent):
     """A parent push in this attempt can change just the child's merge base and revision ID."""
     version = row["version"]
-    return (version and active["result"] == "running" and active["version"] != version["id"]
+    return (version and "lineage" in active and active["version"] != version["id"]
             and parent["result"] == "published" and parent["sha"] == row["target_tip"]
             and active["head"] == version["head"]
             and all(version[k] == active["lineage"][k] for k in LINEAGE))
@@ -270,7 +276,7 @@ def autofix(row, waiting, history, work):
     attempts = history[row["iid"]]
     jobs = current(attempts, row["version"])
     parent = None
-    if attempts and attempts[-1]["parent"] and attempts[-1]["result"] in ("starting", "running"):
+    if attempts and attempts[-1]["parent"] and owns_stack(attempts[-1]):
         active = attempts[-1]
         parent = next((a for a in reversed(history[active["parent"]])
                        if a["id"] == active["id"]), None)
@@ -285,7 +291,7 @@ def autofix(row, waiting, history, work):
     if work:
         # Keep live workers and unpublished commits visible across input changes.
         jobs = [a for a in jobs if a["key"] == work.job.key
-                or a["result"] in ("running", "starting", "prepared")]
+                or owns_stack(a) or a["result"] == "prepared"]
     latest = jobs[-1] if jobs else {}
     status = author_phase(row, waiting, work, latest, parent)
     return dict(status, attempts=len(jobs), result=latest.get("result"),
