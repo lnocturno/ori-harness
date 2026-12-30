@@ -1880,12 +1880,15 @@ class InventoryTest(unittest.TestCase):
         self.assertNotIn("notes.md", body)
         self.assertNotIn("binary", body)
 
-        # A metadata-only amend still owes the original diff for notes.md.
+        # A metadata-only amend still owes both the covered and skipped paths.
         item["version"] = version(21, head="amended")
         token = self.monitor.claim(1, 21)["token"]
 
         def diff(repo, base, head):
-            return [] if base == "b" else [("notes.md", "notes.md")]
+            if (base, head) == ("b", "amended"):
+                return []
+            self.assertIn((base, head), [("a", "b"), ("a", "amended")])
+            return [("replica.c", "replica.c"), ("notes.md", "notes.md")]
 
         with patch("ori.mr.review.passes.changed_files", side_effect=diff), patch(
             "ori.mr.review.passes.subprocess.check_output", return_value=b"same tree"
@@ -1893,23 +1896,48 @@ class InventoryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "outstanding paths"):
                 self.monitor.review_passes(1, token, scope="empty")
             plan = self.monitor.review_passes(1, token, scope="standard")
-        self.assertEqual(plan["paths"], ["notes.md"])
-        self.assertEqual(plan["ready_roles"], ["tests"])
+        self.assertEqual(plan["paths"], ["replica.c", "notes.md"])
+        self.assertEqual(plan["ready_roles"], ["code", "tests"])
+        submit(self.monitor, 1, token, role="code", agent="code", findings=[],
+               coverage={"reviewed": ["replica.c"]})
         submit(self.monitor, 1, token, role="tests", agent="tests", findings=[],
                coverage={"reviewed": [], "skipped": {"notes.md": "binary"}})
         self.monitor.complete(1, 21, token, self.monitor.show(1, token)["threads_at"])
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Файлы | ⚠️ Tests (пропущены файлы) · Раунды 1/6 |", body)
+        self.assertIn("| Файлы | ✅ Code · ⚠️ Tests (пропущены файлы) · Раунды 1/6 |", body)
         self.assertNotIn("notes.md", body)
 
         item["version"] = version(22, head="updated")
         token = self.monitor.claim(1, 22)["token"]
-        with patch("ori.mr.review.passes.changed_files", return_value=[("notes.md", "guide.md")]):
+
+        def renamed(repo, base, head):
+            if head == "amended":
+                return diff(repo, base, head)
+            if base == "amended":
+                return [("notes.md", "guide.md")]
+            return [("replica.c", "replica.c"), ("guide.md", "guide.md")]
+
+        with patch("ori.mr.review.passes.changed_files", side_effect=renamed):
             plan = self.monitor.review_passes(1, token, scope="standard")
-        self.assertEqual(plan["paths"], ["guide.md"])
+        self.assertEqual(plan["paths"], ["replica.c", "guide.md"])
         submit_passes(self.monitor, token)
         done = self.monitor.complete(1, 22, token, self.monitor.show(1, token)["threads_at"])
         self.assertEqual(done["file_coverage"]["unreviewed"], {})
+
+    def test_update_reviews_unchanged_and_dropped_paths_but_excludes_target_only_changes(self):
+        changes = {
+            ("advanced", "new"): [("stable.c", "stable.c")],
+            ("a", "b"): [("gone.c", "gone.c"), ("stable.c", "stable.c")],
+            ("b", "new"): [("gone.c", "gone.c"), ("target.c", "target.c")],
+        }
+
+        def diff(repo, base, head):
+            return changes[base, head]
+
+        with patch("ori.mr.review.passes.changed_files", side_effect=diff):
+            current = version(21, base="advanced", head="new")
+            files = mr_passes.revision_changes(".", current, version(20))
+        self.assertEqual(files, [("stable.c", "stable.c"), ("gone.c", "gone.c")])
 
     def test_draft_and_published_finding_share_the_same_format(self):
         item = self.api.add(1)
