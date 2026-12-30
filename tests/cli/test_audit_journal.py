@@ -106,6 +106,26 @@ class Journal(unittest.TestCase):
     def test_linked_decisions_resume_after_first_import(self):
         self.linked_decisions(True)
 
+    def test_import_requires_every_observation_to_match_the_pinned_audit(self):
+        self.record()
+        self.plan["id"] = "two"
+        self.record()
+        self.pin_decisions()
+        rows = [dict(id=key, assessment="rejected", reason="wrong") for key in self.versions]
+        with self.assertRaisesRegex(CheckError, "restore the original project journal"):
+            self.reassessment(rows)
+        self.assertEqual(len(query.select([], project="app", assessment="pending")), 2)
+
+    def test_import_checks_the_checkpoint_within_the_same_assignment(self):
+        self.data *= 2
+        self.record()
+        self.pin_decisions()
+        self.versions["O-2"]["checkpoint"] = self.versions["O-1"]["checkpoint"]
+        rows = [dict(id=key, assessment="rejected", reason="wrong") for key in self.versions]
+        with self.assertRaisesRegex(CheckError, "restore the original project journal"):
+            self.reassessment(rows)
+        self.assertEqual(len(query.select([], project="app", assessment="pending")), 2)
+
     def reverse_link(self, *, reverse=False, changed=False):
         self.data.append(dict(self.item, title="Another trace"))
         self.record()

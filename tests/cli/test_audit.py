@@ -344,6 +344,8 @@ class Audit(InvestigationFixture):
         rows = self.journal(work, "show")["items"]
         self.assertEqual([x["id"] for x in rows], ["O-2", "O-3", "O-4"])
         self.assertNotIn("model", rows[0])
+        self.assertNotIn("assignment", rows[0])
+        self.assertNotIn("checkpoint", rows[0])
         self.assertNotIn("notes", rows[0])
         self.journal(work, "close", "O-2", "--reason", "no", ok=False)
         self.journal(work, "add", TEST, "--title", "no", text="no", ok=False)
@@ -397,7 +399,9 @@ class Audit(InvestigationFixture):
         with patch.object(records, "record", side_effect=OSError("interrupted")):
             with self.assertRaises(OSError):
                 self.submit(first, self.decisions(first, "confirmed", "confirmed"))
-        self.assertEqual(self.call("status", first["id"], kind="triage")["status"], "pending")
+        status = self.call("status", first["id"], kind="triage")
+        self.assertEqual(status["status"], "pending")
+        self.assertEqual(status["error"], "resume to journal the saved decisions")
         with patch.object(execution, "invoke", side_effect=AssertionError):
             done = self.call("resume", first["id"], kind="triage")
             self.assertEqual(done["skipped"], 1)
@@ -419,6 +423,156 @@ class Audit(InvestigationFixture):
         self.submit(again, self.decisions(again, "rejected"))
         self.assertEqual(self.close(editor, "F-2")["findings"][0]["action"], "finding-changed")
         self.assertEqual(self.findings("--closed"), [])
+
+    def test_triage_cannot_replay_decisions_on_reused_observation_numbers(self):
+        run = self.seed(TEST)
+        job = self.triage("--run", run["id"])
+        self.submit(job, self.decisions(job, "confirmed"))
+        database.path("app").unlink()
+        with self.assertRaisesRegex(CheckError, "restore the original project journal"):
+            self.call("resume", job["id"], kind="triage")
+        self.assertFalse(database.path("app").exists())
+        other = self.seed(SECOND)
+        status = self.call("status", job["id"], kind="triage")
+        self.assertIn("restore the original project journal", status["error"])
+        with self.assertRaisesRegex(CheckError, "restore the original project journal"):
+            self.call("resume", job["id"], kind="triage")
+        row, = self.discoveries("O-1")
+        self.assertEqual(row["run"], other["id"])
+        self.assertEqual(row["assessments"], [])
+
+    def test_triage_rejects_reordered_observations_from_the_same_audit(self):
+        run = self.call("run", *TASK, *DEFER, "--executor", "native,native")
+        for slot, path in (("A-2", SECOND), ("A-1", TEST)):
+            record_findings(Path(run["passes"][slot]["task"]["workspace"]), issue(path))
+            self.submit(run, "Done", name=slot)
+        self.assertEqual([r["path"] for r in self.discoveries()], [SECOND, TEST])
+        job = self.triage("--run", run["id"])
+        self.submit(job, self.decisions(job, "confirmed", "rejected"))
+
+        database.path("app").unlink()
+        self.call("resume", run["id"])
+        self.assertEqual([r["path"] for r in self.discoveries()], [TEST, SECOND])
+        status = self.call("status", job["id"], kind="triage")
+        self.assertIn("restore the original project journal", status["error"])
+        with self.assertRaisesRegex(CheckError, "restore the original project journal"):
+            self.call("resume", job["id"], kind="triage")
+        self.assertEqual([r["assessments"] for r in self.discoveries()], [[], []])
+
+    def test_reassessment_replays_after_restoring_the_original_decision(self):
+        run = self.seed(TEST)
+        first = self.triage("--run", run["id"])
+        self.submit(first, self.decisions(first, "rejected"))
+        again = self.triage("--reassess", "O-1")
+        self.submit(again, self.decisions(again, "confirmed"))
+
+        database.path("app").unlink()
+        self.call("resume", run["id"])
+        self.call("resume", first["id"], kind="triage")
+        done = self.call("resume", again["id"], kind="triage")
+        self.assertEqual(done["skipped"], 0)
+        observation, = self.discoveries()
+        self.assertEqual([a["verdict"] for a in observation["assessments"]],
+                         ["rejected", "confirmed"])
+        self.assertEqual(len(self.findings()), 1)
+
+    def lower_priority(self, observation):
+        again = self.triage("--reassess", observation)
+        self.journal(self.assessor_workspace(again), "assess", observation, "confirmed",
+                     "--priority", "low", "--reason", "Rare")
+        self.submit(again, "Done")
+        self.assertEqual(self.findings("F-1")[0]["priority"], "low")
+        return again["id"]
+
+    def replay_linked_priority(self, *, manual=False, reopen=False):
+        run = self.call("run", *TASK, *NATIVE, *DEFER)
+        self.audit_reply(run, [issue(TEST), issue(TEST), issue(SECOND)])
+        first = self.triage("O-1", "O-2")
+        self.submit(first, self.decisions(first, "confirmed", "confirmed"))
+        if manual:
+            self.entry("assess", "O-2", "confirmed", "--priority", "normal", "--reason", "Valid")
+        again = self.lower_priority("O-1")
+
+        database.path("app").unlink()
+        self.call("resume", run["id"])
+        # Shift assessment IDs without adding a finding event.
+        self.entry("assess", "O-3", "rejected", "--reason", "Unrelated")
+        self.call("resume", first["id"], kind="triage")
+        if manual:
+            self.entry("assess", "O-2", "confirmed", "--priority", "high", "--reason", "Valid")
+        if reopen:
+            self.entry("close", "F-1", "--reason", "Fixed")
+            self.entry("reopen", "F-1")
+        return self.call("resume", again, kind="triage")
+
+    def test_reassessment_preserves_a_manual_priority_before_a_replayed_link(self):
+        run = self.call("run", *TASK, *NATIVE, *DEFER)
+        self.audit_reply(run, [issue(TEST), issue(TEST), issue(TEST)])
+        first = self.triage("O-1", "O-2")
+        self.submit(first, self.decisions(first, "confirmed", "confirmed"))
+        link = self.triage("O-3")
+        self.submit(link, self.decisions(link, "confirmed"))
+        again = self.lower_priority("O-1")
+
+        for priority, reason in (("high", "Frequent"), ("normal", "Reaffirm after review")):
+            with self.subTest(priority=priority):
+                database.path("app").unlink()
+                self.call("resume", run["id"])
+                self.call("resume", first["id"], kind="triage")
+                self.entry("assess", "O-2", "confirmed", "--priority", priority, "--reason", reason)
+                linked = self.call("resume", link["id"], kind="triage")
+                self.assertEqual(linked["skipped"], 0)
+                done = self.call("resume", again, kind="triage")
+                self.assertEqual(done["skipped"], 1)
+                self.assertEqual(self.findings("F-1")[0]["priority"], priority)
+
+    def test_reassessment_follows_the_origin_when_findings_are_renumbered(self):
+        run = self.call("run", *TASK, *NATIVE, *DEFER)
+        self.audit_reply(run, [issue(TEST), issue(TEST), issue(SECOND)])
+        confirmations = {}
+        for key in ("O-1", "O-3", "O-2"):
+            job = self.triage(key)
+            self.submit(job, self.decisions(job, "confirmed"))
+            confirmations[key] = job["id"]
+        again = self.lower_priority("O-2")
+
+        database.path("app").unlink()
+        self.call("resume", run["id"])
+        for key in ("O-3", "O-1", "O-2"):
+            self.call("resume", confirmations[key], kind="triage")
+        done = self.call("resume", again, kind="triage")
+        self.assertEqual(done["skipped"], 0)
+        self.assertEqual(self.findings("F-2")[0]["priority"], "low")
+        self.assertEqual(self.findings("F-1")[0]["priority"], "normal")
+
+    def test_reassessment_protects_manual_priority_at_a_reused_event_number(self):
+        self.assertEqual(self.replay_linked_priority(manual=True)["skipped"], 1)
+        self.assertEqual(self.findings("F-1")[0]["priority"], "high")
+
+    def test_reassessment_skips_a_reopened_finding_with_the_original_priority(self):
+        self.assertEqual(self.replay_linked_priority(reopen=True)["skipped"], 1)
+        self.assertEqual(self.findings("F-1")[0]["priority"], "normal")
+
+    def test_reassessment_recognizes_the_same_linked_decision_after_reimport(self):
+        self.assertEqual(self.replay_linked_priority()["skipped"], 0)
+        self.assertEqual(self.findings("F-1")[0]["priority"], "low")
+
+    def test_reassessment_skips_a_reused_verdict_id_after_journal_recovery(self):
+        run = self.seed(TEST)
+        self.entry("assess", "O-1", "pending", "--reason", "missing trace")
+        job = self.triage("--reassess", "O-1")
+        self.submit(job, self.decisions(job, "confirmed"))
+        self.assertEqual(len(self.findings()), 1)
+
+        database.path("app").unlink()
+        self.call("resume", run["id"])
+        self.entry("assess", "O-1", "rejected", "--reason", "trace disproves it")
+        done = self.call("resume", job["id"], kind="triage")
+        self.assertEqual(done["skipped"], 1)
+        observation, = self.discoveries()
+        decision, = observation["assessments"]
+        self.assertEqual((decision["id"], decision["verdict"]), (1, "rejected"))
+        self.assertEqual(self.findings(), [])
 
     def test_triage_requires_decisions_and_preserves_partial_work(self):
         run = self.seed(TEST, SECOND)
