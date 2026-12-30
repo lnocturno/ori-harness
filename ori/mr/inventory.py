@@ -15,6 +15,7 @@ from ori.mr.forge import bind
 from ori.mr.model import InventoryForge, digest
 from ori.mr.observations import compact
 from ori.project import registry as project_registry
+from ori.project.inventory import Target
 from ori.storage import paths
 
 ERRORS = (CheckBlocked, CheckError, OSError, ValueError, KeyError, TypeError, sqlite3.Error,
@@ -216,10 +217,8 @@ def collect(entries, *, refresh=False, queue=False, sync_monitored=False,
     """Read projects concurrently and return in registry order. Keep errors project-local."""
     def read(name, entry):
         root = entry.checkout()
-        project = bind.projects.select(root)
-        if project.name != name:
-            raise ValueError(f"{root} is bound to {project.name!r}, expected {name!r}")
-        if "review" not in project.capabilities:
+        project = Target(name, entry).project(root)
+        if project is None or "review" not in project.capabilities:
             if required or queue:
                 raise CheckError(f"{name} does not support review")
             return None
