@@ -34,13 +34,25 @@ def compact(job):
 
 def overview(directory, include_completed):
     jobs = []
-    for path in directory.glob("*/job.json"):
-        if not re.fullmatch("[a-f0-9]{12}", path.parent.name):
+    try:
+        folders = list(directory.iterdir())
+    except FileNotFoundError:
+        return []
+    for folder in folders:
+        if not re.fullmatch("[a-f0-9]{12}", folder.name):
             continue
         try:
-            job = tasks.report(tasks.saved_job(path), include_answer=False)
+            if not storage.directory(folder):
+                continue
+            job = tasks.report(tasks.saved_job(folder / "job.json"), include_answer=False)
+            if job.get("id") != folder.name:
+                raise ValueError("job ID does not match its directory")
             if job["status"] == "completed" and not include_completed:
                 continue
+            if "updated" in job and not isinstance(job["updated"], str):
+                raise ValueError("invalid job timestamp")
+            if job.get("repository") is not None and not isinstance(job["repository"], str):
+                raise ValueError("invalid job repository")
             keys = (
                 "id",
                 "status",
@@ -63,9 +75,14 @@ def overview(directory, include_completed):
                 model=settings["model"],
                 effort=settings["effort"],
             )
+            # Even finite attempt times can overflow when totaled. Keep the index valid JSON.
+            json.dumps(item, allow_nan=False)
             jobs.append(item)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            jobs.append(dict(id=path.parent.name, status="unreadable"))
+        except FileNotFoundError:
+            # A new workspace can exist before its first receipt.
+            continue
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            jobs.append(dict(id=folder.name, status="unreadable"))
     return sorted(jobs, key=lambda item: item.get("updated", ""), reverse=True)
 
 
