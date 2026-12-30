@@ -176,8 +176,7 @@ def progress(item, state, review, attempts):
         passes = with_rechecks(passes, plan.get("rechecked", {}))
     if review["state"] in ("running", "pending") and not review["step"]:
         review["step"] = review_step(review["action"], plan)
-    if (item.get("missing_agent_threads") and not item.get("threads_syncing")
-            and review["state"] in ("waiting", "pending")):
+    if item.get("missing_agent_threads") and review["state"] in ("waiting", "pending"):
         review["error_detail"] = missing_reason(item["missing_agent_threads"])
     interruptions = passes.get("interruptions", {})
     review["interruptions"] = interruptions
