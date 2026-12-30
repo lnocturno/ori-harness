@@ -196,10 +196,7 @@ def select(ordered, busy, active, limits):
     selected = []
     for ident, task in ordered:
         members = task.identities()
-        conflict = not members.isdisjoint(occupied)
-        if task.kind == "autofix":
-            occupied.update(members)
-        if conflict or counts[task.kind] >= limits[task.kind]:
+        if not members.isdisjoint(occupied) or counts[task.kind] >= limits[task.kind]:
             continue
         if len(active) + len(selected) >= limits["total"]:
             break
