@@ -1,5 +1,6 @@
 """Offline audit workflows in disposable clones with no model or app checks."""
 
+import fcntl
 import io
 import json
 import os
@@ -2926,6 +2927,19 @@ print(json.dumps(dict(type="session.resume_hint",session_id="session_123")))
             self.assertNotIn("triage", job)
             self.assertEqual(self.call("resume", job["id"]), job)
             invoke.assert_called_once()
+
+    def test_submit_can_take_the_writer_lock_while_a_child_keeps_the_reader_fd(self):
+        job = self.call("run", *TASK, *NATIVE, *DEFER)
+        flock = fcntl.flock
+
+        def inherit(stream, mode):
+            flock(stream, mode)
+            if mode & fcntl.LOCK_SH:
+                # Model a concurrent fork between the receipt check and the write.
+                self.addCleanup(os.close, os.dup(stream.fileno()))
+
+        with patch.object(fcntl, "flock", side_effect=inherit):
+            self.assertEqual(self.submit(job, "Done")["status"], "completed")
 
     def test_concurrent_finishes_issue_one_assessor_and_accept_identical_replays(self):
         job = self.call("run", *TASK, "--executor", "native,native")
