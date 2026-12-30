@@ -1034,6 +1034,7 @@ class PartialReview(unittest.TestCase):
             step = self.review.interrupt(1, self.token, self.files["code"].stem)
             self.assertEqual(step["pending_roles"], ["code"])
             self.assertEqual(step["interruptions"], {"code": count})
+            self.assertEqual(step["file_rounds"], count)
             self.assertFalse(step["waived_roles"])
             self.review.release(1, self.token)
             self.assertEqual(self.start()["ready_roles"], ["code"])
@@ -1064,11 +1065,55 @@ class PartialReview(unittest.TestCase):
         self.assertCountEqual(step["waived_roles"], first)
         self.assertEqual(step["next_action"], "reconcile")
         self.assertEqual(step["ready_roles"], [])
+        self.assertEqual(step["file_rounds"], 6)
         self.assertEqual(step["interruptions"], dict.fromkeys(first, 6))
         self.assertEqual(self.complete()["outcome"], "partial")
         body = self.item["discussions"][-1]["notes"][0]["body"]
         self.assertIn("❌ Code · ❌ Tests · ❌ Kernel · Раунды 6/6", body)
         self.assertIn("Лимит попыток исчерпан", body)
+
+    def test_sixth_round_waits_for_each_outstanding_file_report(self):
+        self.repeat(with_threads=False, scope="kernel")
+        self.exhaust("code", "tests", "kernel", limit=5)
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["file_rounds"], 5)
+        self.issue()
+        self.record("tests")
+        snap = self.review.show(1, self.token)
+        self.assertEqual(snap["file_rounds"], 6)
+        self.assertEqual(snap["waived_roles"], [])
+        self.assertEqual(snap["next_action"], "wait")
+        step = self.review.interrupt(1, self.token, self.files["kernel"].stem)
+        self.assertEqual(step["waived_roles"], ["kernel"])
+        self.assertEqual(step["pending_roles"], ["code"])
+        self.assertEqual(step["next_action"], "wait")
+        with self.assertRaisesRegex(ValueError, "missing reviewer results: code"):
+            self.complete()
+        self.record("code")
+        self.assertEqual(self.complete()["outcome"], "partial")
+        saved = self.review.state.checkpoint(1)["passes"]
+        self.assertEqual(saved["file_rounds"], 6)
+        self.assertEqual(set(saved["results"]), {"code", "tests"})
+
+    def test_parallel_interruptions_and_dispatcher_release_count_once_per_round(self):
+        self.repeat(with_threads=False, scope="kernel")
+        self.record("tests")
+        for attempt in (1, 2):
+            self.review.interrupt(1, self.token, self.files["kernel"].stem)
+            self.review.release(1, self.token, ended_roles=["code", "kernel"])
+            step = self.start()
+            self.assertEqual(step["file_rounds"], attempt)
+            self.assertEqual(step["interruptions"], {"code": attempt, "kernel": attempt})
+            self.assertEqual(step["ready_roles"], ["code", "kernel"])
+            self.issue()
+        self.record("code")
+        self.review.interrupt(1, self.token, self.files["kernel"].stem)
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["ready_roles"], ["kernel"])
+        self.issue()
+        self.record("kernel")
+        self.assertEqual(self.complete()["outcome"], "clean")
+        self.assertEqual(self.review.state.checkpoint(1)["passes"]["file_rounds"], 4)
 
     def verify_new_revision(self):
         self.assertFalse(self.review.start(1)["claimed"])
@@ -1076,6 +1121,7 @@ class PartialReview(unittest.TestCase):
         self.start()
         step = self.review.review_passes(1, self.token, scope="standard")
         self.assertEqual(step["interruptions"], {})
+        self.assertEqual(step["file_rounds"], 0)
         self.assertEqual(step["ready_roles"], ["code", "tests"])
         self.assertEqual(step["assigned_paths"], dict(code=["a.c"], tests=[]))
 
@@ -1164,6 +1210,7 @@ class PartialReview(unittest.TestCase):
             for _ in range(2):
                 step = self.review.interrupt(1, self.token, self.files["threads"].stem)
                 self.assertEqual(step["interruptions"], {"threads": attempt})
+                self.assertEqual(step["file_rounds"], 1)
             if attempt < 3:
                 self.assertEqual(step["next_action"], "stop")
                 with self.assertRaisesRegex(ValueError, "missing reviewer results: threads"):
@@ -1295,10 +1342,13 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(start["ready_roles"], ["threads"])
         self.issue()
         step = self.exhaust("threads", limit=3)
+        self.assertEqual(step["file_rounds"], 0)
         self.assertEqual(step["next_action"], "reconcile")
         self.assertEqual(self.complete()["outcome"], "partial")
         self.assertFalse(self.review.start(1)["claimed"])
-        self.assertIn("code", self.review.state.checkpoint(1)["passes"]["results"])
+        saved = self.review.state.checkpoint(1)["passes"]
+        self.assertIn("code", saved["results"])
+        self.assertEqual(saved["file_rounds"], 1)
         thread["notes"].append(note(301, 2, body="Does this explain the guard?"))
         self.assertEqual(self.start()["interruptions"], {})
         self.issue()
@@ -1340,6 +1390,7 @@ class PartialReview(unittest.TestCase):
         snap = self.start()
         self.assertEqual(snap["ready_roles"], ["kernel", "threads"])
         self.assertEqual(snap["interruptions"], {"kernel": 1, "threads": 1})
+        self.assertEqual(snap["file_rounds"], 1)
         self.issue()
         self.record("kernel")
         self.record_threads()
@@ -1348,6 +1399,7 @@ class PartialReview(unittest.TestCase):
         self.start()
         update = self.review.review_passes(1, self.token, scope="kernel")
         self.assertEqual(update["interruptions"], {})
+        self.assertEqual(update["file_rounds"], 0)
         self.assertEqual(update["ready_roles"], ["code", "tests", "kernel", "threads"])
 
     def test_push_does_not_inherit_coverage_from_a_numbered_reviewer(self):
