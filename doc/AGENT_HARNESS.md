@@ -116,6 +116,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [Journal reports](../ori/journal/stats.py) | [Local status and statistics](JOURNAL.md#status-and-statistics) summarize current observations, unique causes and measured attempts. [Dispatcher activity](../ori/mr/activity.py) supplies separate worker totals. |
 | [ori/mr/chats.py](../ori/mr/chats.py) | Record one local development chat per account and request after confirmed publication. |
 | [ori/mr/fix.py](../ori/mr/fix.py) | Inspect agent threads and guard author replies, deferrals and pushes. [ori-mr-fix](../skills/ori-mr-fix/SKILL.md) owns investigation, planning and application for one request. |
+| [ori/mr/autofix.py](../ori/mr/autofix.py) | Change local per-request selection and check it before author writes. |
 | [ori/mr/stacks.py](../ori/mr/stacks.py) | Select stacks and editable branches for [ori-mr-autofix](../skills/ori-mr-autofix/SKILL.md), which delegates each stack to one executor for author decisions and parent-first publication. |
 | [ori/mr/cli.py](../ori/mr/cli.py) | Registers the `ori mr` command tree, dispatches reviews and selects the queue view. The [monitor guide](MR_MONITOR.md) explains the commands and journal. |
 | [ori/mr/inventory.py](../ori/mr/inventory.py) | Refresh compact forge observations, bound concurrency and share the disposable SQLite inventory between processes. |

@@ -193,8 +193,9 @@ autofix = false
   `"all"` to include your own requests. These projects participate in
   `next --all` and `ori mr review status`. Explicit CLI flags can include
   your own requests and the backlog for one walk.
-- `autofix = true` independently enables scheduled author work on a
-  publishable project. The default is `false`. Manual commands remain
+- `autofix = true` permits [per-request selection](AGENT_WORKFLOW.md#fix-stacks-autonomously)
+  for scheduled and manual autofix passes. The default is `false`, which
+  pauses all selected requests. Interactive fixes and publication remain
   available. Configure [dispatcher permissions](MR_DISPATCHER.md#desktop-setup)
   separately.
 - The [first poll](MR_MONITOR.md#queue-selection) establishes a baseline.

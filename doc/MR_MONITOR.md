@@ -78,7 +78,7 @@ On terminals at least 120 columns wide, Chat adds the current display
 name when there is room for at least 30 columns of Title and 12 of Chat.
 Long names end in an ellipsis. Narrow terminals and requests with an
 unavailable name keep the clickable arrow. Narrow tables may omit Chat and
-Autofix when both are empty. If fewer than eight cells remain for a
+Autofix when there are no links, selections or author activity. If fewer than eight cells remain for a
 title, the review fields move below it.
 
 The first confirmed [publication](AGENT_WORKFLOW.md#open-a-merge-request-or-pull-request)
@@ -157,10 +157,13 @@ and native forge references.
   journal receipt or agent signature counts as an agent finding. A reply
   leaves the category unchanged. A signature alone grants no permission
   to edit or resolve a thread.
-- **Autofix** links to the worker without changing the state symbol.
+- **Autofix** shows `Off` by default, `On` for idle selected requests and
+  `Paused` when the project switch suspends a selection. Activity replaces
+  `On` and links to the worker. JSON exposes the saved `autofix.selected`
+  and effective `autofix.enabled` separately from `autofix.state`.
   `✓ Published` confirms a push. `! Prepared` identifies unpublished work.
-  An interruption with no automatic continuation shows `✗ Error`. A dash
-  means no current work. Details retain the reason for a no-change result.
+  An interruption with no automatic continuation shows `✗ Error`.
+  Details retain the reason for a no-change result.
   JSON keeps `autofix.chat_url` separate from the development `chat_url`.
 - Both columns show `◷ Pending` before launch, including retries, and
   `↻ Running` from launch through completion. Dependency waits show the
