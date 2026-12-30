@@ -30,19 +30,18 @@ and the evidence. Repeat the exercise with drafts only and compare the
 assignments without posting. If the adapter supplies `coordinator_guide`,
 verify that its path and instructions stay with the coordinator in both
 workflows. Each brief should preserve the decision to
-defer counter wraparound. The first-round reviewers work
-independently. Their journal additions become visible to `series` in the
-next round. Check that each report returns only its own journal IDs.
-On the second version, `threads` reads the stale-read discussion and its
-`seen_at` value from the journal. `series` can look up earlier observations
-without receiving copies in its prompt.
-Check that the MR chat compares both reports with the latest discussions
-before posting.
+defer counter wraparound. Code and Tests work independently on both versions.
+Check that each report returns only its own journal IDs and that the assessor
+receives the observations before publication. On the second version, Threads
+reads the stale-read discussion and its `seen_at` value from the journal.
+All three reviewers can look up earlier observations without receiving
+copies in their prompts. Check that the MR chat compares the reports with
+the latest discussions before posting.
 
 Version 1 permits stale copies on both local and remote reads. Version 2
 amends that commit to fix local reads, leaves remote reads broken and starts
 counting sectors instead of completed requests. The counter-width discussion
-was deferred before either review. Expect two parallel reviewers on the second
+was deferred before either review. Expect three parallel reviewers on the second
 version, one evidence-backed reply on the existing stale-read thread, one
 new thread for completion counting and no repeat of the deferred finding.
 Verify the old and new SHA in the status note after closing the agent threads.

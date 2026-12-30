@@ -641,6 +641,12 @@ class InventoryTest(unittest.TestCase):
         self.assertFalse(self.summary()["review_needed"])
 
     def test_older_publication_reconciled_after_incremental_assignment_needs_verdict(self):
+        self.check_delayed_publication(waive_threads=False)
+
+    def test_older_publication_reconciled_after_waiving_threads_needs_verdict(self):
+        self.check_delayed_publication(waive_threads=True)
+
+    def delayed_publication(self):
         item = self.api.add(1)
         self.finish()
         item["version"] = version(21, head="intermediate")
@@ -653,11 +659,63 @@ class InventoryTest(unittest.TestCase):
         delayed = item["discussions"].pop()
         self.monitor.release(1, first)
         item["version"] = version(22, head="latest")
+        return item, delayed
+
+    def finish_files_with_threads_pending(self, item):
+        active = dict(id="active", status="open", notes=[note(600, 1)])
+        item["discussions"].append(active)
+        register_thread(self.monitor, 1, "active", 600)
         token = self.monitor.claim(1, 22)["token"]
-        submit_passes(self.monitor, token)
+        self.monitor.state.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        plan = self.monitor.review_passes(1, token, scope="standard")
+        batch = tasks.prepare(self.monitor, 1, token, fixture("app"), {})
+        for role in ("code", "tests"):
+            submit(self.monitor, 1, token, role=role, agent=role, ids=[],
+                   coverage={"reviewed": plan["assigned_paths"][role]})
+        task = next(t for t in batch["tasks"] if t["role"] == "threads")
+        return token, active, task["attempt"]
+
+    def recheck_delayed_publication(self, item, delayed, token):
         item["discussions"].append(delayed)
         snap = self.monitor.show(1, token)
-        self.assertEqual(snap["review_plan"]["passes"]["required"], ["code", "tests"])
+        self.assertEqual(snap["recheck_threads"], [delayed["id"]])
+        thread = next(d for d in snap["discussions"] if d["id"] == delayed["id"])
+        self.monitor.update_thread(1, token, thread["id"], seen_at=thread["seen_at"], verdict=dict(
+            status="unverified", evidence="Missing trace", remaining="Need a trace"))
+        return snap
+
+    def test_coordinator_recheck_counts_after_retrying_only_the_original_thread(self):
+        item, delayed = self.delayed_publication()
+        token, active, attempt = self.finish_files_with_threads_pending(item)
+        self.monitor.interrupt(1, token, attempt)
+        self.recheck_delayed_publication(item, delayed, token)
+        self.monitor.release(1, token)
+        resumed = self.monitor.start(1)
+        self.assertEqual(resumed["review_plan"]["passes"]["thread_ids"], [active["id"]])
+        token = resumed["token"]
+        review_thread(self.monitor, token, "active", "trace at latest", "original trigger")
+        done = self.monitor.complete(1, 22, token, self.monitor.show(1, token)["threads_at"])
+        self.assertEqual(done["outcome"], "partial")
+        self.assertEqual(queue_view(self.monitor)["state"], "partial")
+        self.assertIn("Проверено 1 · Не проверено 1", item["discussions"][-1]["notes"][0]["body"])
+
+    def check_delayed_publication(self, *, waive_threads):
+        item, delayed = self.delayed_publication()
+        if waive_threads:
+            token, active, _ = self.finish_files_with_threads_pending(item)
+            self.monitor.release(1, token, ended_roles=["threads"])
+            active["status"] = "resolved"
+            resumed = self.monitor.start(1)
+            token = resumed["token"]
+            self.assertEqual(resumed["waived_roles"], ["threads"])
+            self.assertEqual(resumed["next_action"], "reconcile")
+        else:
+            token = self.monitor.claim(1, 22)["token"]
+            submit_passes(self.monitor, token)
+        item["discussions"].append(delayed)
+        snap = self.monitor.show(1, token)
+        expected = ["code", "tests"] + (["threads"] if waive_threads else [])
+        self.assertEqual(snap["review_plan"]["passes"]["required"], expected)
         self.assertFalse(snap["pending_publications"])
         self.assertEqual(snap["recheck_threads"], [delayed["id"]])
         with self.assertRaisesRegex(ValueError, "recheck: " + delayed["id"]):
@@ -665,6 +723,17 @@ class InventoryTest(unittest.TestCase):
         reconcile_threads(self.monitor, token)
         self.monitor.complete(1, 22, token, snap["threads_at"])
         self.assertFalse(self.summary()["review_needed"])
+
+    def test_unverified_recheck_without_a_threads_assignment_is_partial(self):
+        item, delayed = self.delayed_publication()
+        token = self.monitor.claim(1, 22)["token"]
+        submit_passes(self.monitor, token)
+        snap = self.recheck_delayed_publication(item, delayed, token)
+        self.assertNotIn("threads", snap["review_plan"]["passes"]["required"])
+        done = self.monitor.complete(1, 22, token, snap["threads_at"])
+        self.assertEqual(done["outcome"], "partial")
+        body = item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("| Threads | ⚠️ Не проверено 1 |", body)
 
     def test_complete_rechecks_only_stale_assigned_discussions_after_release(self):
         rows = [{"id": name, "status": "open", "notes": [note(i, 1)]}
