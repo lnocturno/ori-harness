@@ -8,7 +8,7 @@ from contextlib import closing, nullcontext
 from unittest.mock import patch
 
 from ori.common.git import CheckError
-from ori.investigation import records
+from ori.investigation import records, triage
 from ori.journal import database, query, repair, store
 
 
@@ -73,16 +73,15 @@ class Journal(unittest.TestCase):
         self.assertEqual([e["action"] for e in issue["history"]], ["create", "link"])
 
     def reassessment(self, rows, partial=False):
-        plan = dict(self.plan, kind="triage", id="reassess", group=1,
-                    versions=self.versions, finding_versions=self.finding_versions)
+        plan = dict(self.plan, kind="triage", id="reassess", group=1, origin=self.plan["id"],
+                    versions=self.versions)
         attempt = records.assignment(plan, "A-1", 1).id + ("-partial" if partial else "")
         rows = [dict(row, attempt=attempt) for row in rows]
         self.receipt(plan, "A-1", rows, partial=partial)
 
     def pin_decisions(self):
-        rows = query.select([], project="app", assessment="all")
-        self.versions = {r["id"]: r["version"] for r in rows}
-        self.finding_versions = {r["id"]: r["finding_version"] for r in rows if "finding" in r}
+        rows = triage.candidates([], "app", None, reassess=True)
+        self.versions = triage.versions(rows)
 
     def linked_decisions(self, pause):
         self.data *= 2
@@ -172,17 +171,17 @@ class Journal(unittest.TestCase):
                     )
 
     def test_project_owns_findings_through_triage_and_reopen(self):
-        self.record()
-        self.plan.update(id="two")
-        self.record()
-        plan = dict(self.plan, id="three", kind="triage", finding_versions={},
-                    versions={"O-1": 0, "O-2": 0}, group=1)
-        data = [dict(id=k, assessment="confirmed", priority="normal", reason="verified",
-                     attempt=records.assignment(plan, "A-1", 1).id)
-                for k in plan["versions"]]
-        self.receipt(plan, "A-1", data)
-        counts = records.assessed(plan, False)
-        self.assertEqual(counts["priorities"], dict(high=0, normal=2, low=0))
+        for origin, key in (("one", "O-1"), ("two", "O-2")):
+            self.plan.update(id=origin)
+            self.record()
+            rows = triage.candidates([], "app", origin)
+            plan = dict(self.plan, id=f"triage-{origin}", origin=origin, kind="triage",
+                        versions=triage.versions(rows), group=1)
+            data = [dict(id=key, assessment="confirmed", priority="normal", reason="verified",
+                         attempt=records.assignment(plan, "A-1", 1).id)]
+            self.receipt(plan, "A-1", data)
+            counts = records.assessed(plan, False)
+            self.assertEqual(counts["priorities"], dict(high=0, normal=1, low=0))
         item, = query.select([], project="app", run="two")
         self.assertEqual(item["id"], "F-1")
         self.assertEqual(self.repair(self.repair_versions()), {"F-1": "close"})

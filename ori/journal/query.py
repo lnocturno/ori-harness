@@ -1,5 +1,6 @@
 """Read one project snapshot at a time, expanding evidence only for visible items."""
 
+import hashlib
 import json
 import textwrap
 
@@ -193,7 +194,38 @@ def reviews(db, observations):
         yield number, entry
 
 
-def expand(db, items, observations):
+def decision_version(row):
+    """Pin an immutable decision without copying its evidence into the triage plan."""
+    if row is None:
+        return None
+    decision = dict(row)
+    if decision["assignment"]:
+        # Assignment and observation identify a saved decision across journal imports.
+        del decision["id"], decision["created"]
+    return hashlib.sha256(json.dumps(decision, sort_keys=True).encode()).hexdigest()
+
+
+def finding_event(db, observation, *, exclude=None):
+    """Pin the last event and the priority setter, ignoring this import's own writes."""
+    events = db.execute(
+        """SELECT h.id, h.action, h.actor, h.reason, h.created, h.assignment,
+                  o.assignment AS origin_assignment, o.checkpoint AS origin_checkpoint,
+                  CASE WHEN o.assignment IS NULL THEN o.created END AS origin_created,
+                  a.observation, a.verdict, a.priority, a.duplicate_of, a.attribution, a.evidence
+           FROM links l JOIN finding_history h ON h.finding=l.finding
+           JOIN findings f ON f.id=l.finding JOIN observations o ON o.id=f.origin
+           LEFT JOIN assessments a ON a.id=h.assessment
+           WHERE l.observation=? AND (? IS NULL OR h.assignment IS NOT ?)
+           ORDER BY h.id DESC""", (observation, exclude, exclude),
+    )
+    latest = priority = events.fetchone()
+    # Linking a confirmation records its proposed priority but keeps the existing one.
+    while priority and (priority["action"] == "link" or priority["priority"] is None):
+        priority = events.fetchone()
+    return dict(latest=decision_version(latest), priority=decision_version(priority))
+
+
+def expand(db, items, observations, *, checkpoints):
     selected = {int(item["id"][2:]): item for item in items}
     ids = json.dumps(list(selected))
     key = "o.id" if observations else "l.finding"
@@ -214,6 +246,10 @@ def expand(db, items, observations):
         effective[row["id"]] = row["current_id"]
         hidden = ("checkpoint", "provenance", "finding", "origin", "current_id")
         obs = {k: v for k, v in dict(row).items() if k not in hidden and v is not None}
+        if checkpoints:
+            obs["checkpoint"] = row["checkpoint"]
+            if row["finding"]:
+                obs["finding_event"] = finding_event(db, row["id"])
         obs.update(json.loads(row["provenance"]), id=f"O-{row['id']}", assessments=[])
         if row["assignment"]:
             usage = json.loads(obs.pop("usage", None) or "{}")
@@ -246,6 +282,8 @@ def expand(db, items, observations):
         obs["assessments"].append(decision)
         if row["id"] == effective[row["observation"]]:
             obs["effective_assessment"] = decision
+            if checkpoints:
+                obs["assessment_version"] = decision_version(row)
     for number, review in reviews(db, by_obs):
         by_obs[number].setdefault("reviews", []).append(review)
     if observations:
@@ -267,7 +305,7 @@ def expand(db, items, observations):
 
 def select(selectors, *, project=None, closed=False, titles_only=False, assessment=None,
            priority=None, run=None, window=None, origin=None, search=None, qualify=False,
-           require_run=True, mr=None, repair=False):
+           require_run=True, mr=None, repair=False, checkpoints=False):
     require(run is None or store.text(run), "empty audit run ID")
     require(project is None or store.text(project), "empty project name")
     groups = scopes(project, selectors)
@@ -306,7 +344,7 @@ def select(selectors, *, project=None, closed=False, titles_only=False, assessme
                                assessment, priority, closed, bounds, mr, repair=repair)
             total += count
             if rows and not titles_only:
-                expand(db, rows, observations)
+                expand(db, rows, observations, checkpoints=checkpoints)
                 if repair and values:
                     roots = [v.rstrip("/") for v in values if not store.ID.fullmatch(v)]
                     rows = [r for r in rows if r["id"] in values or any(
