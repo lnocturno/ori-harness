@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -16,6 +17,7 @@ from ori import cli as ori_cli
 from ori.agents.chats import ChatRef
 from ori.common.git import CheckBlocked, CheckError, git
 from ori.journal import database
+from ori.journal import store as journal
 from ori.mr import chats
 from ori.mr.dispatcher import author, plan, queue, store
 from ori.mr.fix import Author
@@ -191,6 +193,53 @@ class FixPublicationTest(PublicationFixture):
         self.assertEqual(git(self.repo, "rev-parse", "candidate").stdout.strip(), self.plan["head"])
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
         self.assertIsNone(author.outcomes(db, 1)[0]["result"])
+
+    def record_deferral(self, *flags, thread="one"):
+        self.entry = replace(self.entry, ref="develop")
+        self.row["web_url"] = "https://gitlab.test/team/app/-/merge_requests/1"
+        args = ori_cli.parse_args([
+            "journal", "add", "file", "--project", "app", "--title", "Lost update",
+            "--mr", self.row["web_url"], "--thread", thread, "--head", self.old,
+            "--base", self.plan["base"], "--reason", "Present on develop", "--json", *flags,
+        ])
+        with patch("sys.stdin", io.StringIO("Reproduces at entry.")):
+            return ori_cli.execute(args)
+
+    def test_scheduled_journal_entry_requires_selection_even_without_the_flag(self):
+        self.scheduled()
+        enabled = self.entry
+        self.entry = replace(enabled, autofix_requests=frozenset())
+        self.assertIn("autofix disabled", self.record_deferral()["errors"][0])
+        self.entry = enabled
+        self.notes.append(dict(id=12, author=dict(id=1), body="More evidence"))
+        self.assertIn("discussions changed", self.record_deferral()["errors"][0])
+        self.notes.pop()
+        self.start_review()
+        self.assertIn("reviewer is active", self.record_deferral()["errors"][0])
+        self.assertFalse(self.db.execute("SELECT 1 FROM observations").fetchone())
+        self.assertFalse(self.db.execute("SELECT 1 FROM discussions").fetchone())
+
+    def test_manual_autofix_holds_the_request_lock_through_journal_commit(self):
+        self.prepare_fix()
+        enabled = self.entry
+        add = journal.add
+
+        def locked_add(*args, **kwargs):
+            with mr_journal.request_lock(self.api.scope, 1, skip_locked=True) as acquired:
+                self.assertFalse(acquired)
+                return add(*args, **kwargs)
+
+        with (patch("ori.mr.forge.bind.open_forge",
+                    return_value=(SimpleNamespace(name="app"), self.api)),
+              patch.object(journal, "add", side_effect=locked_add) as write):
+            self.entry = replace(enabled, autofix=False)
+            self.assertIn("autofix disabled", self.record_deferral("--autofix")["errors"][0])
+            self.entry = enabled
+            self.assertEqual(self.record_deferral("--autofix", thread="other")["status"], "FAIL")
+            write.assert_not_called()
+            self.assertTrue(self.record_deferral("--autofix")["created"])
+            write.assert_called_once()
+        self.assertEqual(self.db.execute("SELECT thread FROM discussions").fetchall(), [("one",)])
 
     def test_revoked_author_can_only_record_interruption(self):
         db, member = self.scheduled()
