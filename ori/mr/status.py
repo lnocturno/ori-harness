@@ -313,6 +313,7 @@ def fill(group, state, data, entry, project, args, links, ledger=None, *, stoppe
         if args.reviews:
             if args.iid:
                 row["history"] = history[iid]
+                row["head_changes"] = activity.head_changes(history[iid])
             rows.append(row)
             continue
         row.update(target_tip=item.get("target_tip"), ci=None if published else item.get("ci"),
