@@ -168,9 +168,11 @@ and native forge references.
   JSON keeps `autofix.chat_url` separate from the development `chat_url`.
 - Both columns show `◷ Pending` before launch, including retries, and
   `↻ Running` from launch through completion. Dependency waits show the
-  prerequisite directly, for example `… Review`, `… Autofix`, `… Sync`
-  or `… Dispatcher` for an interruption awaiting reconciliation,
-  or a parent such as `… #482` or `… !482`. Right-aligned timers show
+  prerequisite directly. `… Stack` means another author holds the same
+  remote stack. `… Dispatcher` means an interrupted attempt still awaits
+  reconciliation, even after releasing its review claim. Other waits
+  include `… Review`, `… Autofix`, `… Sync` and a parent such as `… #482`
+  or `… !482`. Right-aligned timers show
   time pending, running, waiting or since publication. A child waits from
   stack reservation until its parent finishes. Once the same worker
   publishes the parent, the child's running clock starts at publication.
@@ -199,14 +201,16 @@ After switching accounts, refresh before relying on the table.
 A failed project refresh keeps its previous rows and timestamp when available
 and marks them stale. A failed detail read marks that request unknown.
 The monitor also refreshes monitored projects as it visits them. A project
-becomes stale after 60 seconds. With Review and Autofix both off, the
-dispatcher skips the project. Its stale rows show the snapshot age beside
+becomes stale after 60 seconds. With Review off, the dispatcher skips
+projects without an enabled Autofix selection. Stale rows for these
+projects show the snapshot age beside
 the project name and replace manual suggestions with Refresh.
 
 A discussion registered after the inventory started reading the forge
 may be absent from that snapshot. Until the next sync, both views leave
 discussion counts unknown (`review.threads_syncing`), withhold manual
-actions and suppress missing-thread errors. A fresh scan can confirm
+actions and suppress missing-thread errors even while a diff is pending.
+A fresh scan can confirm
 a missing root. If any counts are unknown, the summary gives the known
 total and the number of requests with unknown counts.
 
@@ -304,8 +308,9 @@ the [shared limit](MR_DISPATCHER.md) across all projects, even with
 `--project`. A reservation counts until the dispatcher releases it.
 Finished worker trees awaiting release are a subset of those reservations.
 The oldest wait starts when the last turn in that tree ends.
-The dependency count covers distinct tasks blocked at the last poll,
-including a stack only once. Manual reviews use no slots. JSON exposes
+The dependency count covers visible pending tasks with a wait on their
+current inputs. Each stack counts once, including a wait for another
+author in a different project. Manual reviews use no slots. JSON exposes
 `active_workers`, `finished_workers`, `oldest_finished_at`, `limits.total` and
 `last_round.waiting_tasks`. **Open findings** totals outstanding agent threads across
 visible requests.
@@ -387,7 +392,9 @@ visible requests.
   Between dispatcher rounds the status view can read terminal events of
   bound workers and their reviewers locally. For interruptions it uses
   the last terminal time in the worker tree or the worker report time
-  while awaiting that evidence. Dispatcher reconciliation has its own timestamp.
+  while awaiting that evidence. Autofix keeps the worker's interruption
+  report time or, for a silent stop, the end of the last turn. Dispatcher
+  reconciliation has its own timestamp.
   JSON timestamps are Unix seconds.
 
 Neither view claims work, renews leases or establishes a baseline.
