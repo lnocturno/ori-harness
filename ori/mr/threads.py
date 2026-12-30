@@ -223,10 +223,13 @@ class ThreadJournal:
         if not changed and slots and slots <= passes["results"].keys():
             return
 
-        failures = passes.get("thread_failures", {})
-        targets = set(passes.get("thread_ids", ())) & open_ids
-        targets = {tid for tid in targets if failures.get(tid, 0) < mr_plan.THREAD_ATTEMPT_LIMIT}
-        if not changed and (not targets or targets == set(passes["thread_ids"])):
+        previous = set(passes.get("thread_ids", ()))
+        targets = (previous & open_ids) - mr_plan.exhausted_threads(passes)
+        if not changed and targets == previous:
+            return
+        if not changed and not targets:
+            # Nothing will replace an accepted replica's report.
+            passes["thread_ids"] = []
             return
         # A different discussion snapshot needs new immutable assignments for all replicas.
         passes["thread_batch"] = passes.get("thread_batch", 1) + 1
@@ -247,7 +250,7 @@ class ThreadJournal:
         for tid in changed:
             plan.get("rechecked", {}).pop(tid, None)
             passes.get("rechecked", {}).pop(tid, None)
-            failures.pop(tid, None)
+            passes.get("thread_failures", {}).pop(tid, None)
         passes["thread_ids"] = sorted(targets | changed)
         self.pin_assignments(item, passes)
 
@@ -262,32 +265,22 @@ class ThreadJournal:
         receipt = passes and mr_passes.thread_verdicts(passes)
         if plan["action"] == "follow_up":
             assigned = set(item["changed_agent_threads"])
+        elif passes:
+            # A lost publication response can leave an older root unregistered
+            # until the final read, even when Threads ran out of retries.
+            assigned = set(self.new_assignments(item, plan))
         else:
-            assigned = set(passes.get("closed_thread_ids", ()))
             published = self.findings.published_discussions(item["iid"], item["version"])
-            initial = self.initial_roots(item["iid"])
-            assigned.update(published - initial)
-            if receipt:
-                assigned.update(passes["thread_ids"])
-            if passes and ("threads" not in passes["required"] or receipt):
-                # A lost publication response can leave a prior version's thread
-                # unregistered until after the threads assignment is frozen.
-                assigned.update(d["id"] for d in item["discussions"] if d["id"] not in published)
-            # Even a tree-identical amend can require the coordinator to recheck findings.
-            if passes and "threads" not in passes["required"]:
-                last = self.journal.checkpoint(item["iid"])
-                if last:
-                    key = digest(last["version"])
-                    row = self.db.execute("SELECT threads FROM followups "
-                                          "WHERE scope=? AND iid=? AND revision=?",
-                                          (self.scope, item["iid"], key)).fetchone()
-                    if row:
-                        assigned.update(json.loads(row[0]))
+            assigned = published - self.initial_roots(item["iid"])
+        # A late reply must not inherit the exhausted snapshot's exemption.
+        exhausted = mr_plan.exhausted_threads(passes)
+        assigned.difference_update(exhausted)
+        seen = passes.get("thread_seen", {})
+        assigned.update(d["id"] for d in item["discussions"]
+                        if d["id"] in seen and d.get("seen_at") != seen[d["id"]])
         if not receipt:
-            assigned.difference_update(passes.get("thread_ids", ()))
-        for tid, count in passes.get("thread_failures", {}).items():
-            if count >= mr_plan.THREAD_ATTEMPT_LIMIT and tid not in passes.get("thread_ids", ()):
-                assigned.discard(tid)
+            # The assigned reviewers still own the check while they can report or retry.
+            assigned.difference_update(set(passes.get("thread_ids", ())) - exhausted)
         return sorted(d["id"] for d in item["discussions"] if d["id"] in assigned
                       and d["agent_created"] and d["status"] == "open" and d["verdict"] is None)
 

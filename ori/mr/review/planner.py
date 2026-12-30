@@ -31,7 +31,7 @@ def profile_for(review, plan):
     return plan["profile"]
 
 
-def create(review, iid, item, plan, threads, scope, extras):
+def create(review, iid, item, plan, scope, extras):
     thread_ids = review.threads.new_assignments(item, plan)
     previous = None
     if plan["action"] == "incremental_review":
@@ -61,8 +61,6 @@ def create(review, iid, item, plan, threads, scope, extras):
         passes.update(partial=True, note_due=bool(slots))
     if "carried_candidates" in plan:
         passes["carried_candidates"] = plan.pop("carried_candidates")
-    passes["closed_thread_ids"] = sorted(tid for tid, status in threads.items()
-                                         if status in {"resolved", "missing"})
     if "threads" in slots:
         passes["thread_ids"] = thread_ids
         review.threads.pin_assignments(item, passes)
