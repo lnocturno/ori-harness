@@ -105,9 +105,13 @@ def approval_label(row):
 
 def fix_cell(row, now):
     fix = row["autofix"]
+    mode = "On" if fix["enabled"] else "Paused" if fix["selected"] else "Off"
     if fix["state"] is None:
-        return StatusCell(text("—", "muted"))
-    return StatusCell(status_label(fix), status_time(fix, now), url=fix["chat_url"])
+        return StatusCell(text(mode, "ready" if fix["enabled"] else "muted"))
+    label = status_label(fix)
+    if not fix["enabled"]:
+        label = Text.assemble(text(mode + " · ", "muted"), label)
+    return StatusCell(label, status_time(fix, now), url=fix["chat_url"])
 
 
 def rebase_label(row):
@@ -206,7 +210,8 @@ def requests(out, data):
             chat_width = min(34, 12 + (room - 42) // 2, max(4, 2 + longest))
     title_limit = room - chat_width
     fix_header = "Autofix"
-    no_fixes = all(line.row["autofix"]["state"] is None for line in data)
+    no_fixes = all(fix["state"] is None and not fix["selected"]
+                   for fix in (line.row["autofix"] for line in data))
     if title_limit < 8 and no_fixes:
         fix_header = "Fix"
         title_limit += 4
