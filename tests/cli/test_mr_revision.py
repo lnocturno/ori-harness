@@ -38,10 +38,10 @@ class TwoVersionReview(unittest.TestCase):
         git("commit", "-qm", "Cover both paths")
         head = git("rev-parse", "HEAD")
         paths = ["README.md", "app/module.c"]
-        previous = dict(version=dict(base=base, head=base),
-                        passes=dict(paths=[], required=[], results={}))
+        previous = dict(base=base, head=base)
         current = dict(base=base, head=head)
-        self.assertEqual(mr_passes.incremental_inventory(subdir, previous, current)["paths"], paths)
+        changes = mr_passes.revision_changes(subdir, current, previous)
+        self.assertEqual([new for _, new in changes], paths)
         out = subprocess.check_output(
             [*MR_CLI, "review", "file-coverage", base, head, "--json"],
             cwd=subdir, text=True,
@@ -76,39 +76,9 @@ class TwoVersionReview(unittest.TestCase):
         head = commit("Rename source and lose the fix")
 
         self.assertEqual(git("diff", old, head), "")
-        previous = dict(version=dict(base=base, head=old), passes=dict(
-            paths=["new.c"], required=["series"],
-            results={"series": {"coverage": {"reviewed": ["new.c"]}}},
-        ))
+        previous = dict(base=base, head=old)
         current = dict(base=advanced, head=head)
-        self.assertEqual(mr_passes.incremental_inventory(root, previous, current),
-                         {"paths": ["new.c"], "carried_paths": {}})
-
-    def test_series_brief_is_offline_and_returns_only_candidate_summaries(self):
-        summary = dict(location="replica.c:read", cause="lag check removed",
-                       trigger="read from a lagging replica", effect="stale read")
-        code = dict(summary, evidence=["head:replica.c:read full code trace"])
-        kernel = dict(summary, evidence=["head:replica.c:read full kernel trace"])
-        test = dict(location="test.c:check_lag", cause="fixed input", trigger="lag changes",
-                    effect="test still passes", evidence=["head:test.c:check_lag assertion trace"])
-        results = {
-            "code": {"agent": "private-turn-id", "result": "long verdict",
-                     "ids": ["O-1"], "findings": [code]},
-            "tests": {"ids": ["O-2"], "findings": [test]},
-            "kernel": {"ids": ["O-3"], "findings": [kernel]},
-        }
-        passes = {"required": ["code", "tests", "kernel", "series"], "results": results}
-        with tempfile.TemporaryDirectory() as temp:
-            env = dict(os.environ, PATH=temp, XDG_STATE_HOME=temp)
-            out = subprocess.check_output(
-                [*MR_CLI, "review", "series-brief", "--json"],
-                cwd=temp, input=json.dumps(passes), text=True, env=env,
-            )
-            self.assertFalse((Path(temp) / "ori").exists())
-        self.assertEqual(json.loads(out), {"status": "PASS", "candidates": [
-            {"ids": ["O-1", "O-3"], **summary},
-            {"ids": ["O-2"], **{k: v for k, v in test.items() if k != "evidence"}},
-        ]})
+        self.assertEqual(mr_passes.revision_changes(root, current, previous), [("old.c", "new.c")])
 
     def test_amended_fix_and_new_finding(self):
         self.check_update("amend")
@@ -150,42 +120,37 @@ class TwoVersionReview(unittest.TestCase):
             def record_passes(version, token):
                 snap = monitor("show", "1", "--token", token)
                 plan = monitor("plan-passes", "1", "standard", "--token", token)
-                expected = (
-                    ["code", "tests", "series"] if version == "1" else ["threads", "series"]
-                )
+                expected = ["code", "tests"] + ([] if version == "1" else ["threads"])
                 self.assertEqual(plan["required"], expected)
+                self.assertEqual(plan["ready_roles"], expected)
                 self.assertEqual(plan["paths"], ["replica.c"])
-                step = plan
                 questions = "Check local and remote reads.\nDefer counter wraparound."
                 intent = f"Update replica reads in revision {version}."
                 inputs = dict(instructions=questions, intent=intent)
-                for role in plan["required"]:
-                    if step["ready_roles"]:
-                        tasks = monitor("tasks", "1", "--token", token, "--input-stdin",
-                                        payload=inputs)
-                        inputs = {}
-                        access = {}
-                        attempts = {}
-                        self.assertEqual(tasks["next_action"], "dispatch")
-                        self.assertCountEqual([t["role"] for t in tasks["tasks"]],
-                                              step["ready_roles"])
-                        for task in tasks["tasks"]:
-                            text = Path(task["prompt"]).read_text()
-                            self.assertIn(Path(snap["guide"]).read_text().strip(), text)
-                            user = text.split("## User instructions\n\n")[1]
-                            request, change = user.split("\n\n## Proposed change\n\n")
-                            self.assertEqual(request, questions)
-                            change, evidence = change.split("\n\n## Review evidence\n\n")
-                            self.assertEqual(json.loads(change)["author_intent"], intent)
-                            data = json.loads(evidence.split("\n\n## Expected report")[0])
-                            self.assertNotIn(token, text)
-                            self.assertTrue({"candidates", "known", "discussions"}.isdisjoint(data))
-                            attempts[task["role"]] = task["attempt"]
-                            access[task["role"]] = data["assignment_file"]
-                    if role == "series":
-                        self.assertNotIn("series_brief", step)
+                tasks = monitor("tasks", "1", "--token", token, "--input-stdin",
+                                payload=inputs)
+                access = {}
+                attempts = {}
+                self.assertEqual(tasks["next_action"], "dispatch")
+                self.assertCountEqual([t["role"] for t in tasks["tasks"]], expected)
+                for task in tasks["tasks"]:
+                    text = Path(task["prompt"]).read_text()
+                    self.assertIn(Path(snap["guide"]).read_text().strip(), text)
+                    user = text.split("## User instructions\n\n")[1]
+                    request, change = user.split("\n\n## Proposed change\n\n")
+                    self.assertEqual(request, questions)
+                    change, evidence = change.split("\n\n## Review evidence\n\n")
+                    self.assertEqual(json.loads(change)["author_intent"], intent)
+                    data = json.loads(evidence.split("\n\n## Expected report")[0])
+                    if version != "1":
+                        self.assertEqual(data["previous"], previous)
+                    self.assertNotIn(token, text)
+                    self.assertTrue({"candidates", "known", "discussions"}.isdisjoint(data))
+                    attempts[task["role"]] = task["attempt"]
+                    access[task["role"]] = data["assignment_file"]
+                for role in expected:
                     report = dict(ids=[])
-                    if role == "series":
+                    if role == "code":
                         finding = dict(location="replica.c", cause="wrong units",
                                        trigger="multi-sector read", effect="inflated count",
                                        evidence=["head: adds sectors per request"])
@@ -202,8 +167,10 @@ class TwoVersionReview(unittest.TestCase):
                             "status": "partial", "evidence": "replica.c checks local lag",
                             "remaining": "remote reads still accept stale copies",
                         }}
-                    elif role == "code":
-                        report["coverage"] = dict(reviewed=[], skipped={"replica.c": "not read"})
+                    elif role == "code" and version == "1":
+                        report["coverage"] = dict(
+                            reviewed=[], skipped={"replica.c": "partial inspection"}
+                        )
                     else:
                         paths = plan["assigned_paths"][role]
                         report["coverage"] = {"reviewed": paths}
@@ -223,8 +190,9 @@ class TwoVersionReview(unittest.TestCase):
                 agent = "/root/" + task["dispatch"]["task_name"]
                 result = monitor("record-triage", "1", task["attempt"], agent, "--token", token)
                 self.assertEqual(result["next_action"], "reconcile")
+                missing = {"replica.c": "partial inspection"} if version == "1" else {}
                 self.assertEqual(monitor("show", "1", "--token", token)["file_coverage"],
-                                 {"total": 1, "reviewed": 1, "unreviewed": {}})
+                                 dict(total=1, reviewed=1 - len(missing), unreviewed=missing))
 
             def publish(token, payload):
                 snap = monitor("show", "1", "--token", token)
@@ -254,7 +222,7 @@ class TwoVersionReview(unittest.TestCase):
                 "file-coverage", refs["base"], refs["head"],
                 "--reports-stdin",
                 payload=json.dumps([
-                    {"reviewed": [], "skipped": {"replica.c": "not examined in round one"}},
+                    {"reviewed": [], "skipped": {"replica.c": "unavailable to one reviewer"}},
                     {"reviewed": ["replica.c"]},
                 ]),
             )
@@ -279,7 +247,7 @@ class TwoVersionReview(unittest.TestCase):
             status = monitor("status")
             row, = status["projects"][0]["merge_requests"]
             review = row["review"]
-            self.assertEqual((review["state"], review["step"]), ("running", "series"))
+            self.assertEqual((review["state"], review["step"]), ("running", "update"))
             self.assertNotIn("second", json.dumps(row))
             self.assertNotIn(token, json.dumps(status))
             self.assertEqual(monitor("next", "--worker", "other")["reason"], "no_work")
@@ -320,7 +288,7 @@ class TwoVersionReview(unittest.TestCase):
             self.assertEqual(snap["outstanding_agent_threads"], [stale])
             planned = monitor("plan-passes", "1", "standard", "--token", token)
             self.assertEqual(planned["thread_ids"], [stale])
-            self.assertEqual(planned["carried_paths"], {"replica.c": "not read"})
+            self.assertEqual(planned["paths"], ["replica.c"])
             reply = "Local reads are fixed. Remote reads still accept a stale copy."
             at = next(d["seen_at"] for d in snap["discussions"] if d["id"] == stale)
             command = ("reply", "1", stale, "--token", token, "--seen-at", at,

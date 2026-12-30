@@ -43,14 +43,14 @@ the shared checkout. Stop if either original endpoint cannot be established.
 Refresh with `ori mr review show IID --token TOKEN`. Omit the token for fresh CI.
 
 **Drafts only.** Skip claims, journal assignments, writes and completion.
-Refresh discussions with unclaimed `show` before each round. Follow the
+Refresh discussions with unclaimed `show` before dispatch. Follow the
 [full review](references/full-review.md) and [draft format](references/publication.md).
 Return signed drafts individually in copyable blocks with intended locations.
 
 ## Choose the assignment from the claim
 
-Use the [full series](references/full-review.md) for `full_review` and the
-[new push](references/incremental-review.md) for `incremental_review`.
+Use the [same independent reviewers](references/full-review.md) for the initial
+revision and each [new push](references/incremental-review.md).
 For `follow_up`, dispatch only the Threads task if requested. It returns
 verdicts only. Reassess `recheck_threads` and finish authorized replies or resolutions.
 Leave missing threads unverified and closed discussions alone.
@@ -64,8 +64,8 @@ from unfinished passes. Use `ori journal show --mr IID --json` for saved history
 Follow the CLI's `next_action` after each operation that returns it.
 
 - `plan_passes` — run `ori mr review plan-passes IID SCOPE --token TOKEN`.
-  Use `empty` for a verified empty comparison. Use `kernel` only for full
-  reviews affecting Linux kernel production behavior, including shared
+  Use `empty` for a verified empty comparison. Use `kernel` on any revision
+  affecting Linux kernel production behavior, including shared
   module code, with `kernel_review=true`. Otherwise use `standard`.
   Apply the same rule to drafts. Add `--extra-reviewer ROLE=MODEL` only
   on explicit request. Each additional reviewer has its own slot.
@@ -135,6 +135,9 @@ For drafts report the interruption and stop. For a claim collect permitted
 outstanding results. Run `ori mr review interrupt IID ATTEMPT --token TOKEN`
 once per issued reviewer that ended without a usable report. Exclude
 launch failures, pending responses and coordinator failures. Follow `next_action`.
+Keep accepted reports. The planner counts parallel file checks together
+and retries Threads independently. Collect outstanding reports even in
+the final round.
 
 On `stop` with pending roles, publish only independently assessed, authorized
 journal findings. Run `publish-ready` after the batch for a due partial report.

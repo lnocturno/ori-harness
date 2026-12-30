@@ -91,8 +91,8 @@ repository = "/missing"
                          [("app", 1), ("lib", 1)])
         table, errors = self.cli("status", table=True)
         self.assertEqual(errors, "")
-        self.assertRegex(table,
-                         r"Project\s+Author\s+MR\s+Age\s+Status\s+Open\s+(?:Code|Cod|Checks)")
+        self.assertRegex(table, r"Project\s+Author\s+MR\s+Age\s+Status\s+Open\s+Rounds\s+"
+                                r"(?:Code|Cod|Checks)")
         self.assertEqual(table.count("!1"), 2)
         self.assertFalse((self.home / "ori/projects").exists())
 
@@ -212,7 +212,7 @@ review_existing = false
             self.cli("plan-passes", "1", "kernel", "--token", token, *repo, status="FAIL")
             changes.assert_not_called()
             plan = self.cli("plan-passes", "1", "standard", "--token", token, *repo)
-        self.assertEqual(plan["required"], ["code", "tests", "series"])
+        self.assertEqual(plan["required"], ["code", "tests"])
         self.assertEqual(plan["ready_roles"], ["code", "tests"])
         attempts = self.issue("1", "--token", token, *repo)
         for role in ("code", "tests"):
@@ -220,11 +220,11 @@ review_existing = false
             report = json.dumps(dict(ids=[], coverage=dict(reviewed=paths)))
             with patch.object(sys, "stdin", io.StringIO(report)):
                 result = self.cli("record-pass", "1", attempts[role], role, "--token", token, *repo)
-        self.assertEqual(result["ready_roles"], ["series"])
+        self.assertEqual(result["next_action"], "reconcile")
         self.cli("release", "1", token, *repo)
         resumed = self.cli("start", "1", *repo)
         self.assertIs(resumed["kernel_review"], False)
-        self.assertEqual(resumed["ready_roles"], ["series"])
+        self.assertEqual(resumed["next_action"], "reconcile")
 
     def test_parallel_next_all_claims_the_same_iid_in_different_projects(self):
         waiting = threading.Event()
@@ -303,7 +303,7 @@ review_existing = false
         self.assertEqual(resumed["ready_roles"], ["tests"])
         self.assertNotEqual(resumed["token"], token)
 
-    def test_series_after_one_interrupted_production_reviewer(self):
+    def test_retry_only_the_interrupted_production_reviewer(self):
         repo = ("--repo", str(self.app.repo))
         self.app.add(2)
         for iid, stopped, reports in (("1", "kernel", ("tests", "code")),
@@ -328,26 +328,20 @@ review_existing = false
                 self.cli("interrupt", iid, attempts[reports[0]], *args, status="FAIL")
                 self.assertEqual(record(reports[1])["next_action"], "wait")
                 stopped_step = self.cli("interrupt", iid, attempts[stopped], *args)
-                self.assertEqual(stopped_step["waived_roles"], [stopped])
-                tasks = self.cli("tasks", iid, *args)["tasks"]
-                self.assertEqual([task["role"] for task in tasks], ["series"])
-                prompt = Path(tasks[0]["prompt"]).read_text()
-                data = json.loads(prompt.split("## Review evidence\n\n")[1]
-                                  .split("\n\n## Expected report")[0])
-                self.assertEqual(data["interrupted"], [stopped])
+                self.assertEqual(stopped_step["waived_roles"], [])
+                self.assertEqual(stopped_step["next_action"], "stop")
                 self.cli("complete", iid, "20", "--threads-at", claim["threads_at"],
                          *args, status="FAIL")
-                self.cli("interrupt", iid, tasks[0]["attempt"], *args)
                 self.cli("release", iid, claim["token"], *repo)
                 resumed = self.cli("start", iid, *repo)
-                self.assertEqual(resumed["ready_roles"], ["series"])
+                self.assertEqual(resumed["ready_roles"], [stopped])
                 args = ("--token", resumed["token"], *repo)
                 attempts = self.issue(iid, *args)
-                result = record("series")
+                result = record(stopped)
                 self.assertEqual(result["next_action"], "reconcile")
                 self.assertEqual(result["pending_roles"], [])
-                self.assertEqual(result["waived_roles"], [stopped])
-                self.assertNotIn(stopped, result["completed_roles"])
+                self.assertEqual(result["waived_roles"], [])
+                self.assertIn(stopped, result["completed_roles"])
                 self.cli("complete", iid, "20", "--threads-at", resumed["threads_at"], *args)
                 self.assertFalse(self.cli("start", iid, *repo)["claimed"])
 

@@ -97,17 +97,15 @@ def review_commands(monitor, review):
         actions = monitor if name in {"scan", "next", "release"} else review
         parser = command(actions, name, description, run)
         parser.set_defaults(display=display)
-        if name != "series-brief":
-            scope = selection.arguments(parser)
-            if name == "next":
-                scope.add_argument("--all", action="store_true", help="use all monitored projects")
+        scope = selection.arguments(parser)
+        if name == "next":
+            scope.add_argument("--all", action="store_true", help="use all monitored projects")
         return parser
 
     inventory = add("file-coverage", "summarize a local pinned diff offline")
     inventory.add_argument("base")
     inventory.add_argument("head")
     inventory.add_argument("--reports-stdin", action="store_true", help="read JSON file reports")
-    add("series-brief", "read a pass plan on stdin and print its cause index")
     scan = add("scan", "list opened non-draft MRs and review decisions")
     scan.add_argument("--summary", action="store_true", help="omit discussions from the inventory")
     take = add("next", "claim the first available MR and return its context")
@@ -247,8 +245,6 @@ def dispatch(args):
             include_own=args.include_own, review_existing=args.review_existing,
         )
 
-    if args.command == "series-brief":
-        return mr_passes.series_brief(json.load(sys.stdin))
     repo = selection.checkout(args)
     if args.command == "format-finding":
         project = projects.select(repo, capability="review")

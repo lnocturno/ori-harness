@@ -132,7 +132,7 @@ required_submodules = []
         with patch("ori.mr.review.passes.changed_files", return_value=[("shared.c", "shared.c")]):
             plan = monitor("plan-passes", "1", "kernel", "--token", claim["token"])
         self.assertEqual(plan["ready_roles"], ["code", "tests", "kernel"])
-        self.assertEqual(plan["required"], ["code", "tests", "kernel", "series"])
+        self.assertEqual(plan["required"], ["code", "tests", "kernel"])
         monitor("release", "1", claim["token"])
         disabled = replace(fixture("app"), kernel_review=False)
         with patch.object(projects, "declared_project", return_value=disabled):
@@ -188,7 +188,7 @@ required_submodules = []
             self.assertFalse(monitor(api, "start", "1")["claimed"])
         with patch("ori.mr.review.passes.changed_files", return_value=[("codec/x.c", "codec/x.c")]):
             plan = monitor(lib_api, "plan-passes", "1", "kernel", "--token", second["token"])
-        self.assertEqual(plan["required"], ["code", "tests", "kernel", "series"])
+        self.assertEqual(plan["required"], ["code", "tests", "kernel"])
         monitor(lib_api, "release", "1", second["token"])
         self.assertFalse(monitor(app, "start", "1")["claimed"])
         self.assertTrue(monitor(lib_api, "start", "1")["claimed"])

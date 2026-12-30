@@ -6,6 +6,7 @@ import uuid
 from ori.agents import cli_executor, profiles
 from ori.investigation import runner
 from ori.mr.review import passes as inventory
+from ori.mr.review.plan import role_of
 
 
 def reviewers(roles, profile, extras):
@@ -31,39 +32,31 @@ def profile_for(review, plan):
 
 
 def create(review, iid, item, plan, threads, scope, extras):
-    last = review.state.checkpoint(iid)
     thread_ids = review.threads.new_assignments(item, plan)
-    initial = plan.get("initial_version")
-    reference = initial or (last and (last.get("series_base") or last["version"]))
-    changes = []
-    if plan["action"] == "full_review" and scope != "empty":
-        v = plan["version"]
-        changes = inventory.changed_files(
-            review.api.repo, v["base"], v["head"]
-        )
+    previous = None
+    if plan["action"] == "incremental_review":
+        last = review.state.checkpoint(iid)
+        previous = last["version"]
+        if scope == "empty" and any(
+            role_of(slot) != "threads" for slot in inventory.incomplete_roles(last["passes"])
+        ):
+            raise ValueError("review outstanding paths before selecting empty scope")
+    changes = [] if scope == "empty" else inventory.revision_changes(
+        review.api.repo, item["version"], previous
+    )
     roles = inventory.assignments(
         plan["action"],
         scope,
         item["version"],
-        reference,
+        previous,
         review.api.repo, thread_ids=thread_ids, changes=changes,
     )
     profile = profile_for(review, plan)
     slots = reviewers(roles, profile, extras)
     passes = dict(scope=scope, required=list(slots), assignments=slots, results={},
                   planned_at=int(time.time()))
-    if plan["action"] == "full_review":
-        passes["paths"] = [new for _, new in changes]
-    else:
-        if initial:
-            passes["initial_roles"] = plan["initial_roles"]
-        passes["series_base"] = None if initial else last["series_base"]
-        paths = inventory.incremental_inventory(
-            review.api.repo, last, plan["version"], initial=initial
-        )
-        if scope == "empty" and paths["carried_paths"]:
-            raise ValueError("use standard scope to review outstanding paths")
-        passes.update(paths)
+    passes["paths"] = list(dict.fromkeys(new for _, new in changes))
+    passes["renames"] = [(old, new) for old, new in changes if old != new]
     if plan.pop("partial", False):
         passes.update(partial=True, note_due=bool(slots))
     if "carried_candidates" in plan:
@@ -82,7 +75,7 @@ def start(db, plan, slot):
     selected = passes["assignments"][slot]
     role = selected["role"]
     paths = passes.get("assigned_paths", {}).get(slot, passes["paths"])
-    batch = 2 if role == "series" else 1
+    batch = 1
     if role == "threads":
         paths = passes["thread_ids"]
         batch = passes.get("thread_batch", 1)
