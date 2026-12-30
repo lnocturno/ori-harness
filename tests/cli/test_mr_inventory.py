@@ -11,10 +11,11 @@ from unittest.mock import patch
 
 from ori.common.git import git
 from ori.mr.forge.bind import client
-from ori.mr.inventory import MAX_AGE, Inventory, age, fetch
+from ori.mr.inventory import MAX_AGE, Inventory, age, collect, fetch
 from ori.mr.monitor import Monitor
 from ori.mr.review.session import Review
 from ori.mr.threads import completion_marker
+from ori.project.registry import LocalProject
 from tests.cli.mr_database import journal
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture, page
 from tests.cli.test_mr_monitor import FakeGitLab, note, version
@@ -32,6 +33,23 @@ class InventoryTest(unittest.TestCase):
         self.api = FakeGitLab()
         self.item = self.api.add(1)
         self.client = self.enterContext(patch("ori.mr.forge.bind.client", return_value=self.api))
+
+    def test_only_unscoped_inventory_skips_standalone_audit_checkouts(self):
+        entries = {"sample": LocalProject(self.home, ref="stable")}
+        self.assertEqual(list(collect(entries)), [])
+        self.assertEqual(list(collect(entries, local=True)), [])
+        for options in (dict(required=True), dict(queue=True)):
+            with self.subTest(options=options):
+                name, result, error = next(collect(entries, **options))
+                self.assertEqual(name, "sample")
+                self.assertIsNone(result)
+                self.assertIn("does not support review", error)
+        for policy in (dict(autofix=True), dict(review="all")):
+            entry = LocalProject(self.home, **policy)
+            self.assertIn("expected harness.project", next(collect({"sample": entry}))[2])
+        git(self.home, "config", "harness.branchPrefix", "dev")
+        self.assertIn("expected harness.project", next(collect(entries))[2])
+        self.client.assert_not_called()
 
     def test_linked_worktree_uses_the_registered_inventory(self):
         git(self.home, "-c", "user.name=Test", "-c", "user.email=t@example.org",
