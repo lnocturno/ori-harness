@@ -1296,6 +1296,16 @@ class DispatcherTest(unittest.TestCase):
         reviewer = self.review.state.current_claim(1)[1]["reviewer"]
         self.assertEqual((reviewer["model"], reviewer["reasoning_effort"]), ("replacement", "high"))
 
+    def test_reservation_cannot_claim_a_replacement_before_tasks(self):
+        self.lab.add(1)
+        token = self.review.start(1)["token"]
+        self.review.release(1, token)
+        ident = self.launch()
+        token = self.review.start(1, again=True)["token"]
+        self.review.release(1, token)
+        self.assertFalse(jobs.start(self.db, ident)["claimed"])
+        self.assertNotIn("reviewer", self.review.state.current_claim(1)[1])
+
     def incompatible_manual_review(self):
         self.lab.add(1)
         path = self.home / "ori-harness/execution.toml"
@@ -1338,7 +1348,17 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(plan["reviewer"]["reasoning_effort"], "persistent")
 
     def test_start_timeout_keeps_the_review_profile_without_a_claim(self):
-        ident = self.worker()
+        self.check_timeout_retry(manual=False)
+
+    def test_start_timeout_keeps_the_profile_for_an_unstarted_manual_plan(self):
+        self.check_timeout_retry(manual=True)
+
+    def check_timeout_retry(self, *, manual):
+        self.lab.add(1)
+        if manual:
+            token = self.review.start(1)["token"]
+            self.review.release(1, token)
+        ident = self.launch()
         with (patch.object(self.lab, "review_snapshot", side_effect=TimeoutError),
               self.assertRaises(TimeoutError)):
             jobs.start(self.db, ident)
