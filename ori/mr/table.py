@@ -164,6 +164,8 @@ def request_lines(groups, now):
     for group in groups:
         rows = group["merge_requests"]
         project = group["name"]
+        if group.get("refresh_required"):
+            project += f" ({elapsed(group['age_seconds'])} old)"
         for row, prefix in zip(rows, prefixes(rows)):
             yield Line(project, row, prefix, fix_cell(row, now),
                        review_cell(row["review"], now), approval_label(row), rebase_label(row))
@@ -521,6 +523,9 @@ def details(out, result):
                    f"{request_title(row)}")
             out.print(web_link(text(ref, "heading"), row["web_url"]))
             out.print(text(row["web_url"], "muted"))
+            if group.get("refresh_required"):
+                out.print(text(f"Cached {elapsed(group['age_seconds'])} ago · "
+                               f"ori mr status --project {group['name']} --refresh", "warning"))
             created = row["created_at"]
             out.print(text(f"Created  {timestamp(created)} · Age {age(created, now)}"))
             if version := row["version"]:

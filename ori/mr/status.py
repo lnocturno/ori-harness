@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import time
 from datetime import datetime
+from functools import partial
 
 import ori.mr.inventory as inventory
 import ori.mr.state as mr_journal
@@ -252,7 +253,7 @@ def action(row):
     return "merge" if row["approval"]["approved"] else None
 
 
-PRIORITY = ("reply", "inspect", "fix", "rebase", "review", "merge", None)
+PRIORITY = ("reply", "inspect", "fix", "rebase", "review", "merge", "refresh", None)
 
 
 def request_order(row):
@@ -260,10 +261,11 @@ def request_order(row):
     return PRIORITY.index(row["action"]), row["draft"], since is None, since, -row["iid"]
 
 
-def order_requests(rows):
+def order_requests(rows, *, refresh=False):
     """Choose actions once the siblings know which rebases they inherit."""
     for row in rows:
-        row["action"] = action(row)
+        suggestion = action(row)
+        row["action"] = "refresh" if refresh and suggestion else suggestion
     rows.sort(key=request_order)
 
 
@@ -329,7 +331,9 @@ def fill(group, state, data, entry, project, args, links, ledger=None, *, stoppe
     if args.reviews:
         rows.sort(key=review_order)
     else:
-        rows = stacks.stack(rows, order=order_requests)
+        refresh = not entry.reviews and not entry.autofix and group["stale"]
+        group["refresh_required"] = refresh
+        rows = stacks.stack(rows, order=partial(order_requests, refresh=refresh))
     if args.iid:
         rows = [r for r in rows if r["iid"] == args.iid]
         if not rows and not group["errors"]:
