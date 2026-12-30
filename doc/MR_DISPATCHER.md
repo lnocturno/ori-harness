@@ -41,14 +41,11 @@ Set the recurring prompt to invoke
 Name the local project and explicitly request creating assigned chats,
 forwarding the configured role instructions and archiving finished workers.
 
-With a 15-minute schedule, the skill can reuse slots during the first
-12 minutes of a round. After processing the initial batch, it follows
-`refill=true` with `ori mr dispatcher refill ROUND --json`. This waits
-for local terminal evidence from the whole worker tree, checking every
-15 seconds without holding the queue lock. A completion triggers a fresh
-inventory and scheduling decision. Only the new Desktop actions are
-returned. The next scheduled tick recovers work after the window ends
-or the dispatcher stops. Closing the report also ends refills.
+Each scheduled tick refreshes the inventory once, releases completed
+assignments and fills free slots. The dispatcher then reports and exits.
+Workers can span several rounds. On a 15-minute schedule, if four of ten
+workers finish between ticks, the next tick can start up to four new
+assignments while the other six continue.
 
 Use `ori mr review status` for monitored reviews and `ori mr status` for
 your requests and autofixes. After the round,
@@ -63,11 +60,11 @@ snapshot in [ori-mr-review](../skills/ori-mr-review/SKILL.md). For an author
 stack follow [Executor](../skills/ori-mr-autofix/SKILL.md#executor) in
 parent-first order. Use the returned repository for all project commands.
 
-The dispatcher discovers stacks before each scheduling decision. An autofix worker reads
+The dispatcher discovers stacks once per round. An autofix worker reads
 only its assigned requests, including dependencies it cannot edit. It
 rechecks the account, branch relationships, revisions, target tips, failed
 checks and eligible findings. A changed assignment returns to the queue
-before any edits. The next scan discovers new requests and dependencies.
+before any edits. The next round discovers new requests and dependencies.
 
 After an interruption the next assigned coordinator checks `publication_due`
 and current permissions before dispatching reviewers. It can deliver an
@@ -121,9 +118,8 @@ previewing a round leave the clocks and queue priorities unchanged.
 An interrupted review returns to the tail of the queue in the round that
 detects the interruption. After releasing stopped workers' claims, the
 dispatcher checks which requests still need review. An eligible review can
-start again if a slot is free and the task has not already launched in
-this round. A refill never launches the same task twice. The single round
-report includes every batch and counts only outstanding workers as running.
+start again in that round if a slot is free, even on the same revision.
+The report lists the interrupted attempt and the new launch separately.
 Unfinished autofixes wait until the next round.
 
 The interruption reason does not affect scheduling. The
