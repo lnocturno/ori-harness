@@ -143,9 +143,9 @@ their IDs. The regular inventory refresh retries the read without a
 worker while only those discussions are missing. A change to a tracked
 thread or a new revision can launch work immediately.
 
-The dispatcher skips projects with both workflows off. Set `review` to
-`"others"` or `"all"` for review jobs and `autofix = true` for author jobs
-in each participating project's registry entry. The worker checks its
+The dispatcher polls projects with review enabled or an active Autofix
+selection. Set `review` to `"others"` or `"all"` for review jobs. For author
+jobs, set `autofix = true` and select at least one request. The worker checks its
 grant again at startup. Author work follows the
 [stack rules](AGENT_WORKFLOW.md#fix-stacks-autonomously). Reserve the whole
 stack for one author on selection. A pending feedback fix blocked by
