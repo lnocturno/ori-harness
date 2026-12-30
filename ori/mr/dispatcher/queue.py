@@ -87,16 +87,18 @@ def observe(db, job, turn):
 
 def launch_profile(db, job, profiles):
     # A saved review plan takes precedence even if its discussions changed.
-    if job.profile is not None:
-        return job.profile or profiles[job.kind]
+    if job.profile:
+        return job.profile
     # Startup can fail before the first claim. Ignore unstarted launches.
     previous = db.execute("""
         SELECT a.spec FROM attempts a JOIN tasks t ON t.id=a.task
         WHERE t.scope=? AND t.kind=? AND t.iid=? AND a.started IS NOT NULL
         ORDER BY a.number DESC LIMIT 1
     """, (job.scope, job.kind, job.iid)).fetchone()
-    if previous and (prior := store.task(previous)).key == job.key and prior.profile:
-        return prior.profile
+    if previous:
+        prior = store.task(previous)
+        if prior.profile and prior.key == job.key and prior.plan_id == job.plan_id:
+            return prior.profile
     return profiles[job.kind]
 
 

@@ -136,7 +136,7 @@ class Review(Claims):
 
     @mr_write
     def start(self, iid, version_id=None, *, again=False, worker=None, scheduled=False,
-              include_own=True, review_existing=True):
+              include_own=True, review_existing=True, reserved_plan=None):
         """Return one observed snapshot and acquire only a current, eligible MR."""
         item = self.api.review_snapshot(iid)
         if version_id is not None:
@@ -148,7 +148,7 @@ class Review(Claims):
         else:
             result = self.acquire(item, again=again, context=True, worker=worker,
                                   scheduled=scheduled, include_own=include_own,
-                                  review_existing=review_existing)
+                                  review_existing=review_existing, reserved_plan=reserved_plan)
         if not result["claimed"]:
             return {**self.context(item), **result, "next_action": "stop"}
         return result
@@ -161,7 +161,8 @@ class Review(Claims):
         return self.acquire(item, again, repeat=repeat, token=token, worker=worker)
 
     def acquire(self, item, again=False, *, repeat=False, token=None, context=False,
-                worker=None, scheduled=False, review_existing=True, include_own=True):
+                worker=None, scheduled=False, review_existing=True, include_own=True,
+                reserved_plan=None):
         iid = item["iid"]
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -178,6 +179,12 @@ class Review(Claims):
                 owner = self.renew(item, token)
             elif status["claim_expires_at"] is not None:
                 return {"claimed": False, "reason": status["reason"]}
+
+            # A manual replacement can keep the same revision and have no
+            # reviewer settings yet. Only the reserved plan may use this worker.
+            unfinished = saved.get("plan_id") if status["reason"] == "unfinished" else None
+            if scheduled and worker and reserved_plan != unfinished:
+                return {"claimed": False, "reason": "review plan changed"}
 
             if repeat:
                 if not mr_plan.can_review_incrementally(last, item):
@@ -204,6 +211,7 @@ class Review(Claims):
             now = int(time.time())
             plan = dict(
                 action=action,
+                plan_id=unfinished if unfinished and not again else uuid.uuid4().hex,
                 reviewed_from=since,
                 version=item["version"],
                 worker=worker or owner.get("worker"),
