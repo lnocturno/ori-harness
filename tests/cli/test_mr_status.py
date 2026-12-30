@@ -673,8 +673,8 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=180, projects=[self.group("app", row)],
                                        last_round=dict(id=7, created=60, status="PASS"),
-                                       active_reviews=2, limits=dict(review=5)))
-        self.assertIn("Dispatch #7 · 2m ago · PASS · Review slots 2/5 · Open findings 12",
+                                       active_workers=2, limits=dict(total=5)))
+        self.assertIn("Dispatch #7 · 2m ago · PASS · Worker slots 2/5 · Open findings 12",
                       result.get())
 
     def test_every_review_counts_once_including_waiting_and_unavailable(self):
