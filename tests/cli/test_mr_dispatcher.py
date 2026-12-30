@@ -66,13 +66,13 @@ class DispatcherTest(unittest.TestCase):
         self.lab.add(1)
         return self.launch()
 
-    def launch(self):
+    def launch(self, thread=THREAD):
         launch, = tick.schedule(self.db, self.candidates(), self.codex)["launch"]
         with self.codex:
             self.codex.execute("""
                 INSERT INTO threads (id,cwd,name,created_at,thread_source,rollout_path)
                 VALUES (?,?,?,unixepoch(),'agent_created_thread',?)
-            """, (THREAD, str(Path.cwd()), launch["title"], str(self.home / THREAD)))
+            """, (thread, str(Path.cwd()), launch["title"], str(self.home / thread)))
         return launch["id"]
 
     def event(self, thread, event, **info):
@@ -1104,54 +1104,42 @@ class DispatcherTest(unittest.TestCase):
         self.assertFalse(groups)
         self.assertIn("app autofix", errors[0])
 
-    def test_refill_waits_for_descendants_and_reports_each_launch_once(self):
-        ident = self.worker()
-        jobs.start(self.db, ident)
-        self.lab.add(2)
+    def test_next_tick_keeps_one_review_and_reuses_the_other_slot_for_autofix(self):
+        first = self.worker()
+        token = jobs.start(self.db, first)["token"]
         self.event(THREAD, "task_started")
+        self.lab.add(2)
+        other = THREAD[:-1] + "2"
+        second = self.launch(other)
+        with patch.dict(os.environ, CODEX_THREAD_ID=other):
+            self.assertTrue(jobs.start(self.db, second)["claimed"])
+        claim = self.review.state.current_claim(2)
+        self.event(other, "task_started")
+
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            submit_passes(self.review, token)
+        snapshot = self.review.show(1, token)
+        self.review.complete(1, snapshot["version"]["id"], token, snapshot["threads_at"])
         self.event(THREAD, "task_complete")
+        self.lab.add(3, author=dict(id=1), target_tip="behind")
+        self.lab.add(4)
+        dispatcher = THREAD[:-1] + "3"
         with self.codex:
-            self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?, 'child')", (THREAD,))
-            self.codex.execute("INSERT INTO threads (id,rollout_path,agent_path) "
-                               "VALUES ('child', ?, '/root/code')", (str(self.home / "child"),))
-        self.event("child", "task_started")
-
-        def stop_child(_):
-            self.assertFalse(self.db.in_transaction)
-            self.assertEqual(store.active(self.db)[0]["id"], ident)
-            self.event("child", "task_complete")
-
-        config = dict(dispatcher_thread=THREAD, project_id="local", review="read only")
-        with (patch.object(tick, "settings", return_value=config),
-              patch.object(plan, "observe", side_effect=self.candidates) as refresh,
-              patch.object(tick.time, "sleep", side_effect=stop_child) as sleep):
-            with patch.object(tick, "REFILL_SECONDS", 0):
-                self.assertFalse(tick.run(self.db, refill=1)["refill"])
-            refresh.assert_not_called()
-            result = tick.run(self.db, refill=1)
-            refresh.assert_called_once()
-            sleep.assert_called_once()
-        self.assertEqual(result["round"], 1)
+            self.codex.execute("INSERT INTO threads (id,cwd) VALUES (?,?)",
+                               (dispatcher, str(Path.cwd())))
+        config = dict(dispatcher_thread=dispatcher, project_id="local",
+                      review="review", autofix="fix")
+        with (patch.object(queue, "limits", return_value=dict(total=2)),
+              patch.object(tick, "settings", return_value=config),
+              patch.object(plan, "observe", side_effect=self.candidates) as refresh):
+            result = tick.run(self.db)
+        refresh.assert_called_once()
+        self.assertEqual(set(result), {"round", "status", "launch", "archive", "errors"})
         self.assertEqual([item["thread"] for item in result["archive"]], [THREAD])
         launch, = result["launch"]
-        self.assertEqual(launch["create_thread"]["title"], "REVIEW app !2")
-        self.assertEqual([row["iid"] for row in store.pending(self.db)], [1])
-        second = THREAD[:-1] + "2"
-        with self.codex:
-            self.codex.execute("UPDATE threads SET archived=1 WHERE id=?", (THREAD,))
-            self.codex.execute("""
-                INSERT INTO threads (id,cwd,name,created_at,thread_source,rollout_path)
-                VALUES (?,?,?,unixepoch(),'agent_created_thread',?)
-            """, (second, str(Path.cwd()), "REVIEW app !2", str(self.home / second)))
-        jobs.owner(self.db, launch["id"], second)
-        saved = report.close(self.db, 1)
-        self.assertEqual([j["id"] for j in saved["launch"]], [ident, launch["id"]])
-        self.assertEqual([j["id"] for j in saved["finished"]], [ident])
-        self.assertIn("Running 1 (review 1, autofix 0)", saved["text"])
-        self.assertEqual(saved["archived"], 1)
-        with self.assertRaisesRegex(ValueError, "latest open"):
-            tick.schedule(self.db, self.candidates(), self.codex, refill=1)
-        self.assertEqual(report.close(self.db, 1), saved)
+        self.assertEqual(launch["create_thread"]["title"], "AUTOFIX app !3")
+        self.assertEqual([row["id"] for row in store.active(self.db)], [second, launch["id"]])
+        self.assertEqual(self.review.state.current_claim(2), claim)
 
     def test_tick_returns_isolated_launch_arguments_and_refreshes_a_full_queue(self):
         self.lab.add(17, title="untrusted content")

@@ -111,7 +111,7 @@ def dependencies(pending, owners, busy):
                     yield job.key, iid, "review"
 
 
-def record_waits(db, pending, owners, busy, partial):
+def record_waits(db, pending, owners, busy, turn, partial):
     """Keep the first observation of each continuous wait separate from queue priority."""
     current = set(dependencies(pending, owners, busy))
     previous = {tuple(row) for row in db.execute("SELECT task_key,iid,dependency FROM waits")}
@@ -120,7 +120,8 @@ def record_waits(db, pending, owners, busy, partial):
         previous = {key for key in previous if key[0] in observed}
     db.executemany("DELETE FROM waits WHERE task_key=? AND iid=? AND dependency=?",
                    previous - current)
-    db.executemany("INSERT INTO waits VALUES (?,?,?,unixepoch())", current - previous)
+    db.executemany("INSERT INTO waits SELECT ?,?,?,created FROM rounds WHERE id=?",
+                   [(*key, turn) for key in current - previous])
 
 
 def schedule(db, observed, turn):
@@ -140,14 +141,12 @@ def schedule(db, observed, turn):
             ident = observe(db, work.job, turn)
             if ident and not work.deferred:
                 eligible[ident] = work.job
-    # A refill must not create a tight retry loop on the same assignment.
-    attempted = {r[0] for r in db.execute("SELECT task FROM attempts WHERE round=?", (turn,))}
     ordered = [(row["id"], eligible[row["id"]]) for row in store.pending(db)
-               if row["id"] in eligible and row["id"] not in attempted and row["queued"] <= turn]
+               if row["id"] in eligible and row["queued"] <= turn]
     ordered.sort(key=lambda pair: not pair[1].before_review)
     selected = plan.select(ordered, busy, active, capacity)
     launch = [reserve(db, ident, turn) for ident in selected]
     owners = active + [eligible[ident] for ident in selected]
-    record_waits(db, pending, owners, busy, partial=bool(errors))
+    record_waits(db, pending, owners, busy, turn, partial=bool(errors))
     return dict(launch=launch, limits=capacity, pending=store.waiting(db),
                 active=[store.attempt(row) for row in running], errors=errors)

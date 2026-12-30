@@ -1,19 +1,14 @@
 """One scheduling turn. Desktop alone creates, binds and archives chats."""
 
 import json
-import time
 import tomllib
 from pathlib import Path
 
-from ori.agents.codex import runs, state, threads
+from ori.agents.codex import state, threads
 from ori.mr import inventory
 from ori.project import registry
 
-from . import jobs, plan, queue, store
-
-# Leave time to bind the final batch and report before the next 15-minute poll.
-REFILL_SECONDS = 12 * 60
-
+from . import jobs, plan, queue
 
 START = """Run `ori mr dispatcher start {id} --json` once in the scheduling directory.
 Stop on error or claimed=false. Work in the returned repository.
@@ -70,80 +65,37 @@ def launch(item, config):
     return dict(prompt=prompt, title=item["title"], thinking="xhigh", target=target)
 
 
-def open_round(db, turn):
-    row = db.execute("SELECT * FROM rounds ORDER BY id DESC LIMIT 1").fetchone()
-    if not row or row["id"] != turn or row["report"]:
-        raise ValueError("expected the latest open dispatcher round")
-    return row
-
-
-def wait_for_completion(db, local, turn):
-    """Wait outside all transactions. Only a stopped tree warrants another forge scan."""
-    while True:
-        remaining = open_round(db, turn)["created"] + REFILL_SECONDS - time.time()
-        workers = [r["thread"] for r in store.active(db) if r["thread"]]
-        if remaining <= 0 or not workers:
-            return False
-        if any(runs.terminal(local, thread) for thread in workers):
-            return True
-        time.sleep(min(15, remaining))
-
-
-def accumulate(previous, batch):
-    """Keep the report cumulative while sending Desktop only new requests."""
-    launched = previous["launch"] + batch["launch"]
-    ids = {item["id"] for item in launched}
-    active = [item for item in batch["active"] if item["id"] not in ids]
-    archived = {item["thread"] for item in previous["archive"]}
-    batch["archive"] = [item for item in batch["archive"] if item["thread"] not in archived]
-    errors = list(dict.fromkeys(previous["errors"] + batch["errors"]))
-    return dict(batch, active=active, launch=launched, errors=errors,
-                status="INCOMPLETE" if errors else "PASS",
-                archive=previous["archive"] + batch["archive"],
-                finished=previous["finished"] + batch["finished"])
-
-
-def schedule(db, observed, local=None, *, refill=None):
+def schedule(db, observed, local=None):
     """Serialize reconciliation and reservations. Preview rolls back all queue writes."""
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if refill is None:
-            turn = db.execute("INSERT INTO rounds DEFAULT VALUES").lastrowid
-        else:
-            turn = refill
-            previous = json.loads(open_round(db, turn)["snapshot"])
+        turn = db.execute("INSERT INTO rounds DEFAULT VALUES").lastrowid
         result = jobs.reconcile(db, local, turn) if local is not None else None
         work = queue.schedule(db, plan.evaluate(*observed, ledger=db), turn)
         if local is None:
             db.rollback()
             return dict(work, status="INCOMPLETE" if work["errors"] else "PASS")
         errors = result["errors"] + work["errors"]
-        batch = dict(result, **work, round=turn)
-        batch.update(errors=errors, status="INCOMPLETE" if errors else "PASS")
-        snapshot = accumulate(previous, batch) if refill is not None else batch
+        snapshot = dict(result, **work, round=turn)
+        snapshot.update(errors=errors, status="INCOMPLETE" if errors else "PASS")
         db.execute("UPDATE rounds SET snapshot=? WHERE id=?", (json.dumps(snapshot), turn))
-        return batch
+        return snapshot
 
 
-def run(db, *, refill=None):
+def run(db):
     config = settings()
     with state.reader() as local:
         chat = local.execute("SELECT cwd FROM threads WHERE id=? AND archived=0",
                              (config["dispatcher_thread"],)).fetchone()
         if not chat or chat[0] != str(Path.cwd()):
             raise ValueError("expected the dispatcher project directory")
-        if refill is not None and not wait_for_completion(db, local, refill):
-            return dict(status="PASS", round=refill, refill=False, launch=[], archive=[], errors=[])
         try:
             observed = plan.observe()
         except inventory.ERRORS as exc:
             observed = [], [str(exc)]
-        result = schedule(db, observed, local, refill=refill)
+        result = schedule(db, observed, local)
     # Store only the assignment. Never persist permissions in a round report.
     launchers = [dict(id=item["id"], create_thread=launch(item, config))
                  for item in result["launch"]]
-    watch = bool(launchers or result["active"]) and not result["errors"]
-    if refill is not None and not result["finished"]:
-        watch = False
-    return dict(status=result["status"], round=result["round"], launch=launchers, refill=watch,
+    return dict(status=result["status"], round=result["round"], launch=launchers,
                 archive=result["archive"], errors=result["errors"])
