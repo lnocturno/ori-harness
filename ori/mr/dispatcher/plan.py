@@ -31,10 +31,16 @@ class Task:
     plan_id: str | None = None
 
     def identities(self):
-        return {(self.project, self.scope, iid) for iid in self.members}
+        return {(self.project, scope, iid) for scope, iid in self.remote_targets()}
 
     def remote_members(self):
         return {(self.scope, iid) for iid in self.members}
+
+    def remote_targets(self):
+        """Only editable branches conflict with reviews."""
+        if self.kind == "review":
+            return {(self.scope, self.iid)}
+        return {(self.scope, iid) for iid, *_ in self.targets}
 
 
 def monitored(entry, own):
@@ -86,7 +92,7 @@ def candidates(name, entry, project, data, state, *, ledger=None, errors=None):
     # A missing edge makes the author graph unsafe to split. Independently
     # pinned reviews can still proceed.
     try:
-        fixes = list(autofixes(name, project, data, ledger))
+        fixes = list(autofixes(name, project, data, ledger, entry.selected(scope)))
     except inventory.ERRORS as exc:
         if errors is None:
             raise
@@ -123,34 +129,38 @@ def handled_threads(db, name, scope, item, feedback):
     return handled
 
 
-def autofixes(name, project, data, ledger):
+def autofixes(name, project, data, ledger, selected):
     """Use the same stack identity at discovery and at worker start."""
-    if not supports_autofix(project):
+    if not selected or not supports_autofix(project):
         return
     scope = data["scope"]
     prefix = "#" if project.forge == "github" else "!"
     rows = {r["iid"]: r for r in data["requests"]}
     feedback, handled = {}, {}
     for iid, item in rows.items():
-        if item["author"]["id"] != data["user_id"] or item["draft"] or not item.get("version"):
+        if (iid not in selected or item["author"]["id"] != data["user_id"]
+                or item["draft"] or not item.get("version")):
             continue
         feedback[iid] = {d["id"]: [d["conversation"], d["remaining"]]
                          for d in stacks.findings(item)}
         handled[iid] = handled_threads(ledger, name, scope, item, feedback[iid])
-    for group in stacks.assignments(data, handled=handled):
+    for group in stacks.assignments(data, selected, handled=handled):
         if any(r["reason"] == "target_moved" for r in group):
             continue
         root = group[0]
         members = tuple(r["iid"] for r in group)
-        # Ignore reservations and ages when recognizing a completed stack.
+        # A read-only sibling or descendant cannot reopen completed work.
+        # Each editable branch pins its own immediate parent and target tip.
         inputs = []
         for r in group:
+            r["feedback"] = feedback.get(r["iid"], {})
+            if not r["actionable"]:
+                continue
             item = rows[r["iid"]]
-            r["feedback"] = feedback[r["iid"]]
             threads = sorted((d["id"], d["fingerprint"], d["remaining"])
                              for d in stacks.findings(item))
-            inputs.append([r["iid"], r["version"]["id"], r["target_tip"],
-                           r["failed_ci"], threads, r["actionable"]])
+            inputs.append([r["iid"], r["version"]["id"], r["parent"], r["target_tip"],
+                           r["failed_ci"], threads])
         iid = root["iid"]
         job = Task("autofix", name, scope, iid, members, root["version"]["id"],
                    digest([scope, inputs]), f"AUTOFIX {name} {prefix}{iid}",
@@ -158,14 +168,14 @@ def autofixes(name, project, data, ledger):
                    tuple((r["iid"], r["version"]["id"], r["version"]["head"], r["parent"])
                          for r in group if r["actionable"]),
                    before_review=any(r["rebase"]["state"] == "direct" or r["failed_ci"]
-                                     for r in group))
+                                     for r in group if r["actionable"]))
         yield job, group
 
 
 def observe():
     """Fetch forge data before taking the queue write lock."""
     entries = {name: entry for name, entry in registry.load().projects.items()
-               if entry.reviews or entry.autofix}
+               if entry.reviews or entry.autofix and entry.autofix_requests}
     projects, errors = [], []
     for name, result, error in inventory.collect(entries, refresh=True, sync_monitored=True):
         if error or not result:
@@ -206,23 +216,31 @@ def select(ordered, busy, active, limits):
     occupied = set(busy)
     reviewing = {(scope, iid) for _, scope, iid in busy}
     fixing = set()
-    for task in active:
+    trees = set()
+
+    def reserve(task):
         occupied.update(task.identities())
-        (reviewing if task.kind == "review" else fixing).update(task.remote_members())
+        if task.kind == "review":
+            reviewing.update(task.remote_targets())
+        else:
+            fixing.update(task.remote_targets())
+            trees.update(task.remote_members())
+
+    for task in active:
+        reserve(task)
     selected = []
     for ident, task in ordered:
-        remote = task.remote_members()
+        remote = task.remote_targets()
         if not remote.isdisjoint(fixing):
             continue
         if task.kind == "autofix":
             # A writer changes the branch in every project sharing this remote.
-            if not remote.isdisjoint(reviewing):
+            if not remote.isdisjoint(reviewing) or not task.remote_members().isdisjoint(trees):
                 continue
         elif not task.identities().isdisjoint(occupied):
             continue
         if len(active) + len(selected) >= limits["total"]:
             break
         selected.append(ident)
-        (reviewing if task.kind == "review" else fixing).update(remote)
-        occupied.update(task.identities())
+        reserve(task)
     return selected

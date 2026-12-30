@@ -53,16 +53,16 @@ def workflow(db, reviews, groups, *, active):
     """Plan dependencies without reserving workers or changing the queue."""
     waiting = {(job.scope, job.iid) for job in reviews}
     deferred_reviews = {member for job in active if job.kind == "autofix"
-                        for member in job.remote_members()}
+                        for member in job.remote_targets()}
     for job, group in groups:
         state = task_state(db, job)
         changed = any(r["reason"] == "changed" and (job.scope, r["iid"]) in waiting
-                      for r in group)
+                      for r in group if r["actionable"])
         work = Work(job, state, changed and not job.before_review)
-        # Keep the whole stack free even when a repair is waiting for a slot
+        # Keep editable branches free even when a repair is waiting for a slot
         # or cannot retry until the next round.
         if work.due and job.before_review:
-            deferred_reviews.update(job.remote_members())
+            deferred_reviews.update(job.remote_targets())
         yield work
     for job in reviews:
         yield Work(job, task_state(db, job), (job.scope, job.iid) in deferred_reviews)
@@ -118,7 +118,7 @@ def dependencies(pending, owners, busy):
     reviewing = {(scope, iid) for _, scope, iid in busy}
     fixing = set()
     for job in owners:
-        (reviewing if job.kind == "review" else fixing).update(job.remote_members())
+        (reviewing if job.kind == "review" else fixing).update(job.remote_targets())
     for work in pending:
         job = work.job
         if job.kind == "review":

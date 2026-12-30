@@ -124,7 +124,7 @@ def acquire(db, ident, thread, job):
             raise ValueError("autofix disabled")
         root = entry.checkout()
         project, api = bind.open_forge(root, "review", expected=job.project)
-        group = author.start(db, ident, job, project, api)
+        group = author.start(db, ident, job, project, api, entry.selected(job.scope))
         if group:
             return dict(status="PASS", project=job.project, repository=str(root),
                         forge=project.forge, account=api.user_id, requests=group)
