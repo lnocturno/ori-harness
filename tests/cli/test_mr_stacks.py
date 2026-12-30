@@ -15,6 +15,7 @@ from ori.mr.review.messages import signature
 from ori.mr.review.session import Review
 from ori.mr.snapshot import attach_ci
 from ori.mr.threads import completion_marker
+from ori.project import registry
 from ori.project.registry import LocalProject
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab, note, register_thread, version
@@ -75,6 +76,81 @@ class StackTest(unittest.TestCase):
         with (patch("ori.mr.inventory.registered", return_value=entries),
               patch("ori.mr.inventory.collect", collect)):
             return ori_cli.execute(ori_cli.parse_args(["mr", "fix", "stacks", "--json", *args]))
+
+    def test_selection_is_local_scoped_and_persists_across_revisions_and_pauses(self):
+        config = self.home / "ori-harness/config.toml"
+        config.parent.mkdir()
+        config.write_text(f'[projects.driver]\nrepository = "{self.home}"\nautofix = true\n'
+                          f'[projects.app]\nrepository = "{self.home}"\nautofix = true\n')
+        api = Fixture()
+        self.enterContext(patch("ori.project.selection.checkout", return_value=self.home))
+        self.enterContext(patch("ori.mr.forge.bind.open_forge",
+                                return_value=(fixture("driver"), api)))
+
+        def change(action):
+            return ori_cli.execute(ori_cli.parse_args(["mr", "autofix", action, "1", "--json"]))
+
+        self.assertFalse(registry.load().projects["driver"].selected(api.scope))
+        fork = api.pr["head"]["repo"]
+        api.pr["head"]["repo"] = api.target
+        self.assertEqual(change("enable")["status"], "FAIL")  # Another author.
+        api.pr["user"] = VIEWER
+        api.pr["head"]["repo"] = fork
+        self.assertEqual(change("enable")["status"], "FAIL")  # Fork.
+        api.pr["head"]["repo"] = api.target
+        api.pr["state"] = "closed"
+        self.assertEqual(change("enable")["status"], "FAIL")
+        self.assertFalse(registry.state_file().exists())
+        api.pr["state"] = "open"
+        for _ in range(2):
+            self.assertTrue(change("enable")["enabled"])
+        api.pr["head"]["sha"] = "next"
+        projects = registry.load().projects
+        self.assertEqual(projects["driver"].selected(api.scope), {1})
+        self.assertFalse(projects["driver"].selected(api.scope + "-other"))
+        self.assertFalse(projects["app"].selected(api.scope))
+        registry.set_autofix("driver", api.scope, 2, True)
+        config.write_text(config.read_text().replace("true", "false"))
+        paused = registry.load().projects["driver"]
+        self.assertFalse(paused.selected(api.scope))
+        self.assertEqual(paused.autofix_requests, {(api.scope, 1), (api.scope, 2)})
+        save = registry.set_autofix
+
+        def disable(project, scope, iid, enabled):
+            self.assertEqual((scope, iid, enabled), (api.scope, 1, False))
+            with mr_journal.request_lock(scope, iid, skip_locked=True) as acquired:
+                self.assertFalse(acquired)
+            save(project, scope, iid, enabled)
+
+        with (patch.object(api, "read", side_effect=AssertionError),
+              patch.object(registry, "set_autofix", side_effect=disable)):
+            for _ in range(2):
+                self.assertFalse(change("disable")["enabled"])
+                self.assertEqual(registry.load().projects["driver"].autofix_requests,
+                                 {(api.scope, 2)})
+        self.assertEqual(change("enable")["status"], "FAIL")
+        self.assertEqual(registry.load().projects["driver"].autofix_requests, {(api.scope, 2)})
+        self.assertFalse(api.writes)
+
+    def test_manual_selection_stops_at_an_unmarked_child(self):
+        self.add(1, "parent", clean=True, base="old")
+        self.add(2, "middle", "parent", ci=dict(commit="middle", state="failed",
+                                               current=True, url="ci"))
+        leaf = self.add(3, "leaf", "middle", clean=True)
+        self.marked["app"].clear()
+        self.assertFalse(self.discover()["stacks"])
+        self.marked["app"].update((self.lab.scope, iid) for iid in (1, 3))
+        stack, = self.discover()["stacks"]
+        parent, middle, child = stack["requests"]
+        self.assertTrue(parent["actionable"])
+        self.assertFalse(middle["actionable"])
+        self.assertEqual((middle["threads"], middle["failed_ci"]), ([], {}))
+        self.assertFalse(child["actionable"])
+        leaf["version"]["base"] = "old-middle"
+        stack, = self.discover()["stacks"]
+        child = stack["requests"][-1]
+        self.assertTrue(child["actionable"])
+        self.assertEqual((child["parent"], child["target_tip"]), (2, "middle"))
 
     def test_one_executor_gets_the_whole_tree_in_dependency_order(self):
         self.add(3, "leaf", "child", clean=True)
