@@ -10,6 +10,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from ori.agents import chats as agent_chats
+from ori.branch.operations import require_free_target
 from ori.common.git import CheckBlocked, CheckError, git, git_predicate
 from ori.mr import chats
 from ori.mr import state as mr_journal
@@ -25,17 +26,36 @@ from ori.snapshot.history import changed_gitlinks, require_module_history, requi
 from ori.snapshot.worktree import resolve_commit
 
 
-def local_source(repo, source, target, head):
+def local_source(repo, source, target, head, topic=None):
     if source is None:
         source = git(repo, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
-    for branch in (source, target):
+    for branch in (source, target, topic):
+        if branch is None:
+            continue
         if branch.startswith("-") or git(repo, "check-ref-format", f"refs/heads/{branch}",
                                          check=False).returncode:
             raise CheckError(f"invalid branch: {branch}")
-    tip = git(repo, "rev-parse", "--verify", f"refs/heads/{source}").stdout.strip()
+    tip = git(repo, "rev-parse", "--verify", f"refs/heads/{topic or source}").stdout.strip()
     if head is not None and resolve_commit(repo, head) != tip:
         raise CheckError("local source branch moved")
     return source, tip
+
+
+def free_source_ref(repo, source):
+    require_free_target(repo, None, source)
+    ref = f"refs/heads/{source}"
+    if git_predicate(repo, "symbolic-ref", "--quiet", ref):
+        raise CheckError(f"expected a direct branch ref: {ref}")
+    return ref
+
+
+def autofix_source(repo, source):
+    """Pin local state independently. A previous autofix only moved the remote."""
+    ref = free_source_ref(repo, source)
+    local = git(repo, "rev-parse", "--verify", "--quiet", ref, check=False)
+    if local.returncode not in (0, 1):
+        raise CheckError(f"cannot inspect local branch {source}")
+    return local.stdout.strip()
 
 
 def series_base(repo, tip, remote_target):
@@ -126,9 +146,11 @@ def read_pinned_mr(api: PublicationForge, iid, plan):
         time.sleep(1)
 
 
-def prepare(api, local_project, source, target, head=None):
+def prepare(api, local_project, source, target, head=None, *, topic=None):
     repo = api.repo
-    source, head = local_source(repo, source, target, head)
+    if topic is not None and (not source or topic in (source, target)):
+        raise CheckError("autofix requires an explicit source and a separate topic")
+    source, head = local_source(repo, source, target, head, topic)
     registry.verify_owner(local_project, repo, head)
     if source == target:
         raise CheckError("source and target are the same branch")
@@ -146,11 +168,16 @@ def prepare(api, local_project, source, target, head=None):
     existing = source_mr(api, source, target)
     if existing and not source_tip:
         raise CheckError("the open request has no remote source branch")
+    candidate = {}
+    if topic is not None:
+        if not existing:
+            raise CheckError("autofix requires an existing request")
+        candidate = dict(autofix_topic=topic, local_tip=autofix_source(repo, source))
     return dict(local_project=local_project, scope=api.scope, host=api.host,
                 project=api.project, project_id=api.project_id,
                 source=source, target=target, base=base, head=head,
                 source_tip=source_tip, target_tip=target_tip,
-                existing=existing["iid"] if existing else None)
+                existing=existing["iid"] if existing else None, **candidate)
 
 
 def check_refs(api, plan, expected):
@@ -170,7 +197,8 @@ def pinned_request(api, plan):
 
 
 def evidence(api, plan, request):
-    result = check_report(api.repo, Path(request["folder"]), plan["head"], plan["source"],
+    branch = plan.get("autofix_topic", plan["source"])
+    result = check_report(api.repo, Path(request["folder"]), plan["head"], branch,
                           base=plan["base"], for_publication=True)
     if result["status"] != "PASS":
         raise CheckError(f"required project checks failed: {result['report']}")
@@ -218,6 +246,10 @@ def confirm(api, plan, request, iid, action, *, read_only=False, autofix=False):
 
     result = dict(status="PASS", url=row["web_url"], head=plan["head"], base=plan["base"],
                   report=checked["report"], action=action, draft=row["draft"])
+    if "autofix_topic" in plan:
+        # A concurrent checkout can start after any worktree scan without changing
+        # the old SHA. Even a compare-and-swap could leave its index out of sync.
+        result["source_warning"] = f"autofix left local branch {plan['source']} untouched"
     if checked.get("checked_head", plan["head"]) != plan["head"]:
         result["checked_head"] = checked["checked_head"]
     if plan["existing"] is None or "title" in request:
@@ -237,6 +269,9 @@ def verify(api, plan, attempt):
     if (saved["plan"] != plan or plan["host"] != api.host or plan["project"] != api.project
             or plan["project_id"] != api.project_id or plan["scope"] != api.scope):
         raise CheckError("publication plan or project changed")
+    if "autofix_topic" in plan:
+        # The attempt can also describe a rejected push. Check before waiting for a diff.
+        check_refs(api, plan, plan["head"])
     row = source_mr(api, plan["source"], plan["target"])
     if not row or (plan["existing"] is not None and row["iid"] != plan["existing"]):
         raise CheckError("cannot confirm the expected open request")
@@ -263,6 +298,9 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
     work = author.guard(api, plan, fix_snapshot)
     if work:
         fix_snapshot = work[1]["fix_snapshot"]
+    topic = plan.get("autofix_topic")
+    if (topic is not None) != (fix_snapshot is not None):
+        raise CheckError("autofix requires both an isolated topic and a guarded submission")
     has_text = title is not None or description_file is not None
     if fix_snapshot is not None and (not plan["existing"] or draft is not None or has_text):
         raise CheckError("author fixes require an existing request without draft or text changes")
@@ -282,7 +320,9 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
 
     repo = api.repo
     source, target, head = plan["source"], plan["target"], plan["head"]
-    current = prepare(api, plan["local_project"], source, target, head)
+    current = prepare(api, plan["local_project"], source, target, head, topic=topic)
+    if topic is not None and current["local_tip"] != plan["local_tip"]:
+        raise CheckError("local source branch changed since preparation")
     if any(plan[key] != current[key] for key in ("host", "project", "project_id", "scope", "base")):
         raise CheckError("origin project, account or merge base changed")
     if current["existing"] != plan["existing"]:
@@ -297,11 +337,15 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
     if chat := agent_chats.current():
         request["chat"] = dict(provider=chat.provider, thread_id=chat.thread_id)
 
+    def save_attempt():
+        with attempt.open("x") as stream:
+            json.dump(dict(plan=plan, request=request), stream)
+
     def ready(expected):
         evidence(api, plan, request)
         row = pinned_request(api, plan)
         check_refs(api, plan, expected)
-        local_source(repo, source, target, head)
+        local_source(repo, source, target, head, topic)
         return row
 
     row = ready(previous)
@@ -322,7 +366,15 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
                 if work and author.guard(api, plan, fix_snapshot) != work:
                     raise CheckError("author assignment changed before push")
                 check_refs(api, plan, previous)
-                local_source(repo, source, target, head)
+                local_source(repo, source, target, head, topic)
+                # Check the local pin without ever writing the source branch.
+                free_source_ref(repo, source)
+                git(repo, "update-ref", "--no-deref", "--stdin",
+                    stdin=f'verify {ref} "{plan["local_tip"]}"\n')
+                # Even a failed transport can leave the remote at the new head.
+                save_attempt()
+                # Editing the project pause setting does not take the request lock.
+                require_enabled(plan["local_project"], api.scope, plan["existing"])
             guarded = rewrite_from or fix_snapshot
             lease = [f"--force-with-lease={ref}:{previous}"] if guarded else []
             git(repo, "push", "--no-follow-tags", "--recurse-submodules=no", *lease,
@@ -338,9 +390,8 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
             with mr_journal.writer(plan["local_project"]) as db:
                 Author(api, db).push(row["iid"], fix_snapshot, plan, send)
         row = ready(head)
-    # After an interrupted submission, only verification may use this plan again.
-    with attempt.open("x") as stream:
-        json.dump(dict(plan=plan, request=request), stream)
+    if fix_snapshot is None:
+        save_attempt()
     action = "reused"
     if row is None:
         try:
@@ -364,7 +415,8 @@ def run(args):
         project, api = open_forge(selection.checkout(args), "publish")
         if args.command == "prepare":
             target = args.target if args.target is not None else project.base_branch
-            plan = prepare(api, project.name, args.source, target, args.head)
+            plan = prepare(api, project.name, args.source, target, args.head,
+                           topic=args.autofix_topic)
             return dict(status="PASS", **plan, guide=project.guide("publish"),
                         required_check=project.required_check)
 

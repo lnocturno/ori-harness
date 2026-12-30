@@ -73,6 +73,7 @@ def add_commands(group):
     prepare = command(publication, "prepare", "Pin a publication plan (save with --json)",
                       mr_publication.run)
     prepare.add_argument("--source", help="local branch (required with --project)")
+    prepare.add_argument("--autofix-topic", help="isolated local branch for an author update")
     prepare.add_argument("--target", help="default: bound project base branch")
     prepare.add_argument("--head", help="require this exact source SHA")
 

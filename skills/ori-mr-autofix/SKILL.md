@@ -79,7 +79,8 @@ failures or retry jobs.
 Resolve DISCUSS items yourself. Apply one plan across the stack, fixing
 each cause once in the earliest eligible owning request. Use
 [ori-dev](../ori-dev/SKILL.md) on an isolated local topic from the assigned
-head. Keep the original source branch free until publication.
+head. Keep the original source branch free until publication. Its local
+tip may still point to a revision from before a previous autofix.
 
 Before any reply or deferral, refresh the thread and apply the corresponding
 [author action](../ori-mr-fix/SKILL.md#apply) only when `review_active=false`
@@ -104,6 +105,8 @@ recover the child's original boundary from history. Account for each patch
 in the range comparison, including changes already present upstream.
 
 Rebase in a detached worktree from the assigned head plus any local fixes.
+Use `git rebase --no-update-refs` so Git leaves other branches untouched
+even when `rebase.updateRefs` is enabled.
 If the target already contains the entire change, report it and skip the
 empty update. Verify the clean result against the new target with
 `ori snapshot verify --require-no-untracked`.
@@ -124,11 +127,12 @@ Run `ori check --reuse --base TARGET_SHA --ref SHA` and report the ref,
 commit and check result. Report failed checks as an interruption. Leave publication
 to a later pass. Continue with independent siblings.
 
-For publication, update only a free local source branch still at the
-assigned head or the verified tip you prepared from it. Create a missing
-branch from the assigned head. Use [ori-mr-publish](../ori-mr-publish/SKILL.md)
-once with the existing request, original remote head, expected target and
-saved `fix_snapshot`. Confirm publication before proceeding to children.
+Keep the final candidate on a separate local topic, including after a
+rebase. Never create or move the request's source branch yourself.
+Use [ori-mr-publish](../ori-mr-publish/SKILL.md) once with
+`--autofix-topic TOPIC`, the existing request, original remote head,
+expected target and saved `fix_snapshot`. Confirm publication before
+proceeding to children.
 Scheduled publication removes the consumed ref only when the saved
 commit is included and the ref has not moved. For manual work retire a
 consumed ref only after confirmation with
