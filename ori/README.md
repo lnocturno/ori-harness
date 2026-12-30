@@ -13,6 +13,7 @@ package. Each package registers its own arguments and handlers.
 | [osak](osak/cli.py) | Select and run standalone OSA-K scans. |
 | [storage](storage/cli.py) | Summarize local disk usage by project and locate managed stores. |
 | [report](report/cli.py) | Verify saved evidence against a revision. |
+| [gui](gui/cli.py) | Serve MR status, project and worker diagnostics and local reports on loopback with optional HTTPS phone access. |
 | [host](host/cli.py) | Inspect configured SSH hosts, availability and load. |
 | [mr](mr/cli.py) | Review, monitor and publish requests. |
 | [journal](journal/cli.py) | Manage observations, assess them independently and repair accepted findings. |

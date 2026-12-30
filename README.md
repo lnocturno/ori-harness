@@ -145,6 +145,7 @@ projects whose adapters support it.
 | Provision a host or read a failed report | [Remote checks and analysis](doc/ORI_CHECK.md) |
 | Inspect host routes, access, load and run times | [Host monitoring](doc/ORI_CHECK.md#monitor-hosts) |
 | Schedule independent review and author chats | [MR dispatcher](doc/MR_DISPATCHER.md) |
+| Browse MRs, projects, hosts and checks with `ori gui` | [Local browser](doc/MR_MONITOR.md#browse-both-views) · [Workspace](doc/MR_MONITOR.md#explore-the-workstation) · [Pair a phone](doc/MR_MONITOR.md#pair-a-phone) |
 | Inspect the review queue and claims | [Review monitor](doc/MR_MONITOR.md) |
 | Track and repair accepted project findings | [Project journal](doc/JOURNAL.md) |
 | Investigate a revision and assess observations | [Audit](doc/AUDIT.md) |

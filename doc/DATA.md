@@ -108,7 +108,7 @@ The largest project comes first. **Journal** includes SQLite side files.
 **Runs** covers investigation workspaces and private review tasks.
 **Check** and **OSA-K** include interrupted runs and recovery packs in the
 default report locations. **Cache** covers MR inventory. **Shared** combines
-the registry, dispatcher, MR locks and standalone delegation workspaces.
+the registry, dispatcher, MR locks, phone grants and standalone delegation workspaces.
 
 Use `ori storage --project NAME` to measure one project without shared data.
 The command finds projects on disk even after unbinding. Add `--paths` to
@@ -135,6 +135,7 @@ Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 | `ori/projects/PROJECT/journal.sqlite3` | Observations, assessments, findings, runs, assignments, attempts, MR claims, checkpoints, discussions, publication evidence and development chat links |
 | `ori/projects/PROJECT/runs/KIND/ID/` | Audit, assessment and repair plans, reports and unfinished workspaces |
 | `ori/mr-locks/` | Per-request locks for review and author updates |
+| `ori/gui/` | [Phone pairing](MR_MONITOR.md#pair-a-phone) verifiers and expiry times |
 | `ori/dispatcher.sqlite3` | Dispatcher tasks and their outcomes |
 | `ori/projects/PROJECT/review-tasks/` | Private reviewer snapshots, grants and staged observations |
 | `ori/projects/PROJECT/check/SHA/` | Project check reports, logs and possible source packs for recovery |

@@ -44,6 +44,127 @@ If `next` acquires a claim, it returns `PASS` even if an earlier queue
 failed. Use the claim and report any errors. An incomplete walk without
 a claim returns `INCOMPLETE` and `reason=incomplete_scan`.
 
+## Browse both views
+
+Run `ori gui` on your workstation and open the printed URL in a browser.
+Use `--port 0` to pick a free port. Stop the server with Ctrl+C.
+By default the bundled UI runs on `127.0.0.1` and needs no build.
+Use it on a trusted workstation. Other local processes can read the status
+data, including private development and Autofix links. Do not forward the port.
+
+- Press `1` for **My changes** or `2` for **Review queue**. The first
+  view includes drafts and keeps draft-only projects at the end.
+  The second includes all authors in monitored projects and omits drafts.
+- Pick a project or a review state in the sidebar. Use `/` to search by
+  reference, title, author, branch or commit. The search matches short
+  or full hashes for the base, head and published head. It covers the
+  entire stack. Click the stack count to expand the unfiltered list.
+- Select a row or use `J` and `K`. The inspector shows the revision,
+  progress and recorded attempts. On a monitored request of your own,
+  use the link under Review to switch views on the same request.
+  Press `?` for shortcuts.
+
+A visible MR tab reads the **local** inventory and journals every five seconds.
+Click **Watching locally** to pause. **Refresh** or `R` requests a new
+observation from the forge for the whole current view, regardless of
+display filters. Use this on first launch if there is no inventory.
+Project ages describe the last forge observation. The footer clock records
+the local read. Browsing and refreshing never claim work or publish changes.
+
+When a writer blocks the review journal or dispatch queue, the browser
+keeps the previous status and shows its timestamp if the inventory is
+unchanged. Otherwise it shows the saved request list and revision details
+until the journals are available. While watching, the browser retries
+locally about once a second during contention. It never repeats a forge
+refresh automatically.
+
+### Explore the workstation
+
+Use the sidebar on desktop or the bottom bar on a phone. Each section
+has its own URL fragment. Paste `#projects` or `#hosts` after the printed
+URL to open that section directly. Use `/` to search within a section
+and `J` or `K` to move through the results. On a phone, tap a card to
+open it and use Back to return to the list.
+
+| Section | Contents |
+| --- | --- |
+| **Projects** (`3`) | Registered checkouts, readiness, review and Autofix policy, skills and check plans. Follow links to runs, the journal and, where supported, merge or pull requests. |
+| **Hosts** (`4`) | Configured workers, default selection, resource limits and recent checks. |
+| **Runs** (`5`) | Local check and OSA-K reports from the last seven days. Inspect the snapshot, failed stages, time and memory use. |
+| **Host stats** | Seven days of saved worker telemetry, including concurrent runs, memory, median and 95th percentile durations by project and check configuration. |
+| **Skills** and **Storage** | Installed skills, shared disk usage and project totals for journals, runs, reports and caches. |
+| **Review stats** | Recorded review outcomes by worker role, runtime and token counts. |
+| **Journal** and **Jobs** | Open findings, pending observations, recent audit, triage and fix runs, and open delegations. |
+
+**More** lists the additional sections, including **Runs** on a phone.
+The workspace reads local data when opened or refreshed. Run the server
+with the installed `ori` on `PATH` to inspect installation links and skills.
+A missing installation check leaves project readiness unknown. **Jobs**
+shows saved run summaries. Use `ori audit status` to collect outstanding
+audit checkpoints into the journal.
+
+Only **Live status** and **Doctor** in **Hosts** contact the configured
+workers. Each tap requests one observation from all hosts. Live status
+shows load and active stages. Doctor checks project requirements.
+A reachable worker can lack tools for a particular project. Check the
+**Issues** filter and open the worker for details. Refreshing the local
+list clears these samples. If the host configuration changes, the next
+inspection replaces the list and discards samples from the old configuration.
+No workspace action edits configuration, starts builds or runs a user-supplied
+command.
+
+### Pair a phone
+
+Choose a trusted private network and a TLS certificate that your phone
+trusts for the workstation's LAN IP address. Keep the PEM private key on
+the workstation. Use the actual interface address and subnet prefix from
+`ip -4 address`. For example, with the certificate files in a private folder,
+run the following command.
+
+```sh
+ori gui --lan 192.168.1.20/24 --cert server.pem --key server.key
+```
+
+This keeps the loopback page and adds an HTTPS listener on that one IPv4
+address and port. It accepts clients from the specified private subnet.
+Keep the workstation awake and on that network. Stop the server before
+switching networks. Do not expose it through a reverse proxy or port forward.
+
+1. Open the **loopback** URL on the workstation. Select **Pair phone**
+   or open the URL with `#phone` appended.
+2. On the same Wi-Fi, scan the QR code or open the displayed HTTPS address
+   and enter the eight digits. Verify the server certificate before connecting.
+   The workstation shows its SHA-256 fingerprint. The optional `qrencode`
+   executable generates the QR locally. Keep the QR and code private.
+3. Tap **Connect** within five minutes. Five incorrect entries expire
+   the code. A new successful pairing replaces the previous phone.
+4. Open **Changes** or **Reviews** in the bottom bar. Tap a count to narrow
+   the list. Tap a project heading to collapse its requests. Use **Filters**
+   to select a project or review state, or pause local updates. Drag the
+   filter sheet down by its header to dismiss it.
+5. Pull down at the top of the list and release to refresh from the forge.
+   Tap a request to inspect it. Move between requests with **Previous** and
+   **Next**. Use the back arrow to return to the selected request in the list.
+
+The paired browser can read the entire workspace, including project
+names, private MR and finding titles, job metadata and check history.
+It can request forge refreshes and host inspections. Desktop chat links,
+checkout and report paths, and configured SSH targets stay local.
+Check detailed request diagnostics on the workstation. **Runs** and
+**Host stats** use matching anonymous labels on the phone for workers
+missing from the configuration. These labels change on server restart.
+The browser keeps a secure cookie for 90 days. Active use renews the
+cookie and the workstation grant together at most once an hour. Restart
+the server with the same address, port and certificate to reconnect without
+a code. Clearing browser data or changing the endpoint requires pairing
+again. The server stores only a verifier and its expiry under
+`$XDG_STATE_HOME/ori/gui` (default `~/.local/state/ori/gui`).
+
+Use **Disconnect this phone** under **More** or **Pair phone →
+Disconnect phone** on the workstation to revoke access. Stopping the
+server preserves the grant. An already displayed snapshot can remain
+visible until the next request.
+
 ## View personal status
 
 Run from any directory with [registered projects](CONFIGURATION.md#local-project-registry).
