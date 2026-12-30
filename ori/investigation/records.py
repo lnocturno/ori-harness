@@ -7,6 +7,8 @@ from ori.investigation.runner import Assignment, Run
 from ori.journal import database, query
 from ori.journal import store as journal
 
+RESTORE_JOURNAL = "restore the original project journal before resuming triage"
+
 
 def assignment(plan, slot, batch):
     run = Run(plan["repository"], plan["id"], plan["kind"], plan["request"],
@@ -45,7 +47,29 @@ def import_observations(db, plan, assignment, actor, data):
                         assignment=assignment, checkpoint=item["checkpoint"])
 
 
+def has_triage_source(db, plan):
+    """Restoring the same audit in a different order can reassign observation numbers."""
+    if db is None:
+        return False
+    count, = db.execute(
+        """SELECT count(*) FROM json_each(?) pin
+           JOIN observations o ON o.assignment=json_extract(pin.value, '$.assignment')
+                              AND o.checkpoint=json_extract(pin.value, '$.checkpoint')
+           JOIN assignments a ON a.id=o.assignment
+           WHERE a.run=? AND pin.key='O-' || o.id""",
+        (json.dumps(plan["versions"]), plan["origin"]),
+    ).fetchone()
+    return count == len(plan["versions"])
+
+
+def verify_triage_source(plan):
+    with database.connect(plan["repository"]) as db:
+        require(has_triage_source(db, plan), RESTORE_JOURNAL)
+
+
 def import_decisions(db, plan, assignment, actor, data):
+    # Recheck inside the same transaction that writes the verdicts.
+    require(has_triage_source(db, plan), RESTORE_JOURNAL)
     # Replacing a previous duplicate can unblock a link visited earlier.
     pending = list(data)
     while pending:
@@ -65,24 +89,23 @@ def import_decisions(db, plan, assignment, actor, data):
 def import_decision(db, plan, assignment, actor, item):
     key = item["id"]
     obs = journal.number(key, "O")
-    version, = db.execute(
-        "SELECT coalesce(max(id),0) FROM assessments WHERE observation=?", (obs,)
+    prior = db.execute(
+        "SELECT * FROM assessments WHERE observation=? ORDER BY id DESC LIMIT 1", (obs,)
     ).fetchone()
-    if item.get("priority") and key in plan["finding_versions"]:
-        current, = db.execute(
-            """SELECT max(h.id) FROM finding_history h JOIN links l ON h.finding=l.finding
-               WHERE l.observation=? AND h.assignment IS NOT ?""", (obs, assignment),
-        ).fetchone()
-        if current != plan["finding_versions"][key]:
+    # A rebuilt journal can reuse the same numeric ID for a different verdict.
+    pinned = plan["versions"][key]
+    if query.decision_version(prior) != pinned["assessment"]:
+        return
+    if item.get("priority") and pinned["finding"] is not None:
+        if query.finding_event(db, obs, exclude=assignment) != pinned["finding"]:
             return
-    if plan["versions"][key] == version:
-        require(db.execute("SELECT 1 FROM attempts WHERE assignment=? AND id=?",
-                           (assignment, item["attempt"])).fetchone(), "unknown triage attempt")
-        journal.assess(db, key, item["assessment"], item["reason"],
-                       assessor=dict(actor, attempt=item["attempt"]),
-                       priority=item.get("priority"), assignment=assignment,
-                       evidence=item.get("evidence"), attribution=item.get("attribution"),
-                       duplicate_of=item.get("duplicate_of"))
+    require(db.execute("SELECT 1 FROM attempts WHERE assignment=? AND id=?",
+                       (assignment, item["attempt"])).fetchone(), "unknown triage attempt")
+    journal.assess(db, key, item["assessment"], item["reason"],
+                   assessor=dict(actor, attempt=item["attempt"]),
+                   priority=item.get("priority"), assignment=assignment,
+                   evidence=item.get("evidence"), attribution=item.get("attribution"),
+                   duplicate_of=item.get("duplicate_of"))
 
 
 def close(db, plan, assignment, actor, closures, current):
@@ -163,10 +186,12 @@ def assessed(plan, reports):
     slot = next(iter(plan["assignments"]))
     task = assignment(plan, slot, plan["group"])
     with database.connect(plan["repository"]) as db:
-        if not db.execute(
+        if db is None or not db.execute(
             "SELECT id FROM assignments WHERE id=? AND imported", (task.id,)
         ).fetchone():
-            return None
+            if not has_triage_source(db, plan):
+                return dict(error=RESTORE_JOURNAL)
+            return dict(error="resume to journal the saved decisions")
         counts = dict.fromkeys(journal.ASSESSMENTS, 0)
         priorities = dict.fromkeys(journal.PRIORITIES, 0)
         decisions = {}

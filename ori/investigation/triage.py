@@ -27,10 +27,17 @@ def observations(items):
 
 
 def candidates(paths, project, run, *, reassess=False):
-    items = query.select(paths, project=project, run=run, origin="audit",
+    items = query.select(paths, project=project, run=run, origin="audit", checkpoints=True,
                          assessment="all" if reassess else "pending")
     # An explicit pending verdict is a decision, even without a finding.
     return [item for item in items if reassess or not item["version"]]
+
+
+def versions(rows):
+    """Keep the original checkpoint with each assessment version, outside the assessor's view."""
+    return {row["id"]: dict(assignment=row["assignment"], checkpoint=row["checkpoint"],
+                            assessment=row.get("assessment_version"),
+                            finding=row.get("finding_event")) for row in rows}
 
 
 def plan(repos, args):
@@ -65,9 +72,7 @@ def plan(repos, args):
             scope=origin["scope"],
             question=origin["request"],
             known=observations(rows),
-            versions={row["id"]: row["version"] for row in rows},
-            finding_versions={row["id"]: row["finding_version"] for row in rows
-                              if "finding_version" in row},
+            versions=versions(rows),
         )
     if len(plans) == 1:
         return next(iter(plans.values()))
@@ -89,8 +94,7 @@ def freeze(folder, plan):
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         stage = Path(tmp) / "assessment"
         selection.create(stage, observations(rows))
-        versions = {row["id"]: row["version"] for row in rows}
-        (stage / "versions.json").write_text(json.dumps(versions))
+        (stage / "versions.json").write_text(json.dumps(versions(rows)))
         stage.rename(target)
     return True
 
@@ -110,7 +114,6 @@ def audit_stage(folder, plan):
         group=1,
         question=plan["request"],
         versions=json.loads((target / "versions.json").read_bytes()),
-        finding_versions={},
     )
 
 
@@ -155,8 +158,8 @@ def summary(folder, plan, status, reports):
     info = dict(origin=plan["origin"], selected=total, remaining=total)
     if status == "completed":
         saved = records.assessed(plan, reports)
-        if saved is None:
-            info.update(status="pending", error="resume to journal the saved decisions")
+        if "error" in saved:
+            info.update(saved, status="pending")
         else:
             info.update(saved, remaining=0, skipped=total - sum(saved["counts"].values()))
             if reports:

@@ -462,6 +462,8 @@ def run_round(repos, target, plan, name, args, stdin):
         validate = partial(validate_checkpoints, target, plan)
     elif assess:
         require(selection.path(target).is_file(), "missing triage selection")
+        # Assignment.sync can recreate its own receipt, but not the original audit.
+        records.verify_triage_source(plan)
         validate = partial(triage.validate, target, plan)
     return task.advance(
         target, job, args, stdin,
