@@ -119,6 +119,10 @@ class PublicationFixture(unittest.TestCase):
 class FixPublicationTest(PublicationFixture):
     def setUp(self):
         super().setUp()
+        self.entry = registry.LocalProject(self.repo, autofix=True,
+                                           autofix_requests=frozenset({(self.api.scope, 1)}))
+        self.enterContext(patch.object(registry, "load",
+                                       side_effect=lambda: registry.Registry({"app": self.entry})))
         self.api.user_id = 1
         self.publish(self.plan, "Feature", "body")
         self.row, = self.api.rows
