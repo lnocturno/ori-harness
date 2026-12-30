@@ -472,7 +472,8 @@ class PersonalStatusTest(unittest.TestCase):
 
 
 def idle():
-    return dict(state=None, result=None, chat_url=None, last_error=None, since=None,
+    return dict(selected=False, enabled=False, state=None, result=None, chat_url=None,
+                last_error=None, since=None,
                 waiting_for=None)
 
 
@@ -867,7 +868,8 @@ class StatusOrderTest(unittest.TestCase):
     def test_autofix_clocks_align_across_projects_and_keep_the_worker_link(self):
         url = "codex://threads/worker"
         running, published, waiting = [self.row(i, "complete") for i in (1, 2, 3)]
-        running["autofix"].update(state="running", since=181, chat_url=url)
+        running["autofix"].update(state="running", since=181, chat_url=url,
+                                  selected=True, enabled=True)
         published["autofix"].update(state="published", since=1)
         waiting["autofix"].update(state="waiting", waiting_for="review", since=1)
         groups = [self.group("app", running), self.group("lib", published, waiting)]
@@ -902,6 +904,7 @@ class StatusOrderTest(unittest.TestCase):
         for prefix in ("#", "!"):
             row = dict(self.row(483, "complete"), reference=prefix + "483")
             row["autofix"].update(state="waiting", waiting_for=prefix + "482",
+                                  selected=True, enabled=True,
                                   since=1, chat_url=url)
             groups = [self.group("app", row)]
             term = render(groups, width=150, now=241, color=False, links=True)
@@ -947,7 +950,8 @@ class StatusOrderTest(unittest.TestCase):
     def test_development_and_autofix_links_are_independent(self):
         chat_provider(self)
         chat = ChatRef("example", "development")
-        fix = dict(idle(), state="running", chat_url="codex://threads/worker", since=10)
+        fix = dict(idle(), state="running", chat_url="codex://threads/worker", since=10,
+                   selected=True, enabled=True)
         row = dict(self.row(1, "complete"), chat=chat, autofix=fix)
         term = render([self.group("app", row)], width=110, now=190, color=True, links=True)
         self.assertEqual(labels(term, chat.url), [" ↗  "])

@@ -311,6 +311,8 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
         if not args.json:
             row["chat"] = chat
         row["autofix"] = activity.autofix(row, fixes, attempts_by_member, planned.get(iid))
+        selected = (state.scope, iid) in entry.autofix_requests
+        row["autofix"].update(selected=selected, enabled=selected and entry.autofix)
         activity.apply_wait_clock(clocks, planned.get(iid), iid, row["autofix"])
         if args.iid:
             row["history"] = attempts_by_member[iid]
