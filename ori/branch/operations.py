@@ -145,13 +145,13 @@ def worktree_guard(repository: Path, mode: int):
         yield
 
 
-def target_checkout(repository: Path, task: Path, branch: str) -> Path | None:
-    """Require a detached task and locate any worktree using the result branch."""
+def target_checkout(repository: Path, task: Path | None, branch: str) -> Path | None:
+    """Locate a branch checkout and validate a detached delivery task when supplied."""
     with worktree_guard(repository, fcntl.LOCK_SH):
         return inspect_checkouts(repository, task, branch)
 
 
-def inspect_checkouts(repository: Path, task: Path, branch: str) -> Path | None:
+def inspect_checkouts(repository: Path, task: Path | None, branch: str) -> Path | None:
     ref = f"refs/heads/{branch}"
     if branch.startswith("-") or not git_predicate(repository, "check-ref-format", ref):
         raise CheckError(f"invalid local branch name: {branch}")
@@ -176,7 +176,7 @@ def inspect_checkouts(repository: Path, task: Path, branch: str) -> Path | None:
                 name = git_dir / marker
                 if name.is_file() and read_text(name).rstrip("\n") in (ref, branch):
                     raise CheckError(f"{branch} has a pending Git operation in {path}")
-    if not detached_task or git_operation(task):
+    if task is not None and (not detached_task or git_operation(task)):
         raise CheckError(
             "delivery requires a separate detached task worktree without a Git operation"
         )
@@ -211,7 +211,7 @@ def remove_delivered(repository, task, branch, head, cleanup_options):
         ) from exc
 
 
-def require_free_target(repository: Path, task: Path, branch: str) -> None:
+def require_free_target(repository: Path, task: Path | None, branch: str) -> None:
     target = target_checkout(repository, task, branch)
     if target is not None:
         raise CheckError(f"{branch} is checked out at {target}. Free the branch before delivery.")

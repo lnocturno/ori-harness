@@ -125,6 +125,7 @@ class FixPublicationTest(PublicationFixture):
                                        side_effect=lambda: registry.Registry({"app": self.entry})))
         self.api.user_id = 1
         self.publish(self.plan, "Feature", "body")
+        git(self.repo, "switch", "-c", "candidate")
         self.row, = self.api.rows
         self.row["author"] = dict(id=1)
         self.old = self.plan["head"]
@@ -135,6 +136,9 @@ class FixPublicationTest(PublicationFixture):
         refs = dict(id=1, head=self.old, base=self.plan["base"], start=self.plan["base"])
         self.enterContext(patch.object(self.api, "diff_refs", return_value=(refs, 1)))
 
+    def candidate(self):
+        return prepare(self.api, "app", "topic", "develop", topic="candidate")
+
     def prepare_fix(self):
         self.notes = [dict(id=11, author=dict(id=1), body="Missing check")]
         self.thread = dict(id="one", status="open", notes=self.notes)
@@ -144,7 +148,7 @@ class FixPublicationTest(PublicationFixture):
         self.api.discussions.return_value = [self.thread]
         self.pin = self.author.inspect(1)["fix_snapshot"]
         self.commit("repair")
-        self.plan = prepare(self.api, "app", "topic", "develop")
+        self.plan = self.candidate()
 
     def submit(self, **kwargs):
         return self.publish(self.plan, fix_snapshot=self.pin, **kwargs)
@@ -286,7 +290,7 @@ class FixPublicationTest(PublicationFixture):
             self.submit()
         git(self.repo, "reset", "--hard", self.plan["base"])
         self.commit("replacement")
-        self.plan = prepare(self.api, "app", "topic", "develop")
+        self.plan = self.candidate()
         with self.assertRaisesRegex(CheckError, "rewrite-from"):
             self.submit()
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
@@ -297,12 +301,12 @@ class FixPublicationTest(PublicationFixture):
         git(self.repo, "add", "parent")
         git(self.repo, "commit", "-qm", "parent update")
         git(self.repo, "push", "origin", "develop")
-        git(self.repo, "switch", "topic")
+        git(self.repo, "switch", "candidate")
 
     def test_autofix_cannot_push_even_a_fast_forward_missing_the_target_tip(self):
         self.prepare_fix()
         self.advance_target()
-        self.plan = prepare(self.api, "app", "topic", "develop")
+        self.plan = self.candidate()
         with self.assertRaisesRegex(CheckError, "rebase"):
             self.submit()
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
@@ -331,8 +335,8 @@ class FixPublicationTest(PublicationFixture):
         self.assertTrue(self.author.review_active(1))
 
     def publish_rebase(self):
-        git(self.repo, "rebase", "develop")
-        self.plan = prepare(self.api, "app", "topic", "develop")
+        git(self.repo, "rebase", "--no-update-refs", "develop")
+        self.plan = self.candidate()
         self.assertNotEqual(self.plan["base"], self.row["diff_refs"]["base_sha"])
         self.publish_update(rewrite_from=self.old)
 
