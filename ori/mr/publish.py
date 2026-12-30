@@ -58,6 +58,17 @@ def autofix_source(repo, source):
     return local.stdout.strip()
 
 
+def check_autofix_tracking(repo):
+    """Git also writes tracking refs from remote.origin.fetch after a push."""
+    specs = git(repo, "config", "--null", "--get-all", "remote.origin.fetch", check=False)
+    if specs.returncode not in (0, 1):
+        raise CheckBlocked("cannot inspect remote.origin.fetch")
+    for spec in specs.stdout.split("\0"):
+        destination = spec.partition(":")[2]
+        if destination and not destination.startswith("refs/remotes/"):
+            raise CheckError("autofix expects remote.origin.fetch targets under refs/remotes/")
+
+
 def series_base(repo, tip, remote_target):
     bases = git(repo, "merge-base", "--all", tip, remote_target).stdout.splitlines()
     if len(bases) != 1:
@@ -156,6 +167,8 @@ def prepare(api, local_project, source, target, head=None, *, topic=None):
         raise CheckError("source and target are the same branch")
     publication_origin(repo, api.matches_origin)
     remote = f"refs/remotes/origin/{target}"
+    if topic is not None:
+        check_autofix_tracking(repo)
     git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
         "origin", f"+refs/heads/{target}:{remote}")
     source_tip, target_tip = remote_tips(repo, source, target)
@@ -371,6 +384,7 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
                 free_source_ref(repo, source)
                 git(repo, "update-ref", "--no-deref", "--stdin",
                     stdin=f'verify {ref} "{plan["local_tip"]}"\n')
+                check_autofix_tracking(repo)
                 # Even a failed transport can leave the remote at the new head.
                 save_attempt()
                 # Editing the project pause setting does not take the request lock.
