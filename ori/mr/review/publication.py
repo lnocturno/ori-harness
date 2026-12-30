@@ -137,7 +137,8 @@ def publish_ready(review, iid, token, retry=None):
         # Keep the observed models even if the forge loses the acknowledgement.
         history.sample(review, iid, plan)
         review.state.save_plan(iid, token, plan)
-    note = publish_status(review, item, token, passes, plan["reviewed_from"], pending=phases,
+    progress = mr_passes.with_rechecks(passes, plan.get("rechecked", {}))
+    note = publish_status(review, item, token, progress, plan["reviewed_from"], pending=phases,
                           automatic=plan["scheduled"])
     with review.db:
         # Posting renews the claim and can collect a peer's new checkpoints.

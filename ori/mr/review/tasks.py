@@ -197,6 +197,16 @@ def prepare(review, iid, token, project, options):
                    if role in step["pending_roles"] and role not in active.get("stopped", ())]
         return dict(next_action="wait", tasks=running, assigned_paths=paths)
 
+    if any(plan.role_of(slot) == "threads" for slot in ready):
+        # Charge the discussion snapshot in the grant, including replies since start.
+        review.threads.refresh_assignments(item, active)
+        step = plan.next_step(active)
+        ready = step["ready_roles"]
+        if not ready:
+            with review.db:
+                review.state.save_plan(iid, token, active)
+            return dict(next_action=step["next_action"], tasks=[], assigned_paths=paths)
+
     previous = None
     if active["action"] == "incremental_review":
         previous = review.state.checkpoint(iid)["version"]

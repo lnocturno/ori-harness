@@ -250,12 +250,42 @@ def thread_verdicts(passes):
     return verdicts
 
 
+def assigned_threads(passes):
+    """Include earlier batches and discussions discovered only by the coordinator."""
+    return set(passes.get("thread_ids", ())).union(
+        passes.get("thread_seen", ()), passes.get("rechecked", ())
+    )
+
+
 def unverified_threads(passes):
     reports = thread_verdicts(passes)
     verdicts = {tid: row["status"] for tid, row in reports.items()}
     verdicts.update(passes.get("rechecked", {}))
-    return {tid for tid in passes.get("thread_ids", ())
+    return {tid for tid in assigned_threads(passes)
             if verdicts.get(tid, "unverified") == "unverified"}
+
+
+def thread_limit_reached(passes, open_ids):
+    limited = review_plan.exhausted_threads(passes)
+    return bool(limited and limited.intersection(open_ids) & unverified_threads(passes))
+
+
+def with_rechecks(passes, rechecked):
+    """Project coordinator verdicts without changing a running reviewer's assignment."""
+    if not rechecked:
+        return passes
+    statuses = {tid: row["status"] for tid, row in rechecked.items()}
+    updated = dict(passes, rechecked=passes.get("rechecked", {}) | statuses)
+    seen = passes.get("thread_seen", {})
+    changed = {tid: row["seen_at"] for tid, row in rechecked.items()
+               if tid in seen and seen[tid] != row["seen_at"]}
+    if changed:
+        updated["thread_seen"] = seen | changed
+        updated["thread_ids"] = [tid for tid in passes["thread_ids"] if tid not in changed]
+        updated["thread_failures"] = {
+            tid: n for tid, n in passes.get("thread_failures", {}).items() if tid not in changed
+        }
+    return updated
 
 
 def incomplete_roles(passes):
@@ -265,7 +295,9 @@ def incomplete_roles(passes):
     roles.update(role for role, result in results.items()
                  if result.get("coverage", {}).get("skipped"))
     if unverified_threads(passes):
-        roles.update(slot for slot in passes["required"] if role_of(slot) == "threads")
+        # A late discussion can need a recheck even on a files-only plan.
+        slots = {slot for slot in passes["required"] if role_of(slot) == "threads"}
+        roles.update(slots or {"threads"})
     return roles
 
 
@@ -282,29 +314,31 @@ def reviewer_models(passes):
 
 
 def follow_up(previous, current):
-    """Update discussion evidence without replacing this revision's file work."""
+    """Project a live or finished discussion check onto this revision's file work."""
     if not current:
         return previous
-    previous["thread_ids"] = sorted(set(previous.get("thread_ids", ())) |
-                                    set(current["thread_ids"]))
-    settled = previous.setdefault("rechecked", {})
+    merged = previous.copy()
+    touched = assigned_threads(current)
+    # Only the last batch determines waivers. Keep cumulative coverage in thread_seen.
+    merged["thread_ids"] = current["thread_ids"]
+    merged["thread_seen"] = previous.get("thread_seen", {}) | current.get("thread_seen", {})
+    settled = previous.get("rechecked", {}).copy()
     for tid, verdict in thread_verdicts(previous).items():
         settled.setdefault(tid, verdict["status"])
-    for tid in current["thread_ids"]:
+    failures = previous.get("thread_failures", {}).copy()
+    for tid in touched:
         settled.pop(tid, None)
-    settled.update(current.get("rechecked", {}))
+        failures.pop(tid, None)
+    merged["rechecked"] = settled | current.get("rechecked", {})
+    merged["thread_failures"] = failures | current.get("thread_failures", {})
     # Compare only reports from the same assignment snapshot.
-    old = [s for s in previous["required"] if role_of(s) == "threads"]
-    new = [s for s in current["required"] if role_of(s) == "threads"]
-    previous["required"] = [s for s in previous["required"] if s not in old] + new
+    files = [s for s in previous["required"] if role_of(s) != "threads"]
+    merged["required"] = files + current["required"]
     for field in ("results", "assignments", "interruptions", "issued_at", "recorded_at"):
-        for slot in old:
-            previous.get(field, {}).pop(slot, None)
-        for slot in new:
-            if slot in current.get(field, {}):
-                previous.setdefault(field, {})[slot] = current[field][slot]
-    previous.setdefault("attempts", {}).update(current.get("attempts", {}))
-    return previous
+        saved = previous.get(field, {})
+        merged[field] = {s: saved[s] for s in files if s in saved} | current.get(field, {})
+    merged["attempts"] = previous.get("attempts", {}) | current.get("attempts", {})
+    return merged
 
 
 def require_results(plan):

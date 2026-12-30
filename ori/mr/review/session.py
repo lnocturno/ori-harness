@@ -414,7 +414,7 @@ class Review(Claims):
         threads_pass = slot and task["role"] == "threads"
         item = (self.api.discussion_snapshot(iid) if scope is not None or threads_pass
                 else self.api.pin_revision(iid))
-        plan, threads = self.observe_claimed_threads(item, token)
+        plan, _ = self.observe_claimed_threads(item, token)
         with self.db:
             if plan.get("finished"):
                 raise ValueError("review already completed")
@@ -422,9 +422,7 @@ class Review(Claims):
             if passes:
                 self.check_scope(passes["scope"])
             if scope is not None and passes is None:
-                passes = plan["passes"] = planner.create(
-                    self, iid, item, plan, threads, scope, extras
-                )
+                passes = plan["passes"] = planner.create(self, iid, item, plan, scope, extras)
             elif extras:
                 raise ValueError("select extra reviewers only when planning a new review")
             elif passes is None or (scope is not None and scope != passes["scope"]):
@@ -605,12 +603,9 @@ class Review(Claims):
                 raise ValueError("pending candidate decisions: " + ", ".join(pending))
             if passes and not plan.get("finished"):
                 history.sample(self, iid, plan, complete=True)
-            if passes and "thread_seen" in passes:
-                passes["thread_ids"] = sorted(passes["thread_seen"])
             if plan["action"] == "follow_up":
                 passes = mr_passes.follow_up(self.state.checkpoint(iid)["passes"], passes)
-            if plan.get("rechecked"):
-                passes.setdefault("rechecked", {}).update(plan["rechecked"])
+            passes = mr_passes.with_rechecks(passes, plan.get("rechecked", {}))
             if not self.state.save(item, "reviewed", since, passes):
                 raise ValueError(f"{self.api.reference(iid)} already has a newer checkpoint")
             # A lost status reply can leave this finished claim to expire.
@@ -668,7 +663,9 @@ class Review(Claims):
             if "resolved" in result:
                 plan.setdefault("resolved", []).append(discussion_id)
             elif "verdict" in result:
-                plan.setdefault("rechecked", {})[discussion_id] = result["verdict"]["status"]
+                plan.setdefault("rechecked", {})[discussion_id] = dict(
+                    status=result["verdict"]["status"], seen_at=seen_at,
+                )
             else:
                 return result
             self.state.save_plan(iid, token, plan)
