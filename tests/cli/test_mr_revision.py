@@ -7,8 +7,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 import ori.mr.review.passes as mr_passes
+from ori.mr.review import planner, tasks
 
 TESTS = Path(__file__).resolve().parents[1]
 FIXTURE = TESTS / "evals/mr_review/two_versions.py"
@@ -48,7 +50,7 @@ class TwoVersionReview(unittest.TestCase):
         )
         self.assertEqual(sorted(json.loads(out)["unreviewed"]), paths)
 
-    def test_rebase_losing_a_fix_before_a_series_rename(self):
+    def repository(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
         def git(*args):
@@ -63,6 +65,79 @@ class TwoVersionReview(unittest.TestCase):
             return git("rev-parse", "HEAD")
 
         git("init", "-q")
+        return root, git, commit
+
+    def update_plan(self, root, base, old, head, *, target=None):
+        review = Mock()
+        review.api.repo = root
+        review.threads.new_assignments.return_value = []
+        review.state.checkpoint.return_value = dict(version=dict(base=base, head=old))
+        plan = dict(action="incremental_review", profile={})
+        return planner.create(review, 1, dict(version=dict(base=target or base, head=head)),
+                              plan, "kernel", ())
+
+    def test_rename_becomes_a_copy_when_the_source_returns(self):
+        root, git, commit = self.repository()
+        (root / "old.c").write_text("int value;\n")
+        base = commit("Base")
+        git("mv", "old.c", "new.c")
+        old = commit("Rename source")
+        git("restore", "--source", base, "--", "old.c")
+        head = commit("Restore source")
+        plan = self.update_plan(root, base, old, head)
+        self.assertCountEqual(plan["paths"], ["old.c", "new.c"])
+        self.assertCountEqual(tasks.paths_for(plan, {})["code"], plan["paths"])
+
+    def test_mixed_rename_between_heads_uses_the_destination_once(self):
+        root, git, commit = self.repository()
+        (root / "README.md").write_text("Original\n")
+        base = commit("Base")
+        (root / "driver.c").write_text("int value;\n")
+        source = commit("Add driver")
+        git("mv", "driver.c", "driver.md")
+        renamed = commit("Rename driver")
+        added = self.update_plan(root, base, source, renamed)
+        self.assertEqual(added["paths"], ["driver.md"])
+        self.assertEqual(tasks.paths_for(added, {}), dict(
+            code=["driver.md"], kernel=["driver.md"], tests=["driver.md"],
+        ))
+
+        git("mv", "driver.md", "driver.c")
+        (root / "README.md").write_text("Updated\n")
+        restored = commit("Restore driver and edit the guide")
+        plan = self.update_plan(root, source, renamed, restored)
+        self.assertCountEqual(plan["paths"], ["driver.c", "README.md"])
+        paths = tasks.paths_for(plan, {})
+        self.assertEqual(paths["code"], ["driver.c"])
+        self.assertEqual(paths["kernel"], ["driver.c"])
+        self.assertIn("README.md", paths["tests"])
+
+    def test_rebase_keeps_only_mr_endpoints_of_target_renames(self):
+        root, git, commit = self.repository()
+        (root / "README.md").write_text("Original\n")
+        (root / "obsolete.py").write_text("# Restored\n")
+        (root / "restore.md").write_text("# Restored\n")
+        base = commit("Base")
+        (root / "intro.md").write_text("# Package\n")
+        (root / "restore.md").unlink()
+        old = commit("Replace guide")
+        git("checkout", "-q", "--detach", base)
+        (root / "module.py").write_text("# Package\n")
+        (root / "obsolete.py").unlink()
+        target = commit("Replace module")
+        (root / "README.md").write_text("Updated\n")
+        head = commit("Edit README instead")
+
+        updates = mr_passes.changed_files(root, old, head)
+        self.assertIn(("intro.md", "module.py"), updates)
+        self.assertIn(("obsolete.py", "restore.md"), updates)
+        plan = self.update_plan(root, base, old, head, target=target)
+        self.assertCountEqual(plan["paths"], ["README.md", "intro.md", "restore.md"])
+        self.assertEqual(plan["required"], ["tests"])
+        self.assertEqual(plan["renames"], [])
+
+    def test_rebase_losing_a_fix_before_a_series_rename(self):
+        root, git, commit = self.repository()
         original = "int read_replica(void)\n{\n    return 0;\n}\n"
         (root / "old.c").write_text(original)
         base = commit("Base")
