@@ -270,21 +270,21 @@ def review_order(row):
     return author(row).casefold(), created is None, created, row["iid"]
 
 
-def fill(group, state, data, entry, project, args, links, ledger=None):
+def fill(group, state, data, entry, project, args, links, ledger=None, *, stopped=None, active=()):
     rows = []
     clocks = activity.wait_clocks(ledger, project.name)
     user = data["user_id"]
-    waiting, history = activity.project(ledger, project.name, state, "review")
+    waiting, history = activity.project(ledger, project.name, state, "review", stopped)
     if not args.reviews:
         data = dict(data, requests=[r for r in data["requests"] if r["author"]["id"] == user])
     reviews, groups, _ = plan.candidates(project.name, entry, project, data, state,
                                          ledger=ledger, errors=group["errors"])
-    active = activity.active_autofixes(ledger, state.scope)
     workflow = list(queue.workflow(ledger, reviews, groups, active=active))
     review_jobs = {w.job.iid: w for w in workflow if w.job.kind == "review"}
     if not args.reviews:
         planned = {iid: w for w in workflow if w.job.kind == "autofix" for iid, *_ in w.job.targets}
-    fixes, attempts_by_member = activity.project(ledger, project.name, state, "autofix")
+    fixes, attempts_by_member = activity.project(ledger, project.name, state, "autofix",
+                                                stopped)
     for item in data["requests"]:
         if args.reviews and item["draft"]:
             continue
@@ -343,9 +343,9 @@ def status(args):
     groups = []
     try:
         with activity.reader() as ledger:
+            active_workers, stopped, authors = activity.reservations(ledger)
             if args.reviews:
                 latest = activity.last_round(ledger)
-                active_workers = activity.active_workers(ledger)
             for name, result, error in results:
                 entry = entries[name]
                 group = dict(name=name, review=entry.review, autofix=entry.autofix,
@@ -362,7 +362,8 @@ def status(args):
                         with mr_journal.reader(name) as db:
                             state = mr_journal.ReviewJournal(db, data["scope"])
                             links = {} if args.reviews else chats.links(db, state.scope)
-                            fill(group, state, data, entry, project, args, links, ledger)
+                            fill(group, state, data, entry, project, args, links, ledger,
+                                 stopped=stopped, active=authors[state.scope])
                     except (CheckError, sqlite3.Error, OSError, json.JSONDecodeError) as exc:
                         group["errors"].append(f"cannot read project journal: {exc}")
     except sqlite3.Error as error:
@@ -372,7 +373,10 @@ def status(args):
                   reviews=args.reviews, watch=args.watch, detail=args.iid,
                   observed_at=int(time.time()))
     if args.reviews:
-        result.update(last_round=latest, active_workers=active_workers, limits=queue.limits())
+        finished = [activity.stopped_at(turns) for _, turns in stopped.values()]
+        result.update(last_round=latest, active_workers=active_workers,
+                      finished_workers=len(finished), limits=queue.limits(),
+                      oldest_finished_at=min(finished, default=None))
     return result
 
 

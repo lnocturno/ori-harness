@@ -27,32 +27,35 @@ def reader():
 def last_round(db):
     if db is not None:
         row = db.execute("""
-            SELECT id, created, json_extract(coalesce(report,snapshot),'$.status') AS status
+            SELECT id, created,
+                   CASE WHEN report IS NULL THEN 'DISPATCHING'
+                        ELSE json_extract(report,'$.status') END AS status,
+                   (SELECT count(*) FROM (SELECT DISTINCT project,task_key FROM waits))
+                       AS waiting_tasks
             FROM rounds ORDER BY id DESC LIMIT 1
         """).fetchone()
         if row:
             return dict(row)
 
 
-def active_workers(db):
-    """Count dispatcher reservations across projects until reconciliation releases them."""
-    if db is None:
-        return 0
-    return len(store.active(db))
-
-
-def active_autofixes(db, scope):
-    """Project completed author stacks between polls without releasing reservations."""
-    if db is None:
-        return
-    for row in store.active(db):
+def reservations(db):
+    """Sample each reserved worker tree once, including finished but unreleased chats."""
+    rows = store.active(db) if db is not None else []
+    stopped, authors = {}, defaultdict(list)
+    for row in rows:
+        ident = row["id"]
         job = store.task(row)
-        if job.scope != scope or job.kind != "autofix":
-            continue
-        if (row["thread"] and not author.interruption(author.outcomes(db, row["id"]))
-                and runs.observed(row["thread"])):
-            continue
-        yield job
+        if row["thread"] and (terminal := runs.observed(row["thread"])):
+            stopped[ident] = terminal
+            if job.kind == "autofix" and not author.interruption(author.outcomes(db, ident)):
+                continue
+        if job.kind == "autofix":
+            authors[job.scope].append(job)
+    return len(rows), stopped, authors
+
+
+def stopped_at(results):
+    return max(turn["ended"] for _, turn in results)
 
 
 def targets(job):
@@ -62,7 +65,7 @@ def targets(job):
         yield from job.targets
 
 
-def review_outcome(row, receipt, report):
+def review_outcome(row, receipt, report, terminal):
     """A receipt decides success. Only terminal evidence identifies a stopped reviewer."""
     if receipt:
         detail = receipt.get("retry_reason")
@@ -73,7 +76,6 @@ def review_outcome(row, receipt, report):
     reason = row["reason"]
     turns = json.loads(row["turns"]) if row["turns"] else []
     if not row["ended"] and row["thread"]:
-        terminal = runs.observed(row["thread"])
         if terminal:
             outcome, results = terminal
             turns = jobs.review_turns(results)
@@ -118,7 +120,7 @@ def apply_wait_clock(clocks, work, iid, phase):
         phase["since"] = clocks.get((work.job.key, iid, phase["waiting_for"]))
 
 
-def project(db, name, journal, kind):
+def project(db, name, journal, kind, stopped):
     """Expand stack attempts using each member's pin, including pre-start failures."""
     waiting, history = {}, defaultdict(list)
     if db is None:
@@ -159,15 +161,23 @@ def project(db, name, journal, kind):
             attempt = dict(id=row["id"], number=counts[iid, version], version=version, head=head,
                            created=row["created"], started=row["started"], reconciled=row["ended"])
             report = reports.get(row["id"], {})
+            terminal = stopped.get(row["id"])
             if kind == "review":
                 receipt = journal.receipt(iid, version, jobs.label(row["id"], row["thread"]))
-                attempt.update(review_outcome(row, receipt, report))
+                attempt.update(review_outcome(row, receipt, report, terminal))
             else:
                 reason, result, ended = row["reason"], row["result"], row["ended"]
                 if result:
                     ended = pin.get("recorded_at") or ended
                     reason = row["member_reason"]
+                elif terminal:
+                    outcome, results = terminal
+                    missing = "missing author result" if row["started"] else "not_started"
+                    reason = jobs.interruption(reason, outcome) or missing
+                    ended = stopped_at(results)
+                    result = "interrupted"
                 elif reason:
+                    ended = report.get("reported") or ended
                     result = "interrupted"
                 else:
                     result = "running" if row["started"] else "starting"
@@ -217,6 +227,9 @@ def author_phase(row, waiting, work, latest, parent):
         if parent and parent["ended"]:
             since = parent["ended"]
         return phase("running", since=since)
+    if result == "interrupted" and not latest["reconciled"]:
+        return phase("waiting", waiting_for="dispatcher", since=latest["ended"],
+                     last_error=latest["reason"])
     if result == "prepared":
         return phase("prepared")
     if work and work.due:
@@ -227,7 +240,7 @@ def author_phase(row, waiting, work, latest, parent):
             since = queued["since"] if queued and work.state == "PENDING" else None
             return phase("pending", since=since)
     if result == "interrupted":
-        if (work and work.due) or not latest["reconciled"]:
+        if work and work.due:
             return phase("pending", since=latest["ended"], last_error=latest["reason"])
         return phase("error", last_error=latest["reason"])
     if result == "published":
