@@ -175,7 +175,7 @@ def evidence(api, plan, request):
     return result
 
 
-def confirm(api, plan, request, iid, action, *, read_only=False):
+def confirm(api, plan, request, iid, action, *, read_only=False, autofix=False):
     def matches(key):
         expected = request[key].replace("\r\n", "\n").rstrip()
         return row[key].replace("\r\n", "\n").rstrip() == expected
@@ -187,6 +187,8 @@ def confirm(api, plan, request, iid, action, *, read_only=False):
     row = read_pinned_mr(api, iid, plan)
     if not read_only:
         if row.get("squash"):
+            if autofix and row["draft"]:
+                raise CheckError(f"{row['web_url']}: request returned to draft")
             api.disable_squash(iid)
             row = read_pinned_mr(api, iid, plan)
         if action == "reused" and "title" in request:
@@ -343,7 +345,7 @@ def publish(api, plan, *, attempt, folder, title=None, description_file=None, dr
                 message = "creation unconfirmed, run ori mr publish verify --plan PLAN"
                 raise CheckBlocked(message) from None
             action = "recovered"
-    result = confirm(api, plan, request, row["iid"], action)
+    result = confirm(api, plan, request, row["iid"], action, autofix=fix_snapshot is not None)
     return confirmed_work(api, plan, work, result)
 
 
