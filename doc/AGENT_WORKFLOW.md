@@ -414,7 +414,9 @@ The `--fix-snapshot` argument to `ori mr publish submit` uses the request-level
 and registered conversations. The publication plan must have the expected
 target tip as its merge base. Pass `--autofix-topic TOPIC` to both
 `ori mr publish prepare` calls. Checks, repairs and history rewrites stay
-on this separate local branch. Submission checks selection again under
+on this separate local branch. Autofix requires the destinations in
+`remote.origin.fetch` to be under `refs/remotes/` because Git updates
+tracking refs even on push. Submission checks selection again under
 the request lock immediately before pushing. It leaves the local source
 branch untouched and reports this in `source_warning`. Another worktree
 can check out the branch at any time. Start each repair at the assigned
