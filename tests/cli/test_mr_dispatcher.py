@@ -110,6 +110,8 @@ class DispatcherTest(unittest.TestCase):
         row, = result["projects"][0]["merge_requests"]
         self.assertEqual(row["review"]["waiting_for"], "autofix")
         self.assertEqual(result["active_workers"], 2)
+        self.assertEqual(result["finished_workers"], 0)
+        self.assertEqual(result["last_round"]["waiting_tasks"], 1)
         with self.db:
             jobs.finish(self.db, store.active(self.db)[1], 2, "launch_timeout")
         self.assertEqual(self.status_result(reviews=True)["active_workers"], 1)
@@ -140,6 +142,14 @@ class DispatcherTest(unittest.TestCase):
         self.assertIsNone(row["review"]["last_error"])
         self.assertEqual(row["review"]["state"], "pending")
         self.assertEqual(len(row["history"]), 2)
+        self.assertEqual(row["head_changes"], dict(total=0, without_completion=0))
+
+    def test_head_changes_fold_retries_and_exclude_the_current_head(self):
+        history = [dict(head=head, result=result) for head, result in (
+            ("a", "interrupted"), ("a", "completed"), ("a", "interrupted"),
+            ("b", "interrupted"), ("b", "interrupted"), ("a", "running"),
+        )]
+        self.assertEqual(activity.head_changes(history), dict(total=2, without_completion=1))
 
     def test_personal_status_tracks_published_parent_and_waiting_child_separately(self):
         self.entry = self.author_entry()
@@ -716,6 +726,21 @@ class DispatcherTest(unittest.TestCase):
         self.assertFalse(jobs.start(self.db, ident)["claimed"])
         self.assertFalse(author.outcomes(self.db, ident))
 
+    def test_stopped_autofix_preserves_recorded_members_until_reconciliation(self):
+        ident = self.autofix()
+        jobs.start(self.db, ident)
+        with self.db:
+            author.record(self.db, ident, 1, "published", "updated")
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "turn_aborted")
+        parent, = self.status(iid=1)
+        child, = self.status(iid=2)
+        self.assertEqual(parent["autofix"]["state"], "published")
+        self.assertEqual(child["autofix"]["waiting_for"], "dispatcher")
+        self.assertEqual(child["autofix"]["last_error"], "turn_aborted")
+        self.assertIsNone(child["history"][0]["reconciled"])
+        self.assertEqual(len(store.active(self.db)), 1)
+
     def test_autofix_timeout_keeps_the_reason_and_waits_for_the_next_round(self):
         ident = self.autofix()
         with (patch.object(self.lab, "discussions", side_effect=TimeoutError("private")),
@@ -803,6 +828,8 @@ class DispatcherTest(unittest.TestCase):
             after, = self.status(reviews=True, iid=1)
         self.assertEqual(after["review"]["roles"], roles)
         self.assertEqual(after["review"]["state"], "running")
+        self.assertEqual(after["review"]["step"], "start")
+        self.assertIsNone(after["review"]["next_action"])
         self.assertTrue(after["history"][0]["reconciled"])
         retry, = result["launch"]
         self.assertEqual(retry["task"], result["finished"][0]["task"])
@@ -835,7 +862,9 @@ class DispatcherTest(unittest.TestCase):
         token = jobs.start(self.db, ident)["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
             self.review.review_passes(1, token, scope="kernel")
-        tasks.prepare(self.review, 1, token, self.project, {})
+        with patch("ori.mr.review.planner.time.time", return_value=time.time() - 60):
+            tasks.prepare(self.review, 1, token, self.project, {})
+        first = self.review.state.current_claim(1)[1]["passes"]["issued_at"]
         for role, files in (("tests", []), ("code", ["f"])):
             submit(self.review, 1, token, role=role, agent=role, ids=[],
                    coverage={"reviewed": files})
@@ -850,11 +879,21 @@ class DispatcherTest(unittest.TestCase):
             jobs.finish(self.db, row, 1, "turn_aborted", turns=turns)
         row, = self.status(reviews=True)
         self.assertEqual((row["review"]["state"], row["review"]["step"]), ("pending", "full"))
+        self.assertIsNone(row["review"]["next_action"])
         resumed = self.review.start(1)
         self.assertEqual(resumed["interruptions"], {"kernel": 1})
         self.assertEqual(resumed["ready_roles"], ["kernel"])
         token = resumed["token"]
         tasks.prepare(self.review, 1, token, self.project, {})
+        attempt = self.review.state.current_claim(1)[1]["issued"]["kernel"]["attempt"]
+        started, = self.journal.execute(
+            "SELECT started FROM attempts WHERE id=?", (attempt,)).fetchone()
+        self.assertGreater(int(started), first["kernel"])
+        row, = self.status(reviews=True)
+        roles = {r["role"]: r for r in row["review"]["roles"]}
+        self.assertFalse(roles["kernel"]["interrupted"])
+        self.assertEqual({role: r["issued_at"] for role, r in roles.items()},
+                         dict(first, kernel=int(started)))
         submit(self.review, 1, token, role="kernel", agent="s", ids=[],
                coverage=dict(reviewed=["f"]))
         result = self.review.complete(1, 20, token, resumed["threads_at"])
@@ -1331,10 +1370,15 @@ class DispatcherTest(unittest.TestCase):
     def test_system_error_archives_independently_and_round_report_is_stable(self):
         ident = self.worker()
         jobs.start(self.db, ident)
+        self.assertEqual(activity.last_round(self.db)["status"], "DISPATCHING")
         first = report.close(self.db, 1)
+        self.assertEqual(activity.last_round(self.db)["status"], "PASS")
         self.assertEqual(first["launch"][0]["thread"], THREAD)
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete", error={"codex_error_info": "other"})
+        result = self.status_result(reviews=True)
+        self.assertEqual((result["active_workers"], result["finished_workers"]), (1, 1))
+        self.assertEqual(result["oldest_finished_at"], 2)
         with patch("ori.mr.forge.bind.open_forge", side_effect=TimeoutError):
             second = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertTrue(second["finished"][0]["released"])
@@ -1346,6 +1390,7 @@ class DispatcherTest(unittest.TestCase):
         )):
             saved = report.close(self.db, second["round"])
         self.assertEqual(saved["status"], "INCOMPLETE")
+        self.assertEqual(activity.last_round(self.db)["status"], "INCOMPLETE")
         self.assertIn("ORI MR DISPATCHER · раунд 2", saved["text"])
         self.assertIn("Архивировано 0/1", saved["text"])
         self.assertIn("system_error", saved["text"])

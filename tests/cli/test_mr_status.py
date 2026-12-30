@@ -819,6 +819,7 @@ class StatusOrderTest(unittest.TestCase):
         self.assertIn("Reviewed revisions  1", result.get())
         self.assertIn("Recorded review attempts  2", result.get())
         self.assertIn("Interrupted attempts  1", result.get())
+        self.assertIn("Dispatched HEAD changes  1 · 1 without a completed review", result.get())
         self.assertIn("HEAD  a12345678b", result.get())
         self.assertRegex(result.get(), r"Started  .* · 20m")
         self.assertEqual(row["review"]["last_error"], reason)
