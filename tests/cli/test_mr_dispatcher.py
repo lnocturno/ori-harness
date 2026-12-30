@@ -1076,6 +1076,25 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(launch["kind"], "review")
         self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 0)
 
+    def test_partial_poll_counts_the_same_wait_once_after_a_stack_root_changes(self):
+        self.entry = self.author_entry(3)
+        root = self.lab.add(1, author=dict(id=1), target_tip="a")
+        self.lab.add(2, author=dict(id=1), target_tip="b",
+                     version=dict(version(21, base="b", head="c", target="topic"),
+                                  source_branch="middle"))
+        self.lab.add(3, author=dict(id=1), target_tip="c",
+                     version=dict(version(22, base="c", head="d", target="middle"),
+                                  source_branch="leaf"),
+                     ci=dict(commit="d", current=True, state="failed", url="ci"))
+        self.review.start(3)
+        tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 1)
+        root["draft"] = True
+        projects, _ = self.candidates()
+        tick.schedule(self.db, (projects, ["lib offline"]), self.codex)
+        self.assertEqual({row["iid"] for row in store.pending(self.db)}, {1, 2})
+        self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 1)
+
     def test_disjoint_author_targets_still_reserve_the_same_remote_tree(self):
         self.entry = self.author_entry(1)
         self.lab.add(1, author=dict(id=1), target_tip="behind")
@@ -1106,6 +1125,15 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 1)
         self.assertEqual([row["id"] for row in store.active(self.db)], [active["id"]])
         self.assertEqual([row["id"] for row in store.pending(self.db)], [waiting["id"]])
+
+        tick.schedule(self.db, ([], ["offline"]), self.codex)
+        self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 1)
+        with self.db:
+            self.db.execute("UPDATE attempts SET created=0 WHERE id=?", (active["id"],))
+        tick.schedule(self.db, ([], ["offline"]), self.codex)
+        self.assertFalse(store.active(self.db))
+        self.assertFalse(activity.wait_clocks(self.db, blocked.project))
+        self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 0)
 
     def test_remote_rebase_defers_review_in_another_project(self):
         self.lab.add(1, author=dict(id=1), target_tip="behind")
@@ -1258,6 +1286,27 @@ class DispatcherTest(unittest.TestCase):
         self.assertFalse(row["review"]["threads_syncing"])
         self.assertEqual((row["review"]["open"], row["approval"]["open"]), (1, 1))
         self.assertEqual(row["action"], "reply")
+
+    def test_unfinished_follow_up_waits_for_a_scan_before_reporting_missing_roots(self):
+        item = self.lab.add(1, author=dict(id=1), target_tip="a")
+        old = inventory.fetch(self.lab, "app", everyone=True)
+        with self.journal:
+            self.review.state.save(item, "reviewed")
+        register_thread(self.review, 1, "finding", 41)
+        item["discussions"].append(dict(id="finding", status="open", notes=[note(41, 1)]))
+        claim = self.review.start(1)
+        self.assertEqual(claim["action"], "follow_up")
+        self.review.release(1, claim["token"])
+        for reviews in (True, False):
+            row, = self.status(reviews=reviews, data=old)
+            review = row["review"]
+            self.assertEqual(review["reason"], "unfinished")
+            self.assertTrue(review["threads_syncing"])
+            self.assertIsNone(review["last_error"])
+            self.assertNotIn("error_detail", review)
+        item["discussions"].clear()
+        row, = self.status(reviews=True)
+        self.assertEqual(row["review"]["last_error"], "missing_thread")
 
     def test_registration_after_scan_is_unknown_even_on_an_unfinished_review(self):
         item = self.lab.add(1, author=dict(id=1), target_tip="a")
