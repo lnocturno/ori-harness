@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import sqlite3
 import textwrap
 
+from ori.common.git import CheckError
 from ori.common.task_tree import require
 from ori.journal import database, store
 from ori.storage import paths
@@ -359,6 +361,34 @@ def select(selectors, *, project=None, closed=False, titles_only=False, assessme
             require(value in matched, f"no matching findings or observations: {value}")
     require(not require_run or not run or found_run, "unknown audit or no saved passes")
     return (total, items) if window else items
+
+
+def backlog():
+    """Keep the transition from pending observation to open finding atomic per project."""
+    findings, pending = [], []
+    incomplete = False
+
+    def unreadable(folder, error):
+        nonlocal incomplete
+        incomplete = True
+
+    for folder in paths.projects(on_error=unreadable):
+        try:
+            with database.connect(folder.name) as db:
+                if db is None:
+                    continue
+                options = dict(run=None, origin=None, search=None, priority=None,
+                               closed=False, bounds=None)
+                _, opened = page(db, folder.name, [], observations=False, assessment=None,
+                                 **options)
+                _, waiting = page(db, folder.name, [], observations=True, assessment="pending",
+                                  **options)
+        except (CheckError, OSError, ValueError, sqlite3.Error):
+            incomplete = True
+            continue
+        findings.extend(opened)
+        pending.extend(waiting)
+    return findings, pending, incomplete
 
 
 def index_entry(item):

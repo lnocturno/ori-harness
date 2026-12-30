@@ -120,6 +120,10 @@ def status(args):
     if args.watch and args.json:
         raise CheckError("use --json for one snapshot or --watch for a live table")
     _, hosts = select_hosts(args)
+    return sample(args, hosts)
+
+
+def sample(args, hosts):
     names = {host.target: host.name for host in hosts}
     try:
         return asyncio.run(monitor(names, args))
