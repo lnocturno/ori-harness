@@ -212,6 +212,14 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(row["history"][0]["version"], 21)
         self.assertIsNone(row["action"])
 
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "turn_aborted")
+        row, = self.status(iid=2)
+        stopped = row["autofix"]
+        self.assertEqual((stopped["waiting_for"], stopped["attempts"]), ("dispatcher", 1))
+        self.assertEqual(stopped["last_error"], "turn_aborted")
+        self.assertEqual(stopped["chat_url"], fix["chat_url"])
+
         for change in (dict(head="external"), dict(target_branch="another")):
             with self.subTest(change=change), patch.dict(child["version"], change):
                 row, = self.status(iid=2)
@@ -740,6 +748,21 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(child["autofix"]["last_error"], "turn_aborted")
         self.assertIsNone(child["history"][0]["reconciled"])
         self.assertEqual(len(store.active(self.db)), 1)
+
+    def test_silent_autofix_stop_keeps_its_time_across_reconciliation(self):
+        ident = self.autofix()
+        jobs.start(self.db, ident)
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "turn_aborted", completed_at=120)
+        before, = self.status(iid=1)
+        self.assertEqual(before["autofix"]["since"], 120)
+        self.assertEqual(before["history"][0]["ended"], 120)
+        tick.schedule(self.db, self.candidates(), self.codex)
+        after, = self.status(iid=1)
+        self.assertEqual(after["autofix"]["state"], "pending")
+        self.assertEqual(after["autofix"]["since"], 120)
+        self.assertEqual(after["history"][0]["ended"], 120)
+        self.assertGreater(after["history"][0]["reconciled"], 120)
 
     def test_autofix_timeout_keeps_the_reason_and_waits_for_the_next_round(self):
         ident = self.autofix()
@@ -1337,6 +1360,10 @@ class DispatcherTest(unittest.TestCase):
         jobs.report(self.db, ident, "interrupted", "completed")
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
+        row, = self.status(reviews=True, iid=1)
+        self.assertEqual(row["review"]["waiting_for"], "dispatcher")
+        self.assertEqual(row["review"]["reason"], "interrupted")
+        self.assertIsNone(row["review"]["next_action"])
         result = tick.schedule(self.db, self.candidates(), self.codex)
         entry, = result["finished"]
         self.assertEqual(entry["state"], "PENDING")
@@ -1352,7 +1379,12 @@ class DispatcherTest(unittest.TestCase):
                 jobs.start(self.db, ident)
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
+        row, = self.status(reviews=True, iid=1)
+        self.assertEqual(row["review"]["waiting_for"], "dispatcher")
+        self.assertEqual(row["review"]["last_error"], "start_timeout")
         self.lab.items[1]["version"] = version(21, head="new")
+        row, = self.status(reviews=True, iid=1)
+        self.assertEqual(row["review"]["state"], "pending")
         with patch.object(queue, "limits", return_value=dict(total=1)):
             recovered = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(recovered["launch"][0]["iid"], 2)
