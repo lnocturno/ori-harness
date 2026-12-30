@@ -612,6 +612,52 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual([job.iid for job in reviews], [1])
         self.assertEqual((fixes, errors), ([], []))
 
+    def test_unmarked_work_never_preempts_review_or_inherits_an_edit(self):
+        self.entry = LocalProject(self.home, review="all", autofix=True)
+        self.lab.add(1, author=dict(id=1), target_tip="new")
+        self.lab.add(2, author=dict(id=1), target_tip="b",
+                     version=dict(version(21, base="b", head="c", target="topic"),
+                                  source_branch="leaf"),
+                     ci=dict(commit="c", current=True, state="failed", url="ci"))
+        first = tick.schedule(self.db, self.candidates())
+        self.assertEqual([j["kind"] for j in first["launch"]], ["review", "review"])
+        self.entry = self.author_entry(1, review="all")
+        second = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual([(j["kind"], j["iid"]) for j in second["launch"]],
+                         [("autofix", 1), ("review", 2)])
+        child, = self.status(iid=2)
+        self.assertFalse(child["autofix"]["selected"])
+        self.assertIsNone(child["autofix"]["state"])
+        self.assertEqual(child["review"]["state"], "running")
+
+    def test_unmarked_parent_does_not_promote_a_feedback_fix_ahead_of_review(self):
+        self.entry = self.author_entry(2, review="all")
+        self.lab.add(1, author=dict(id=1), target_tip="new")
+        self.lab.add(2, author=dict(id=1), target_tip="b",
+                     version=dict(version(21, base="b", head="c", target="topic"),
+                                  source_branch="leaf"),
+                     discussions=[dict(id="open", status="open", notes=[note(41, 1)])])
+        register_thread(self.review, 2, "open", 41)
+        job, group = plan.evaluate(*self.candidates())[1][0]
+        self.assertFalse(job.before_review)
+        self.assertEqual([r["actionable"] for r in group], [False, True])
+        self.assertEqual(job.remote_targets(), {(self.lab.scope, 2)})
+
+    def test_idle_selection_remains_visible_during_a_project_pause(self):
+        self.lab.add(1, author=dict(id=1), target_tip="a")
+        for enabled in (True, False, True):
+            self.entry = replace(self.entry, autofix=enabled)
+            row, = self.status()
+            self.assertTrue(row["autofix"]["selected"])
+            self.assertEqual(row["autofix"]["enabled"], enabled)
+            self.assertIsNone(row["autofix"]["state"])
+
+    def test_revoking_one_member_invalidates_a_reserved_stack(self):
+        ident = self.autofix()
+        self.entry = self.author_entry(1)
+        self.assertFalse(jobs.start(self.db, ident)["claimed"])
+        self.assertFalse(self.db.execute("SELECT * FROM author_work").fetchall())
+
     def test_revoking_autofix_prevents_a_queued_author_from_starting(self):
         ident = self.autofix()
         self.entry = LocalProject(self.home, review="all")
@@ -930,6 +976,31 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(launch["kind"], "autofix")
         self.assertFalse(tick.schedule(self.db, (projects, errors), self.codex)["launch"])
         self.assertEqual(self.db.execute("SELECT count(*) FROM tasks").fetchone()[0], 2)
+
+    def test_disjoint_author_targets_still_reserve_the_same_remote_tree(self):
+        self.entry = self.author_entry(1)
+        self.lab.add(1, author=dict(id=1), target_tip="behind")
+        self.lab.add(2, author=dict(id=1), target_tip="b",
+                     version=dict(version(21, base="b", head="c", target="topic"),
+                                  source_branch="leaf"),
+                     ci=dict(commit="c", current=True, state="failed", url="ci"))
+        projects, errors = self.candidates()
+        projects.append(("lib", self.author_entry(2), self.project, self.candidates()[0][0][-1]))
+        first = tick.schedule(self.db, (projects, errors), self.codex)
+        launch, = first["launch"]
+        self.assertEqual(launch["kind"], "autofix")
+        active, = store.active(self.db)
+        waiting, = store.pending(self.db)
+        targets = {}
+        for row in (active, waiting):
+            job = store.task(row)
+            self.assertEqual(job.remote_members(), {(self.lab.scope, 1), (self.lab.scope, 2)})
+            targets[job.project] = job.remote_targets()
+        self.assertEqual(targets, {"app": {(self.lab.scope, 1)}, "lib": {(self.lab.scope, 2)}})
+        second = tick.schedule(self.db, (projects, errors), self.codex)
+        self.assertFalse(second["launch"])
+        self.assertEqual([row["id"] for row in store.active(self.db)], [active["id"]])
+        self.assertEqual([row["id"] for row in store.pending(self.db)], [waiting["id"]])
 
     def test_remote_rebase_defers_review_in_another_project(self):
         self.lab.add(1, author=dict(id=1), target_tip="behind")
@@ -1255,7 +1326,7 @@ class DispatcherTest(unittest.TestCase):
 
     def test_completed_author_input_is_quiet_until_the_stack_changes(self):
         # Only schedule author work here. A released review is independently eligible.
-        self.entry = self.author_entry()
+        self.entry = self.author_entry(1)
         self.lab.add(1, author=dict(id=1), target_tip="new")
         token = self.review.start(1)["token"]
         self.review.release(1, token)
@@ -1277,6 +1348,12 @@ class DispatcherTest(unittest.TestCase):
         completed = tick.schedule(self.db, observed, self.codex)
         self.assertEqual(completed["finished"][0]["state"], "DONE")
         self.assertFalse(completed["launch"])
+        child = self.lab.add(2, author=dict(id=1), target_tip="b",
+                             version=dict(version(21, base="b", head="c", target="topic"),
+                                          source_branch="leaf"))
+        self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
+        child["version"].update(id=22, head="next")
+        self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
         self.lab.items[1]["target_tip"] = "newer"
         next_turn = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(next_turn["launch"][0]["task"], entry["task"])

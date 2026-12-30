@@ -865,6 +865,15 @@ class StatusOrderTest(unittest.TestCase):
             self.assertIn("… Autofix", third)
             self.assertLessEqual(max(map(len, output.splitlines())), width)
 
+    def test_autofix_selection_is_visible_without_an_attempt_and_after_revocation(self):
+        row = self.row(1, "complete")
+        for selected, enabled, mode in ((False, False, "Off"), (True, True, "On"),
+                                        (True, False, "Paused")):
+            row["autofix"].update(selected=selected, enabled=enabled)
+            self.assertEqual(mr_table.fix_cell(row, 0).render().plain, mode)
+        row["autofix"].update(selected=False, state="published")
+        self.assertEqual(mr_table.fix_cell(row, 0).render().plain, "Off · ✓ Published")
+
     def test_autofix_clocks_align_across_projects_and_keep_the_worker_link(self):
         url = "codex://threads/worker"
         running, published, waiting = [self.row(i, "complete") for i in (1, 2, 3)]
