@@ -629,18 +629,15 @@ class StatusOrderTest(unittest.TestCase):
         self.assertEqual(mr_table.review_counts([group]).plain,
                          "Complete 2 · Partial 1 · Total 3")
 
-    def test_role_counters_distinguish_success_waiver_and_exhaustion(self):
+    def test_role_marks_distinguish_retries_from_exhaustion(self):
         check = dict(role="kernel", complete=False, running=False, interrupted=True)
-        for count, state, label, style in [
-            (1, {}, "✗1", "warning"), (2, dict(running=True), "↻2", "running"),
-            (3, dict(waived=True), "✗3", "blocked"),
-            (1, dict(role="threads"), "✗1/3", "warning"),
-            (2, dict(role="threads"), "✗2/3", "partial"),
-            (3, dict(role="threads", waived=True), "✗3/3", "blocked"),
-            (2, dict(complete=True), "✓2", "ready"),
+        for state, label, style in [
+            ({}, "✗", "warning"), (dict(running=True), "↻", "running"),
+            (dict(waived=True), "✗", "blocked"),
+            (dict(complete=True), "✓", "ready"),
         ]:
             with self.subTest(label=label):
-                mark = mr_table.role_mark(check | state, count)
+                mark = mr_table.role_mark(check | state)
                 self.assertEqual((mark.plain, mark.style), (label, style))
 
     def test_review_colors_and_packed_checks_include_threads(self):
@@ -667,7 +664,8 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 — ◷ Pending 0 1/6 — — ✓ ✗2/3", " ".join(result.get().split()))
+        self.assertIn("!1 — ◷ Pending 0 1/6 — — ✓ ✗", " ".join(result.get().split()))
+        self.assertNotIn("2/3", result.get())
 
     def test_dispatch_summary_separates_global_slots_from_visible_findings(self):
         row = dict(self.row(1, "complete"), created_at=None, author=dict(id=1))
@@ -718,18 +716,18 @@ class StatusOrderTest(unittest.TestCase):
         agent = dict(roles=[dict(role="code", complete=True), second])
         self.assertEqual(next(mr_table.role_marks(agent)).style, "running")
         second.update(running=False, interrupted=True)
-        self.assertEqual(next(mr_table.role_marks(agent)).style, "blocked")
+        self.assertEqual(next(mr_table.role_marks(agent)).style, "warning")
         second.update(complete=True, interrupted=False)
         self.assertEqual(next(mr_table.role_marks(agent)).style, "ready")
 
-    def test_retry_shows_open_count_and_red_crosses_only_on_stopped_roles(self):
+    def test_retry_shows_open_count_and_warning_only_on_stopped_roles(self):
         row = dict(self.row(1, "pending"), created_at=None, author=dict(id=1, username="alice"))
         row["review"].update(started_at=None, attempts=4, failed=4, last_error="cyber_policy",
                             open=8, roles=[dict(role=r, complete=False, running=False,
                                                 interrupted=True) for r in ("threads", "kernel")])
         self.assertEqual(mr_table.status_label(row["review"]).style, "waiting")
         marks = list(mr_table.role_marks(row["review"]))
-        self.assertEqual([m.style for m in marks[-2:]], ["blocked", "blocked"])
+        self.assertEqual([m.style for m in marks[-2:]], ["warning", "warning"])
         out = console()
         out.width = 160
         with out.capture() as result:

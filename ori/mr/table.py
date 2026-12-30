@@ -368,26 +368,16 @@ def file_rounds(review):
     return "—"
 
 
-def role_mark(check, count):
+def role_mark(check):
+    if check.get("partial"):
+        return text("!", "partial")
     if check["complete"]:
-        label = text("!", "partial") if check.get("partial") else mark("PASSED")
-        if count:
-            label.append(text(count, "muted"))
-        return label
-    threads = role_of(check["role"]) == "threads"
-    suffix = str(count) if count else ""
-    if threads and count:
-        suffix += f"/{THREAD_ATTEMPT_LIMIT}"
+        return mark("PASSED")
     if check["running"]:
-        return text("↻" + suffix, "running")
+        return mark("RUNNING")
     if check.get("waived"):
-        return text("✗" + suffix, "blocked")
-    if not check["interrupted"]:
-        return text("·", "muted")
-    if not count:
         return mark("FAILED")
-    last = threads and count == THREAD_ATTEMPT_LIMIT - 1
-    return text(f"✗{suffix}", "partial" if last else "warning")
+    return text("✗", "warning") if check["interrupted"] else text("·", "muted")
 
 
 def role_marks(review):
@@ -396,7 +386,12 @@ def role_marks(review):
         if slots and review.get("current", True):
             check = max(slots, key=lambda r: (r.get("running", False), not r["complete"],
                                               r.get("interrupted", False), r.get("partial", False)))
-            yield role_mark(check, review.get("interruptions", {}).get(check["role"], 0))
+            if role == "threads" and review.get("thread_limit_reached"):
+                label = mark("RUNNING" if check.get("running") else "FAILED")
+                limit = THREAD_ATTEMPT_LIMIT
+                yield label.append(text(f" {limit}/{limit}", "blocked"))
+            else:
+                yield role_mark(check)
         else:
             yield text("—", "muted")
 
@@ -429,7 +424,7 @@ def review_grid(out, rows, sections):
     if out.width < 100 or width() - author_width + len("Author") > out.width:
         headers[checks] = ["Checks"]
         for row in rows:
-            row[checks] = [Text().join(cell[:1] for cell in row[checks])]
+            row[checks] = [Text().join(row[checks])]
     if out.width < 100:
         omit("Author")
         omit("Age")
@@ -546,10 +541,10 @@ def details(out, result):
                         elif r["interrupted"]:
                             state, duration = text("Interrupted", "blocked"), "—"
                         count = review["interruptions"].get(r["role"], 0)
-                        roles.append((r["role"], role_mark(r, count), state, timestamp(issued),
+                        roles.append((r["role"], role_mark(r), state, count, timestamp(issued),
                                       timestamp(done), duration))
-                    out.print(grid(("Role", "Check", "State", "Issued", "Recorded", "Elapsed"),
-                                   roles, width=out.width))
+                    out.print(grid(("Role", "Check", "State", "Interruptions", "Issued",
+                                    "Recorded", "Elapsed"), roles, right=(3,), width=out.width))
             else:
                 fix = row["autofix"]
                 out.print(text("Action  "), action_label(row["action"]), text(" · Approval "),
