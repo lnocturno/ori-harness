@@ -92,7 +92,7 @@ class DispatcherTest(unittest.TestCase):
     def status(self, **kwargs):
         return self.status_result(**kwargs)["projects"][0]["merge_requests"]
 
-    def test_review_slots_count_global_reservations_until_release(self):
+    def test_shared_slots_count_global_reservations_until_release(self):
         self.lab.add(1, author=dict(id=1), target_tip="behind")
         self.lab.add(2)
         self.lab.add(3)
@@ -103,10 +103,10 @@ class DispatcherTest(unittest.TestCase):
         result = self.status_result(reviews=True, iid=1)
         row, = result["projects"][0]["merge_requests"]
         self.assertEqual(row["review"]["waiting_for"], "autofix")
-        self.assertEqual(result["active_reviews"], 1)
+        self.assertEqual(result["active_workers"], 2)
         with self.db:
             jobs.finish(self.db, store.active(self.db)[1], 2, "launch_timeout")
-        self.assertEqual(self.status_result(reviews=True)["active_reviews"], 0)
+        self.assertEqual(self.status_result(reviews=True)["active_workers"], 1)
 
     def test_review_status_keeps_totals_across_revisions_and_hides_chats(self):
         ident = self.worker()
@@ -212,7 +212,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(len(preview["launch"]), 10)
         self.assertFalse(store.active(self.db))
         with patch("ori.project.registry.settings", return_value=(
-            self.home, {"dispatcher": {"max_reviews": 4, "max_workers": 2}}
+            self.home, {"dispatcher": {"max_workers": 2}}
         )):
             self.assertEqual(len(tick.schedule(self.db, observed, self.codex)["launch"]), 2)
             with store.ledger() as second:
@@ -247,7 +247,7 @@ class DispatcherTest(unittest.TestCase):
             for job in plan.evaluate(*self.candidates())[0]:
                 queue.observe(self.db, job, 0)
         parent.update(version=version(22, target="main"), target_tip="new")
-        with patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=1)):
+        with patch.object(queue, "limits", return_value=dict(total=1)):
             ident = self.launch()
         with patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
             root, leaf = jobs.start(self.db, ident)["requests"]
@@ -268,10 +268,10 @@ class DispatcherTest(unittest.TestCase):
                      version=dict(version(22), source_branch="other"),
                      synthetic_ci=dict(commit="merge", current=False, state="failed", url="merge"))
         self.lab.add(3)
-        with patch.object(queue, "limits", return_value=dict(total=4, review=3, autofix=1)):
+        with patch.object(queue, "limits", return_value=dict(total=1)):
             first = tick.schedule(self.db, self.candidates(), self.codex)
             self.assertEqual([(r["kind"], r["iid"]) for r in first["launch"]],
-                             [("autofix", 1), ("review", 3)])
+                             [("autofix", 1)])
             row, = self.status(iid=2)
             self.assertEqual((row["autofix"]["state"], row["action"]), ("pending", None))
             for iid in (1, 2):
@@ -292,7 +292,7 @@ class DispatcherTest(unittest.TestCase):
         item = self.lab.add(1, author=dict(id=1), target_tip="behind")
         now = int(time.time())
         self.db.create_function("unixepoch", 0, lambda: now)
-        with patch.object(queue, "limits", return_value=dict(total=1, review=0, autofix=0)):
+        with patch.object(queue, "limits", return_value=dict(total=0)):
             tick.schedule(self.db, self.candidates())
             row, = self.status()
             self.assertEqual(row["review"]["waiting_for"], "autofix")
@@ -324,7 +324,7 @@ class DispatcherTest(unittest.TestCase):
         self.lab.add(1, author=dict(id=1), target_tip="a",
                      discussions=[dict(id="open", status="open", notes=[note(41, 1)])])
         register_thread(self.review, 1, "open", 41)
-        with patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=0)):
+        with patch.object(queue, "limits", return_value=dict(total=0)):
             tick.schedule(self.db, self.candidates(), self.codex)
         self.entry = LocalProject(self.home, review="all", autofix=True)
         result = tick.schedule(self.db, self.candidates(), self.codex)
@@ -469,7 +469,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual((row["action"], row["autofix"]["state"]), (None, "pending"))
         self.assertIsNone(row["autofix"]["chat_url"])
         self.assertEqual(row["history"][0]["result"], "no_changes")
-        with patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=0)):
+        with patch.object(queue, "limits", return_value=dict(total=0)):
             self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
         row, = self.status()
         self.assertIsNone(row["action"])
@@ -946,7 +946,7 @@ class DispatcherTest(unittest.TestCase):
         self.event(THREAD, "task_started")
         self.event(THREAD, "task_complete")
         self.lab.items[1]["version"] = version(21, head="new")
-        with patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=1)):
+        with patch.object(queue, "limits", return_value=dict(total=1)):
             recovered = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(recovered["launch"][0]["iid"], 2)
         retry, = recovered["pending"]
@@ -1044,7 +1044,7 @@ class DispatcherTest(unittest.TestCase):
         data = inventory.fetch(self.lab, everyone=True)
         projects = [("app", (self.home, self.project, data), None)]
         with (patch.object(inventory, "collect", return_value=projects) as observe,
-              patch.object(queue, "limits", return_value=dict(total=1, review=1, autofix=1))):
+              patch.object(queue, "limits", return_value=dict(total=1))):
             first, = tick.run(self.db)["launch"]
             self.assertFalse(tick.run(self.db)["launch"])
             self.assertEqual(observe.call_count, 2)

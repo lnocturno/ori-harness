@@ -465,7 +465,7 @@ def reviews(out, result):
     if latest := result["last_round"]:
         out.print(text(f"Dispatch #{latest['id']} · {age(latest['created'], now)} ago · "
                        f"{latest['status']} · "
-                       f"Review slots {result['active_reviews']}/{result['limits']['review']} · "
+                       f"Worker slots {result['active_workers']}/{result['limits']['total']} · "
                        "Open findings ", "muted"), open_count(opened), sep="")
     rows = []
     sections = set()

@@ -1,7 +1,6 @@
 """Derive review and author work from the same observation of each project."""
 
 import json
-from collections import Counter
 from dataclasses import dataclass
 
 from ori.mr import inventory, stacks
@@ -189,18 +188,16 @@ def evaluate(projects, scan_errors, *, ledger=None):
 
 def select(ordered, busy, active, limits):
     """Reserve a whole tree for one author. Let already running reviews drain."""
-    counts = Counter(j.kind for j in active)
     occupied = set(busy)
     for task in active:
         occupied.update(task.identities())
     selected = []
     for ident, task in ordered:
         members = task.identities()
-        if not members.isdisjoint(occupied) or counts[task.kind] >= limits[task.kind]:
+        if not members.isdisjoint(occupied):
             continue
         if len(active) + len(selected) >= limits["total"]:
             break
         selected.append(ident)
         occupied.update(members)
-        counts[task.kind] += 1
     return selected

@@ -33,11 +33,11 @@ def last_round(db):
             return dict(row)
 
 
-def active_reviews(db):
+def active_workers(db):
     """Count dispatcher reservations across projects until reconciliation releases them."""
     if db is None:
         return 0
-    return sum(store.task(row).kind == "review" for row in store.active(db))
+    return len(store.active(db))
 
 
 def active_autofixes(db, scope):
