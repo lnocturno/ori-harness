@@ -268,7 +268,7 @@ def fill(group, state, data, entry, project, args, links, ledger=None):
     if not args.reviews:
         data = dict(data, requests=[r for r in data["requests"] if r["author"]["id"] == user])
     reviews, groups, _ = plan.candidates(project.name, entry, project, data, state,
-                                         errors=group["errors"])
+                                         ledger=ledger, errors=group["errors"])
     active = activity.active_autofixes(ledger, state.scope)
     workflow = list(queue.workflow(ledger, reviews, groups, active=active))
     review_jobs = {w.job.iid: w for w in workflow if w.job.kind == "review"}

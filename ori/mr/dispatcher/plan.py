@@ -1,12 +1,13 @@
 """Derive review and author work from the same observation of each project."""
 
+import json
 from collections import Counter
 from dataclasses import dataclass
 
 from ori.mr import inventory, stacks
 from ori.mr import state as journal
 from ori.mr.dispatcher import supports_autofix
-from ori.mr.model import digest
+from ori.mr.model import LINEAGE, digest
 from ori.mr.observations import assess_requests
 from ori.mr.threads import missing_reason
 from ori.project import registry
@@ -36,7 +37,7 @@ def monitored(entry, own):
     return entry.reviews and (entry.include_own or not own)
 
 
-def candidates(name, entry, project, data, state, *, errors=None):
+def candidates(name, entry, project, data, state, *, ledger=None, errors=None):
     """Retain the monitor filters. Author work has a separate project scope."""
     scope = data["scope"]
     prefix = "#" if project.forge == "github" else "!"
@@ -73,7 +74,7 @@ def candidates(name, entry, project, data, state, *, errors=None):
     # A missing edge makes the author graph unsafe to split. Independently
     # pinned reviews can still proceed.
     try:
-        fixes = list(autofixes(name, project, data))
+        fixes = list(autofixes(name, project, data, ledger))
     except inventory.ERRORS as exc:
         if errors is None:
             raise
@@ -82,14 +83,49 @@ def candidates(name, entry, project, data, state, *, errors=None):
     return reviews, fixes, busy
 
 
-def autofixes(name, project, data):
+def handled_threads(db, scope, item, feedback):
+    """Credit only confirmed author results on the current branch and output head."""
+    if db is None or not feedback:
+        return set()
+    row = db.execute("""
+        SELECT w.pin,w.sha FROM author_work w JOIN attempts a ON a.id=w.job
+        JOIN tasks t ON t.id=a.task WHERE t.scope=? AND w.iid=?
+        AND w.result IN ('published','no_changes') ORDER BY w.job DESC LIMIT 1
+    """, (scope, item["iid"])).fetchone()
+    if not row:
+        return set()
+    pin, sha = json.loads(row[0]), row[1]
+    if not pin.get("feedback"):
+        return set()
+    current, original = item["version"], pin["version"]
+    if ((sha or original["head"]) != current["head"]
+            or any(original[k] != current[k] for k in LINEAGE)):
+        return set()
+    # A push consumes the original verdict. Only a fresh confirmation on
+    # its output can reopen unchanged feedback. A no-op consumes that too.
+    handled = set()
+    for tid, (messages, remaining) in feedback.items():
+        prior = pin["feedback"].get(str(tid))
+        if prior and messages == prior[0] and (not remaining or not sha and remaining == prior[1]):
+            handled.add(tid)
+    return handled
+
+
+def autofixes(name, project, data, ledger):
     """Use the same stack identity at discovery and at worker start."""
     if not supports_autofix(project):
         return
     scope = data["scope"]
     prefix = "#" if project.forge == "github" else "!"
     rows = {r["iid"]: r for r in data["requests"]}
-    for group in stacks.assignments(data):
+    feedback, handled = {}, {}
+    for iid, item in rows.items():
+        if item["author"]["id"] != data["user_id"] or item["draft"] or not item.get("version"):
+            continue
+        feedback[iid] = {d["id"]: [d["conversation"], d["remaining"]]
+                         for d in stacks.findings(item)}
+        handled[iid] = handled_threads(ledger, scope, item, feedback[iid])
+    for group in stacks.assignments(data, handled=handled):
         if any(r["reason"] == "target_moved" for r in group):
             continue
         root = group[0]
@@ -98,8 +134,9 @@ def autofixes(name, project, data):
         inputs = []
         for r in group:
             item = rows[r["iid"]]
-            threads = sorted((d["id"], d["fingerprint"]) for d in item["discussions"]
-                             if d["id"] in r["threads"])
+            r["feedback"] = feedback[r["iid"]]
+            threads = sorted((d["id"], d["fingerprint"], d["remaining"])
+                             for d in stacks.findings(item))
             inputs.append([r["iid"], r["version"]["id"], r["target_tip"],
                            r["failed_ci"], threads, r["actionable"]])
         iid = root["iid"]
@@ -127,7 +164,7 @@ def observe():
     return projects, errors
 
 
-def evaluate(projects, scan_errors):
+def evaluate(projects, scan_errors, *, ledger=None):
     """Read local claims only after the dispatcher has released stopped workers."""
     reviews, fixes, busy, errors = [], [], set(), list(scan_errors)
     for name, entry, project, data in projects:
@@ -138,7 +175,8 @@ def evaluate(projects, scan_errors):
                     "SELECT 1 FROM initialized WHERE scope=?", (data["scope"],)
                 ).fetchone():
                     raise ValueError("establish the review baseline with ori mr monitor scan")
-                jobs, groups, claims = candidates(name, entry, project, data, state, errors=errors)
+                jobs, groups, claims = candidates(name, entry, project, data, state,
+                                                  ledger=ledger, errors=errors)
             reviews.extend(jobs)
             fixes.extend(groups)
             busy.update(claims)

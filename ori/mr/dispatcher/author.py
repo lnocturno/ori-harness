@@ -8,6 +8,7 @@ from ori.common.task_tree import require
 from ori.mr import state
 from ori.mr.forge import bind
 from ori.mr.observations import assess_requests, compact
+from ori.mr.threads import conversation
 from ori.project import selection
 from ori.snapshot.worktree import resolve_commit
 
@@ -32,9 +33,11 @@ def start(db, ident, job, project, api):
     with state.reader() as source:
         worker = Author(api, source)
         assess_requests(worker.state, data)
-        for candidate, group in plan.autofixes(job.project, project, data):
+        for candidate, group in plan.autofixes(job.project, project, data, db):
             if candidate.key == job.key and candidate.members == tuple(job.members):
                 capture(db, ident, worker, group, items)
+                for member in group:
+                    del member["feedback"]
                 return group
 
 
@@ -98,8 +101,14 @@ def advance(work, scope, snapshot):
     with ledger() as db, db:
         db.execute("BEGIN IMMEDIATE")
         require(current(db, scope, pin["iid"]) == work, "author assignment changed")
-        db.execute("""UPDATE author_work SET pin=json_set(pin, '$.fix_snapshot', ?)
-                      WHERE job=? AND iid=?""", (snapshot["fix_snapshot"], ident, pin["iid"]))
+        pin["fix_snapshot"] = snapshot["fix_snapshot"]
+        for discussion in snapshot["threads"]:
+            tid = str(discussion["id"])
+            messages = conversation(discussion["notes"])
+            if messages != pin["feedback"][tid][0]:
+                pin["feedback"][tid] = [messages, None]
+        db.execute("UPDATE author_work SET pin=? WHERE job=? AND iid=?",
+                   (json.dumps(pin), ident, pin["iid"]))
 
 
 def guard(api, plan, supplied=None):

@@ -33,6 +33,11 @@ def agent_finding(thread, user_id):
     return thread["signed"] if "signed" in thread else signed_finding(root["body"])
 
 
+def conversation(notes):
+    """Match author feedback across pushes that move anchors or mark lines outdated."""
+    return digest([(n["id"], n["author"]["id"], n["body"]) for n in notes if not n.get("system")])
+
+
 def discussion_evidence(item):
     snapshots = {}
     for thread in item["discussions"]:
@@ -105,6 +110,8 @@ def summarize_threads(state, item, user_id):
                 seen_at = discussion["seen_at"]
                 verdict = discussion["verdict"]
             threads[key] = seen_at if status == "open" else status
+            discussion["remaining"] = (digest([seen_at, verdict]) if verdict and
+                                        verdict["status"] in ("partial", "unchanged") else None)
             verdict = (verdict or {}).get("status")
             if status == "open" and verdict in mr_passes.RESOLVABLE:
                 if previous.get(key) == "kept:" + seen_at:
