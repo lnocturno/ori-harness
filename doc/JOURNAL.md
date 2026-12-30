@@ -118,8 +118,14 @@ ori journal add src/parser.c --title 'Empty input drops the last record' \
 ```
 
 Supply the GitHub pull request or GitLab merge request URL without a fragment,
-the forge thread ID and both full commit IDs. The journal stores these as
-local evidence. It does not contact the forge, reply, resolve or publish.
+the forge thread ID and both full commit IDs. Interactive entries store
+this evidence locally without contacting the forge.
+
+During autofix, add `--autofix` to the command above. Scheduled workers
+also get this protection automatically. Under the request lock, the
+command checks the live thread, revision, review activity and current
+selection before committing the journal entry. The subsequent reply and
+resolution have their own checks.
 
 Retries with the same project, request URL and discussion ID return the
 original finding ID, even after a new push or closure. If the reviewed head

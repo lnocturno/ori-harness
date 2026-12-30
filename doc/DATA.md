@@ -130,7 +130,7 @@ Paths below are relative to `$XDG_STATE_HOME`, normally `~/.local/state`.
 
 | Path | Contents |
 | --- | --- |
-| `ori/registry.sqlite3` | Project identities, primary checkouts and branches |
+| `ori/registry.sqlite3` | Project identities, primary checkouts, branches and local autofix selections |
 | `ori/delegate/ID/` | Original request, prompt, attempt records, workspace, answers and possible patch |
 | `ori/projects/PROJECT/journal.sqlite3` | Observations, assessments, findings, runs, assignments, attempts, MR claims, checkpoints, discussions, publication evidence and development chat links |
 | `ori/projects/PROJECT/runs/KIND/ID/` | Audit, assessment and repair plans, reports and unfinished workspaces |

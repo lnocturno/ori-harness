@@ -150,6 +150,12 @@ stack for one author on selection. A pending feedback fix blocked by
 another member leaves other requests available for review. Live review
 and publication guards still apply.
 
+When updating, existing requests begin unselected, including previously
+automated stacks. Replace per-request prompt exceptions with explicit
+[selection](AGENT_WORKFLOW.md#fix-stacks-autonomously). Only selected
+members can trigger work. Startup rechecks the selection and author writes
+require it again under the request lock.
+
 After a confirmed push, the dispatcher compares open findings on that
 head with the conversations handled by the author. A moved line anchor
 or an interrupted review alone does not trigger another fix. New or
@@ -158,7 +164,8 @@ reopen work. A verified `no_changes` also acknowledges the current
 verdict. The author still pins the full discussion snapshot for writes.
 
 Schedule rebases and confirmed CI failures first. While such a stack waits
-for an autofix slot or its next retry, defer new reviews of the entire
-stack. Active reviews keep their claims. Independent reviews can use free
+for an autofix slot or its next retry, defer new reviews of editable
+members. Reviews of read-only dependencies remain eligible. Active reviews
+keep their claims. Independent reviews can use free
 slots. Once the autofix completes, identical inputs allow review to proceed
 even if the worker verified that no changes were needed.

@@ -316,6 +316,23 @@ head with the current request. Inspect new and reopened threads too.
 
 ### Fix stacks autonomously
 
+Every request starts with autofix off. Set `autofix = true` for the
+[registered project](CONFIGURATION.md#local-project-registry), then
+select individual requests in the bound checkout or by project name.
+
+```sh
+ori mr autofix enable 42 --project sample
+ori mr status --project sample 42 --refresh
+ori mr autofix disable 42 --project sample
+```
+
+Selection is local to this workstation, project, repository, account and
+request number. It survives pushes, rebases and a project pause. Publication
+and one-off fixes leave it unchanged. To select a stack, enable each current
+member. New children need their own selection. A draft waits until ready.
+Disabling a request serializes with author writes already in progress.
+It prevents subsequent autofix writes and leaves completed updates intact.
+
 Run [ori-mr-autofix](../skills/ori-mr-autofix/SKILL.md) in one separate
 author chat for the projects you authorize. It can start
 in a neutral directory on the review machine with the same accounts,
@@ -329,7 +346,7 @@ ori mr fix stacks --project sample --json
 ```
 
 This refreshes the inventory and reads the journal without reserving work.
-It selects a stack when any member has failing CI, needs a rebase or has
+It selects a stack when a selected member has failing CI, needs a rebase or has
 an open registered agent finding without other participants. As in
 [`ori mr status`](MR_MONITOR.md#view-personal-status), a branch needs a
 rebase when its merge base differs from its direct target tip, even if
@@ -337,10 +354,12 @@ it merges cleanly.
 
 The assignment includes all your open, non-draft requests in that tree in
 the bound repository. Rebases and CI fixes can start before the first
-review. Each member with work and its descendants have `actionable=true`.
-Update descendants when a parent moves. Other members provide dependency
-information only. Drafts, forks and other authors' branches are outside
-the assignment.
+review. Only selected members can have `actionable=true`. A parent update
+propagates through selected children and stops at an unselected branch.
+For example, if only the first and third members are selected, the second
+stays untouched. The third can still address its own findings against the
+second branch's actual tip. Drafts, forks and other authors' branches are
+outside the assignment.
 
 Each entry in `stacks` includes the bound checkout, account and parent-first
 `requests` with their revisions, target tips, initial
@@ -350,7 +369,9 @@ An `inherited` rebase names the nearest affected ancestor in `rebase.ancestor`.
 Always follow the immediate parent's confirmed update. Each failure has a `commit` and
 a `url` when available. The `head` entry covers the current source tip.
 The `merge` entry covers a test merge verified against that head and target.
-An empty map means neither has a confirmed failure.
+For a selected request, an empty `failed_ci` map means neither has a
+confirmed failure. Unselected dependencies always have an empty map,
+even when their checks fail.
 
 `review_active` describes a reservation at discovery time. Autofix can
 push a checked fix or rebase during review if the pinned source, target
@@ -377,7 +398,7 @@ their pinned leases. Report here.
 ```
 
 One executor owns the whole stack. It [handles findings](../skills/ori-mr-fix/SKILL.md#investigate)
-in the earliest request that owns the cause and resolves rebase conflicts
+in the earliest eligible request that owns the cause and resolves rebase conflicts
 autonomously. It publishes each changed parent first. Each eligible child
 then rebases onto its direct parent's confirmed SHA, even if it started
 up to date and had no findings. Independent stacks can run in parallel.
@@ -391,12 +412,30 @@ Each pass sees any remaining failures, even on an unchanged commit.
 The `--fix-snapshot` argument to `ori mr publish submit` uses the request-level
 `fix_snapshot` from `ori mr fix threads`. This guards the original source
 and registered conversations. The publication plan must have the expected
-target tip as its merge base. Individual replies still use the per-thread
-`snapshot`.
+target tip as its merge base. Pass `--autofix-topic TOPIC` to both
+`ori mr publish prepare` calls. Checks, repairs and history rewrites stay
+on this separate local branch. Submission checks selection again under
+the request lock immediately before pushing. It leaves the local source
+branch untouched and reports this in `source_warning`. Another worktree
+can check out the branch at any time. Start each repair at the assigned
+remote head even when the local source still points to an older commit.
+
+Autofix saves `PLAN.attempt` before the push. If Git loses the server's
+response, run `ori mr publish verify --plan PLAN` to check the remote
+tips, request and report without pushing again. A rejected push also
+consumes the plan. A later pass prepares a new one.
+
+Pass `--autofix` on `ori mr fix threads`, `decline`, `defer` and
+[`ori journal add --mr`](JOURNAL.md#defer-a-review-finding) during an
+autonomous pass. Journal entries, replies and resolutions require both
+current selection and a ready request.
 
 If a parent update is still local, the executor keeps the child's commit at the
 `prepared_ref` returned by `ori mr fix threads`. The ref depends on the
 account, request, source head, registered discussions and direct target tip.
+Manual passes use `ori mr fix prepared` to save a candidate or remove one
+included in a confirmed publication. Like scheduled writes, both operations
+check selection under the request lock and require the expected old SHA.
 The next pass checks the work against fresh evidence before using it.
 An unpublished parent update delays dependent pushes. Independent siblings
 can proceed.
