@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 import ori.mr.state as mr_journal
@@ -14,6 +15,7 @@ from ori.journal import store as journal
 from ori.mr.fix import Author
 from ori.mr.forge import bind
 from ori.mr.review.messages import signature
+from ori.project.registry import LocalProject, Registry
 from tests.cli.test_mr_monitor import FakeGitLab, note, register_thread
 from tests.fixture_projects import fixture
 
@@ -122,6 +124,56 @@ class AuthorTest(unittest.TestCase):
             self.assertFalse(self.cli("threads")["review_active"])
             self.cli("decline", *args)
             self.assertEqual(len(self.notes), 2)
+
+    def test_unselected_reply_requires_interactive_approval_path(self):
+        snapshot = self.cli("threads")
+        args = ("one", "--snapshot", snapshot["threads"][0]["snapshot"])
+        self.cli("threads", "--autofix", status="FAIL")
+        self.cli("decline", *args, "--autofix", status="FAIL")
+        with patch("ori.mr.fix.author.assignment", return_value=(1, snapshot)):
+            result = self.cli("decline", *args, status="FAIL")
+            self.assertIn("autofix disabled", result["errors"][0])
+        self.assertEqual(len(self.notes), 1)
+        self.cli("decline", *args)
+        self.assertEqual(len(self.notes), 2)
+
+    def test_autofix_cannot_reply_to_a_freshly_inspected_draft(self):
+        enabled = LocalProject(self.api.repo, autofix=True,
+                               autofix_requests=frozenset({(self.api.scope, 1)}))
+        pin = self.cli("threads")
+        self.item["draft"] = True
+        with patch("ori.project.registry.load", return_value=Registry({"driver": enabled})):
+            fresh = self.cli("threads", "--autofix")
+            self.assertEqual(fresh["fix_snapshot"], pin["fix_snapshot"])
+            args = ("one", "--snapshot", fresh["threads"][0]["snapshot"])
+            for action, extra in (("decline", ()), ("defer", ("--finding", self.save()))):
+                result = self.cli(action, *args, *extra, "--autofix", status="FAIL")
+                self.assertIn("ready request", result["errors"][0])
+                with patch("ori.mr.fix.author.assignment", return_value=(1, pin)):
+                    result = self.cli(action, *args, *extra, status="FAIL")
+                    self.assertIn("ready request", result["errors"][0])
+            self.assertEqual(len(self.notes), 1)
+            self.assertEqual(self.item["discussions"][0]["status"], "open")
+            self.cli("decline", *args)
+            self.assertEqual(len(self.notes), 2)
+
+    def test_project_pause_after_autofix_reply_prevents_resolution(self):
+        args = ("one", "--snapshot", self.snapshot(), "--finding", self.save(), "--autofix")
+        enabled = LocalProject(self.api.repo, autofix=True,
+                               autofix_requests=frozenset({(self.api.scope, 1)}))
+        post = self.api.reply
+        current = {"driver": enabled}
+
+        def pause(*args):
+            current["driver"] = replace(enabled, autofix=False)
+            return post(*args)
+
+        with (patch("ori.project.registry.load", return_value=Registry(current)),
+              patch.object(self.api, "reply", pause)):
+            result = self.cli("defer", *args, status="FAIL")
+        self.assertIn("autofix disabled", result["errors"][0])
+        self.assertEqual(len(self.notes), 2)
+        self.assertEqual(self.item["discussions"][0]["status"], "open")
 
     def test_decline_retries_only_the_identical_reply_and_never_resolves(self):
         args = ("one", "--snapshot", self.snapshot())
