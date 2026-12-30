@@ -380,6 +380,8 @@ def file_rounds(review):
     if review.get("current", True) and any(
         role_of(r["role"]) != "threads" for r in review["roles"]
     ):
+        if review["waiting_for"] == "dispatcher":
+            return "…"
         return f"{review['file_rounds']}/{FILE_ROUND_LIMIT}"
     return "—"
 
@@ -551,7 +553,10 @@ def details(out, result):
                     out.print(text(f"Started  {timestamp(review['started_at'])} · "
                                    f"{age(review['started_at'], now)}"))
                 if review["roles"]:
-                    if (rounds := file_rounds(review)) != "—":
+                    reconciling = review["waiting_for"] == "dispatcher"
+                    if reconciling:
+                        out.print(text("Retry counts await dispatcher reconciliation", "muted"))
+                    elif (rounds := file_rounds(review)) != "—":
                         out.print(text(f"File rounds  {rounds}"))
                     roles = []
                     for r in review["roles"]:
@@ -566,7 +571,7 @@ def details(out, result):
                             state, duration = text("Exhausted", "blocked"), "—"
                         elif r["interrupted"]:
                             state, duration = text("Interrupted", "blocked"), "—"
-                        count = review["interruptions"].get(r["role"], 0)
+                        count = "…" if reconciling else review["interruptions"].get(r["role"], 0)
                         roles.append((r["role"], role_mark(r), state, count, timestamp(issued),
                                       timestamp(done), duration))
                     out.print(grid(("Role", "Check", "State", "Interruptions", "Issued",

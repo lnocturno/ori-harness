@@ -67,8 +67,10 @@ def review_phase(item, enabled, last, queued, work):
         if not last or not worker.startswith(f"dispatcher-{last['id']}@"):
             return activity.phase("running", since=assignment["started_at"])
         # A stopped worker may hold its claim until the next round.
-        if result != "interrupted":
-            return activity.phase("running", since=last["created"], last_error=last["reason"])
+        if result == "interrupted":
+            return activity.phase("waiting", waiting_for="dispatcher", since=last["ended"],
+                                  last_error=last["reason"])
+        return activity.phase("running", since=last["created"], last_error=last["reason"])
     elif reason == "syncing":
         since = int(item["checkpoint"].get("reviewed_at", 0)) or None
         return activity.phase("waiting", waiting_for="sync", since=since)
@@ -119,7 +121,7 @@ def summarize(state, item, entry, data, reference, approved, *,
             findings, other = open_threads(item, user_id)
         review = review_phase(item, plan.monitored(entry, mine),
                               attempts[-1] if attempts else {}, queued, work)
-        reason = item["reason"]
+        reason = "interrupted" if review["waiting_for"] == "dispatcher" else item["reason"]
     outcome = None
     if review["state"] in ("complete", "partial"):
         outcome = review_plan.outcome(partial=review["state"] == "partial", opened=bool(findings))
@@ -152,10 +154,12 @@ def progress(item, state, review, attempts):
     if assignment:
         plan = state.current_claim(item["iid"])[1]
         passes = plan.get("passes", {})
+        live = review["state"] == "running" and item["reason"] == "in_progress"
         review.update(action=assignment["action"], current=assignment["current"],
-                      version=assignment["version"], next_action=assignment["next_action"],
+                      version=assignment["version"],
+                      next_action=assignment["next_action"] if live else None,
                       expires_at=item["claim_expires_at"])
-        if review["state"] == "running" or not assignment["current"]:
+        if live or not assignment["current"]:
             review["started_at"] = assignment["started_at"]
         else:
             # Resuming inherits reports, never the previous owner's active tasks.
@@ -191,19 +195,22 @@ def progress(item, state, review, attempts):
             outcomes.setdefault(role, outcome)
     gaps = incomplete_roles(passes) if passes else set()
     waived = review_plan.waived(dict(plan or {}, passes=passes))
+    issued = set((plan or {}).get("issued", ())) - set((plan or {}).get("stopped", ()))
     for role in passes.get("required", ()):
         complete = role in passes["results"]
         running = (not complete and review["state"] == "running"
                    and role in last.get("running_roles", ()))
-        interrupted = not (complete or running) and (
+        interrupted = not (complete or running or role in issued) and (
             role in interruptions or outcomes.get(role, "idle") != "idle")
         unverified = (review_plan.role_of(role) == "threads" and not review["thread_limit_reached"]
                       and (review["state"] == "partial" or role in waived))
+        started = passes.get("issued_at", {}).get(role)
+        if not (complete or running or interrupted or role in issued):
+            started = None
         review["roles"].append(dict(role=role, complete=complete, running=running,
                                     interrupted=interrupted, waived=role in waived,
                                     partial=role in gaps and (complete or unverified),
-                                    issued_at=passes.get("issued_at", {}).get(role),
-                                    recorded_at=recorded.get(role)))
+                                    issued_at=started, recorded_at=recorded.get(role)))
 
 
 def action(row):
