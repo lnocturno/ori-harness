@@ -260,7 +260,7 @@ The coordinator [chooses reviewers](../skills/ori-mr-review/SKILL.md#choose-the-
 using `kernel_review` and the pinned changes. With `kernel_review=false`,
 the monitor rejects `plan-passes IID kernel` and refuses to resume a
 saved kernel plan. `format-finding` uses the local binding offline.
-The offline helpers `file-coverage` and `series-brief` require no binding.
+The offline helper `file-coverage` requires no binding.
 
 ## Inspect the queue
 
@@ -313,25 +313,27 @@ visible requests.
   positive counts are yellow and a dash indicates unavailable data.
   **Threads** reports the discussion check. A successful check can leave
   findings open.
-- **Code**, **Tests**, **Kernel**, **Series** and **Threads** show
+- **Rounds** shows the shared file rounds used on this revision, for example
+  `2/6`. A discussion follow-up keeps the file checks and rounds visible.
+  At `6/6` the final reports can still be in flight. Status tells you when
+  the review has finished.
+- **Code**, **Tests**, **Kernel** and **Threads** show
   a green ✓ for a complete report, an orange ! for gaps, a blue ↻ for a
   confirmed live reviewer, · for a pending report and — for an unassigned
-  role. The counter shows interruptions in this plan. Yellow `✗2/6`
-  leaves four attempts. Orange `✗5/6` leaves one. Red `✗6/6` has exhausted
-  the limit and red `✗1` indicates an early waiver after one interruption.
-  Series uses its remaining allocation. Threads displays only the count
-  while retrying at or beyond its soft limit, for example `✗4`.
-  A resumed reviewer shows `↻2/6` and a successful one shows `✓2`.
-  Narrow tables pack just the symbols in the order shown below the table.
-  Request details retain the counters. Below 100 columns the table omits
+  role. A yellow ✗ marks an interruption and a red ✗ marks exhaustion.
+  Threads shows `✗ 3/3` if an open discussion ran out of attempts, or
+  `↻ 3/3` while other discussions are being checked. Each discussion has
+  its own budget, so there is no shared intermediate count.
+  Narrow tables pack the symbols in the order shown below the table and
+  keep the limit visible. Request details show interruption counts by
+  reviewer. Below 100 columns the table omits
   author and age. Both JSON views expose `review.state`, `review.step`,
-  `review.waiting_for`, `review.interruptions` and the `running` and `waived` flags on each role.
+  `review.waiting_for`, `review.file_rounds`, `review.thread_limit_reached`,
+  `review.interruptions` and
+  the `running` and `waived` flags on each role.
   Only a terminal event from the assigned reviewer can mark that role
-  interrupted. An accepted report takes precedence. A muted ✓ marks a completed pass
-  from the last full review. These marks persist across successive pushes
-  until the next full review. Request details list previous roles separately
-  and JSON exposes them in `review.previous_roles`. A check mark says nothing
-  about whether the pass found problems.
+  interrupted. An accepted report takes precedence. A check mark records
+  completion on this revision regardless of whether the reviewer found problems.
 - **Age** measures time since request creation. A dash means the creation
   time is unavailable.
 - **Retries** groups pending reviews by interruption reason below the
@@ -339,9 +341,10 @@ visible requests.
   the interruption counts for individual roles. History retains the worker's
   optional explanation.
 - Request details show **Step** for current or upcoming work. Start covers
-  launch, Full the first file checks, Series the series pass and Threads
-  the remaining discussion checks. Follow up handles changed discussions
-  or a missing report. Reconcile brings the results together.
+  launch, Full the initial file checks, Update the checks on a later
+  revision and Threads the remaining discussion checks. Follow up handles
+  changed discussions or a missing report. Triage assesses observations
+  before publication. Reconcile brings the results together.
 - Details count distinct **Reviewed revisions** (`rounds`) in the local
   review journal, including manual and partial reviews. Checking replies
   again on the same revision leaves that count unchanged. **Recorded
@@ -494,11 +497,9 @@ saved review context together. Use `show` for inspection without a claim.
 For an explicit full repeat, use `start IID --version VERSION_ID --again`.
 When `claimed` is false, stop. Otherwise follow `next_action`. Select the scope
 on `plan_passes`, launch only `ready_roles` on `dispatch` and handle findings
-and threads on `reconcile`. `pending_roles` includes later rounds.
-A partial round returns `wait` on receipt. Dispatch from the claimed snapshot
-at a round boundary and never duplicate an in-flight reviewer. A `stop`
-response does not authorize dispatch. Refresh with a claimed `show` before
-the next round and before completion.
+and threads on `reconcile`. `pending_roles` lists all outstanding assignments.
+Wait for in-flight reviewers on `wait`. A `stop` response does not authorize
+dispatch. Refresh with a claimed `show` before retrying and before completion.
 
 One chat owns an MR per project and account at a time. A push or retarget
 immediately invalidates writes for the old revision. The MR stays busy until
@@ -647,8 +648,8 @@ one observation on stdin. The file grants access to the assigned view
 and private additions. Each addition returns a local `C-` receipt.
 The coordinator imports valid checkpoints once and exposes their durable
 `O-` IDs. A replacement sees its slot's observations. Parallel reviewers
-cannot read each other's new evidence, even within the same role. Series
-can see the first round. Unresolved observations retain their IDs across
+cannot read each other's new evidence, even within the same role.
+Unresolved observations retain their IDs across
 pushes without transferring any coverage. Release revokes the grant and
 keeps damaged files for inspection. Start with a fresh project journal
 after archiving the previous one.
@@ -716,65 +717,53 @@ available, outdated state. Changes reopen affected candidates and their dependen
 until the review completes. A system-only discussion cannot support a duplicate.
 
 `record-pass` returns the next action, role progress, pending candidate IDs
-and coverage. The series reviewer opens first-round observations through
-the assignment journal. For drafts, the offline
-`ori mr review series-brief` command accepts a pass plan on stdin.
+and coverage.
 
 ### Retry and completion rules
 
 After an issued reviewer stops without a usable report, run
 `ori mr review interrupt IID ATTEMPT --token TOKEN`. Never count a pending
 reply or a failed launch. Repeated signals for the same attempt count once.
-The journal keeps `interruptions` by slot for this
-review. A new revision starts a fresh count. Accepted reports remain in
+The journal keeps `interruptions` by slot for diagnostics. A new revision
+starts a fresh count. Accepted reports remain in
 `completed_roles`. A role in `waived_roles` contributes no file coverage
 or verdicts and no longer blocks completion.
 
-- Each revision has six file rounds. Code, Tests and optional Kernel run
-  together for at most three rounds. Each batch costs one round on its
-  first accepted report or confirmed interruption. The journal persists
-  `first_rounds` across claims. Keep accepted results and wait for running
-  reviewers. Start Series after Tests and either Code or Kernel report.
-  Markdown-only changes require Tests alone. After three first rounds,
-  send Series the gaps even if no reviewer reported. One, two or three
-  first rounds leave five, four or three Series attempts respectively.
-  The first Series dispatch costs its own round even within one chat.
-- Threads accompanies either file round when there are open registered
-  discussions to inspect. Replies can also require Threads alone. Never
-  schedule a check just because a new finding was published. Count every
-  interrupted Threads attempt, including parallel ones. Keep retrying with
-  pending file work. Once it ends, stop at three total interruptions.
-  Four joint failures followed by successful file coverage require no
-  extra Threads attempt. Leave unverified discussions open.
-- Retry the initial Series independently of Threads. After an accepted
-  Series, a successful Threads pass can finish an update with a stopped
-  Series and partial coverage. Otherwise updates have six Series rounds.
-  Explicit skips and waived roles leave coverage gaps.
+- On every revision with changes to inspect, launch Code, Tests and any
+  applicable Kernel reviewer together. For Markdown-only changes only Tests
+  checks files. Include Threads for outstanding discussions. A reply on
+  the same revision can require Threads alone. Publishing a finding does
+  not by itself schedule another review.
+- All file reviewers, including extra reviewers, share six rounds per
+  revision. The first accepted file report or confirmed file interruption
+  counts the round once. If Code and Kernel stop while Tests succeeds,
+  `file_rounds` advances by one. Retry only Code and Kernel. In round six,
+  collect every outstanding report before finishing. Missing reports leave
+  partial coverage.
+- Threads gets three attempts per discussion snapshot. One interrupted batch
+  spends one attempt on each assigned discussion, even with multiple Threads
+  reviewers. On resume, exclude closed and exhausted discussions. A new
+  discussion or a new reply starts with its own full budget. Other discussions
+  keep their counts. Leave unverified discussions open. Neither Threads nor
+  triage spends a file round.
 - A lost coordinator leaves recorded evidence in the journal. The next
   coordinator resumes at `next_action`. A `reconcile` result still requires
   current discussions, authorized writes and decisions on all candidates.
   Missing roles never imply a clean review.
 
-For a full review, the plan includes all paths in the pinned diff. Submit each
-reviewer's file report under `coverage`, for example
-`{"reviewed":["file.c"],"skipped":{"file.h":"missing context"}}`.
-The pass result, `show` and `complete` expose four views of the inventory.
-`file_coverage` counts paths across all passes once. `first_round_coverage`
-counts paths examined by any first-round reviewer and retains gaps even after
-the second round. `first_round_covered_skips` preserves the role and reason for
-an explicit independent skip even when another role reviewed that path.
-The `series` pass accounts for every assigned path independently.
-`series_coverage` exposes its skips even if the first round read the
-same files. Detailed paths and reasons stay in local reports.
+Every file reviewer accounts for its exact assigned paths under `coverage`,
+for example `{"reviewed":["file.c"],"skipped":{"file.h":"missing context"}}`.
+The pass result, `show` and `complete` expose `file_coverage`, which counts
+each reviewed path once. `covered_skips` retains the role, path and reason
+when a peer reviewed a skipped file. A missing report or an explicit skip
+makes the result partial even if every path was read by someone else.
 
-The journal tracks the last accepted Series separately from the latest
-completed review. An update compares against that Series even across
-several interrupted pushes. Include `carried_paths` from incomplete checks
-and examine their entire current base-to-head change. A skip from either
-round survives empty amends until examined or removed. If a push arrives
-after the first round but before Series succeeds, review the entire current
-series along with the update. Without a usable first round, plan a new full
-review. With no open discussions, an update needs only Series.
+Each update includes the entire current MR diff and changes dropped since
+the last completed review. Reviewers compare the two revisions, focusing on
+what changed and looking for missed defects throughout their assignments.
+A push before the first completed review starts a full review. An identical
+tree on the same base allows an empty comparison only if the previous file
+checks left no gaps.
 
 After any [interruption](../skills/ori-mr-review/SKILL.md#interrupted-reviews),
 the journal retains individual observations and accepted passes. Check
@@ -826,9 +815,8 @@ Reading status and taking a claim never change public comments.
 
 | Report | Meaning |
 |---|---|
-| Checks | ✅ Accepted, ⚠️ incomplete coverage, ❌ interrupted, 🔵 observed running at publication or ⏳ waiting. |
+| Files | ✅ Accepted, ⚠️ incomplete coverage, ❌ interrupted, 🔵 observed running at publication or ⏳ waiting. |
 | Threads | Verification and actual closures are independent. Closing a discussion cannot prove a fix. |
-| Series | Describes the check. Publication counts appear only under Findings. |
 | Outcome | An empty comparison identifies whether the entire diff or just the latest update was empty. |
 | Findings | Lists open agent threads once. Shows the publication count for this revision when the two sets differ. |
 | Next | 🔄 identifies retries. Only dispatcher claims announce automatic retries. A terminal gap calls for manual review. |
@@ -844,8 +832,7 @@ without a local receipt. Only registered roots can be edited or resolved
 by the coordinator. Missing reports, explicit file skips and unverified thread
 checks make the result partial. A completed partial review ends automatic
 retries on this revision.
-New discussions can still require follow-up. The next push includes
-outstanding paths from the previous review, including a missing Series report.
+New discussions can still require follow-up.
 Approval stays with the human reviewer.
 
 ## Review statistics

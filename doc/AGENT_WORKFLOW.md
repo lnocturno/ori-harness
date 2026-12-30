@@ -248,17 +248,18 @@ scope, evidence and limits in the [effective report language](PROJECTS.md#choose
 
 ### What the review covers
 
-1. On a new change, reviewers inspect production code and tests, fixtures,
-   CI, build files and documentation. A Markdown-only change starts with
-   the tests reviewer. Relevant kernel changes can add a kernel reviewer
-   using the pinned kernel guides.
-2. A fresh reviewer reads the entire series with a short index of known
-   causes to help find omissions without duplicating findings. The
-   coordinator verifies the evidence and groups results by cause.
-3. On a subsequent push, the monitor can use the previous completed review,
-   changes since then and earlier coverage gaps. Outstanding agent findings
-   get a separate recheck. A changed target or unavailable comparison can
-   require a full review. Discussion-only changes can trigger follow-up.
+1. Code and Tests independently review each revision. Code checks production
+   behavior across commits. Tests checks the evidence for that behavior,
+   including tests, fixtures, CI, build files and documentation. Markdown-only
+   changes need only Tests. Relevant kernel changes add an independent
+   Kernel reviewer using the pinned kernel guides.
+2. On a push, reviewers inspect the current series with special attention to
+   the update since the last completed review. Threads checks outstanding
+   discussions in parallel. A reply alone can trigger a discussion follow-up.
+3. An independent assessor checks new observations before publication.
+   The coordinator reconciles confirmed causes with current discussions.
+   [Retries](MR_MONITOR.md#retry-and-completion-rules) preserve completed
+   reports on the same revision.
 
 The [monitor](MR_MONITOR.md) tracks posted findings and completion per
 revision. Each finding explains the trigger and impact, carries priority
