@@ -626,7 +626,13 @@ class DispatcherTest(unittest.TestCase):
         result = self.status_result(data=data)
         self.assertTrue(result["projects"][0]["refresh_required"])
         self.assertEqual(result["projects"][0]["merge_requests"][0]["action"], "refresh")
+        self.entry = LocalProject(self.home, autofix=True)
+        row, = self.status(data=data)
+        self.assertEqual(row["action"], "refresh")
         row, = self.status()
+        self.assertEqual(row["action"], "review")
+        self.entry = self.author_entry(1)
+        row, = self.status(data=data)
         self.assertEqual(row["action"], "review")
 
     def test_disabled_projects_are_not_fetched_or_assigned(self):
@@ -1053,6 +1059,23 @@ class DispatcherTest(unittest.TestCase):
         self.assertFalse(tick.schedule(self.db, (projects, errors), self.codex)["launch"])
         self.assertEqual(self.db.execute("SELECT count(*) FROM tasks").fetchone()[0], 2)
 
+    def test_partial_poll_counts_only_current_pending_dependencies(self):
+        item = self.lab.add(1, author=dict(id=1), target_tip="behind")
+        with patch.object(queue, "limits", return_value=dict(total=0)):
+            tick.schedule(self.db, self.candidates(), self.codex)
+            self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 1)
+            tick.schedule(self.db, ([], ["offline"]), self.codex)
+            self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 1)
+            item["version"] = version(21, head="next")
+            projects, _ = self.candidates()
+            tick.schedule(self.db, (projects, ["lib offline"]), self.codex)
+            self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 1)
+        item.update(version=version(22, head="latest"), target_tip="a")
+        projects, _ = self.candidates()
+        launch, = tick.schedule(self.db, (projects, ["lib offline"]), self.codex)["launch"]
+        self.assertEqual(launch["kind"], "review")
+        self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 0)
+
     def test_disjoint_author_targets_still_reserve_the_same_remote_tree(self):
         self.entry = self.author_entry(1)
         self.lab.add(1, author=dict(id=1), target_tip="behind")
@@ -1073,8 +1096,14 @@ class DispatcherTest(unittest.TestCase):
             self.assertEqual(job.remote_members(), {(self.lab.scope, 1), (self.lab.scope, 2)})
             targets[job.project] = job.remote_targets()
         self.assertEqual(targets, {"app": {(self.lab.scope, 1)}, "lib": {(self.lab.scope, 2)}})
+        self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 1)
+        self.assertFalse(activity.wait_clocks(self.db, store.task(active).project))
+        blocked = store.task(waiting)
+        self.assertIn((blocked.key, blocked.targets[0][0], "stack"),
+                      activity.wait_clocks(self.db, blocked.project))
         second = tick.schedule(self.db, (projects, errors), self.codex)
         self.assertFalse(second["launch"])
+        self.assertEqual(activity.last_round(self.db)["waiting_tasks"], 1)
         self.assertEqual([row["id"] for row in store.active(self.db)], [active["id"]])
         self.assertEqual([row["id"] for row in store.pending(self.db)], [waiting["id"]])
 
@@ -1210,6 +1239,25 @@ class DispatcherTest(unittest.TestCase):
                                                completeness="complete", outcome="clean",
                                                reviewed=1, total=1))
         self.assertFalse(entry["released"])
+
+    def test_new_registration_invalidates_counts_while_diff_is_pending(self):
+        self.entry = LocalProject(self.home, review="all")
+        item = self.lab.add(1, author=dict(id=1), target_tip="a", version=None,
+                            discussions=[dict(id="human", status="open", notes=[note(40, 2)])])
+        old = inventory.fetch(self.lab, "app", everyone=True)
+        register_thread(self.review, 1, "new", 41)
+        for reviews in (True, False):
+            row, = self.status(reviews=reviews, data=old)
+            self.assertEqual(row["review"]["waiting_for"], "diff")
+            self.assertTrue(row["review"]["threads_syncing"])
+            self.assertIsNone(row["review"]["open"])
+            self.assertIsNone(row["approval"]["open"])
+            self.assertIsNone(row.get("action"))
+        item["discussions"].append(dict(id="new", status="open", notes=[note(41, 1)]))
+        row, = self.status()
+        self.assertFalse(row["review"]["threads_syncing"])
+        self.assertEqual((row["review"]["open"], row["approval"]["open"]), (1, 1))
+        self.assertEqual(row["action"], "reply")
 
     def test_registration_after_scan_is_unknown_even_on_an_unfinished_review(self):
         item = self.lab.add(1, author=dict(id=1), target_tip="a")
