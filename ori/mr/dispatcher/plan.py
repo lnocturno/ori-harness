@@ -28,6 +28,7 @@ class Task:
     retry_reason: str | None = None
     before_review: bool = False
     profile: dict | None = None
+    plan_id: str | None = None
 
     def identities(self):
         return {(self.scope, iid) for iid in self.members}
@@ -63,12 +64,10 @@ def candidates(name, entry, project, data, state, *, ledger=None, errors=None):
         checkpoint = (row["checkpoint"] or {}).get("reviewed_at")
         # A reply can change the queue key during an unfinished plan.
         # Conversely, an explicit new review can reuse the same key.
-        profile = None
+        profile = plan_id = None
         if row["reason"] == "unfinished":
             saved = state.current_claim(iid)[1]
-            # A manual replacement before its first task has no settings
-            # yet. It must not inherit the previous attempt's profile.
-            profile = {}
+            plan_id = saved["plan_id"]
             if reviewer := saved.get("reviewer"):
                 profile = dict(executor="native", model=reviewer["model"],
                                effort=reviewer["reasoning_effort"])
@@ -77,7 +76,8 @@ def candidates(name, entry, project, data, state, *, ledger=None, errors=None):
                  if row["reason"] == "missing_threads" else None)
         reviews.append(Task("review", name, scope, iid, (iid,), version, key,
                             f"REVIEW {name} {prefix}{iid}", row["web_url"],
-                            row["version"]["head"], retry_reason=retry, profile=profile))
+                            row["version"]["head"], retry_reason=retry, profile=profile,
+                            plan_id=plan_id))
 
     if not entry.autofix:
         return reviews, [], busy
