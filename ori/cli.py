@@ -10,6 +10,7 @@ from ori.common.git import CheckBlocked, CheckError
 from ori.common.output import print_result
 
 COMMANDS = {
+    "gui": "browse projects, hosts, runs and MR status on localhost",
     "project": "inspect projects, skills and local readiness",
     "branch": "deliver or integrate a topic",
     "snapshot": "verify or recover a worktree",
