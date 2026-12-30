@@ -31,11 +31,12 @@ def last_round(db):
             SELECT id, created,
                    CASE WHEN report IS NULL THEN 'DISPATCHING'
                         ELSE json_extract(report,'$.status') END AS status,
-                   (SELECT count(*) FROM tasks t
-                    WHERE t.visible AND t.state='PENDING' AND EXISTS (
-                        SELECT 1 FROM waits w WHERE w.project=t.project
-                        AND w.task_key=json_extract(t.spec,'$.key')
-                    )) AS waiting_tasks
+                   (SELECT count(*) FROM (
+                       SELECT DISTINCT w.project, w.task_key
+                       FROM tasks t JOIN waits w ON w.project=t.project
+                           AND w.task_key=json_extract(t.spec,'$.key')
+                       WHERE t.visible AND t.state='PENDING'
+                   )) AS waiting_tasks
             FROM rounds ORDER BY id DESC LIMIT 1
         """).fetchone()
         if row:
