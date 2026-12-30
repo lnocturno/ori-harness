@@ -69,3 +69,6 @@ def assess(state, item, data, *, review_existing, include_own=True):
             and (unseen or data.get("observed_at", now) < item["checkpoint"]["reviewed_at"])):
         item.update(reason="syncing", action=None, review_needed=False)
     item["threads_syncing"] = unseen or item["reason"] == "syncing"
+    if item["threads_syncing"]:
+        # Even a resumable follow-up must not infer errors from an older inventory.
+        item["missing_agent_threads"] = []
