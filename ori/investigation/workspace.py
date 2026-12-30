@@ -1,6 +1,7 @@
 """Keep run files alongside the owning project journal."""
 
 import json
+import stat
 
 from ori.common.task_tree import require
 from ori.storage import paths
@@ -23,16 +24,37 @@ def directory(project, kind, run):
     return folder
 
 
-def plans(identity="*", *, on_error=None):
+def entries(folder, on_error, *, name=None):
+    try:
+        if not paths.directory(folder):
+            return
+        if name is None:
+            yield from folder.iterdir()
+        elif name not in ("", ".", "..") and "/" not in name:
+            # A known run only needs search permission on the kind directory.
+            yield folder / name
+    except OSError as error:
+        if on_error is None:
+            raise
+        on_error(folder, error)
+
+
+def plans(identity=None, *, kind=None, on_error=None):
     for project in paths.projects(on_error=on_error):
-        root = project / "runs"
-        if root.is_symlink() or not root.is_dir():
-            continue
-        for folder in root.iterdir():
-            if not folder.is_symlink() and folder.is_dir():
-                for path in folder.glob(f"{identity}/run.json"):
-                    if not path.parent.is_symlink() and not path.is_symlink():
+        for folder in entries(project / "runs", on_error):
+            if kind is not None and folder.name != kind:
+                continue
+            for run in entries(folder, on_error, name=identity):
+                path = run / "run.json"
+                try:
+                    if paths.directory(run) and stat.S_ISREG(path.lstat().st_mode):
                         yield path
+                except FileNotFoundError:
+                    continue
+                except OSError as error:
+                    if on_error is None:
+                        raise
+                    on_error(path, error)
 
 
 def locate(identity):
