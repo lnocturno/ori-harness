@@ -50,8 +50,8 @@ def assess_requests(state, data, *, review_existing=False):
 def assess(state, item, data, *, review_existing, include_own=True):
     """Combine the last remote observation with current local ownership and progress."""
     user_id = data["user_id"]
+    summarize_threads(state, item, user_id)
     if item["version"]:
-        summarize_threads(state, item, user_id)
         item["pending_publications"] = bool(state.db.execute(
             "SELECT 1 FROM finding_publications WHERE scope=? AND iid=? "
             "AND discussion IS NULL AND discarded=0", (state.scope, item["iid"]),

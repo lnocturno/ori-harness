@@ -73,6 +73,13 @@ def missing_reason(ids):
 def summarize_threads(state, item, user_id):
     iid = item["iid"]
     owned = registered(state.db, state.scope, iid)
+    for discussion in item["discussions"]:
+        discussion["agent_created"] = owns(owned, discussion, user_id)
+    if not item["version"]:
+        # Root ownership is independent of the pending diff. Verdicts are not.
+        present = {d["id"] for d in item["discussions"] if d["agent_created"]}
+        item["missing_agent_threads"] = sorted(owned.keys() - present)
+        return
     revision = (state.scope, iid, digest(item["version"]))
     row = state.db.execute(
         """SELECT threads, note_id FROM followups
@@ -93,7 +100,6 @@ def summarize_threads(state, item, user_id):
     pending_resolutions = []
     for discussion in item["discussions"]:
         key = discussion["id"]
-        discussion["agent_created"] = owns(owned, discussion, user_id)
         if discussion["agent_created"]:
             status = discussion["status"]
             if "seen_at" not in discussion:
