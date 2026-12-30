@@ -2,6 +2,7 @@
 
 import sys
 import time
+from contextlib import contextmanager
 
 import ori.mr.forge.bind as mr_forge
 import ori.mr.stacks as mr_stacks
@@ -103,6 +104,35 @@ def update_prepared(args):
                 "expected the confirmed publication")
         author.remove_prepared(api, project.name, iid, ref, args.previous, args.published)
     return dict(status="PASS", project=project.name, iid=iid, prepared_ref=ref, head=args.head)
+
+
+@contextmanager
+def deferral_guard(project, repo, mr, *, autofix):
+    """Serialize an autonomous journal entry with revocation and review claims."""
+    scheduled = author.scheduled()
+    if not (scheduled or autofix):
+        yield
+        return
+    iid = int(mr["mr"].rsplit("/", 1)[1])
+    _, api = mr_forge.open_forge(repo, "review", expected=project)
+    with mr_journal.request_lock(api.scope, iid):
+        snapshot = api.discussion_snapshot(iid)
+        with mr_journal.reader(project) as db:
+            worker = Author(api, db)
+            require(not worker.review_active(iid), "reviewer is active, retry after release")
+            item = worker.inspect_snapshot(iid, snapshot)
+        version = item["version"]
+        require(not item["draft"] and item["web_url"].rstrip("/") == mr["mr"]
+                and version["source_repository"] == version["target_repository"]
+                and version["head"] == mr["head"]
+                and any(t["id"] == mr["thread"] for t in item["threads"]),
+                "expected the reviewed head and an open author thread on a ready request")
+        if scheduled:
+            work = author.assignment(project, api.scope, iid)
+            require(work and work[1]["fix_snapshot"] == item["fix_snapshot"],
+                    "author discussions changed before deferral")
+        require_enabled(project, api.scope, iid)
+        yield
 
 
 def require_deferral(project, item, tid, identity):

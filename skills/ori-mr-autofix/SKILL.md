@@ -56,8 +56,9 @@ can require work before the first review. Include actionable descendants
 so they can follow a published parent. Leave unselected children untouched
 even after a parent moves. Report any resulting manual rebases.
 
-Add `--autofix` to every `ori mr fix threads`, `decline` and `defer`
-invocation, including those from the interactive fix instructions. If
+Add `--autofix` to every `ori mr fix threads`, `decline`, `defer` and
+`ori journal add --mr` invocation, including the journal step before a
+deferral in the interactive fix instructions. If
 selection is revoked, stop work on that member, preserve local changes
 and report the interruption. Never fall back to interactive writes.
 

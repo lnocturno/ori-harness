@@ -68,9 +68,21 @@ def capture(db, ident, group):
                        [(ident, row["iid"], json.dumps(row)) for row in group])
 
 
+def worker_attempt(db):
+    return db.execute("SELECT * FROM attempts WHERE thread=?",
+                      (threads.current_thread(),)).fetchone()
+
+
+def scheduled():
+    """Detect a dispatcher worker before opening a forge for an otherwise local command."""
+    if not threads.current_thread() or not path().exists():
+        return False
+    with ledger() as db:
+        return worker_attempt(db) is not None
+
+
 def current(db, project, scope, iid):
-    row = db.execute("SELECT * FROM attempts WHERE thread=?",
-                     (threads.current_thread(),)).fetchone()
+    row = worker_attempt(db)
     if not row:
         return None
     job = task(row)
