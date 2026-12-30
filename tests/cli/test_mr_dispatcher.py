@@ -65,7 +65,7 @@ class DispatcherTest(unittest.TestCase):
         return LocalProject(self.home, review=review, autofix=True, autofix_requests=marked)
 
     def candidates(self):
-        data = inventory.fetch(self.lab, everyone=True)
+        data = inventory.fetch(self.lab, "app", everyone=True)
         return [("app", self.entry, self.project, data)], []
 
     def worker(self):
@@ -87,7 +87,7 @@ class DispatcherTest(unittest.TestCase):
             print(json.dumps(dict(type="event_msg", payload=payload)), file=out)
 
     def status_result(self, *, reviews=False, iid=None, data=None):
-        data = data or inventory.fetch(self.lab, everyone=True)
+        data = data or inventory.fetch(self.lab, "app", everyone=True)
         with patch.object(inventory, "collect",
                           return_value=[("app", (self.home, self.project, data), None)]):
             result = status.status(SimpleNamespace(project="app", reviews=reviews, iid=iid,
@@ -363,7 +363,7 @@ class DispatcherTest(unittest.TestCase):
         ident = self.launch()
         with patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
             jobs.start(self.db, ident)
-        old = inventory.fetch(self.lab, everyone=True)
+        old = inventory.fetch(self.lab, "app", everyone=True)
         old["observed_at"] -= 60
         with self.db:
             author.record(self.db, ident, 1, "published", "updated")
@@ -1140,7 +1140,7 @@ class DispatcherTest(unittest.TestCase):
         token = jobs.start(self.db, ident)["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
             submit_passes(self.review, token)
-        old = inventory.fetch(self.lab, everyone=True)
+        old = inventory.fetch(self.lab, "app", everyone=True)
         finding = dict(priority="high", attribution="introduced", body="finding")
         receipt = publish(self.review, token, {"finding": finding})
         snap = self.review.show(1, token)
@@ -1361,7 +1361,7 @@ class DispatcherTest(unittest.TestCase):
     def test_invalid_author_graph_does_not_hide_unrelated_reviews(self):
         self.lab.add(1, author=dict(id=1), version=None)
         self.lab.add(2)
-        data = inventory.fetch(self.lab, everyone=True)
+        data = inventory.fetch(self.lab, "app", everyone=True)
         errors = []
         reviews, groups, _ = plan.candidates("app", self.entry, self.project, data,
                                              self.review.state, errors=errors)
@@ -1416,7 +1416,7 @@ class DispatcherTest(unittest.TestCase):
         instructions = "Return drafts only.\nKeep {id} verbatim."
         path.write_text(f'dispatcher_thread="{THREAD}"\nproject_id="local"\n'
                         f'review={json.dumps(instructions)}\nautofix="author permissions"\n')
-        data = inventory.fetch(self.lab, everyone=True)
+        data = inventory.fetch(self.lab, "app", everyone=True)
         projects = [("app", (self.home, self.project, data), None)]
         with (patch.object(inventory, "collect", return_value=projects) as observe,
               patch.object(queue, "limits", return_value=dict(total=1))):

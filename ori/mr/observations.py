@@ -61,7 +61,11 @@ def assess(state, item, data, *, review_existing, include_own=True):
         item, state.checkpoint(item["iid"]), state.current_claim(item["iid"]),
         review_existing=review_existing, include_own=include_own, user_id=user_id, now=now,
     ))
-    if (item["reason"] in ("threads_changed", "completion_pending")
-            and data.get("observed_at", now) < item["checkpoint"].get("reviewed_at", 0)):
-        # An older list cannot confirm that a newly published thread or note is missing.
+    missing = set(item.get("missing_agent_threads", ()))
+    # Direct author checks use live discussions, outside the inventory.
+    unseen = "observed_at" in data and not missing.issubset(item.get("missing_at_scan", ()))
+    # An older snapshot cannot confirm a missing discussion or completion note.
+    if (item["reason"] in ("threads_changed", "completion_pending", "missing_threads")
+            and (unseen or data.get("observed_at", now) < item["checkpoint"]["reviewed_at"])):
         item.update(reason="syncing", action=None, review_needed=False)
+    item["threads_syncing"] = unseen or item["reason"] == "syncing"

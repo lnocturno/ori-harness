@@ -67,7 +67,7 @@ class StackTest(unittest.TestCase):
             self.assertEqual(required, bool(args))
             for name in entries:
                 api = self.projects[name]
-                result = self.home, fixture(name), fetch(api, everyone=True)
+                result = self.home, fixture(name), fetch(api, name, everyone=True)
                 yield name, result, self.errors.get(name)
 
         entries = {name: LocalProject(self.home, autofix=True,

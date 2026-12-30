@@ -159,7 +159,7 @@ class InventoryTest(unittest.TestCase):
         with (patch.object(api, "graphql", side_effect=response),
               patch.object(api, "commit_checks", side_effect=AssertionError),
               patch.object(api, "parents_of", side_effect=AssertionError)):
-            before = fetch(api, everyone=True)
+            before = fetch(api, "app", everyone=True)
             row, = before["requests"]
             self.assertEqual(row["created_at"], "2026-02-01T10:00:00Z")
             self.assertEqual(row["ci"], dict(
@@ -174,13 +174,13 @@ class InventoryTest(unittest.TestCase):
                 self.assertEqual(member[key], row[key])
             head.update(oid="older", statusCheckRollup=dict(state="SUCCESS"))
             api.tip = "advanced"
-            row, = fetch(api, everyone=True, previous=before)["requests"]
+            row, = fetch(api, "app", everyone=True, previous=before)["requests"]
             self.assertFalse(row["ci"]["current"])
             self.assertEqual(row["synthetic_ci"]["state"], "unknown")
             self.assertIsNone(row["synthetic_ci"]["url"])
             head.update(oid="head", statusCheckRollup=None)
             merge["statusCheckRollup"] = None
-            row, = fetch(api, everyone=True)["requests"]
+            row, = fetch(api, "app", everyone=True)["requests"]
             self.assertIsNone(row["ci"])
             self.assertIsNone(row["synthetic_ci"])
 
@@ -193,26 +193,26 @@ class InventoryTest(unittest.TestCase):
         node["headPipeline"] = pipeline
         with (patch.object(api, "read_api", return_value=response),
               patch.object(api, "parents_of", wraps=api.parents_of) as parents):
-            before = fetch(api, everyone=True)
+            before = fetch(api, "app", everyone=True)
             self.assertEqual(before["requests"][0]["created_at"], "2026-01-01T03:00:00+03:00")
             self.assertEqual(before["requests"][0]["ci"], dict(
                 commit="head", current=True, state="running",
                 url="https://lab/group/driver/-/pipelines/1",
             ))
             pipeline["status"] = "SUCCESS"
-            row, = fetch(api, everyone=True, previous=before)["requests"]
+            row, = fetch(api, "app", everyone=True, previous=before)["requests"]
             self.assertEqual(row["ci"]["state"], "passed")
             pipeline["sha"] = "old"
-            row, = fetch(api, everyone=True)["requests"]
+            row, = fetch(api, "app", everyone=True)["requests"]
             self.assertFalse(row["ci"]["current"])
             parents.assert_not_called()
             pipeline.update(sha="synthetic", mergeRequestEventType="MERGED_RESULT")
-            row, = fetch(api, everyone=True)["requests"]
+            row, = fetch(api, "app", everyone=True)["requests"]
             parents.assert_called_once_with("synthetic")
             self.assertIsNone(row["ci"])
             self.assertEqual(row["synthetic_ci"]["state"], "passed")
             parents.side_effect = OSError("private")
-            row, = fetch(api, everyone=True)["requests"]
+            row, = fetch(api, "app", everyone=True)["requests"]
             self.assertEqual(row["synthetic_ci"]["state"], "unknown")
             self.assertNotIn("private", json.dumps(row))
             self.assertEqual(row["version"]["head"], "head")
@@ -236,7 +236,7 @@ class InventoryTest(unittest.TestCase):
               patch.object(api, "branch_tip", side_effect=AssertionError),
               patch.object(api, "compare", wraps=api.compare) as compare,
               patch.object(api, "read", side_effect=AssertionError)):
-            first, moved = fetch(api, everyone=True)["requests"]
+            first, moved = fetch(api, "app", everyone=True)["requests"]
         self.assertTrue(first["approved"])
         self.assertIn("changed", moved["error"])
         graphql.assert_called_once()
@@ -254,7 +254,7 @@ class InventoryTest(unittest.TestCase):
 
         with (patch.object(api, "graphql", side_effect=truncated),
               patch.object(api, "discussions", return_value=[]) as complete):
-            row, = fetch(api, everyone=True)["requests"]
+            row, = fetch(api, "app", everyone=True)["requests"]
         self.assertNotIn("error", row)
         complete.assert_called_once_with(1)
 
@@ -272,7 +272,7 @@ class InventoryTest(unittest.TestCase):
                     repo = dict(id="target", nameWithOwner="example/driver", pullRequests=page([]))
                     result = dict(data=dict(viewer=dict(id="me"), repository=repo))
                 with patch.object(api, calls, return_value=result) as remote:
-                    listing = fetch(api, everyone=True)
+                    listing = fetch(api, "app", everyone=True)
                 self.assertEqual(listing["requests"], [])
                 self.assertTrue(listing["scope"])
                 remote.assert_called_once()
@@ -324,47 +324,47 @@ class InventoryTest(unittest.TestCase):
             return "different" if tip == "advanced" else "base"
 
         with patch.object(api, "compare", side_effect=compare) as read:
-            row, = fetch(api, everyone=True)["requests"]
+            row, = fetch(api, "app", everyone=True)["requests"]
         self.assertNotIn("error", row)
         self.assertIsNone(row["version"])
         self.assertEqual(read.call_count, 2)
 
     def test_unchanged_pair_reuses_only_the_base_and_keeps_live_review_independent(self):
         api = Fixture()
-        before = fetch(api, everyone=True)
+        before = fetch(api, "app", everyone=True)
         with (patch.object(api, "compare", wraps=api.compare) as compare,
               patch.object(api, "feedback", wraps=api.feedback) as feedback):
-            after = fetch(api, everyone=True, previous=before)
+            after = fetch(api, "app", everyone=True, previous=before)
             self.assertEqual(after["requests"], before["requests"])
             feedback.assert_called_once()
             compare.assert_not_called()
             api.pin_revision(1)
             compare.assert_called_once_with("tip", "head")
             compare.reset_mock()
-            fetch(api, everyone=True, previous=dict(before, scope="other"))
+            fetch(api, "app", everyone=True, previous=dict(before, scope="other"))
             compare.assert_called_once_with("tip", "head")
             compare.reset_mock()
             api.pr["head"]["sha"] = "changed"
-            fetch(api, everyone=True, previous=before)
+            fetch(api, "app", everyone=True, previous=before)
             compare.assert_called_once_with("tip", "changed")
 
     def test_gitlab_refresh_observes_new_approvals_and_changed_target(self):
         api = GitLabFixture()
         api.tip = "advanced"
-        first = fetch(api, everyone=True)
+        first = fetch(api, "app", everyone=True)
         response = api.read_api("graphql")
         node, = response["data"]["project"]["mergeRequests"]["nodes"]
         node["approvedBy"]["nodes"].append(dict(id="gid://gitlab/User/1"))
         with (patch.object(api, "read_api", return_value=response),
               patch.object(api, "compare", wraps=api.compare) as compare,
               patch.object(api, "discussions", wraps=api.discussions) as notes):
-            row, = fetch(api, everyone=True, previous=first)["requests"]
+            row, = fetch(api, "app", everyone=True, previous=first)["requests"]
             self.assertFalse(first["requests"][0]["approved"])
             self.assertTrue(row["approved"])
             notes.assert_called_once_with(1)
             compare.assert_not_called()
             api.tip = "diverged"
-            row, = fetch(api, everyone=True, previous=first)["requests"]
+            row, = fetch(api, "app", everyone=True, previous=first)["requests"]
             self.assertIsNone(row["version"])
             compare.assert_called_once_with("diverged", "head")
 
@@ -374,12 +374,12 @@ class InventoryTest(unittest.TestCase):
         node, = response["data"]["project"]["mergeRequests"]["nodes"]
         node.update(approvedBy=None, diffHeadSha="moved")
         with patch.object(api, "read_api", return_value=response):
-            row, = fetch(api, everyone=True)["requests"]
+            row, = fetch(api, "app", everyone=True)["requests"]
         self.assertIsNone(row["version"])
         self.assertIsNone(row["approved"])
         self.assertIn("approvals", row["warning"])
         node["approvedBy"] = dict(nodes=[dict(id=None)])
         with patch.object(api, "read_api", return_value=response):
-            row, = fetch(api, everyone=True)["requests"]
+            row, = fetch(api, "app", everyone=True)["requests"]
         self.assertIsNone(row["approved"])
         self.assertIn("invalid GitLab User ID", row["warning"])

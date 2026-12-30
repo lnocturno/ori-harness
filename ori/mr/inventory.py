@@ -9,6 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 from ori.common.git import CheckBlocked, CheckError, git, main_checkout
+from ori.journal import database
+from ori.mr import threads
 from ori.mr.forge import bind
 from ori.mr.model import InventoryForge, digest
 from ori.mr.observations import compact
@@ -33,7 +35,15 @@ def observation_times(row, previous, now):
     return clocks
 
 
-def fetch(api: InventoryForge, *, everyone, previous=None):
+def registered_roots(project, scope, requests):
+    """Only roots registered before the discussion read can be confirmed missing."""
+    with database.connect(project) as db:
+        if db is None:
+            return {}
+        return {r["iid"]: threads.registered(db, scope, r["iid"]) for r in requests}
+
+
+def fetch(api: InventoryForge, project, *, everyone, previous=None):
     rows = api.list_open()
     # The listing authenticates the account. Preserve broader coverage only
     # when refreshing that same account and project.
@@ -46,6 +56,7 @@ def fetch(api: InventoryForge, *, everyone, previous=None):
             if (version := row.get("version")) and row.get("target_tip"):
                 bases[row["target_tip"], version["head"]] = version["base"]
     requests = [r for r in rows if everyone or r["author"]["id"] == api.user_id]
+    roots = registered_roots(project, api.scope, requests)
     records = []
     with ThreadPoolExecutor(max_workers=10) as pool:
         # Only the inventory may consult previous results. Never seed the
@@ -65,6 +76,11 @@ def fetch(api: InventoryForge, *, everyone, previous=None):
                     raise ValueError("request changed during inventory")
                 item["discussions"] = notes.result()
                 record.update(compact(item))
+                known = roots.get(item["iid"], {})
+                absent = known.keys() - {d["id"] for d in record["discussions"]
+                                         if threads.owns(known, d, api.user_id)}
+                if absent:
+                    record["missing_at_scan"] = sorted(absent)
                 try:
                     record["approved"] = api.approved(item)
                 except ERRORS as error:
@@ -146,7 +162,7 @@ class Inventory:
             api = worker
             try:
                 api = worker or bind.client(self.root, self.project, inventory=True)
-                result = fetch(api, everyone=everyone, previous=data)
+                result = fetch(api, self.project.name, everyone=everyone, previous=data)
             except ERRORS as error:
                 if not usable(data) or (api and api.scope and api.scope != data["scope"]):
                     raise
