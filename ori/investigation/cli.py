@@ -143,26 +143,51 @@ def preview(plan):
     return result
 
 
-def recent_runs(kind, page):
+def run_summary(path, kind, *, collect):
+    plan = workspace.read(path)
+    require(isinstance(plan, dict) and plan.get("kind") == kind and journal.text(plan.get("id")),
+            "invalid investigation plan")
+    row = workflow.status(path.parent, brief=True, plan=plan, collect=collect)
+    keys = ("id", "kind", "repository", "ref", "base", "status", "active", "folder")
+    summary = {k: row[k] for k in keys if k in row}
+    if "repository" in summary:
+        require(journal.text(summary["repository"]), "invalid run repository")
+    if any(p["status"] == "running" and p.get("controller") == "missing"
+           for p in row["passes"].values()):
+        summary["controller"] = "missing"
+    return summary
+
+
+def recent_runs(kind, page, *, collect):
     require(page > 0, "page numbers start at 1")
     skip = (page - 1) * RUN_PAGE_SIZE
-    paths = sorted(
-        workspace.plans(), key=lambda p: (p.stat().st_mtime_ns, p), reverse=True
-    )
-    runs = []
-    for path in paths:
-        plan = workspace.read(path)
-        if kind != plan.get("kind"):
-            continue
+    result = dict(runs=[], next_page=None)
+
+    def unreadable(path, error):
+        # A collecting CLI call must surface any failure to import checkpoints.
+        if collect:
+            raise error
+        result["incomplete"] = True
+
+    paths = []
+    for path in workspace.plans(kind=kind, on_error=unreadable):
+        try:
+            paths.append((path.stat().st_mtime_ns, path))
+        except OSError as error:
+            unreadable(path, error)
+    for _, path in sorted(paths, reverse=True):
         if skip:
             skip -= 1
             continue
-        if len(runs) == RUN_PAGE_SIZE:
-            return dict(runs=runs, next_page=page + 1)
-        row = workflow.status(path.parent, brief=True, plan=plan)
-        keys = ("id", "kind", "repository", "ref", "base", "status", "active", "folder")
-        runs.append({k: row[k] for k in keys if k in row})
-    return dict(runs=runs, next_page=None)
+        if len(result["runs"]) == RUN_PAGE_SIZE:
+            result["next_page"] = page + 1
+            break
+        try:
+            result["runs"].append(run_summary(path, kind, collect=collect))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration,
+                ArithmeticError, sqlite3.Error, CheckBlocked, CheckError) as error:
+            unreadable(path, error)
+    return result
 
 
 def dispatch(repo, args, stdin):
@@ -175,7 +200,7 @@ def dispatch(repo, args, stdin):
     if args.action == "status":
         if not args.id:
             require(not args.reports, "specify a run ID for reports")
-            return recent_runs(args.kind, 1 if args.page is None else args.page)
+            return recent_runs(args.kind, 1 if args.page is None else args.page, collect=True)
         require(args.page is None, "--page is for listing runs")
     if args.action in ("plan", "run"):
         config = profiles.load()

@@ -142,9 +142,10 @@ def group_folder(name, child):
     return workspace.directory(child["repository"], child["kind"], child["id"]) / name
 
 
-def combined_status(folder, plan, *, reports, brief):
+def combined_status(folder, plan, *, reports, brief, collect):
     groups = {
-        name: status(group_folder(name, child), plan=child, reports=reports, brief=brief)
+        name: status(group_folder(name, child), plan=child, reports=reports, brief=brief,
+                     collect=collect)
         for name, child in parts(plan)
     }
     active = next((name for name, row in groups.items() if row["status"] != "completed"), None)
@@ -191,11 +192,11 @@ def validate_plan(plan):
     )
 
 
-def status(folder, *, reports=False, brief=False, plan=None):
+def status(folder, *, reports=False, brief=False, plan=None, collect=True):
     plan = plan or read(folder / "run.json")
     validate_plan(plan)
     if "plans" in plan:
-        return combined_status(folder, plan, reports=reports, brief=brief)
+        return combined_status(folder, plan, reports=reports, brief=brief, collect=collect)
     rows = passes(folder, plan, reports=reports)
     if plan["kind"] == "audit":
         recorded = records.recorded_rounds(plan["repository"], folder.name)
@@ -223,12 +224,12 @@ def status(folder, *, reports=False, brief=False, plan=None):
         return info
     if plan["kind"] == "fix":
         return repair.summary(folder, plan, info)
+    if collect:
+        collect_checkpoints(folder, plan, rows)
     return audit_status(folder, plan, info, brief, reports)
 
 
-def audit_status(folder, plan, info, brief, reports):
-    rows = info["passes"]
-    info["deadline"] = plan.get("deadline")
+def collect_checkpoints(folder, plan, rows):
     for name, row in rows.items():
         batch = row.get("round", 1)
         target = round_dir(folder, name, batch)
@@ -244,6 +245,11 @@ def audit_status(folder, plan, info, brief, reports):
                 plan["repository"], plan["id"], name, batch,
             )) if batch > 1 else plan
             records.record(current, batch, name, data, partial=True, workspace=target)
+
+
+def audit_status(folder, plan, info, brief, reports):
+    rows = info["passes"]
+    info["deadline"] = plan.get("deadline")
     if reports:
         info["observations"] = records.results(plan["repository"], folder.name)
     assess = info["status"] == "completed" and plan["triage"] is not None
