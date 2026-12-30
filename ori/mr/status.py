@@ -12,7 +12,7 @@ import ori.mr.state as mr_journal
 from ori.common.git import CheckBlocked, CheckError
 from ori.common.output import print_result
 from ori.mr import activity, chats, stacks
-from ori.mr.dispatcher import plan, queue
+from ori.mr.dispatcher import jobs, plan, queue
 from ori.mr.review import plan as review_plan
 from ori.mr.review.passes import follow_up, incomplete_roles, thread_limit_reached, with_rechecks
 from ori.mr.threads import agent_finding, missing_reason
@@ -386,7 +386,7 @@ def status(args):
                   reviews=args.reviews, watch=args.watch, detail=args.iid,
                   observed_at=int(time.time()))
     if args.reviews:
-        finished = [activity.stopped_at(turns) for _, turns in stopped.values()]
+        finished = [jobs.stopped_at(turns) for _, turns in stopped.values()]
         result.update(last_round=latest, active_workers=active_workers,
                       finished_workers=len(finished), limits=queue.limits(),
                       oldest_finished_at=min(finished, default=None))

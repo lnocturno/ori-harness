@@ -55,10 +55,6 @@ def reservations(db):
     return len(rows), stopped, authors
 
 
-def stopped_at(results):
-    return max(turn["ended"] for _, turn in results)
-
-
 def targets(job):
     if job.kind == "review":
         yield job.iid, job.version, job.head, None
@@ -175,7 +171,7 @@ def project(db, name, journal, kind, stopped):
                     outcome, results = terminal
                     missing = "missing author result" if row["started"] else "not_started"
                     reason = jobs.interruption(reason, outcome) or missing
-                    ended = stopped_at(results)
+                    ended = report.get("reported") or jobs.stopped_at(results)
                     result = "interrupted"
                 elif reason:
                     ended = report.get("reported") or ended

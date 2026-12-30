@@ -52,6 +52,18 @@ def owner(db, ident, thread, *, start=False):
         return task(row)
 
 
+def record_interruption(db, ident, when, detail=None):
+    """Keep the worker's report, or the observed end if it stopped silently."""
+    db.execute("""CREATE TABLE IF NOT EXISTS attempt_reports (
+        attempt INTEGER PRIMARY KEY, reported INTEGER, detail TEXT
+    )""")
+    db.execute("INSERT INTO attempt_reports VALUES (?, ?, ?)", (ident, when, detail))
+
+
+def stopped_at(results):
+    return max(turn["ended"] for _, turn in results)
+
+
 def report(db, ident, reason, detail=None):
     if reason not in REASONS:
         raise ValueError("unknown interruption code")
@@ -62,10 +74,7 @@ def report(db, ident, reason, detail=None):
                             (reason, ident, threads.current_thread()))
         if not result.rowcount:
             raise ValueError("expected your running assignment without an interruption")
-        db.execute("""CREATE TABLE IF NOT EXISTS attempt_reports (
-            attempt INTEGER PRIMARY KEY, reported INTEGER, detail TEXT
-        )""")
-        db.execute("INSERT INTO attempt_reports VALUES (?, unixepoch(), ?)", (ident, detail))
+        record_interruption(db, ident, int(time.time()), detail)
 
 
 @contextmanager
@@ -256,11 +265,15 @@ def reconcile(db, local, turn):
             outcome, results = terminal
             turns = review_turns(results) if task(row).kind == "review" else []
             try:
-                finished.append(finish(db, row, turn, outcome, turns=turns))
+                result = finish(db, row, turn, outcome, turns=turns)
+                finished.append(result)
             except inventory.ERRORS as exc:
                 errors.append(f"{task(row).title}: {exc}")
             else:
-                if task(row).kind == "review":
+                if task(row).kind == "autofix":
+                    if result["reason"] and not row["reason"]:
+                        record_interruption(db, row["id"], stopped_at(results))
+                else:
                     record_runs(db, row["id"], turns)
                     finished[-1]["stopped_roles"] = [
                         r["role"] for r in turns if r["outcome"] != "idle"
