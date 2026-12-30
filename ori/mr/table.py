@@ -460,9 +460,14 @@ def reviews(out, result):
     now, groups = result["observed_at"], result["projects"]
     out.print(review_counts(groups))
     if latest := result["last_round"]:
+        slots = f"Worker slots {result['active_workers']}/{result['limits']['total']}"
+        if result["finished_workers"]:
+            oldest = age(result["oldest_finished_at"], now)
+            slots += f" ({result['finished_workers']} awaiting release, oldest {oldest})"
+        if latest["waiting_tasks"]:
+            slots += f" · Waiting on dependencies {latest['waiting_tasks']}"
         out.print(text(f"Dispatch #{latest['id']} · {age(latest['created'], now)} ago · "
-                       f"{latest['status']} · "
-                       f"Worker slots {result['active_workers']}/{result['limits']['total']} · ",
+                       f"{latest['status']} · {slots} · ",
                        "muted"), finding_total(groups, label_first=True), sep="")
     elif groups:
         out.print(finding_total(groups, label_first=True))
