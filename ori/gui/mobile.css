@@ -1,0 +1,175 @@
+/* Handheld layout. The list and the request inspector own their scroll positions. */
+body {
+  --side: max(16px, env(safe-area-inset-left), env(safe-area-inset-right));
+  --top: env(safe-area-inset-top);
+  --bottom: env(safe-area-inset-bottom);
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  background: #101216;
+}
+button, a { touch-action: manipulation }
+.handheld { display: flex }
+#sidebar, #toggle-nav, #toggle-details, #refresh span, #search, #cancel-search,
+#columns, footer, #sidebar .brand, #sidebar [data-view], #help, #details .desktop-close,
+#fold { display: none }
+header {
+  background: var(--bg); min-height: calc(67px + var(--top)); padding: var(--top) var(--side) 0;
+  gap: 7px; border-bottom: 0;
+}
+header img.handheld { width: 30px; height: 30px; margin-right: 3px }
+#heading { flex: 1 }
+h1 { font-size: 20px; letter-spacing: -.5px }
+.scope-line { gap: 5px }
+#capacity { display: none }
+body[data-mode=reviews] #capacity:not(:empty) { display: inline }
+#capacity:not(:empty)::before { padding-right: 5px }
+#find, #refine, #refresh, #cancel-search { width: 44px; height: 44px; margin-inline: -3px;
+  background: transparent; padding: 0; border: 0; flex-shrink: 0 }
+#refine.filtered, #sidebar #phone-watch { color: var(--accent) }
+#sidebar #phone-watch.paused { color: var(--amber) }
+#find svg, #refine svg, #refresh svg, #cancel-search svg { width: 20px; height: 20px }
+#refresh { background: var(--surface); border: 1px solid #353d49; border-radius: 13px;
+  margin-right: 0; color: var(--text) }
+#refresh:disabled { color: var(--accent) }
+.searching header>:is(img, #heading, #find, #refine, #refresh) { display: none }
+.searching #search { display: flex; flex: 1; height: 42px; font-size: 16px; background: var(--bg);
+  border-radius: 11px; padding: 0 14px }
+.searching #cancel-search { display: flex }
+#search kbd { display: none }
+#alerts:not(:empty) { font-size: 12px; padding-inline: var(--side); max-height: 15vh }
+.toolbar { padding: 0 var(--side) 10px; min-height: 72px; border-bottom: 1px solid var(--line) }
+#filters { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  gap: 3px; border-radius: 15px; padding: 4px; background: var(--surface) }
+#filters button { flex-direction: column; padding: 4px 0; min-height: 54px;
+  border-radius: 11px; gap: 2px; font-size: 12px; letter-spacing: -.1px }
+#filters button b { font-size: 19px; line-height: 1.2; color: var(--text); font-weight: 600;
+  letter-spacing: -.4px; background: none; padding: 0 }
+#filters button[aria-pressed=true] { border-color: #34685e; background: var(--selected); color: var(--accent) }
+#filters button[aria-pressed=true] b { color: inherit; background: transparent }
+#pull { color: var(--accent); text-align: center; flex-shrink: 0; font-size: 13px; overflow: hidden;
+  display: grid; align-items: center }
+#list { scrollbar-width: none; overscroll-behavior-y: contain; scroll-padding-block: 0 12px;
+  padding: 0 var(--side) 22px }
+#list section { margin-bottom: 4px }
+.group { padding: 0; border: 0; background: var(--bg); height: 46px; font-size: 14px; gap: 8px }
+.group .fresh { font-size: 12px }
+.group > svg { order: 1 }
+.group b { color: var(--subtle) }
+
+/* Keep an entire project together while individual requests remain tappable. */
+.ticket {
+  position: relative; border-inline: 1px solid var(--line); background: var(--surface);
+  padding: 12px 14px 14px; cursor: pointer; overflow-wrap: anywhere;
+}
+.group + .ticket { border-top: 1px solid var(--line); border-radius: 15px 15px 0 0 }
+.ticket:last-child { border-bottom: 1px solid var(--line); border-end-start-radius: 15px;
+  border-end-end-radius: 15px }
+.ticket + .ticket::after { content: ""; height: 1px; background: #323842; position: absolute;
+  top: 0; inset-inline: 14px }
+.ticket:active { background: var(--raised) }
+.ticket.linked { padding-inline-start: 28px }
+.ticket.linked::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 13px;
+  width: 2px; background: #455371 }
+.identity, .edge, .signals, .signals>span, .activity, .job { display: flex; align-items: center }
+.identity { min-height: 20px; color: var(--subtle); font-size: 12px; gap: 6px 10px; flex-wrap: wrap }
+.identity b { font: 600 13px var(--mono); color: #c5d0e2 }
+.identity .by { flex: 1 1 46px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.edge { margin-left: auto; gap: 6px }
+.edge>svg { color: var(--dim) }
+.edge .findings { font-size: 13px }
+.ticket [data-stack] { padding: 0 9px; min-height: 36px; margin: -6px 0; font-size: 12px;
+  gap: 5px; background: #293650; border-radius: 8px }
+.ticket .title { -webkit-line-clamp: 3; font-size: 16px; font-weight: 550; line-height: 1.33;
+  letter-spacing: -.19px; width: 100%; color: var(--text); border-radius: 4px; margin: 6px 0 0;
+  min-height: 24px }
+.activity { flex-direction: column; margin-top: 9px; gap: 4px; align-items: stretch }
+.job { flex-wrap: wrap; font-size: 12px; color: var(--subtle); gap: 3px 6px; min-width: 0 }
+.job > span:first-child { width: 48px }
+.job .phase { font-size: 13px; gap: 4px }
+.job small { font-size: 12px; margin-inline-start: auto; color: var(--subtle) }
+.job small:empty { display: none }
+.job small time { font-size: 12px }
+[data-mode=reviews] .job > span:first-child { display: none }
+.signals { gap: 6px 14px; flex-wrap: wrap; color: #b7c1d2; margin-top: 9px; font-size: 12px }
+.signals :is(.ci,.approval,.role), .signals>span { gap: 4px }
+.signals a { min-height: 32px; margin: -5px 0 }
+.signals .role svg { width: 14px; height: 14px }
+#tabs, #stepper {
+  display: flex; justify-content: space-evenly; background: #181b21; border-top: 1px solid #32363f;
+  padding: 4px max(5px, env(safe-area-inset-left), env(safe-area-inset-right)) calc(4px + var(--bottom)); flex-shrink: 0;
+}
+#tabs button { position: relative; background: none; flex: 1; min-height: 54px;
+  flex-direction: column; font-size: 12px; font-weight: 550; gap: 4px; color: var(--subtle) }
+#tabs svg { width: 21px; height: 21px }
+#tabs button[aria-pressed=true] { color: var(--accent) }
+#tabs [aria-pressed=true]::before { content: ""; position: absolute; top: -5px; height: 2px;
+  width: 34px; background: var(--accent); border-radius: 0 0 4px 4px }
+#notice:not(:empty) { bottom: calc(85px + var(--bottom)); z-index: 20 }
+
+/* A bottom sheet keeps project and state selection reachable with either hand. */
+body.menu #scrim { display: block; position: fixed; inset: 0; z-index: 7; background: #030509ab }
+body.menu #sidebar { display: block; position: fixed; z-index: 8; width: 100%;
+  padding: 0 var(--side) calc(18px + var(--bottom)); max-height: min(84dvh, 770px);
+  inset: auto 0 0; border: 1px solid #343841; border-radius: 22px 22px 0 0;
+  overscroll-behavior: contain; scroll-padding-top: 70px }
+#sheet-head { display: flex; align-items: center; justify-content: space-between;
+  height: 64px; padding-top: 8px; position: sticky; top: 0; background: var(--rail); z-index: 1;
+  touch-action: none; user-select: none }
+#sheet-head::before { content: ""; width: 38px; height: 5px; border-radius: 4px; background: #626b7d;
+  position: absolute; top: 8px; left: calc(50% - 19px) }
+#sidebar #dismiss { width: 44px; height: 44px; margin-right: -7px; justify-content: center }
+#sidebar button, #sidebar #projects button, #sidebar #summary button {
+  min-height: 44px; font-size: 15px; margin: 0; border-radius: 9px;
+}
+#sidebar h3 { margin: 12px 0 6px }
+#sidebar [aria-pressed=true] { color: var(--accent); background: #203732 }
+#sidebar b { font-size: 13px }
+#summary { padding: 0 0 12px }
+#summary .bars { margin-inline: 0; height: 7px }
+#sidebar #signout { color: var(--red) }
+
+/* Request details replace the list without unmounting it. */
+#details { position: fixed; inset: 0; z-index: 6; width: 100%; background: var(--bg);
+  height: 100dvh; border: 0; box-shadow: none; font-size: 14px }
+.detail-title { height: calc(56px + var(--top)); padding: var(--top) var(--side) 0; font-size: 15px;
+  background: var(--rail); border-bottom: 1px solid var(--line) }
+.detail-title b { font-size: 13px }
+.detail-title [data-close], .detail-title [data-reload] { margin-left: -10px; height: 44px;
+  width: 44px; color: var(--text) }
+.detail-title [data-reload] { margin-left: auto; margin-right: -10px }
+.refreshing [data-reload] svg { animation: rotate 1.5s linear infinite }
+#detail-body { padding: 20px var(--side); overscroll-behavior: contain }
+#detail-body h2 { font-size: 21px; line-height: 1.35 }
+#detail-body .byline { font-size: 13px }
+#detail-body .links a { font-size: 14px; padding-inline: 14px; height: 44px; border-radius: 10px }
+#details .pair { min-height: 34px }
+#details .pair [data-copy] { width: 44px; height: 44px }
+#details .pair [data-follow], #details [data-follow] { min-height: 44px; font-size: 14px }
+#details .attempt, #details p { font-size: 13px }
+#stepper { align-items: center; justify-content: space-between; font-size: 13px; color: var(--subtle) }
+#stepper button { width: 106px; height: 44px; color: var(--text); font-size: 14px }
+#stepper button:disabled { color: var(--dim) }
+
+@media (max-width: 374px) {
+  header>img.handheld { display: none }
+  h1 { font-size: 19px }
+}
+@media (max-width: 355px) {
+  body { --side: max(12px, env(safe-area-inset-left), env(safe-area-inset-right)) }
+  header { gap: 5px }
+  body[data-mode=reviews] #capacity:not(:empty) { display: none }
+  #filters button, #tabs button { font-size: 11px }
+  .identity { gap: 7px }
+  .ticket { padding: 12px }
+}
+@media (max-height: 520px) {
+  header { min-height: 48px }
+  .toolbar { min-height: 44px; padding-bottom: 4px }
+  #filters button { min-height: 36px; flex-direction: row; gap: 7px }
+  #filters button b { font-size: 15px }
+  #tabs button { flex-direction: row; gap: 8px; min-height: 36px; font-size: 13px }
+  .ticket { padding-block: 9px }
+  .detail-title { height: 44px }
+  #stepper button { height: 32px }
+}
