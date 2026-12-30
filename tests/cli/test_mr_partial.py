@@ -22,7 +22,14 @@ from ori.mr.review.messages import Messages
 from ori.mr.review.session import Review
 from tests.cli.mr_database import assess, journal, submit
 from tests.cli.test_mr_github import INLINE, MESSAGES, Fixture
-from tests.cli.test_mr_monitor import FakeGitLab, note, ori_monitor, register_thread, version
+from tests.cli.test_mr_monitor import (
+    FakeGitLab,
+    note,
+    ori_monitor,
+    queue_view,
+    register_thread,
+    version,
+)
 from tests.fixture_projects import fixture
 
 OBSERVATION = dict(location="a.c:4", cause="lag ignored", trigger="read", effect="stale data",
@@ -1072,6 +1079,18 @@ class PartialReview(unittest.TestCase):
         self.assertIn("❌ Code · ❌ Tests · ❌ Kernel · Раунды 6/6", body)
         self.assertIn("Лимит попыток исчерпан", body)
 
+        self.item["discussions"].append(dict(id="new", status="open", notes=[note(600, 1)]))
+        register_thread(self.review, 1, "new", 600)
+        self.assertEqual(self.start()["ready_roles"], ["threads"])
+        self.assertEqual(list(self.issue()), ["threads"])
+        view = queue_view(self.review)
+        self.assertEqual((view["state"], view["step"], view["file_rounds"]),
+                         ("running", "threads", 6))
+        self.assertEqual([r["role"] for r in view["roles"] if r["waived"]], first)
+        self.record_threads()
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.assertEqual(queue_view(self.review)["file_rounds"], 6)
+
     def test_sixth_round_waits_for_each_outstanding_file_report(self):
         self.repeat(with_threads=False, scope="kernel")
         self.exhaust("code", "tests", "kernel", limit=5)
@@ -1373,9 +1392,66 @@ class PartialReview(unittest.TestCase):
         snap = self.start()
         self.assertEqual(snap["review_plan"]["passes"]["thread_ids"], ["b"])
         self.assertEqual(snap["interruptions"], {"threads": 1})
+        self.assertTrue(queue_view(self.review)["thread_limit_reached"])
         self.issue()
         self.record_threads()
         self.assertEqual(self.complete()["outcome"], "partial")
+        self.assertTrue(queue_view(self.review)["thread_limit_reached"])
+        old = next(d for d in self.item["discussions"] if d["id"] == "a")
+        old["notes"].append(note(501, 2, body="Retry A"))
+        self.assertEqual(self.start()["review_plan"]["passes"]["thread_ids"], ["a"])
+        self.assertFalse(queue_view(self.review)["thread_limit_reached"])
+        self.issue()
+        self.record_threads()
+        self.assertEqual(self.complete()["completeness"], "complete")
+
+    def test_closed_thread_leaves_no_retry_and_a_new_one_has_three_attempts(self):
+        self.repeat()
+        self.record_files()
+        self.exhaust("threads", limit=2)
+        self.review.release(1, self.token)
+        self.item["discussions"][0]["status"] = "resolved"
+        resumed = self.start()
+        self.assertEqual(resumed["next_action"], "reconcile")
+        self.assertFalse(resumed["review_plan"]["passes"]["thread_ids"])
+        self.assertFalse(queue_view(self.review)["thread_limit_reached"])
+        self.review.release(1, self.token)
+        self.item["discussions"].append(dict(id="new", status="open", notes=[note(600, 1)]))
+        register_thread(self.review, 1, "new", 600)
+        resumed = self.start()
+        self.assertEqual(resumed["review_plan"]["passes"]["thread_ids"], ["new"])
+        self.assertEqual(resumed["ready_roles"], ["threads"])
+        self.issue()
+        self.assertEqual(self.exhaust("threads", limit=3)["next_action"], "reconcile")
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.assertTrue(queue_view(self.review)["thread_limit_reached"])
+
+    def test_closed_and_exhausted_threads_cannot_reactivate_each_other(self):
+        self.repeat(extras=["threads=other"])
+        self.record_files()
+        old = self.item["discussions"][0]
+        self.exhaust("threads", "threads2", limit=2)
+        self.review.release(1, self.token)
+        new = dict(id="new", status="open", notes=[note(600, 1)])
+        self.item["discussions"].append(new)
+        register_thread(self.review, 1, "new", 600)
+        self.start()
+        self.issue()
+        self.exhaust("threads", "threads2", limit=1)
+        self.review.release(1, self.token)
+        new["status"] = "resolved"
+        resumed = self.start()
+        self.assertEqual(resumed["next_action"], "reconcile")
+        self.assertEqual(resumed["review_plan"]["passes"]["thread_failures"],
+                         {old["id"]: 3, "new": 1})
+        old["notes"].append(note(601, 2, body="Please reconsider"))
+        with self.assertRaisesRegex(ValueError, "recheck"):
+            self.complete()
+        self.review.release(1, self.token)
+        resumed = self.start()
+        self.assertEqual(resumed["review_plan"]["passes"]["thread_ids"], [old["id"]])
+        self.assertCountEqual(resumed["ready_roles"], ["threads", "threads2"])
+        self.assertFalse(queue_view(self.review)["thread_limit_reached"])
 
     def test_kernel_and_threads_retry_together_after_a_push(self):
         access = self.repeat(scope="kernel")
