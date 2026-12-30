@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#101216">
+  <title>ORI · My changes</title>
+  <link rel="icon" href="/ori.svg">
+  <link rel="stylesheet" href="/app.css">
+  <link id="mobile" rel="stylesheet" href="/mobile.css"
+    media="(max-width: 760px), (max-width: 1024px) and (max-height: 520px)">
+  <link rel="stylesheet" href="/workspace.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <aside id="sidebar" aria-label="Workspace">
+    <div class="brand"><img src="/ori.svg" width="30" height="30" alt="">ORI</div>
+    <div id="sheet-head"><h2 id="sheet-title">Filters</h2><button id="dismiss" aria-label="Close filters"><i data-icon="close"></i></button></div>
+    <nav aria-label="Workspace sections">
+      <button data-view="changes"><i data-icon="pull"></i>My changes<kbd>1</kbd></button>
+      <button data-view="reviews"><i data-icon="layers"></i>Review queue<kbd>2</kbd></button>
+      <button data-view="projects"><i data-icon="folder"></i>Projects<kbd>3</kbd></button>
+      <button data-view="hosts"><i data-icon="server"></i>Hosts<kbd>4</kbd></button>
+      <button data-view="runs"><i data-icon="clock"></i>Runs<kbd>5</kbd></button>
+      <button data-view="more"><i data-icon="all"></i>More</button>
+    </nav>
+    <h3 id="project-label">Filter by project</h3>
+    <nav id="projects" aria-label="Filter by project"></nav>
+    <section id="summary"></section>
+    <button id="pair" hidden><i data-icon="phone"></i>Pair phone</button>
+    <button id="phone-watch" class="handheld"><i data-icon="pulse"></i>Watching locally</button>
+    <button id="signout" hidden><i data-icon="exit"></i>Disconnect</button>
+    <button id="help"><i data-icon="keyboard"></i>Shortcuts<kbd>?</kbd></button>
+  </aside>
+  <div id="scrim" aria-hidden="true"></div>
+  <main>
+    <header>
+      <button id="toggle-nav" title="Toggle sidebar" aria-label="Toggle sidebar"><i data-icon="panel"></i></button>
+      <img class="handheld" width="32" height="32" src="/ori.svg" alt="ORI">
+      <div id="heading"><h1>My changes</h1>
+        <div class="scope-line"><span id="scope"></span><span id="capacity"></span></div>
+      </div>
+      <button id="find" class="handheld" aria-label="Search"><i data-icon="search"></i></button>
+      <button id="refine" aria-expanded="false" aria-controls="sidebar" class="handheld" aria-label="Filters"><i data-icon="sliders"></i></button>
+      <label id="search"><i data-icon="search"></i><input placeholder="Search changes" type="search" aria-label="Search"><kbd>/</kbd></label>
+      <button id="cancel-search" class="handheld" aria-label="Clear search"><i data-icon="close"></i></button>
+      <button id="refresh" title="Refresh this view from GitHub and GitLab (R)"><i data-icon="refresh"></i><span>Refresh</span></button>
+      <button id="toggle-details" title="Toggle details (Enter)" aria-label="Toggle details"><i data-icon="inspector"></i></button>
+    </header>
+    <div id="alerts" role="status"></div>
+    <div class="workspace">
+      <div id="browser">
+        <div class="toolbar">
+          <div id="filters" role="group" aria-label="Status filters"></div>
+          <button id="fold" title="Collapse stacks" aria-label="Collapse stacks"></button>
+        </div>
+        <div id="pull" hidden role="status"></div>
+        <div id="columns"></div>
+        <div id="list" aria-label="Requests"><div class="empty">Reading local status…</div></div>
+      </div>
+      <aside id="details" aria-label="Request details" hidden></aside>
+    </div>
+    <section id="desk" hidden aria-labelledby="desk-title">
+      <div class="desk-heading">
+        <button id="desk-menu" aria-label="Toggle navigation"><i data-icon="panel"></i></button>
+        <img src="/ori.svg" width="32" height="32" class="handheld" alt="">
+        <div><h2 id="desk-title"></h2><small id="desk-subtitle"></small></div>
+        <div id="reading" role="status"></div>
+        <button id="desk-refresh" title="Refresh local data" aria-label="Refresh"><i data-icon="refresh"></i></button>
+      </div>
+      <div id="desk-message" role="alert"></div>
+      <div class="desk-body">
+        <div id="collection">
+          <div id="desk-tools">
+            <div id="totals"></div>
+            <div id="host-tools" hidden>
+              <button data-probe="live"><i data-icon="pulse"></i>Live status</button>
+              <button data-probe="doctor"><i data-icon="check"></i>Doctor</button>
+            </div>
+            <label class="lookup"><i data-icon="search"></i>
+              <input id="lookup" aria-label="Search workspace" type="search">
+            </label>
+            <div class="options"><button id="scope-link" hidden></button><div id="facets"></div></div>
+          </div>
+          <div id="records" aria-label="Results"></div>
+        </div>
+        <aside id="inspect" aria-label="Details" hidden></aside>
+      </div>
+    </section>
+    <nav id="tabs" aria-label="Main">
+      <button data-view="changes"><i data-icon="pull"></i>Changes</button>
+      <button data-view="reviews"><i data-icon="layers"></i>Reviews</button>
+      <button data-view="projects"><i data-icon="folder"></i>Projects</button>
+      <button data-view="hosts"><i data-icon="server"></i>Hosts</button>
+      <button data-view="more"><i data-icon="all"></i>More</button>
+    </nav>
+    <footer>
+      <button id="watch" title="Pause automatic local updates"><i data-icon="pulse"></i><span>Watching locally</span></button>
+      <div id="sync"></div>
+      <div id="context"></div>
+    </footer>
+  </main>
+  <dialog aria-labelledby="shortcuts-title">
+    <div class="line"><h2 id="shortcuts-title">Keyboard shortcuts</h2><button data-close title="Close shortcuts"><i data-icon="close"></i></button></div>
+    <dl>
+      <dt>My changes / Review queue</dt><dd><kbd>1</kbd> <kbd>2</kbd></dd>
+      <dt>Projects / Hosts / Runs</dt><dd><kbd>3</kbd> <kbd>4</kbd> <kbd>5</kbd></dd>
+      <dt>Search</dt><dd><kbd>/</kbd> <kbd>Ctrl K</kbd></dd>
+      <dt>Next / previous request</dt><dd><kbd>J</kbd> <kbd>K</kbd> or <kbd>↓</kbd> <kbd>↑</kbd></dd>
+      <dt>Toggle details</dt><dd><kbd>Enter</kbd></dd>
+      <dt>Open on the forge</dt><dd><kbd>O</kbd></dd>
+      <dt>Refresh from the forge</dt><dd><kbd>R</kbd></dd>
+      <dt>Clear search or close panel</dt><dd><kbd>Esc</kbd></dd>
+    </dl>
+  </dialog>
+  <dialog id="access" aria-labelledby="access-title">
+    <img src="/ori.svg" alt="" width="44" height="44">
+    <h2 id="access-title">Connect to ORI</h2>
+    <div id="invite" hidden>
+      <p>Scan on the same Wi-Fi or open the address and enter this code.</p>
+      <img id="qr" alt="One-time pairing QR code" hidden>
+      <strong id="digits"></strong>
+      <p id="address"></p>
+      <p>Code valid for 5 minutes. Pairing replaces the previous phone.</p>
+      <details><summary>Certificate SHA-256</summary><code id="fingerprint"></code></details>
+      <div class="line"><button id="revoke">Disconnect phone</button><button id="done">Done</button></div>
+    </div>
+    <form id="login" hidden>
+      <p>Select <strong>Pair phone</strong> in ORI on your computer. Enter the eight digits shown there.</p>
+      <input id="code" aria-label="Pairing code" aria-describedby="pair-message" inputmode="numeric" autocomplete="one-time-code"
+        pattern="[0-9]{8}" required maxlength="8" placeholder="00000000">
+      <p>Remember this browser for 90 days. Using ORI extends access.</p>
+      <button>Connect</button>
+    </form>
+    <p id="pair-message" class="warn" role="status"></p>
+  </dialog>
+  <div id="notice" role="status"></div>
+</body>
+</html>
