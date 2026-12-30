@@ -1,4 +1,4 @@
-"""Manage a scheduling round. Desktop owns chat creation and archival."""
+"""One scheduling turn per invocation. Desktop owns chat creation and archival."""
 
 import json
 
@@ -14,8 +14,6 @@ def run(args):
             return tick.schedule(db, plan.observe())
         if args.action == "tick":
             return tick.run(db)
-        if args.action == "refill":
-            return tick.run(db, refill=args.round)
         if args.action == "report":
             return report.close(db, args.round)
         if args.action == "start":
@@ -38,8 +36,6 @@ def add_commands(group):
     group.set_defaults(display=display)
     command(actions, "plan", "refresh and preview available work", run)
     command(actions, "tick", "reconcile workers and reserve the next launches", run)
-    refill = command(actions, "refill", "wait for stopped workers and reuse their slots", run)
-    refill.add_argument("round", type=int)
     summary = command(actions, "report", "close or read a scheduling round", run)
     summary.add_argument("round", type=int)
     bind = command(actions, "bind", "associate a dispatched job with a new chat", run)
