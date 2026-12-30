@@ -216,6 +216,21 @@ class Audit(unittest.TestCase):
             self.assertEqual((launch["model"], launch["reasoning_effort"]),
                              (native["model"], native["effort"]))
 
+    def test_native_stage_profiles_follow_the_handoff(self):
+        self.config.write_text(
+            '[audit]\nmodel="investigator"\neffort="medium"\n'
+            '[triage]\nmodel="assessor"\neffort="high"\n'
+            '[fix]\nmodel="editor"\neffort="low"\n'
+        )
+        job = self.call("run", *TASK)
+        audit = self.audit_reply(job, [issue(TEST)])
+        review = self.call(*audit["next_triage"][3:], kind="triage")
+        self.submit(review, self.decisions(review, "accepted"))
+        for stage, model, effort in ((job, "investigator", "medium"),
+                                     (review, "assessor", "high"), (self.fix(), "editor", "low")):
+            launch = stage["passes"]["native"]["task"]["dispatch"]
+            self.assertEqual((launch["model"], launch["reasoning_effort"]), (model, effort))
+
     def test_mixed_execution_keeps_each_providers_settings(self):
         self.config.write_text(
             '[default]\nmodel = "shared"\neffort = "medium"\n'
