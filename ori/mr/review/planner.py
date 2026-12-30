@@ -77,9 +77,7 @@ def start(db, plan, slot):
     if role == "threads":
         paths = passes["thread_ids"]
         batch = passes.get("thread_batch", 1)
-    task = issue(db, plan, slot, batch, role, paths, selected)
-    passes.setdefault("issued_at", {}).setdefault(slot, int(time.time()))
-    return task
+    return issue(db, plan, slot, batch, role, paths, selected)
 
 
 def issue(db, plan, slot, batch, role, scope, selected, **context):
@@ -96,7 +94,10 @@ def issue(db, plan, slot, batch, role, scope, selected, **context):
         selected["executor"], selected["model"], selected["effort"], selected.get("timeout"),
     )
     attempt = uuid.uuid4().hex
-    assignment.start(db, attempt, time.time())
+    started = time.time()
+    assignment.start(db, attempt, started)
+    if slot in passes["required"]:
+        passes.setdefault("issued_at", {})[slot] = int(started)
     return dict(id=assignment.id, slot=slot, role=role, attempt=attempt,
                 executor=assignment.executor)
 
