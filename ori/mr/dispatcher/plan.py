@@ -43,6 +43,10 @@ class Task:
         return {(self.scope, iid) for iid, *_ in self.targets}
 
 
+def polls(entry):
+    return entry.reviews or (entry.autofix and bool(entry.autofix_requests))
+
+
 def monitored(entry, own):
     return entry.reviews and (entry.include_own or not own)
 
@@ -174,8 +178,7 @@ def autofixes(name, project, data, ledger, selected):
 
 def observe():
     """Fetch forge data before taking the queue write lock."""
-    entries = {name: entry for name, entry in registry.load().projects.items()
-               if entry.reviews or entry.autofix and entry.autofix_requests}
+    entries = {name: entry for name, entry in registry.load().projects.items() if polls(entry)}
     projects, errors = [], []
     for name, result, error in inventory.collect(entries, refresh=True, sync_monitored=True):
         if error or not result:
