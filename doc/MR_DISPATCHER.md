@@ -42,7 +42,9 @@ Name the local project and explicitly request creating assigned chats,
 forwarding the configured role instructions and archiving finished workers.
 
 Each scheduled tick refreshes the inventory once, releases completed
-assignments and fills free slots. The dispatcher then reports and exits.
+assignments and fills free slots. The dispatcher launches and binds new
+workers before archiving finished chats, then checks both operations in
+the final report and exits.
 Workers can span several rounds. On a 15-minute schedule, if four of ten
 workers finish between ticks, the next tick can start up to four new
 assignments while the other six continue.

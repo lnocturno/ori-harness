@@ -106,6 +106,7 @@ with a single marker in the title.
 | Rebase | Update the branch against its direct target. |
 | Review | Review manually when the project excludes this request from automatic review. |
 | Merge | Check final eligibility on the forge. |
+| Refresh | Run `ori mr status --project NAME --refresh` before acting on stale data. |
 | — | No manual action is due. The other columns show work in progress and dependencies. |
 
 Status reads the [dispatcher plan](MR_DISPATCHER.md#queue-and-recovery)
@@ -168,6 +169,7 @@ and native forge references.
 - Both columns show `◷ Pending` before launch, including retries, and
   `↻ Running` from launch through completion. Dependency waits show the
   prerequisite directly, for example `… Review`, `… Autofix`, `… Sync`
+  or `… Dispatcher` for an interruption awaiting reconciliation,
   or a parent such as `… #482` or `… !482`. Right-aligned timers show
   time pending, running, waiting or since publication. A child waits from
   stack reservation until its parent finishes. Once the same worker
@@ -197,7 +199,16 @@ After switching accounts, refresh before relying on the table.
 A failed project refresh keeps its previous rows and timestamp when available
 and marks them stale. A failed detail read marks that request unknown.
 The monitor also refreshes monitored projects as it visits them. A project
-becomes stale after 60 seconds.
+becomes stale after 60 seconds. With Review and Autofix both off, the
+dispatcher skips the project. Its stale rows show the snapshot age beside
+the project name and replace manual suggestions with Refresh.
+
+A discussion registered after the inventory started reading the forge
+may be absent from that snapshot. Until the next sync, both views leave
+discussion counts unknown (`review.threads_syncing`), withhold manual
+actions and suppress missing-thread errors. A fresh scan can confirm
+a missing root. If any counts are unknown, the summary gives the known
+total and the number of requests with unknown counts.
 
 Both views accept `--watch`. Every five seconds they reread the local
 inventory and journals. Use `--refresh --watch` to fetch once before watching.
@@ -286,12 +297,17 @@ the same order. Status transitions leave rows in place during `--watch`.
 
 The last dispatch timestamp and result describe the whole round. The
 summary counts each visible request once and omits empty categories.
-The dispatch result describes scheduling. Individual attempts may still
-fail. **Worker slots** counts Review and Autofix reservations against
+The dispatch result reads `DISPATCHING` until the dispatcher saves its
+report after checking launches and archives. Individual attempts may
+still fail after a successful dispatch. **Worker slots** counts Review and Autofix reservations against
 the [shared limit](MR_DISPATCHER.md) across all projects, even with
 `--project`. A reservation counts until the dispatcher releases it.
-Manual reviews use no slots. JSON exposes `active_workers` and
-`limits.total`. **Open findings** totals outstanding agent threads across
+Finished worker trees awaiting release are a subset of those reservations.
+The oldest wait starts when the last turn in that tree ends.
+The dependency count covers distinct tasks blocked at the last poll,
+including a stack only once. Manual reviews use no slots. JSON exposes
+`active_workers`, `finished_workers`, `oldest_finished_at`, `limits.total` and
+`last_round.waiting_tasks`. **Open findings** totals outstanding agent threads across
 visible requests.
 
 - **Status** reports review activity independently of open findings.
@@ -341,13 +357,15 @@ visible requests.
   time is unavailable.
 - **Retries** groups pending reviews by interruption reason below the
   table. A new launch clears the previous reason. Request details show
-  the interruption counts for individual roles. History retains the worker's
-  optional explanation.
+  the interruption counts for individual roles. During a Dispatcher wait,
+  the table shows an ellipsis for unsettled counts. JSON retains the last
+  recorded counters. History retains the worker's optional explanation.
 - Request details show **Step** for current or upcoming work. Start covers
   launch, Full the initial file checks, Update the checks on a later
   revision and Threads the remaining discussion checks. Follow up handles
   changed discussions or a missing report. Triage assesses observations
-  before publication. Reconcile brings the results together.
+  before publication. Reconcile brings the results together. Only the live
+  owner contributes a next action.
 - Details count distinct **Reviewed revisions** (`rounds`) in the local
   review journal, including manual and partial reviews. Checking replies
   again on the same revision leaves that count unchanged. **Recorded
@@ -355,9 +373,16 @@ visible requests.
   (`review.failed`) cover the available dispatcher history for the account
   and project, which can span a different period. A failed launch counts
   once, as does a single attempt with several stopped reviewers.
+- **Dispatched HEAD changes** counts transitions between consecutive
+  review heads in dispatcher history. It groups retries on the same SHA
+  and counts how many groups ended without a completed dispatcher review.
+  The latest group is still current for this metric. Manual reviews and
+  commits the dispatcher never attempted are outside this history. JSON
+  exposes `head_changes.total` and `head_changes.without_completion`.
 - Supply a project and positive request number for the full HEAD and base,
   live claim duration, role times and dispatch history across revisions. Role elapsed
-  time runs from assignment issue to result recording. An attempt runs
+  time runs from the latest issue of that role to result recording. A
+  retry preserves the times of accepted roles. An attempt runs
   from start (reservation if it never started) to its recorded outcome.
   Between dispatcher rounds the status view can read terminal events of
   bound workers and their reviewers locally. For interruptions it uses
