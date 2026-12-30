@@ -130,7 +130,10 @@ def assess_host(row, host, plans, errors, request, args, size):
 
 
 def doctor(args):
-    config, candidates = select_hosts(args)
+    return inspect(args, *select_hosts(args))
+
+
+def inspect(args, config, candidates):
     plans, errors, request = requirements(args)
     names = {host.target: host.name for host in candidates}
     observed = inspection.inspect_hosts(names, request)

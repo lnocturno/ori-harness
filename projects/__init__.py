@@ -348,6 +348,7 @@ def info(root, project, capability=None):
     result = dict(
         repository=str(root),
         project=project.name,
+        adapter_digest=project.adapter.digest,
         base_branch=project.base_branch,
         forge=project.forge,
         report_language=project.chat_language,
