@@ -211,7 +211,7 @@ def prepare(review, iid, token, project, options):
         previous = (active.get("initial_version") or saved["series_base"]
                     or review.state.checkpoint(iid)["version"])
     saved["assigned_paths"] = paths
-    records = journal.snapshot(review, item)
+    records = journal.snapshot(review, item, saved["sample"])
     folder = directory(review, iid, token)
     request = f"{project.name} {review.api.reference(iid)}"
     # Local paths and guide text belong to this round, outside the saved user brief.
