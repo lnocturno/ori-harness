@@ -1,6 +1,7 @@
 """One independent, versioned observation per fresh check or OSA-K scan."""
 
 from .common import dump, read_object, say
+from .report import stage_verdict
 
 VERSION = 1
 FILENAME = "telemetry.json"
@@ -28,7 +29,8 @@ def save(folder, report, guest):
         peak_memory_bytes=worker.get("sampled_peak_memory_bytes"),
         cpu_percent=budget.get("cpu_percent"), memory_bytes=budget.get("memory_bytes"),
         cpu_weight=budget.get("cpu_weight"), kunit=guest,
-        stages=[{k: row[k] for k in STAGE_FIELDS if k in row} for row in report["stages"]],
+        stages=[dict({k: row[k] for k in STAGE_FIELDS if k in row}, verdict=stage_verdict(row))
+                for row in report["stages"]],
     )
     try:
         dump(folder / FILENAME, record)

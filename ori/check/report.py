@@ -25,6 +25,12 @@ def stage_passed(row):
             and not row.get("evidence_lost") and not row.get("missing_artifacts"))
 
 
+def stage_verdict(row):
+    if row["state"] == "PASS" and not stage_passed(row):
+        return "INCOMPLETE"
+    return row["state"]
+
+
 SCHEMA = 16
 
 
@@ -148,11 +154,9 @@ def overview(out, report):
             detail.append(row["reason"])
         if row.get("missing_artifacts"):
             detail.append("missing artifacts: " + ", ".join(row["missing_artifacts"]))
-        state = row["state"]
-        if state == "PASS" and not stage_passed(row):
-            state = "INCOMPLETE"
-            if not successful_execution(row):
-                detail.append(f"unconfirmed success (exit {row.get('exit_code')})")
+        state = stage_verdict(row)
+        if row["state"] == "PASS" and not successful_execution(row):
+            detail.append(f"unconfirmed success (exit {row.get('exit_code')})")
         lines.append(f"{state:9} {name:22} {duration:>8}  {' | '.join(detail)}".rstrip())
         for check in row.get("checks", []):
             status = "FAIL" if check["exit_code"] else "PASS"
