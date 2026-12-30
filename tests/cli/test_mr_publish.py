@@ -194,12 +194,12 @@ class FixPublicationTest(PublicationFixture):
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
         self.assertIsNone(author.outcomes(db, 1)[0]["result"])
 
-    def record_deferral(self, *flags, thread="one"):
+    def record_deferral(self, *flags, thread="one", head=None):
         self.entry = replace(self.entry, ref="develop")
         self.row["web_url"] = "https://gitlab.test/team/app/-/merge_requests/1"
         args = ori_cli.parse_args([
             "journal", "add", "file", "--project", "app", "--title", "Lost update",
-            "--mr", self.row["web_url"], "--thread", thread, "--head", self.old,
+            "--mr", self.row["web_url"], "--thread", thread, "--head", head or self.old,
             "--base", self.plan["base"], "--reason", "Present on develop", "--json", *flags,
         ])
         with patch("sys.stdin", io.StringIO("Reproduces at entry.")):
@@ -236,6 +236,8 @@ class FixPublicationTest(PublicationFixture):
             self.assertIn("autofix disabled", self.record_deferral("--autofix")["errors"][0])
             self.entry = enabled
             self.assertEqual(self.record_deferral("--autofix", thread="other")["status"], "FAIL")
+            stale = self.record_deferral("--autofix", head=self.plan["head"])
+            self.assertIn("expected the reviewed head", stale["errors"][0])
             write.assert_not_called()
             self.assertTrue(self.record_deferral("--autofix")["created"])
             write.assert_called_once()
@@ -304,6 +306,26 @@ class FixPublicationTest(PublicationFixture):
         with patch("ori.mr.publish.git", side_effect=race), self.assertRaises(CheckBlocked):
             self.submit()
         self.assertEqual(git(self.repo, "rev-parse", "topic").stdout.strip(), self.plan["base"])
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+
+    def test_autofix_rejects_tracking_updates_to_a_local_branch(self):
+        git(self.repo, "switch", "topic")
+        self.commit("local only")
+        git(self.repo, "switch", "candidate")
+        self.prepare_fix()
+
+        def change_tracking(repo, *args, **kwargs):
+            if args[0] == "update-ref":
+                git(repo, "config", "remote.origin.fetch", "+refs/heads/topic:refs/heads/topic")
+            return self.locked_git(repo, *args, **kwargs)
+
+        with (patch("ori.mr.publish.git", side_effect=change_tracking),
+              self.assertRaisesRegex(CheckError, "remote.origin.fetch")):
+            self.submit()
+        with self.assertRaisesRegex(CheckError, "remote.origin.fetch"):
+            self.candidate()
+        local = git(self.repo, "rev-parse", "topic").stdout.strip()
+        self.assertEqual(local, self.plan["local_tip"])
         self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
 
     def test_rejected_push_leaves_the_source_ready_for_a_new_autofix_pass(self):
