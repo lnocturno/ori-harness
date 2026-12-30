@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 from ori.common.cli import command
@@ -97,6 +98,8 @@ def add_commands(group):
     for field in ("cause", "trigger", "effect", "evidence"):
         add.add_argument("--" + field)
     add.add_argument("--mr", metavar="URL", help="source merge or pull request URL")
+    add.add_argument("--autofix", action="store_true",
+                     help="require current autofix selection for an MR deferral")
     add.add_argument("--thread", help="forge discussion ID")
     add.add_argument("--head", help="reviewed MR or PR commit SHA")
 
@@ -167,6 +170,7 @@ def query(cwd, args):
 def add(cwd, args):
     repos = projects.registry()
     project = project_scope(cwd, args.project, repos=repos)
+    require(not args.autofix or args.mr, "--autofix requires --mr")
     mr = None
     if any(v is not None for v in (args.mr, args.thread, args.head)):
         require(all(journal.text(v) for v in
@@ -191,8 +195,14 @@ def add(cwd, args):
     with registry.writable() as db:
         registry.check_owner(db, project, repo, base, claim=True)
     finding = journal.local(project, args.finding)[1] if args.finding else None
-    return journal.add(project, base, item, args.priority or "normal", reason,
-                       mr=mr, finding=finding)
+    guard = nullcontext()
+    if mr:
+        from ori.mr.fix import deferral_guard
+
+        guard = deferral_guard(project, repo, mr, autofix=args.autofix)
+    with guard:
+        return journal.add(project, base, item, args.priority or "normal", reason,
+                           mr=mr, finding=finding)
 
 
 def dispatch(cwd, args):
@@ -225,6 +235,7 @@ def print_payload(result):
 def run_journal(args):
     if args.journal_assignment is not None:
         require(args.action not in ("status", "stats"), "reports require a project journal")
+        require(not getattr(args, "autofix", False), "--autofix requires a project journal")
         from ori.investigation import commands
 
         args.display = print_payload
