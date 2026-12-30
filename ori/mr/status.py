@@ -115,7 +115,8 @@ def summarize(state, item, entry, data, reference, approved, *,
         review = activity.phase("waiting", waiting_for="sync", since=published["ended"])
         reason = "published"
     else:
-        findings, other = open_threads(item, user_id)
+        if not item.get("threads_syncing"):
+            findings, other = open_threads(item, user_id)
         review = review_phase(item, plan.monitored(entry, mine),
                               attempts[-1] if attempts else {}, queued, work)
         reason = item["reason"]
@@ -125,7 +126,7 @@ def summarize(state, item, entry, data, reference, approved, *,
     review.update(reason=reason, open=findings, outcome=outcome, attempts=len(history),
                   failed=sum(a["result"] == "interrupted" for a in history),
                   started_at=None, roles=[], file_rounds=0, interruptions={}, action=None,
-                  thread_limit_reached=False)
+                  thread_limit_reached=False, threads_syncing=item.get("threads_syncing", False))
     if published or "error" in item:
         approved = None
     else:
@@ -169,7 +170,8 @@ def progress(item, state, review, attempts):
         passes = with_rechecks(passes, plan.get("rechecked", {}))
     if review["state"] in ("running", "pending") and not review["step"]:
         review["step"] = review_step(review["action"], plan)
-    if item.get("missing_agent_threads") and review["state"] in ("waiting", "pending"):
+    if (item.get("missing_agent_threads") and not item.get("threads_syncing")
+            and review["state"] in ("waiting", "pending")):
         review["error_detail"] = missing_reason(item["missing_agent_threads"])
     interruptions = passes.get("interruptions", {})
     review["interruptions"] = interruptions
@@ -208,7 +210,7 @@ def action(row):
     """Offer one manual action. Automatic work and dependencies have their own cells."""
     review = row["review"]["state"]
     fix = row["autofix"]["state"]
-    if row["draft"] or row.get("published_head"):
+    if row["draft"] or row.get("published_head") or row["review"].get("threads_syncing"):
         return None
     if row["approval"]["open"]:
         return "reply"

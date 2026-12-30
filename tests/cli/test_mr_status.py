@@ -138,15 +138,15 @@ class PersonalStatusTest(unittest.TestCase):
         api = FakeGitLab()
         item = api.add(1)
         with patch("ori.mr.inventory.time.time", return_value=100):
-            first = fetch(api, everyone=True)
+            first = fetch(api, "app", everyone=True)
         item["ci"] = dict(commit="b", current=True, state="failed", url="ci")
         with patch("ori.mr.inventory.time.time", return_value=200):
-            second = fetch(api, everyone=True, previous=first)
+            second = fetch(api, "app", everyone=True, previous=first)
         self.assertEqual(second["requests"][0]["observed_since"],
                          dict(revision=100, discussions=100))
         item["version"] = dict(item["version"], id=21, head="next")
         with patch("ori.mr.inventory.time.time", return_value=300):
-            third = fetch(api, everyone=True, previous=second)
+            third = fetch(api, "app", everyone=True, previous=second)
         self.assertEqual(third["requests"][0]["observed_since"],
                          dict(revision=300, discussions=300))
 
@@ -311,7 +311,7 @@ class PersonalStatusTest(unittest.TestCase):
 
         def collect(entries, **kwargs):
             for name in entries:
-                data = fetch(clients[name], everyone=True)
+                data = fetch(clients[name], name, everyone=True)
                 yield name, (self.home, fixture(name), data), None
 
         with (patch("ori.mr.inventory.project_registry.load", return_value=registry),
@@ -427,7 +427,7 @@ class PersonalStatusTest(unittest.TestCase):
 
     def test_missing_approval_does_not_hide_thread_counts(self):
         with patch.object(self.api, "approved", side_effect=ValueError("not available")):
-            data = fetch(self.api, everyone=True)
+            data = fetch(self.api, "app", everyone=True)
         item, = data["requests"]
         assess_requests(self.monitor.state, data)
         row = mr_status.summarize(self.monitor.state, item, self.entry, data,

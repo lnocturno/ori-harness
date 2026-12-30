@@ -87,8 +87,20 @@ def status_width(cells):
 
 
 def review_cell(review, now):
-    return StatusCell(status_label(review), status_time(review, now),
-                      str(review["open"] or ""))
+    count = "?" if review.get("threads_syncing") else str(review["open"] or "")
+    return StatusCell(status_label(review), status_time(review, now), count)
+
+
+def finding_total(groups, *, label_first=False):
+    counts = [r["review"]["open"] for g in groups for r in g["merge_requests"]]
+    unknown = counts.count(None)
+    known = sum(count for count in counts if count is not None)
+    if unknown:
+        unit = "request" if unknown == 1 else "requests"
+        return text(f"Open findings {known} known · {unknown} {unit} unknown", "warning")
+    if label_first:
+        return Text.assemble(text("Open findings ", "muted"), open_count(known))
+    return text(f"{known} open findings")
 
 
 def approval_label(row):
@@ -306,12 +318,11 @@ def overview(out, groups, now):
     empty = [g["name"] for g in groups if not g["merge_requests"] and not g["errors"]]
     drafts = sum(line.row["draft"] for line in data)
     outcomes = Counter(line.row["review"]["outcome"] for line in data)
-    opened = sum(line.row["review"]["open"] or 0 for line in data)
     count = f"{len(data)} shown · incomplete" if errors else f"{len(data)} open"
     draft_count = "1 draft" if drafts == 1 else f"{drafts} drafts"
     summary = text(f"{count} · {draft_count} · {outcomes['clean']} clean · "
-                   f"{outcomes['findings']} with findings · {outcomes['partial']} partial · "
-                   f"{opened} open findings")
+                   f"{outcomes['findings']} with findings · {outcomes['partial']} partial · ")
+    summary.append(finding_total(groups))
     summary.append(text(freshness(groups), "muted"))
     out.print(summary)
     if empty:
@@ -448,12 +459,13 @@ def review_grid(out, rows, sections):
 def reviews(out, result):
     now, groups = result["observed_at"], result["projects"]
     out.print(review_counts(groups))
-    opened = sum(row["review"]["open"] or 0 for g in groups for row in g["merge_requests"])
     if latest := result["last_round"]:
         out.print(text(f"Dispatch #{latest['id']} · {age(latest['created'], now)} ago · "
                        f"{latest['status']} · "
-                       f"Worker slots {result['active_workers']}/{result['limits']['total']} · "
-                       "Open findings ", "muted"), open_count(opened), sep="")
+                       f"Worker slots {result['active_workers']}/{result['limits']['total']} · ",
+                       "muted"), finding_total(groups, label_first=True), sep="")
+    elif groups:
+        out.print(finding_total(groups, label_first=True))
     rows = []
     sections = set()
     for group in groups:
@@ -466,8 +478,10 @@ def reviews(out, result):
             ref = web_link(text(row["reference"], "link"), row["web_url"])
             author = text(status.author(row) if row["author"]["id"] != previous else "")
             cell = StatusCell(status_label(review), status_time(review, now, show_finished=True))
+            count = text("?", "waiting") if review.get("threads_syncing") else open_count(
+                review["open"])
             rows.append([project, author, ref, age(row["created_at"], now), cell,
-                         open_count(review["open"]), file_rounds(review), *role_marks(review)])
+                         count, file_rounds(review), *role_marks(review)])
             project = ""
             previous = row["author"]["id"]
     if rows:
@@ -518,6 +532,8 @@ def details(out, result):
                 out.print(text("Step  " + title(step)))
             if review["last_error"]:
                 out.print(text("Last error  " + review["last_error"]))
+            if review.get("threads_syncing"):
+                out.print(text("Open findings  Awaiting discussion sync", "muted"))
             if detail := review.get("error_detail"):
                 out.print(text(detail))
             if result["reviews"]:
