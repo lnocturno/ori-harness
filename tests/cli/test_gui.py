@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -13,15 +14,195 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+from ori.check import telemetry
+from ori.check.hosts import Config, Host
 from ori.gui import lan, pairing, workspace
 from ori.gui.cli import Handler
-from ori.journal import database
+from ori.investigation.workspace import read, save
+from ori.journal import database, query
+from ori.journal import store as journal
 from ori.mr import inventory, state
 from ori.mr.dispatcher import store
 from ori.mr.review.plan import FILE_ROUND_LIMIT
 from ori.project.registry import LocalProject
+from tests.cli import test_audit as audit
 from tests.cli.test_mr_monitor import FakeGitLab
 from tests.fixture_projects import fixture
+
+
+class WorkspaceTest(audit.InvestigationFixture):
+    def test_project_diagnostics_must_match_the_registered_checkout_and_policy(self):
+        (self.repo / "app/Makefile").touch()
+        self.git("add", "app/Makefile")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},app/lib")
+        self.git("commit", "-qm", "Complete the app checkout")
+        self.git("branch", "stable")
+        self.git("commit", "--allow-empty", "-qm", "Advance develop")
+        tip = self.git("rev-parse", "develop")
+        health = dict(repository=str(self.repo), ref="develop", revision=tip, status="READY",
+                      forge=fixture("app").forge, adapter_digest=fixture("app").adapter.digest,
+                      capabilities=list(reversed(fixture("app").capabilities)),
+                      review="off", review_existing=False, autofix=False,
+                      readiness={"check": "READY"}, issues=[dict(stage="checkout")])
+        for phone in (False, True):
+            for other in (dict(health, ref="stable", revision=self.git("rev-parse", "stable")),
+                          dict(health, repository=str(self.home / "other")),
+                          dict(health, autofix=True), dict(health, review="all"),
+                          dict(health, review_existing=True), dict(health, forge="github"),
+                          dict(health, capabilities=["review"])):
+                diagnostic = dict(projects={"app": other})
+                with patch.object(workspace, "installed", return_value=diagnostic):
+                    result = workspace.projects(phone)
+                self.assertTrue(result["incomplete"])
+                row, = result["rows"]
+                self.assertEqual((row["ref"], row["state"]), ("develop", "UNKNOWN"))
+                self.assertIsNone(row["revision"])
+                self.assertEqual(row["readiness"], {})
+                self.assertEqual(row["issues"], [])
+            with patch.object(workspace, "installed", return_value=dict(projects={"app": health})):
+                refreshed = workspace.projects(phone)
+            self.assertFalse(refreshed["incomplete"])
+            row, = refreshed["rows"]
+            self.assertEqual((row["state"], row["revision"]), ("READY", tip))
+            self.assertEqual(row["readiness"], health["readiness"])
+
+        # Only the serving worktree requires an additional tool.
+        adapter = shutil.copytree(fixture("app").directory, self.home / "adapter")
+        self.git("config", "harness.projectDir", str(adapter))
+        with (adapter / "project.toml").open("a") as manifest:
+            manifest.write('\n[setup]\ntools = ["missing-app-tool"]\n')
+        with patch.object(workspace, "installed", return_value=dict(projects={"app": health})):
+            result = workspace.projects(phone=False)
+        self.assertTrue(result["incomplete"])
+        row, = result["rows"]
+        self.assertEqual((row["state"], row["readiness"]), ("UNKNOWN", {}))
+
+    def test_completed_triage_without_a_journal_stays_visible_alongside_the_audit(self):
+        run = self.seed(audit.TEST)
+        triage = self.triage("--run", run["id"])
+        done = self.submit(triage, self.decisions(triage, "confirmed"))
+        self.assertEqual(done["status"], "completed")
+        journal = database.path("app")
+        journal.unlink()
+        for empty in (False, True):
+            with self.subTest(empty=empty):
+                if empty:
+                    journal.touch()
+                result = workspace.read("/workspace/jobs", phone=False)
+                self.assertFalse(result["incomplete"])
+                rows = {r["kind"]: r for r in result["rows"]}
+                self.assertEqual(rows["Audit"]["id"], run["id"])
+                self.assertEqual(rows["Triage"]["id"], triage["id"])
+                self.assertEqual(rows["Triage"]["status"], "pending")
+                status = self.call("status", triage["id"], kind="triage")
+                self.assertIn("restore the original project journal", status["error"])
+                self.assertEqual(journal.exists(), empty)
+
+    def test_jobs_isolates_damaged_plans_from_other_projects(self):
+        run = self.seed(audit.TEST)
+        triage = self.triage("--run", run["id"])
+        damaged = database.path("other").parent / "runs/audit/broken/run.json"
+        damaged.parent.mkdir(parents=True)
+        delegate = dict(id="worker", status="running")
+        for content in ('{"kind":', "[]", "{}", '{"kind":"audit","id":"broken"}'):
+            with (self.subTest(content=content),
+                  patch.object(workspace.delegation, "overview", return_value=[delegate])):
+                damaged.write_text(content)
+                result = workspace.jobs(phone=True)
+                self.assertTrue(result["incomplete"])
+                self.assertEqual([(r["kind"], r["id"]) for r in result["rows"]],
+                                 [("Audit", run["id"]), ("Triage", triage["id"]),
+                                  ("Delegate", "worker")])
+
+    def test_jobs_keeps_readable_projects_when_run_discovery_fails(self):
+        run = self.seed(audit.TEST)
+        triage = self.triage("--run", run["id"])
+        root = database.path("other").parent / "runs"
+        (root / "audit").mkdir(parents=True)
+        iterdir = Path.iterdir
+
+        def listing(folder):
+            if folder == blocked:
+                raise PermissionError("cannot list runs")
+            return iterdir(folder)
+
+        for blocked in (root, root / "audit"):
+            with self.subTest(blocked=blocked), patch.object(Path, "iterdir", listing):
+                result = workspace.jobs(phone=False)
+                self.assertTrue(result["incomplete"])
+                self.assertEqual([(r["kind"], r["id"]) for r in result["rows"]],
+                                 [("Audit", run["id"]), ("Triage", triage["id"])])
+                with self.assertRaisesRegex(PermissionError, "cannot list runs"):
+                    self.call("status")
+
+        blocked = database.path("app").parent / "runs/audit"
+        with patch.object(Path, "iterdir", listing):
+            with self.assertRaisesRegex(PermissionError, "cannot list runs"):
+                self.call("status")
+            for action in ("status", "resume"):
+                self.assertEqual(self.call(action, run["id"])["id"], run["id"])
+
+    def test_jobs_distinguishes_unreadable_delegations_from_an_empty_index(self):
+        run = self.seed(audit.TEST)
+        self.assertFalse(workspace.jobs(phone=False)["incomplete"])
+        root = workspace.delegation.job_root()
+        folder = root / "abcdef012345"
+        folder.mkdir(parents=True)
+        save(folder / "job.json", dict(id=folder.name, status="ready",
+                                      settings=dict(profile="kimi", model="test", effort="high")))
+        iterdir = Path.iterdir
+
+        def listing(path):
+            if path == root:
+                raise PermissionError("cannot list jobs")
+            return iterdir(path)
+
+        with patch.object(Path, "iterdir", listing):
+            result = workspace.jobs(phone=False)
+        self.assertTrue(result["incomplete"])
+        row, = result["rows"]
+        self.assertEqual((row["kind"], row["id"]), ("Audit", run["id"]))
+
+    def test_jobs_keeps_running_delegations_visible_beside_a_damaged_receipt(self):
+        root = workspace.delegation.job_root()
+        running, damaged = root / "111111111111", root / "222222222222"
+        running.mkdir(parents=True)
+        damaged.mkdir()
+        settings = dict(profile="kimi", model="test", effort="high")
+        save(running / "job.json", dict(id=running.name, status="running", settings=settings,
+                                        updated="2026-01-01T00:00:00+00:00", repository=None))
+        newer = dict(status="ready", settings=settings,
+                     updated="2026-01-02T00:00:00+00:00", repository=None)
+        valid = dict(newer, id=damaged.name)
+        for invalid in (newer, dict(newer, id=running.name), dict(valid, updated=None),
+                        dict(valid, repository=["/work/app"]),
+                        dict(valid, history=[{"seconds": 1e308}, {"seconds": 1e308}])):
+            save(damaged / "job.json", invalid)
+            for phone in (False, True):
+                with self.subTest(invalid=invalid, phone=phone):
+                    result = workspace.jobs(phone)
+                    json.dumps(result, allow_nan=False)
+                    self.assertTrue(result["incomplete"])
+                    self.assertEqual([(r["id"], r["status"]) for r in result["rows"]],
+                                     [(running.name, "running"), (damaged.name, "unreadable")])
+
+    def test_jobs_warns_about_a_missing_controller_without_importing_checkpoints(self):
+        run = self.call("run", *audit.DEFER, *audit.TASK, *audit.NATIVE)
+        target = Path(run["folder"]) / "A-1"
+        audit.record_findings(target / "work", audit.issue(audit.TEST))
+        receipt = target / "job.json"
+        save(receipt, dict(read(receipt), status="running"))
+        self.assertEqual(self.discoveries(), [])
+        for phone in (False, True):
+            result = workspace.read("/workspace/jobs", phone)
+            self.assertFalse(result["incomplete"])
+            row, = result["rows"]
+            self.assertEqual((row["kind"], row["id"]), ("Audit", run["id"]))
+            self.assertEqual((row["status"], row["controller"]), ("running", "missing"))
+            self.assertNotIn("private evidence", json.dumps(result))
+            self.assertEqual(self.discoveries(), [])
+        self.call("status")
+        self.assertEqual(len(self.discoveries()), 1)
 
 
 class BrowserStatusTest(unittest.TestCase):
@@ -213,6 +394,264 @@ class BrowserStatusTest(unittest.TestCase):
             self.request("/reviews", expected=403,
                          headers={"Host": "example.org", "X-ORI-View": "1"})
             query.assert_not_called()
+
+    def test_workspace_reads_project_journal_and_storage_without_exporting_paths(self):
+        item = dict(path="file", title="Tracked", description="private evidence")
+        journal.add("app", "a" * 40, item, "high", "Confirmed")
+        with state.writer("app") as db, db:
+            journal.observe(db, "review", "a" * 40, dict(item, title="New"), {})
+        result = workspace.journal(phone=True)
+        self.assertFalse(result["incomplete"])
+        self.assertEqual([(r["id"], r["state"]) for r in result["rows"]],
+                         [("app:F-1", "open"), ("app:O-2", "pending")])
+        self.assertNotIn("private evidence", json.dumps(result))
+        metrics = workspace.metrics(phone=True)
+        role, = metrics["rows"]
+        self.assertEqual((role["name"], role["pending"]), ("review", 1))
+        self.assertNotIn("roles", metrics["dispatch"])
+        desktop = workspace.storage(phone=False)
+        self.assertEqual(desktop["rows"][0]["paths"][0]["path"], str(database.path("app")))
+        phone = workspace.storage(phone=True)
+        self.assertNotIn(str(self.home), json.dumps(phone))
+        project, shared = phone["rows"]
+        self.assertEqual(project["project"], "app")
+        self.assertEqual(project["journal"] + shared["bytes"], phone["total"])
+
+    def test_journal_keeps_only_complete_project_snapshots(self):
+        item = dict(path="file", title="Tracked", description="private evidence")
+        journal.add("app", "a" * 40, item, "high", "Confirmed")
+        with state.writer("app") as db, db:
+            journal.observe(db, "review", "a" * 40, dict(item, title="New"), {})
+        damaged = database.path("broken")
+        damaged.parent.mkdir(parents=True)
+        damaged.write_bytes(b"not a database")
+        for failure in ("open", "pending"):
+            with self.subTest(failure=failure):
+                if failure == "pending":
+                    damaged.unlink()
+                    journal.add("broken", "b" * 40, item, "normal", "Confirmed")
+                    # The findings query succeeds, but observations cannot be read.
+                    with database.connect("broken", write=True) as db:
+                        db.execute("DROP VIEW observation_state")
+                data = self.request("/workspace/journal", headers={"X-ORI-View": "1"})
+                result = json.loads(data)
+                self.assertTrue(result["incomplete"])
+                self.assertEqual([r["id"] for r in result["rows"]], ["app:F-1", "app:O-2"])
+                self.assertNotIn(str(self.home).encode(), data)
+
+    def test_journal_shows_one_snapshot_during_confirmation(self):
+        item = dict(path="file", title="Tracked", description="private evidence")
+        with database.session("app", write=True, create=True) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            with db:
+                journal.observe(db, "audit", "a" * 40, item, {})
+        page = query.page
+
+        def confirm_after_read(*args, **kwargs):
+            result = page(*args, **kwargs)
+            if confirm.call_count == 1:
+                with database.connect("app", write=True) as writer:
+                    journal.assess(writer, "O-1", "confirmed", "Verified", priority="high")
+            return result
+
+        with patch.object(query, "page", side_effect=confirm_after_read) as confirm:
+            before, = workspace.journal(phone=True)["rows"]
+        self.assertEqual((before["id"], before["state"]), ("app:O-1", "pending"))
+        after, = workspace.journal(phone=True)["rows"]
+        self.assertEqual((after["id"], after["state"], after["priority"]),
+                         ("app:F-1", "open", "high"))
+
+    def test_workspace_uses_fixed_read_and_inspection_routes(self):
+        headers = {"X-ORI-View": "1"}
+        config = Config("worker", {"worker": Host("worker", "admin@host")}, {})
+        with (patch.object(workspace, "load_config", return_value=config),
+              patch.object(workspace.history, "recent", return_value=[]),
+              patch.object(workspace.host_live, "sample") as sample):
+            self.request("/workspace/hosts", expected=403)
+            hosts = json.loads(self.request("/workspace/hosts", headers=headers))
+            self.assertEqual(hosts["rows"][0]["target"], "admin@host")
+            self.request("/workspace/live", headers=headers, expected=404)
+            for path in ("hosts", "doctor?host=override", "check", "live/worker"):
+                self.request("/workspace/" + path, headers=headers, method="POST", expected=404)
+            with workspace.probe_lock:
+                self.request("/workspace/doctor", headers=headers, method="POST", expected=503)
+            sample.assert_not_called()
+            sample.return_value = dict(status="PASS", hosts=[dict(name="worker", runs=[])])
+            moved = Host("worker", "admin@other")
+            changed = Config("worker", {"worker": moved}, {})
+            with patch.object(workspace, "load_config", side_effect=[changed]):
+                raw = self.request("/workspace/live", headers=headers, method="POST")
+            sample.assert_called_once()
+            self.assertEqual(list(sample.call_args.args[1]), [moved])
+            current = json.loads(raw)["inventory"]
+            self.assertNotEqual(current["revision"], hosts["revision"])
+            self.assertEqual(current["rows"][0]["target"], moved.target)
+
+    def test_phone_requires_grant_for_workspace_and_omits_local_diagnostics(self):
+        self.server.pairing = pairing.Pairing("https://192.168.1.10:8765", "fingerprint")
+        headers = {"X-ORI-View": "1"}
+        host = dict(name="worker", target="admin@host", projects={"app": "BLOCKED"},
+                    runtime="READY", access="online",
+                    issues=[dict(requirement="tool", detail="private checkout")])
+        config = Config("worker", {"worker": Host("worker", "admin@host")}, {})
+        with (patch("ori.gui.cli.lan.PhoneServer", ThreadingHTTPServer),
+              patch.object(workspace, "load_config", return_value=config),
+              patch.object(workspace.host_doctor, "inspect",
+                           return_value=dict(status="FAIL", hosts=[host])) as command):
+            self.request("/workspace/projects", headers=headers, expected=401)
+            self.request("/workspace/doctor", headers=headers, method="POST", expected=401)
+            command.assert_not_called()
+            with patch("ori.gui.pairing.subprocess.check_output", return_value=b"qr"):
+                code = self.server.pairing.invite()["code"]
+            headers["Cookie"] = self.server.pairing.redeem(code).split(";")[0]
+            raw = self.request("/workspace/doctor", headers=headers, method="POST")
+            self.assertNotIn(b"admin@host", raw)
+            self.assertNotIn(b"private checkout", raw)
+            report = json.loads(raw)
+            self.assertFalse(report["incomplete"])
+            self.assertEqual(report["rows"][0]["issues"], [dict(requirement="tool")])
+            command.assert_called_once()
+            self.assertIs(command.call_args.args[1], config)
+            self.assertEqual(list(command.call_args.args[2]), list(config.hosts.values()))
+            self.assertEqual(report["inventory"], workspace.hosts(phone=True))
+
+    def test_runs_distinguish_verified_success_from_a_lost_stage_log(self):
+        passed = dict(name="lint", state="PASS", warnings=0, exit_code=0)
+        lost = dict(passed, name="tests", evidence_lost=True, missing_artifacts=["private.log"])
+        report = dict(project="app", scope="check", snapshot="a" * 40, host="worker",
+                      target="admin@host", started_at_ns=time.time_ns(), seconds=1,
+                      state="INCOMPLETE", statistics=dict(worker={}, phases_seconds={}),
+                      stages=[passed, lost])
+        telemetry.save(self.home, report, None)
+        path = self.home / telemetry.FILENAME
+        with patch.object(workspace.history, "folders", return_value=[path]):
+            row, = workspace.runs(phone=True)["rows"]
+            self.assertEqual([s["state"] for s in row["stages"]], ["PASS", "INCOMPLETE"])
+            self.assertNotIn("private.log", json.dumps(row))
+            record = read(path)
+            del record["stages"][1]["verdict"]
+            save(path, record)
+            row, = workspace.runs(phone=False)["rows"]
+            self.assertEqual(row["stages"][1]["state"], "UNKNOWN")
+
+    def test_workspace_reports_are_local_scoped_and_tolerate_corrupt_records(self):
+        now = time.time()
+        record = dict(version=1, project="app", scope="check", snapshot="a" * 40,
+                      target="admin@host", started_at=now - 50, seconds=30, state="FAIL",
+                      stages=[dict(name="lint", state="FAIL", log="private output")])
+        corrupt = deepcopy(record)
+        corrupt["stages"][0]["peak_memory_bytes"] = "unknown"
+        paths = []
+        for name, data in [("today", record), ("old", dict(record, started_at=now - 8 * 86400)),
+                           ("corrupt", corrupt), ("bad", {})]:
+            path = self.home / name / "telemetry.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps(data))
+            paths.append(path)
+        with (patch.object(workspace.history, "folders", return_value=paths),
+              patch.object(workspace, "host_names", return_value={"admin@host": "worker"})):
+            result = workspace.runs(phone=True)
+            self.assertEqual(result["skipped"], 2)
+            row, = result["rows"]
+            self.assertEqual(row["host"], "worker")
+            self.assertEqual(row["failed_stages"], ["lint"])
+            self.assertNotIn("target", row)
+            self.assertNotIn("report", row)
+            self.assertNotIn("log", row["stages"][0])
+            self.assertEqual(workspace.runs(phone=False)["rows"][0]["report"],
+                             str(paths[0].parent))
+
+    def test_stats_retain_run_configurations_and_anonymous_workers(self):
+        start = time.time() - 60
+        guest = dict(cpus=2, memory_gib=4)
+        paths = []
+        for i, (target, stage, weight, outcome) in enumerate([
+            ("admin@old", "csa", 100, "PASS"), ("admin@old", "smatch", 150, "FAIL"),
+            ("admin@other", "lint", 100, "FAIL"), ("worker", "build", 100, "PASS"),
+        ]):
+            record = dict(version=1, project="app", scope="osak", snapshot="a" * 40,
+                          target=target, started_at=start, seconds=30, state=outcome,
+                          worker_started_at=start, worker_elapsed_seconds=25, worker_seconds=20,
+                          cpu_seconds=10, cpu_percent=100, cpu_weight=weight, memory_bytes=1024,
+                          peak_memory_bytes=512, kunit=guest,
+                          stages=[dict(name=stage, state=outcome)])
+            path = self.home / str(i) / "telemetry.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps(record))
+            paths.append(path)
+        with (patch("ori.host.stats.folders", return_value=paths),
+              patch.object(workspace.history, "folders", return_value=paths)):
+            config = Config("worker", {"worker": Host("worker", "admin@other")}, {})
+            for phone, names in ((True, {}), (True, {"admin@other": "worker"}),
+                                 (False, {"admin@other": "worker"})):
+                with (self.subTest(phone=phone, names=names),
+                      patch.object(workspace, "host_names", return_value=names)):
+                    data = workspace.usage(phone)
+                    runs = workspace.runs(phone)
+                    self.assertFalse(data["incomplete"])
+                    labels = {row["host_id"]: row["name"] for row in data["rows"]}
+                    self.assertEqual(len(set(labels.values())), 3)
+                    if phone:
+                        self.assertNotIn("admin@", json.dumps([data, runs]))
+                    else:
+                        self.assertEqual(set(labels.values()),
+                                         {"admin@old", "worker", "worker (retired)"})
+                    for row in runs["rows"]:
+                        self.assertEqual(labels[row["host_id"]], row["host"])
+                    if names:
+                        current, = workspace.host_list(phone, config)["rows"]
+                        self.assertEqual(labels[current["host_id"]], "worker")
+                        self.assertEqual([r["id"] for r in runs["rows"]
+                                          if r["host_id"] == current["host_id"]], ["2"])
+                    groups = [g for row in data["rows"] for g in row["groups"]]
+                    self.assertEqual(sum(g["count"] for g in groups), 4)
+                    self.assertEqual(sum(g["failed"] for g in groups), 2)
+                    self.assertEqual([(g["plan"], g["cpu_weight"], g["kunit"])
+                                      for g in groups[:2]],
+                                     [(("csa",), 100, guest), (("smatch",), 150, guest)])
+
+    def test_offline_checkout_keeps_its_registered_automation(self):
+        entry = LocalProject(self.home / "offline", review="all",
+                             review_existing=True, autofix=True)
+        target = workspace.inventory.Target("app", entry)
+        with (patch.object(workspace.inventory, "targets", return_value=[target]),
+              patch.object(workspace, "installed", return_value=dict(projects={}))):
+            for phone in (False, True):
+                row, = workspace.projects(phone)["rows"]
+                self.assertEqual(row["state"], "BLOCKED")
+                self.assertEqual(row["review"], "all")
+                self.assertTrue(row["review_existing"])
+                self.assertTrue(row["autofix"])
+                if phone:
+                    self.assertNotIn(str(entry.repository), json.dumps(row))
+
+    def test_delegation_without_a_controller_keeps_its_running_receipt(self):
+        folder = workspace.delegation.job_root() / "abcdef012345"
+        folder.mkdir(parents=True)
+        job = dict(id=folder.name, status="running", repository="/private/app",
+                   settings=dict(profile="kimi", model="test", effort="high"))
+        (folder / "job.json").write_text(json.dumps(job))
+        for phone in (False, True):
+            row, = workspace.jobs(phone)["rows"]
+            self.assertEqual(row["kind"], "Delegate")
+            self.assertEqual(row["status"], "running")
+            self.assertEqual(row["controller"], "missing")
+            self.assertNotIn("/private", json.dumps(row))
+
+    def test_project_inventory_remains_visible_without_installed_doctor(self):
+        profile = dict(repository="/private", origin="git/app", ref="main", checks=[])
+        target = workspace.inventory.Target("app", LocalProject(self.home))
+        with (patch.object(workspace.inventory, "targets", return_value=[target]),
+              patch.object(workspace.inventory, "overview",
+                           return_value=dict(projects={"app": profile})),
+              patch.object(workspace, "installed", side_effect=FileNotFoundError)):
+            result = workspace.projects(phone=True)
+            self.assertTrue(result["incomplete"])
+            row, = result["rows"]
+            self.assertEqual(row["state"], "UNKNOWN")
+            self.assertEqual(row["ref"], "main")
+            self.assertNotIn("repository", row)
+            self.assertNotIn("origin", row)
 
     def test_device_grant_is_required_before_query_or_refresh(self):
         headers = {"X-ORI-View": "1"}
