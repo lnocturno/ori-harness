@@ -135,6 +135,9 @@ For drafts report the interruption and stop. For a claim collect permitted
 outstanding results. Run `ori mr review interrupt IID ATTEMPT --token TOKEN`
 once per issued reviewer that ended without a usable report. Exclude
 launch failures, pending responses and coordinator failures. Follow `next_action`.
+Keep accepted reports. The planner counts parallel file checks together
+and retries Threads independently. Collect outstanding reports even in
+the final round.
 
 On `stop` with pending roles, publish only independently assessed, authorized
 journal findings. Run `publish-ready` after the batch for a due partial report.

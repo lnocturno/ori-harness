@@ -360,6 +360,8 @@ class Review(Claims):
                 plan.pop("receipts", None)
                 plan.pop("checkpoint_errors", None)
                 plan.pop("stopped", None)
+                plan.pop("file_round_counted", None)
+                plan.pop("threads_counted", None)
             plan.update(action="full_review", reviewed_from=None)
             self.db.execute(
                 "UPDATE claims SET plan=? WHERE scope=? AND iid=? AND token=?",
@@ -459,6 +461,7 @@ class Review(Claims):
         result = passes["results"][slot]
         task = plan["issued"][slot]
         journal.seal(plan, slot)
+        mr_plan.count_file_round(plan, slot)
         prior = passes.get("in_progress", {}).pop(slot, {})
         result["ids"] = prior.get("ids", [])
         usage = dict(usage or {}, agent=result["agent"], models=result.get("models", []))

@@ -217,7 +217,7 @@ class ReviewNoteTest(unittest.TestCase):
         files = ["a.c", "b.c", "c.c", "test.c"]
         passes = dict(
             paths=files, required=["code", "tests", "kernel"],
-            interruptions={"kernel": 1},
+            file_rounds=1, interruptions={"kernel": 1},
             results={
                 "code": dict(coverage={"reviewed": files[:3]}, models=["model-v1"]),
                 "tests": dict(coverage={"reviewed": files[3:]}, models=["model-v1"]),
@@ -235,18 +235,19 @@ class ReviewNoteTest(unittest.TestCase):
             "| Основное ревью | 🟡 Продолжается |",
             "|---|---|",
             "| Ревизия | `a5032815f` · база <code>develop</code> (`e97110d83`) |",
-            "| Файлы | ✅ Code · ✅ Tests · ❌ Kernel (1/3) |",
+            "| Файлы | ✅ Code · ✅ Tests · ❌ Kernel · Раунды 1/6 |",
             "| Замечания | Открыто 3 · [1](one) [2](two) [3](three) |",
             "| Далее | 🔄 Автоповтор · Kernel |",
             "",
             "— LLM Codex · `model-v1`",
         ]
         self.assertEqual(render(["kernel"]), expected)
+        passes["file_rounds"] = 2
         passes["results"]["kernel"] = dict(
             coverage=dict(reviewed=files[1:3], skipped={files[0]: "missing"}), models=["model-v2"]
         )
         expected[0] = "| Основное ревью | 🟠 Завершено частично |"
-        expected[3] = "| Файлы | ✅ Code · ✅ Tests · ⚠️ Kernel (пропущены файлы) |"
+        expected[3] = "| Файлы | ✅ Code · ✅ Tests · ⚠️ Kernel (пропущены файлы) · Раунды 2/6 |"
         expected[5] = "| Далее | Автоповтора не будет. Нужна ручная проверка (Kernel). |"
         expected[-1] += " · `model-v2`"
         self.assertEqual(render([]), expected)
@@ -254,7 +255,7 @@ class ReviewNoteTest(unittest.TestCase):
     def test_follow_up_only_reports_assigned_checks_and_current_verdicts(self):
         passes = dict(
             paths=["file.c"], required=["threads", "code"], thread_ids=["a", "b", "c", "d"],
-            interruptions={"code": 3}, rechecked={"b": "fixed"},
+            file_rounds=6, interruptions={"code": 6}, rechecked={"b": "fixed"},
             results={"threads": dict(thread_verdicts={
                 "a": dict(status="fixed"), "b": dict(status="unchanged"),
                 "c": dict(status="withdrawn"), "d": dict(status="partial"),
@@ -266,7 +267,7 @@ class ReviewNoteTest(unittest.TestCase):
             "| Повторное ревью | 🟠 Завершено частично |",
             "|---|---|",
             "| Ревизия | `old` → `b` · база <code>develop</code> (`a`) |",
-            "| Файлы | ❌ Code (3/3) |",
+            "| Файлы | ❌ Code · Раунды 6/6 |",
             "| Threads | ✅ Проверено 4 · Закрыто 3 |",
             "| Замечания | [Открыто 1](open) |",
             "| Далее | Лимит попыток исчерпан. Нужна ручная проверка (Code). |",
@@ -276,7 +277,7 @@ class ReviewNoteTest(unittest.TestCase):
 
     def test_thread_attempts_and_missing_reports_in_english(self):
         passes = dict(paths=["a.c", "b.c"], required=["threads", "code"], thread_ids=["a", "b"],
-                      results={}, interruptions={"threads": 2, "code": 1})
+                      results={}, file_rounds=1, interruptions={"threads": 2, "code": 1})
         messages = Messages("en")
 
         def render(pending):
@@ -288,11 +289,12 @@ class ReviewNoteTest(unittest.TestCase):
         progress = render(["threads", "code"])
         self.assertIn("| Threads | ❌ Check interrupted (2/3) |", progress)
         self.assertIn("| Next | 🔄 Automatic retry · Threads, Code |", progress)
-        passes["interruptions"].update(threads=3, code=3)
+        passes["file_rounds"] = 6
+        passes["interruptions"].update(threads=3, code=6)
         final = render([])
         self.assertIn("| Follow-up review | 🟠 Partially completed |", final)
         self.assertIn("| Threads | ❌ Fixes not verified (3/3) |", final)
-        self.assertIn("| Files | ❌ Code (3/3) |", final)
+        self.assertIn("| Files | ❌ Code · Rounds 6/6 |", final)
         self.assertTrue(final.endswith("— LLM Codex"))
 
     def test_clean_and_skipped_checks_use_distinct_outcomes(self):
@@ -400,7 +402,7 @@ class ReviewNoteTest(unittest.TestCase):
 
     def test_wait_for_sibling_before_announcing_a_retry(self):
         passes = dict(required=["threads", "code"], paths=["a"], thread_ids=["t"],
-                      results={}, interruptions=dict(code=1))
+                      results={}, file_rounds=1, interruptions=dict(code=1))
         self.assertIsNone(Messages("en").review_note(
             version(21), "old", passes=passes, published=set(), threads={"t": "root"},
             pending=dict(threads="running", code="retry"), automatic=True,
@@ -409,7 +411,7 @@ class ReviewNoteTest(unittest.TestCase):
             version(21), "old", passes=passes, published={"t"}, threads={"t": "root"},
             pending=dict(threads="running", code="retry"), automatic=True,
         )
-        self.assertIn("| Files | ❌ Code (1/3) |", note)
+        self.assertIn("| Files | ❌ Code · Rounds 1/6 |", note)
         self.assertIn("| Threads | 🔵 Running |", note)
         self.assertIn("| Next | Awaiting result · Threads |", note)
         self.assertNotIn("🔄", note)
@@ -1819,7 +1821,8 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(report["file_coverage"]["reviewed"], 0)
         body = item["discussions"][-1]["notes"][0]["body"]
         self.assertIn("| Файлы | ⚠️ Code (пропущены файлы) · "
-                      "⚠️ Tests (пропущены файлы) · ⚠️ Kernel (пропущены файлы) |", body)
+                      "⚠️ Tests (пропущены файлы) · ⚠️ Kernel (пропущены файлы) · "
+                      "Раунды 1/6 |", body)
         self.assertNotIn("notes.md", body)
         self.assertNotIn("unavailable", body)
 
@@ -1869,7 +1872,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(result["file_coverage"]["unreviewed"], {"notes.md": "binary"})
         self.assertEqual(self.monitor.show(1)["file_coverage"], result["file_coverage"])
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Файлы | ✅ Code · ⚠️ Tests (пропущены файлы) |", body)
+        self.assertIn("| Файлы | ✅ Code · ⚠️ Tests (пропущены файлы) · Раунды 2/6 |", body)
         self.assertNotIn("notes.md", body)
         self.assertNotIn("binary", body)
 
@@ -1892,7 +1895,7 @@ class InventoryTest(unittest.TestCase):
                coverage={"reviewed": [], "skipped": {"notes.md": "binary"}})
         self.monitor.complete(1, 21, token, self.monitor.show(1, token)["threads_at"])
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Файлы | ⚠️ Tests (пропущены файлы) |", body)
+        self.assertIn("| Файлы | ⚠️ Tests (пропущены файлы) · Раунды 1/6 |", body)
         self.assertNotIn("notes.md", body)
 
         item["version"] = version(22, head="updated")

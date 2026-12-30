@@ -4,12 +4,24 @@ from ori.mr.model import LINEAGE, older
 from ori.mr.review import candidates
 
 FINISHED = ("clean", "findings", "partial")
-ATTEMPT_LIMIT = 3
+FILE_ROUND_LIMIT = 6
+THREAD_ATTEMPT_LIMIT = 3
+
+
+def count_file_round(plan, slot):
+    """Charge the parallel file assignments once, on their first confirmed outcome."""
+    if role_of(slot) != "threads" and not plan.get("file_round_counted"):
+        passes = plan["passes"]
+        passes["file_rounds"] = passes.get("file_rounds", 0) + 1
+        plan["file_round_counted"] = True
 
 
 def exhausted(review, slot):
-    return (slot not in review["results"]
-            and review.get("interruptions", {}).get(slot, 0) >= ATTEMPT_LIMIT)
+    if slot in review["results"]:
+        return False
+    if role_of(slot) == "threads":
+        return review.get("interruptions", {}).get(slot, 0) >= THREAD_ATTEMPT_LIMIT
+    return review.get("file_rounds", 0) >= FILE_ROUND_LIMIT
 
 
 def outcome(*, partial, opened):
@@ -117,6 +129,7 @@ def interrupt(plan, role):
     stopped = plan.setdefault("stopped", [])
     if role not in stopped:
         stopped.append(role)
+        count_file_round(plan, role)
         counts = review.setdefault("interruptions", {})
         counts[role] = counts.get(role, 0) + 1
         if role_of(role) == "threads" and not plan.get("threads_counted"):
@@ -131,7 +144,10 @@ def interrupt(plan, role):
 def waived(plan):
     """Which missing reports can this review finish without?"""
     review = plan.get("passes", {})
-    return {slot for slot in review.get("required", ()) if exhausted(review, slot)}
+    # The first result in round six must not waive its still-running peers.
+    active = set(plan.get("issued", ())) - set(plan.get("stopped", ()))
+    return {slot for slot in review.get("required", ())
+            if slot not in active and exhausted(review, slot)}
 
 
 def next_step(plan):
@@ -163,4 +179,5 @@ def next_step(plan):
             action = "triage"
     return dict(next_action=action, completed_roles=completed, pending_roles=pending,
                 ready_roles=ready, waived_roles=sorted(skipped),
+                file_rounds=passes.get("file_rounds", 0),
                 interruptions=passes.get("interruptions", {}))

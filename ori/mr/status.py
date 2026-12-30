@@ -124,7 +124,7 @@ def summarize(state, item, entry, data, reference, approved, *,
         outcome = review_plan.outcome(partial=review["state"] == "partial", opened=bool(findings))
     review.update(reason=reason, open=findings, outcome=outcome, attempts=len(history),
                   failed=sum(a["result"] == "interrupted" for a in history),
-                  started_at=None, roles=[], interruptions={}, action=None)
+                  started_at=None, roles=[], file_rounds=0, interruptions={}, action=None)
     if published or "error" in item:
         approved = None
     else:
@@ -168,6 +168,7 @@ def progress(item, state, review, attempts):
         review["error_detail"] = missing_reason(item["missing_agent_threads"])
     interruptions = passes.get("interruptions", {})
     review["interruptions"] = interruptions
+    review["file_rounds"] = passes.get("file_rounds", 0)
     recorded = passes.get("recorded_at", {})
     outcomes = {}
     for attempt in reversed(attempts):
@@ -186,7 +187,6 @@ def progress(item, state, review, attempts):
         interrupted = not (complete or running) and (
             role in interruptions or outcomes.get(role, "idle") != "idle")
         review["roles"].append(dict(role=role, complete=complete, running=running,
-                                    limit=review_plan.ATTEMPT_LIMIT,
                                     interrupted=interrupted, waived=role in waived,
                                     partial=complete and role in gaps,
                                     issued_at=passes.get("issued_at", {}).get(role),

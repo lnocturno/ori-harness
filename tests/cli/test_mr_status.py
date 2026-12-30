@@ -484,7 +484,7 @@ class StatusOrderTest(unittest.TestCase):
                     review=dict(state=None if state == "draft" else state, since=since,
                                 step=None, waiting_for=None, open=0, interruptions={},
                                 outcome="clean" if state == "complete" else state,
-                                action="full_review", last_error=None),
+                                file_rounds=1, action="full_review", last_error=None),
                     approval=dict(approved=approved, open=opened), draft=state == "draft",
                     autofix=idle(), action=None, rebase=dict(state="current"),
                     rounds=1, web_url=f"https://example.org/{iid}")
@@ -632,8 +632,10 @@ class StatusOrderTest(unittest.TestCase):
     def test_role_counters_distinguish_success_waiver_and_exhaustion(self):
         check = dict(role="kernel", complete=False, running=False, interrupted=True)
         for count, state, label, style in [
-            (1, {}, "✗1/3", "warning"), (2, {}, "✗2/3", "partial"),
-            (3, {}, "✗3/3", "blocked"), (2, dict(running=True), "↻2/3", "running"),
+            (1, {}, "✗1", "warning"), (2, dict(running=True), "↻2", "running"),
+            (3, dict(waived=True), "✗3", "blocked"),
+            (1, dict(role="threads"), "✗1/3", "warning"),
+            (2, dict(role="threads"), "✗2/3", "partial"),
             (3, dict(role="threads", waived=True), "✗3/3", "blocked"),
             (2, dict(complete=True), "✓2", "ready"),
         ]:
@@ -657,7 +659,7 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 ◷ Pending 0 ——✓✗", " ".join(result.get().split()))
+        self.assertIn("!1 ◷ Pending 0 1/6 ——✓✗", " ".join(result.get().split()))
         self.assertIn("cyber_policy", result.get())
         self.assertLessEqual(max(map(len, result.get().splitlines())), 80)
 
@@ -665,7 +667,7 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 — ◷ Pending 0 — — ✓ ✗2/3", " ".join(result.get().split()))
+        self.assertIn("!1 — ◷ Pending 0 1/6 — — ✓ ✗2/3", " ".join(result.get().split()))
 
     def test_dispatch_summary_separates_global_slots_from_visible_findings(self):
         row = dict(self.row(1, "complete"), created_at=None, author=dict(id=1))
@@ -704,7 +706,7 @@ class StatusOrderTest(unittest.TestCase):
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
         self.assertRegex(result.get(), r"Code\s+Tests\s+Kernel\s+Threads")
-        self.assertRegex(result.get(), r"Running\s+0\s+✓\s+✓\s+·\s+—")
+        self.assertRegex(result.get(), r"Running\s+0\s+1/6\s+✓\s+✓\s+·\s+—")
         agent = dict(roles=[dict(role="kernel", complete=True),
                             dict(role="threads", complete=False, running=False, interrupted=False)])
         self.assertEqual("".join(m.plain for m in mr_table.role_marks(agent)), "——✓·")
@@ -734,11 +736,11 @@ class StatusOrderTest(unittest.TestCase):
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
         rendered = " ".join(result.get().split())
-        self.assertIn("MR Age Status Open Code Tests Kernel Threads", rendered)
+        self.assertIn("MR Age Status Open Rounds Code Tests Kernel Threads", rendered)
         self.assertNotIn("Failed/Done", rendered)
         self.assertNotIn("Step", rendered)
         self.assertNotIn("4/1", rendered)
-        self.assertIn("!1 — ◷ Pending 8 — — ✗ ✗", rendered)
+        self.assertIn("!1 — ◷ Pending 8 1/6 — — ✗ ✗", rendered)
 
     def test_partial_review_has_a_distinct_style_and_separate_open_count(self):
         row = dict(self.row(1, "partial"), created_at=None, author=dict(id=1, username="alice"))
@@ -750,7 +752,7 @@ class StatusOrderTest(unittest.TestCase):
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
-        self.assertIn("!1 — ! Partial 1 — — ! —", " ".join(result.get().split()))
+        self.assertIn("!1 — ! Partial 1 1/6 — — ! —", " ".join(result.get().split()))
 
     def test_request_age_is_independent_of_review_and_claim_times(self):
         now = 2000000
@@ -767,7 +769,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 200
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
-        self.assertIn("!1 12d ↻ Running 3m 0 — — — —",
+        self.assertIn("!1 12d ↻ Running 3m 0 — — — — —",
                       " ".join(result.get().split()))
         row["version"]["base"] = "base"
         row.update(history=[])
@@ -802,7 +804,7 @@ class StatusOrderTest(unittest.TestCase):
             output = result.get()
             self.assertNotIn("In state", output)
             header = next(line for line in output.splitlines() if "Status" in line)
-            self.assertIn(f"Status Open {checks}", " ".join(header.split()))
+            self.assertIn(f"Status Open Rounds {checks}", " ".join(header.split()))
             status = slice(header.index("Status"), header.index("Open"))
             cells = [line[status].rstrip() for line in output.splitlines() if "!" in line]
             self.assertEqual([" ".join(cell.split()) for cell in cells],
@@ -876,7 +878,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 180
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=1021, projects=groups, last_round=None))
-        self.assertIn("!483 — … Autofix 1 — — — —",
+        self.assertIn("!483 — … Autofix 1 — — — — —",
                       " ".join(result.get().split()))
 
     def test_autofix_waits_show_the_native_parent_and_keep_the_worker_link(self):

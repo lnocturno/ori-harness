@@ -91,8 +91,8 @@ repository = "/missing"
                          [("app", 1), ("lib", 1)])
         table, errors = self.cli("status", table=True)
         self.assertEqual(errors, "")
-        self.assertRegex(table,
-                         r"Project\s+Author\s+MR\s+Age\s+Status\s+Open\s+(?:Code|Cod|Checks)")
+        self.assertRegex(table, r"Project\s+Author\s+MR\s+Age\s+Status\s+Open\s+Rounds\s+"
+                                r"(?:Code|Cod|Checks)")
         self.assertEqual(table.count("!1"), 2)
         self.assertFalse((self.home / "ori/projects").exists())
 

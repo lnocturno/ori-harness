@@ -3,7 +3,7 @@
 from html import escape
 
 from ori.mr.review import passes as mr_passes
-from ori.mr.review.plan import ATTEMPT_LIMIT, exhausted, outcome, role_of
+from ori.mr.review.plan import FILE_ROUND_LIMIT, THREAD_ATTEMPT_LIMIT, exhausted, outcome, role_of
 
 
 def link_threads(label, urls):
@@ -54,6 +54,9 @@ class Report:
         required = self.passes["required"]
         files = [self.check(slot) for slot in required if role_of(slot) != "threads"]
         if files:
+            rounds = self.passes.get("file_rounds", 0)
+            if rounds and any(role_of(s) != "threads" for s in self.gaps):
+                files.append(tr("Раунды", "Rounds") + f" {rounds}/{FILE_ROUND_LIMIT}")
             yield tr("Файлы", "Files"), " · ".join(files)
         for slot in required:
             if role_of(slot) == "threads":
@@ -93,14 +96,16 @@ class Report:
         if not count:
             if phase:
                 return f"⏳ {name}" if compact else tr("⏳ Не начата", "⏳ Not started")
+            if compact:
+                return f"⚠️ {name} " + tr("(нет отчёта)", "(no report)")
             return tr("⚠️ Нет отчёта", "⚠️ No report")
         if compact:
-            message = f"❌ {name}"
-        elif count >= ATTEMPT_LIMIT:
+            return f"❌ {name}"
+        if count >= THREAD_ATTEMPT_LIMIT:
             message = tr("❌ Исправления не подтверждены", "❌ Fixes not verified")
         else:
             message = tr("❌ Проверка прервана", "❌ Check interrupted")
-        return f"{message} ({count}/{ATTEMPT_LIMIT})"
+        return f"{message} ({count}/{THREAD_ATTEMPT_LIMIT})"
 
     def thread_summary(self):
         tr = self.tr
