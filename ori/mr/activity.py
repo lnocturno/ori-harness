@@ -31,8 +31,11 @@ def last_round(db):
             SELECT id, created,
                    CASE WHEN report IS NULL THEN 'DISPATCHING'
                         ELSE json_extract(report,'$.status') END AS status,
-                   (SELECT count(*) FROM (SELECT DISTINCT project,task_key FROM waits))
-                       AS waiting_tasks
+                   (SELECT count(*) FROM tasks t
+                    WHERE t.visible AND t.state='PENDING' AND EXISTS (
+                        SELECT 1 FROM waits w WHERE w.project=t.project
+                        AND w.task_key=json_extract(t.spec,'$.key')
+                    )) AS waiting_tasks
             FROM rounds ORDER BY id DESC LIMIT 1
         """).fetchone()
         if row:
@@ -110,9 +113,11 @@ def apply_wait_clock(clocks, work, iid, phase):
     # The dispatcher sees claims outside the local journal. Trust only
     # a dependency recorded for this exact task and stack member.
     if work and work.due and phase["state"] == "pending":
-        dependency = "review" if work.job.kind == "autofix" else "autofix"
-        if (work.job.key, iid, dependency) in clocks:
-            phase.update(state="waiting", waiting_for=dependency, since=None)
+        reasons = ("review", "stack") if work.job.kind == "autofix" else ("autofix",)
+        for dependency in reasons:
+            if (work.job.key, iid, dependency) in clocks:
+                phase.update(state="waiting", waiting_for=dependency, since=None)
+                break
     if work and phase["state"] == "waiting" and phase["since"] is None:
         phase["since"] = clocks.get((work.job.key, iid, phase["waiting_for"]))
 
