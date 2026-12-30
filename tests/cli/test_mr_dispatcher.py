@@ -444,6 +444,79 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(row["autofix"]["state"], "published")
         self.assertIsNone(row["autofix"]["waiting_for"])
 
+    def test_interrupted_review_does_not_reassign_a_published_conversation(self):
+        item = self.lab.add(1, author=dict(id=1), target_tip="a")
+        register_thread(self.review, 1, "first", 41)
+        finding = dict(id="first", status="open", notes=[note(41, 1)])
+        item["discussions"].append(finding)
+        ident = self.launch()
+        with patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
+            jobs.start(self.db, ident)
+        with self.db:
+            author.record(self.db, ident, 1, "published", "updated")
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        with self.db:
+            jobs.reconcile(self.db, self.codex, 2)
+        item["version"] = version(21, head="updated")
+        finding["outdated"] = True
+        token = self.review.start(1)["token"]
+        self.review.release(1, token)
+        preview = tick.schedule(self.db, self.candidates())
+        self.assertEqual([j["kind"] for j in preview["launch"]], ["review"])
+        self.assertFalse(preview["pending"])
+
+        def assigned():
+            _, groups, _, errors = plan.evaluate(*self.candidates(), ledger=self.db)
+            self.assertFalse(errors)
+            return [row["threads"] for _, group in groups for row in group]
+
+        self.assertEqual(assigned(), [])
+        item["ci"] = dict(commit="updated", current=True, state="failed", url="ci")
+        self.assertEqual(assigned(), [[]])
+        item["ci"] = None
+        item["target_tip"] = "newer"
+        self.assertEqual(assigned(), [[]])
+        item["target_tip"] = "a"
+        register_thread(self.review, 1, "second", 42)
+        item["discussions"].append(dict(id="second", status="open", notes=[note(42, 1)]))
+        self.assertEqual(assigned(), [["second"]])
+        finding["notes"][0]["body"] = "new evidence"
+        self.assertEqual(assigned(), [["first", "second"]])
+        finding["notes"][0]["body"] = "comment"
+        item["discussions"].pop()
+        with self.journal:
+            self.journal.execute("UPDATE thread_reviews SET verdict=? WHERE discussion='first'",
+                                 (json.dumps(dict(status="partial", remaining="still fails")),))
+        self.assertEqual(assigned(), [["first"]])
+        batch = tick.schedule(self.db, self.candidates(), self.codex)
+        # The older review retains priority. The confirmed issue now queues a fix.
+        self.assertEqual([j["kind"] for j in batch["launch"]], ["review"])
+        self.assertEqual([j["kind"] for j in batch["pending"]], ["autofix"])
+
+    def test_shared_pool_accepts_more_than_three_authors_and_caps_the_combined_batch(self):
+        for iid in range(1, 6):
+            self.lab.add(iid, author=dict(id=1), target_tip="behind",
+                         version=dict(version(iid), source_branch=f"topic-{iid}"))
+        for iid in range(6, 12):
+            self.lab.add(iid)
+        batch = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual([j["kind"] for j in batch["launch"]], ["autofix"] * 5 + ["review"] * 5)
+        self.assertEqual(self.status_result(reviews=True)["active_workers"], 10)
+        self.assertFalse(tick.schedule(self.db, self.candidates(), self.codex)["launch"])
+
+    def test_busy_member_does_not_reserve_an_unscheduled_feedback_stack(self):
+        self.lab.add(1, author=dict(id=1), target_tip="a",
+                     discussions=[dict(id="open", status="open", notes=[note(41, 1)])])
+        register_thread(self.review, 1, "open", 41)
+        self.lab.add(2, author=dict(id=1), target_tip="b",
+                     version=dict(version(21, base="b", head="c", target="topic"),
+                                  source_branch="leaf"))
+        self.review.start(1)
+        batch = tick.schedule(self.db, self.candidates(), self.codex)
+        self.assertEqual([(j["kind"], j["iid"]) for j in batch["launch"]], [("review", 2)])
+        self.assertEqual([j["kind"] for j in batch["pending"]], ["autofix"])
+
     def test_new_feedback_on_the_same_revision_reopens_author_work_before_poll(self):
         self.entry = LocalProject(self.home, autofix=True)
         item = self.lab.add(1, author=dict(id=1), target_tip="a")
@@ -1030,6 +1103,55 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual([r.iid for r in reviews], [2])
         self.assertFalse(groups)
         self.assertIn("app autofix", errors[0])
+
+    def test_refill_waits_for_descendants_and_reports_each_launch_once(self):
+        ident = self.worker()
+        jobs.start(self.db, ident)
+        self.lab.add(2)
+        self.event(THREAD, "task_started")
+        self.event(THREAD, "task_complete")
+        with self.codex:
+            self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?, 'child')", (THREAD,))
+            self.codex.execute("INSERT INTO threads (id,rollout_path,agent_path) "
+                               "VALUES ('child', ?, '/root/code')", (str(self.home / "child"),))
+        self.event("child", "task_started")
+
+        def stop_child(_):
+            self.assertFalse(self.db.in_transaction)
+            self.assertEqual(store.active(self.db)[0]["id"], ident)
+            self.event("child", "task_complete")
+
+        config = dict(dispatcher_thread=THREAD, project_id="local", review="read only")
+        with (patch.object(tick, "settings", return_value=config),
+              patch.object(plan, "observe", side_effect=self.candidates) as refresh,
+              patch.object(tick.time, "sleep", side_effect=stop_child) as sleep):
+            with patch.object(tick, "REFILL_SECONDS", 0):
+                self.assertFalse(tick.run(self.db, refill=1)["refill"])
+            refresh.assert_not_called()
+            result = tick.run(self.db, refill=1)
+            refresh.assert_called_once()
+            sleep.assert_called_once()
+        self.assertEqual(result["round"], 1)
+        self.assertEqual([item["thread"] for item in result["archive"]], [THREAD])
+        launch, = result["launch"]
+        self.assertEqual(launch["create_thread"]["title"], "REVIEW app !2")
+        self.assertEqual([row["iid"] for row in store.pending(self.db)], [1])
+        second = THREAD[:-1] + "2"
+        with self.codex:
+            self.codex.execute("UPDATE threads SET archived=1 WHERE id=?", (THREAD,))
+            self.codex.execute("""
+                INSERT INTO threads (id,cwd,name,created_at,thread_source,rollout_path)
+                VALUES (?,?,?,unixepoch(),'agent_created_thread',?)
+            """, (second, str(Path.cwd()), "REVIEW app !2", str(self.home / second)))
+        jobs.owner(self.db, launch["id"], second)
+        saved = report.close(self.db, 1)
+        self.assertEqual([j["id"] for j in saved["launch"]], [ident, launch["id"]])
+        self.assertEqual([j["id"] for j in saved["finished"]], [ident])
+        self.assertIn("Running 1 (review 1, autofix 0)", saved["text"])
+        self.assertEqual(saved["archived"], 1)
+        with self.assertRaisesRegex(ValueError, "latest open"):
+            tick.schedule(self.db, self.candidates(), self.codex, refill=1)
+        self.assertEqual(report.close(self.db, 1), saved)
 
     def test_tick_returns_isolated_launch_arguments_and_refreshes_a_full_queue(self):
         self.lab.add(17, title="untrusted content")
