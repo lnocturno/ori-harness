@@ -223,10 +223,9 @@ class ThreadJournal:
         if not changed and slots and slots <= passes["results"].keys():
             return
 
-        failures = passes.get("thread_failures", {})
-        targets = set(passes.get("thread_ids", ())) & open_ids
-        targets = {tid for tid in targets if failures.get(tid, 0) < mr_plan.THREAD_ATTEMPT_LIMIT}
-        if not changed and (not targets or targets == set(passes["thread_ids"])):
+        previous = set(passes.get("thread_ids", ()))
+        targets = (previous & open_ids) - mr_plan.exhausted_threads(passes)
+        if not changed and targets == previous:
             return
         # A different discussion snapshot needs new immutable assignments for all replicas.
         passes["thread_batch"] = passes.get("thread_batch", 1) + 1
@@ -247,7 +246,7 @@ class ThreadJournal:
         for tid in changed:
             plan.get("rechecked", {}).pop(tid, None)
             passes.get("rechecked", {}).pop(tid, None)
-            failures.pop(tid, None)
+            passes.get("thread_failures", {}).pop(tid, None)
         passes["thread_ids"] = sorted(targets | changed)
         self.pin_assignments(item, passes)
 
@@ -283,11 +282,15 @@ class ThreadJournal:
                                           (self.scope, item["iid"], key)).fetchone()
                     if row:
                         assigned.update(json.loads(row[0]))
+        # A late reply must not inherit the exhausted snapshot's exemption.
+        exhausted = mr_plan.exhausted_threads(passes)
+        assigned.difference_update(exhausted)
+        seen = passes.get("thread_seen", {})
+        assigned.update(d["id"] for d in item["discussions"]
+                        if d["id"] in seen and d.get("seen_at") != seen[d["id"]])
         if not receipt:
-            assigned.difference_update(passes.get("thread_ids", ()))
-        for tid, count in passes.get("thread_failures", {}).items():
-            if count >= mr_plan.THREAD_ATTEMPT_LIMIT and tid not in passes.get("thread_ids", ()):
-                assigned.discard(tid)
+            # The assigned reviewers still own the check while they can report or retry.
+            assigned.difference_update(set(passes.get("thread_ids", ())) - exhausted)
         return sorted(d["id"] for d in item["discussions"] if d["id"] in assigned
                       and d["agent_created"] and d["status"] == "open" and d["verdict"] is None)
 

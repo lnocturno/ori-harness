@@ -16,11 +16,13 @@ def count_file_round(plan, slot):
         plan["file_round_counted"] = True
 
 
-def exhausted(review, slot):
-    if slot in review["results"]:
-        return False
-    if role_of(slot) == "threads":
-        return review.get("interruptions", {}).get(slot, 0) >= THREAD_ATTEMPT_LIMIT
+def exhausted_threads(review):
+    """Only failures of the same discussion snapshot spend its retry budget."""
+    return {tid for tid, count in review.get("thread_failures", {}).items()
+            if count >= THREAD_ATTEMPT_LIMIT}
+
+
+def file_limit_reached(review):
     return review.get("file_rounds", 0) >= FILE_ROUND_LIMIT
 
 
@@ -146,8 +148,12 @@ def waived(plan):
     review = plan.get("passes", {})
     # The first result in round six must not waive its still-running peers.
     active = set(plan.get("issued", ())) - set(plan.get("stopped", ()))
-    return {slot for slot in review.get("required", ())
-            if slot not in active and exhausted(review, slot)}
+    missing = set(review.get("required", ())) - active - review.get("results", {}).keys()
+    threads = {slot for slot in missing if role_of(slot) == "threads"}
+    skipped = missing - threads if file_limit_reached(review) else set()
+    if not set(review.get("thread_ids", ())) - exhausted_threads(review):
+        skipped.update(threads)
+    return skipped
 
 
 def next_step(plan):

@@ -277,7 +277,8 @@ class ReviewNoteTest(unittest.TestCase):
 
     def test_thread_attempts_and_missing_reports_in_english(self):
         passes = dict(paths=["a.c", "b.c"], required=["threads", "code"], thread_ids=["a", "b"],
-                      results={}, file_rounds=1, interruptions={"threads": 2, "code": 1})
+                      results={}, file_rounds=1, interruptions={"threads": 2, "code": 1},
+                      thread_failures={"a": 2, "b": 2})
         messages = Messages("en")
 
         def render(pending):
@@ -291,6 +292,7 @@ class ReviewNoteTest(unittest.TestCase):
         self.assertIn("| Next | 🔄 Automatic retry · Threads, Code |", progress)
         passes["file_rounds"] = 6
         passes["interruptions"].update(threads=3, code=6)
+        passes["thread_failures"].update(a=3, b=3)
         final = render([])
         self.assertIn("| Follow-up review | 🟠 Partially completed |", final)
         self.assertIn("| Threads | ❌ Fixes not verified (3/3) |", final)
