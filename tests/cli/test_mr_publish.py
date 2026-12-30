@@ -160,7 +160,7 @@ class FixPublicationTest(PublicationFixture):
             self.db.execute("INSERT INTO claims VALUES (?, 1, 'busy', 9999999999, ?)",
                             (self.api.scope, json.dumps(plan)))
 
-    def scheduled(self):
+    def scheduled(self, *, prepared=False):
         self.prepare_fix()
         thread = "00000000-0000-0000-0000-000000000003"
         self.enterContext(patch.dict(os.environ, CODEX_THREAD_ID=thread))
@@ -168,6 +168,8 @@ class FixPublicationTest(PublicationFixture):
                                 return_value=(SimpleNamespace(name="app"), self.api)))
         db = self.enterContext(store.ledger())
         snapshot = self.author.inspect(1)
+        if prepared:
+            git(self.repo, "update-ref", snapshot["prepared_ref"], self.plan["head"], "")
         member = dict(iid=1, actionable=True, parent=None, version=snapshot["version"],
                       target_tip=snapshot["target_tip"], failed_ci={},
                       rebase=dict(state="direct"))
@@ -179,6 +181,333 @@ class FixPublicationTest(PublicationFixture):
         author.pin_stack(self.author, [member], {1: self.api.discussion_snapshot(1)})
         author.capture(db, 1, [member])
         return db, member
+
+    def test_revocation_blocks_a_scheduled_push_even_without_an_explicit_snapshot(self):
+        db, _ = self.scheduled()
+        self.entry = registry.LocalProject(self.repo, autofix=True)
+        with self.assertRaisesRegex(CheckError, "autofix disabled"):
+            self.publish(self.plan)
+        self.assertEqual(git(self.repo, "rev-parse", "topic").stdout.strip(), self.old)
+        self.assertEqual(git(self.repo, "rev-parse", "candidate").stdout.strip(), self.plan["head"])
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+        self.assertIsNone(author.outcomes(db, 1)[0]["result"])
+
+    def test_revoked_author_can_only_record_interruption(self):
+        db, member = self.scheduled()
+        self.entry = registry.LocalProject(self.repo, autofix=True)
+        args = SimpleNamespace(iid=1, repo=self.repo, project=None, reason="revoked")
+        for result, head in (("prepared", self.plan["head"]), ("no_changes", None)):
+            args.result, args.head = result, head
+            with self.assertRaisesRegex(CheckError, "autofix disabled"):
+                author.result(db, args)
+            self.assertEqual(git(self.repo, "rev-parse", "--verify", "--quiet",
+                                 member["prepared_ref"], check=False).returncode, 1)
+            self.assertIsNone(author.outcomes(db, 1)[0]["result"])
+        args.result = "interrupted"
+        author.result(db, args)
+        self.assertEqual(author.outcomes(db, 1)[0]["result"], "interrupted")
+
+    def test_project_pause_blocks_a_manual_stack_snapshot(self):
+        self.prepare_fix()
+        self.entry = registry.LocalProject(self.repo, autofix_requests=self.entry.autofix_requests)
+        with self.assertRaisesRegex(CheckError, "autofix disabled"):
+            self.submit()
+        self.assertEqual(git(self.repo, "rev-parse", "topic").stdout.strip(), self.old)
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+
+    def locked_git(self, repo, *args, **kwargs):
+        if args[0] in ("update-ref", "push"):
+            with mr_journal.request_lock(self.api.scope, 1, skip_locked=True) as acquired:
+                self.assertFalse(acquired)
+        return git(repo, *args, **kwargs)
+
+    def test_autofix_never_creates_a_missing_local_source(self):
+        git(self.repo, "branch", "-D", "topic")
+        self.prepare_fix()
+        self.assertEqual(self.plan["local_tip"], "")
+        with self.assertRaisesRegex(CheckError, "guarded submission"):
+            self.publish(self.plan)
+        enabled = self.entry
+        self.entry = registry.LocalProject(self.repo, autofix=True)
+        with self.assertRaisesRegex(CheckError, "autofix disabled"):
+            self.submit()
+        self.assertFalse(git(self.repo, "branch", "--list", "topic").stdout)
+        self.entry = enabled
+        with patch("ori.mr.publish.git", side_effect=self.locked_git):
+            result = self.publish_update()
+        self.assertIn("topic", result["source_warning"])
+        self.assertFalse(git(self.repo, "branch", "--list", "topic").stdout)
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.plan["head"])
+        self.assertEqual(self.report.call_args.args[3], "candidate")
+
+    def test_autofix_preserves_a_checked_out_or_concurrently_changed_source(self):
+        self.prepare_fix()
+        git(self.repo, "switch", "topic")
+        with self.assertRaisesRegex(CheckError, "checked out"):
+            self.submit()
+        git(self.repo, "switch", "candidate")
+
+        def race(repo, *args, **kwargs):
+            if args[0] == "update-ref":
+                git(repo, "update-ref", "refs/heads/topic", self.plan["base"], self.old)
+            return self.locked_git(repo, *args, **kwargs)
+
+        with patch("ori.mr.publish.git", side_effect=race), self.assertRaises(CheckBlocked):
+            self.submit()
+        self.assertEqual(git(self.repo, "rev-parse", "topic").stdout.strip(), self.plan["base"])
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+
+    def test_rejected_push_leaves_the_source_ready_for_a_new_autofix_pass(self):
+        self.prepare_fix()
+        hook = self.origin / "hooks/pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        git(self.origin, "config", "core.hooksPath", str(hook.parent))
+        hook.write_text("#!/bin/sh\necho 'reject first push' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        attempt = self.repo.parent / "plan.attempt"
+        with self.assertRaisesRegex(CheckBlocked, "reject first push"):
+            publish(self.api, self.plan, folder=self.repo, attempt=attempt, fix_snapshot=self.pin)
+        with self.assertRaisesRegex(CheckBlocked, "remote source"):
+            verify(self.api, self.plan, attempt)
+        for repo in (self.repo, self.origin):
+            self.assertEqual(git(repo, "rev-parse", "topic").stdout.strip(), self.old)
+        head = self.plan["head"]
+        hook.unlink()
+        self.plan = self.candidate()
+        self.assertEqual(self.plan["head"], head)
+        self.publish_update()
+        self.assertEqual(git(self.repo, "rev-parse", "topic").stdout.strip(), self.old)
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), head)
+
+    def test_local_edit_during_push_survives_confirmed_autofix(self):
+        self.prepare_fix()
+
+        def race(repo, *args, **kwargs):
+            if args[0] == "push":
+                git(repo, "update-ref", "refs/heads/topic", self.plan["base"], self.old)
+            return self.locked_git(repo, *args, **kwargs)
+
+        with patch("ori.mr.publish.git", side_effect=race):
+            result = self.publish_update()
+        self.assertIn("topic", result["source_warning"])
+        self.assertEqual(git(self.repo, "rev-parse", "topic").stdout.strip(), self.plan["base"])
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.plan["head"])
+
+    def checkout_race(self, command):
+        self.prepare_fix()
+        other = self.repo.parent / "other"
+        git(self.repo, "worktree", "add", "--detach", str(other), self.old)
+
+        def race(repo, *args, **kwargs):
+            if args[0] == command:
+                git(other, "switch", "topic")
+            return self.locked_git(repo, *args, **kwargs)
+
+        with patch("ori.mr.publish.git", side_effect=race):
+            result = self.publish_update()
+        self.assertIn("topic", result["source_warning"])
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.plan["head"])
+        self.assertEqual(git(other, "symbolic-ref", "HEAD").stdout.strip(), "refs/heads/topic")
+        self.assertEqual(git(other, "rev-parse", "HEAD").stdout.strip(), self.old)
+        self.assertFalse(git(other, "status", "--porcelain").stdout)
+
+    def test_checkout_after_the_last_worktree_scan_keeps_a_consistent_index(self):
+        self.checkout_race("update-ref")
+
+    def test_checkout_during_push_keeps_the_original_head(self):
+        self.checkout_race("push")
+
+    def test_pause_during_final_remote_check_blocks_the_push(self):
+        self.prepare_fix()
+
+        def pause(repo, *args, **kwargs):
+            if args[0] == "ls-remote":
+                with mr_journal.request_lock(self.api.scope, 1, skip_locked=True) as acquired:
+                    if not acquired:
+                        self.entry = registry.LocalProject(
+                            self.repo, autofix_requests=self.entry.autofix_requests)
+            self.assertNotEqual(args[0], "push")
+            return git(repo, *args, **kwargs)
+
+        with (patch("ori.mr.publish.git", side_effect=pause),
+              self.assertRaisesRegex(CheckError, "autofix disabled")):
+            self.submit()
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.old)
+
+    def test_pause_during_push_keeps_the_receipt_and_local_source(self):
+        db, _ = self.scheduled()
+
+        def pause(repo, *args, **kwargs):
+            if args[0] == "push":
+                self.entry = registry.LocalProject(
+                    self.repo, autofix_requests=self.entry.autofix_requests)
+            return self.locked_git(repo, *args, **kwargs)
+
+        with patch("ori.mr.publish.git", side_effect=pause):
+            result = self.publish_update()
+        self.assertIn("topic", result["source_warning"])
+        self.assertEqual(git(self.repo, "rev-parse", "topic").stdout.strip(), self.old)
+        saved, = author.outcomes(db, 1)
+        self.assertEqual((saved["result"], saved["sha"]), ("published", self.plan["head"]))
+
+    def test_lost_push_response_allows_readback_and_a_fresh_repair(self):
+        self.prepare_fix()
+        attempt = self.repo.parent / "plan.attempt"
+        options = dict(folder=self.repo, attempt=attempt, fix_snapshot=self.pin)
+
+        def lose_response(repo, *args, **kwargs):
+            if args[0] == "push":
+                self.assertTrue(attempt.exists())
+                self.locked_git(repo, *args, **kwargs)
+                raise CheckBlocked("connection lost")
+            return git(repo, *args, **kwargs)
+
+        with patch("ori.mr.publish.git", side_effect=lose_response):
+            with self.assertRaisesRegex(CheckBlocked, "connection lost"):
+                publish(self.api, self.plan, **options)
+            with self.assertRaisesRegex(CheckBlocked, "already attempted"):
+                publish(self.api, self.plan, **options)
+            enabled = self.entry
+            self.entry = registry.LocalProject(self.repo, autofix=True)
+            with (patch.object(self.api, "publication", side_effect=self.published),
+                  patch.object(self.api, "post") as write):
+                result = verify(self.api, self.plan, attempt)
+            write.assert_not_called()
+        pushed = self.plan["head"]
+        self.assertEqual(result["head"], pushed)
+        self.assertIn("topic", result["source_warning"])
+        self.assertEqual(git(self.repo, "rev-parse", "topic").stdout.strip(), self.old)
+
+        self.entry = enabled
+        self.api.diff_refs.return_value[0]["head"] = pushed
+        self.pin = self.author.inspect(1)["fix_snapshot"]
+        self.commit("repair next failure")
+        self.plan = self.candidate()
+        self.assertEqual((self.plan["local_tip"], self.plan["source_tip"]), (self.old, pushed))
+        self.publish_update()
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.plan["head"])
+        self.assertEqual(git(self.repo, "rev-parse", "topic").stdout.strip(), self.old)
+
+    def revoke_during_readback(self, iid, target_tip):
+        with mr_journal.request_lock(self.api.scope, iid, skip_locked=True) as acquired:
+            self.assertTrue(acquired)
+            self.entry = registry.LocalProject(self.repo, autofix=True)
+        return self.published(iid, target_tip)
+
+    def check_revocation_after_push(self):
+        self.row["squash_on_merge"] = True
+        with (patch.object(self.api, "publication", side_effect=self.revoke_during_readback),
+              patch.object(self.api, "post", wraps=self.api.post) as post,
+              self.assertRaisesRegex(CheckError, "autofix disabled")):
+            self.submit()
+        post.assert_not_called()
+        self.assertTrue(self.row["squash_on_merge"])
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.plan["head"])
+
+    def test_revocation_after_manual_push_preserves_squash(self):
+        self.prepare_fix()
+        self.check_revocation_after_push()
+
+    def test_return_to_draft_during_autofix_readback_preserves_squash(self):
+        self.prepare_fix()
+        self.row["squash_on_merge"] = True
+
+        def draft(iid, target_tip):
+            self.row["draft"] = True
+            return self.published(iid, target_tip)
+
+        with (patch.object(self.api, "publication", side_effect=draft),
+              patch.object(self.api, "post", wraps=self.api.post) as post,
+              self.assertRaisesRegex(CheckError, "returned to draft")):
+            self.submit()
+        post.assert_not_called()
+        self.assertTrue(self.row["squash_on_merge"])
+        self.assertEqual(git(self.origin, "rev-parse", "topic").stdout.strip(), self.plan["head"])
+
+    def test_revocation_after_scheduled_push_preserves_squash(self):
+        db, _ = self.scheduled()
+        self.pin = None
+        self.check_revocation_after_push()
+        self.assertIsNone(author.outcomes(db, 1)[0]["result"])
+
+    def test_revocation_during_readback_keeps_receipt_and_prepared_ref(self):
+        db, member = self.scheduled(prepared=True)
+        with patch.object(self.api, "publication", side_effect=self.revoke_during_readback):
+            result = self.publish(self.plan)
+        self.assertEqual(result["status"], "PASS")
+        self.assertIn("autofix disabled", result["ref_warning"])
+        saved, = author.outcomes(db, 1)
+        self.assertEqual((saved["result"], saved["sha"]), ("published", self.plan["head"]))
+        self.assertEqual(git(self.repo, "rev-parse", member["prepared_ref"]).stdout.strip(),
+                         self.plan["head"])
+
+    def manual_ref(self, previous, *action):
+        args = ori_cli.parse_args(["mr", "fix", "prepared", "1", "--fix-snapshot", self.pin,
+                                   "--target-tip", self.plan["target_tip"], "--previous", previous,
+                                   *action, "--json"])
+        with (patch("ori.mr.forge.bind.open_forge",
+                    return_value=(SimpleNamespace(name="app"), self.api)),
+              patch.object(author, "git", side_effect=self.locked_git)):
+            return ori_cli.execute(args)
+
+    def test_manual_candidate_respects_revocation_before_save_and_after_push(self):
+        self.prepare_fix()
+        head = self.plan["head"]
+        ref = self.author.inspect(1)["prepared_ref"]
+        enabled = self.entry
+        self.entry = registry.LocalProject(self.repo, autofix=True)
+        self.assertIn("autofix disabled", self.manual_ref("", "--head", head)["errors"][0])
+        self.assertEqual(git(self.repo, "rev-parse", "--verify", "--quiet",
+                             ref, check=False).returncode, 1)
+        self.entry = enabled
+        self.assertEqual(self.manual_ref("", "--head", head)["prepared_ref"], ref)
+        with patch.object(self.api, "publication", side_effect=self.revoke_during_readback):
+            self.assertEqual(self.submit()["status"], "PASS")
+        result = self.manual_ref(head, "--published", head)
+        self.assertIn("autofix disabled", result["errors"][0])
+        self.assertEqual(git(self.repo, "rev-parse", ref).stdout.strip(), head)
+
+    def test_manual_candidate_never_replaces_or_removes_a_concurrent_update(self):
+        self.prepare_fix()
+        head = self.plan["head"]
+        ref = self.author.inspect(1)["prepared_ref"]
+        git(self.repo, "update-ref", ref, self.old, "")
+        self.assertEqual(self.manual_ref("", "--head", head)["status"], "BLOCKED")
+        self.assertEqual(git(self.repo, "rev-parse", ref).stdout.strip(), self.old)
+        self.assertEqual(self.manual_ref(self.old, "--head", head)["status"], "PASS")
+        self.publish_update()
+        self.assertEqual(self.manual_ref(self.old, "--published", head)["status"], "FAIL")
+        self.assertEqual(git(self.repo, "rev-parse", ref).stdout.strip(), head)
+        self.assertEqual(self.manual_ref(head, "--published", head)["status"], "PASS")
+        self.assertEqual(git(self.repo, "rev-parse", "--verify", "--quiet",
+                             ref, check=False).returncode, 1)
+
+    def test_verify_holds_request_lock_when_removing_a_consumed_ref(self):
+        _, member = self.scheduled(prepared=True)
+        attempt = self.repo.parent / "plan.attempt"
+        with (patch.object(self.api, "publication", side_effect=TimeoutError),
+              self.assertRaises(TimeoutError)):
+            publish(self.api, self.plan, folder=self.repo, attempt=attempt)
+
+        with (patch.object(self.api, "publication", side_effect=self.published),
+              patch.object(author, "git", side_effect=self.locked_git)):
+            result = verify(self.api, self.plan, attempt)
+        self.assertEqual(result["member_result"], "published")
+        self.assertEqual(git(self.repo, "rev-parse", "--verify", "--quiet",
+                             member["prepared_ref"], check=False).returncode, 1)
+
+    def test_autofix_holds_request_lock_during_squash_update(self):
+        self.prepare_fix()
+        self.row["squash_on_merge"] = True
+
+        def disable(iid):
+            with mr_journal.request_lock(self.api.scope, iid, skip_locked=True) as acquired:
+                self.assertFalse(acquired)
+            Project.disable_squash(self.api, iid)
+
+        with patch.object(self.api, "disable_squash", side_effect=disable):
+            self.publish_update()
+        self.assertFalse(self.row["squash_on_merge"])
 
     def test_scheduled_publication_cannot_move_to_another_local_project(self):
         self.scheduled()
@@ -327,6 +656,7 @@ class FixPublicationTest(PublicationFixture):
                          "1")
 
     def test_restacks_use_the_original_source_even_with_a_stale_advertised_diff(self):
+        git(self.repo, "config", "rebase.updateRefs", "true")
         self.prepare_fix()
         self.start_review()
         self.advance_target()
@@ -336,17 +666,18 @@ class FixPublicationTest(PublicationFixture):
 
     def publish_rebase(self):
         git(self.repo, "rebase", "--no-update-refs", "develop")
+        self.assertEqual(git(self.repo, "rev-parse", "topic").stdout.strip(), self.old)
         self.plan = self.candidate()
         self.assertNotEqual(self.plan["base"], self.row["diff_refs"]["base_sha"])
         self.publish_update(rewrite_from=self.old)
 
-    def publish_update(self, **kwargs):
-        def published(iid, target_tip):
-            head = git(self.origin, "rev-parse", "topic").stdout.strip()
-            self.row.update(sha=head, diff_refs=dict(head_sha=head, base_sha=target_tip))
-            return Project.publication(self.api, iid, target_tip)
+    def published(self, iid, target_tip):
+        head = git(self.origin, "rev-parse", "topic").stdout.strip()
+        self.row.update(sha=head, diff_refs=dict(head_sha=head, base_sha=target_tip))
+        return Project.publication(self.api, iid, target_tip)
 
-        with patch.object(self.api, "publication", side_effect=published):
+    def publish_update(self, **kwargs):
+        with patch.object(self.api, "publication", side_effect=self.published):
             result = self.submit(**kwargs)
         self.assertEqual(result["action"], "reused")
         self.assertEqual(result["head"], self.plan["head"])

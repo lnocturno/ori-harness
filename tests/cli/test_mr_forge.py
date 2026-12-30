@@ -196,7 +196,11 @@ required_submodules = []
     def test_prepare_uses_project_base_unless_overridden(self):
         bind_fixture(self.root, "app")
         project = replace(fixture("app"), base_branch="trunk")
-        for flags, target in (([], "trunk"), (["--target", "release"], "release")):
+        for flags, target, source, topic in (
+            ([], "trunk", None, None),
+            (["--target", "release"], "release", None, None),
+            (["--source", "feature", "--autofix-topic", "fix"], "trunk", "feature", "fix"),
+        ):
             argv = ["mr", "publish", "prepare",
                     "--repo", str(self.checkout), "--json", *flags]
             with (patch.object(sys, "stdout", io.StringIO()) as out,
@@ -205,8 +209,8 @@ required_submodules = []
                                return_value={"target": target}) as prepare):
                 self.assertEqual(ori_cli.main(argv), 0, out.getvalue())
             self.adapter.assert_called_with(self.root, inventory=False)
-            prepare.assert_called_once_with(self.adapter.return_value, "app", None, target,
-                                            None, topic=None)
+            prepare.assert_called_once_with(self.adapter.return_value, "app", source, target,
+                                            None, topic=topic)
             plan = json.loads(out.getvalue())
             self.assertEqual(plan["target"], target)
             self.assertEqual(Path(plan["guide"]), Path(__file__).resolve().parents[2]
