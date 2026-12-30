@@ -15,6 +15,7 @@ from ori.mr.review.messages import signature
 from ori.mr.review.session import Review
 from ori.mr.snapshot import attach_ci
 from ori.mr.threads import completion_marker
+from ori.project.registry import LocalProject
 from tests.cli.test_mr_github import MESSAGES, VIEWER, Fixture
 from tests.cli.test_mr_monitor import FakeGitLab, note, register_thread, version
 from tests.fixture_projects import fixture
@@ -28,9 +29,11 @@ class StackTest(unittest.TestCase):
         self.db = self.enterContext(mr_journal.writer("app"))
         self.lab = FakeGitLab()
         self.projects = {"app": self.lab}
+        self.marked = {"app": set(), "driver": set()}
         self.errors = {}
 
     def record(self, api, iid, tid=None, root=None, *, project="app"):
+        self.marked[project].add((api.scope, iid))
         db = self.enterContext(mr_journal.writer(project))
         review = Review(api, db, MESSAGES)
         if tid:
@@ -61,11 +64,15 @@ class StackTest(unittest.TestCase):
         def collect(entries, *, refresh, required):
             self.assertTrue(refresh)
             self.assertEqual(required, bool(args))
-            for name, api in entries.items():
+            for name in entries:
+                api = self.projects[name]
                 result = self.home, fixture(name), fetch(api, everyone=True)
                 yield name, result, self.errors.get(name)
 
-        with (patch("ori.mr.inventory.registered", return_value=self.projects),
+        entries = {name: LocalProject(self.home, autofix=True,
+                                      autofix_requests=frozenset(self.marked[name]))
+                   for name in self.projects}
+        with (patch("ori.mr.inventory.registered", return_value=entries),
               patch("ori.mr.inventory.collect", collect)):
             return ori_cli.execute(ori_cli.parse_args(["mr", "fix", "stacks", "--json", *args]))
 

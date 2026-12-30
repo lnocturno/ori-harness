@@ -41,7 +41,7 @@ class DispatcherTest(unittest.TestCase):
                                      CODEX_SQLITE_HOME=str(self.home)))
         self.db = self.enterContext(store.ledger())
         self.lab = FakeGitLab()
-        self.entry = LocalProject(self.home, review="all", autofix=True)
+        self.entry = self.author_entry(review="all")
         self.project = fixture("app")
         self.enterContext(patch("ori.project.registry.load",
                                 side_effect=lambda: Registry({"app": self.entry})))
@@ -59,6 +59,10 @@ class DispatcherTest(unittest.TestCase):
                                   rollout_path, agent_path);
             CREATE TABLE thread_spawn_edges (parent_thread_id, child_thread_id);
         """)
+
+    def author_entry(self, *iids, review="off"):
+        marked = frozenset((self.lab.scope, i) for i in iids or (1, 2, 3, 4, 5, 17))
+        return LocalProject(self.home, review=review, autofix=True, autofix_requests=marked)
 
     def candidates(self):
         data = inventory.fetch(self.lab, everyone=True)
@@ -138,7 +142,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(len(row["history"]), 2)
 
     def test_personal_status_tracks_published_parent_and_waiting_child_separately(self):
-        self.entry = LocalProject(self.home, autofix=True)
+        self.entry = self.author_entry()
         parent = self.lab.add(1, author=dict(id=1), target_tip="new")
         child = self.lab.add(2, author=dict(id=1), target_tip="b",
                              version=dict(version(21, base="b", head="c", target="topic"),
@@ -322,13 +326,13 @@ class DispatcherTest(unittest.TestCase):
             self.assertIsNone(row["review"]["since"])
 
     def test_author_reservation_starts_a_review_wait_in_the_same_round(self):
-        self.entry = LocalProject(self.home, autofix=True)
+        self.entry = self.author_entry()
         self.lab.add(1, author=dict(id=1), target_tip="a",
                      discussions=[dict(id="open", status="open", notes=[note(41, 1)])])
         register_thread(self.review, 1, "open", 41)
         with patch.object(queue, "limits", return_value=dict(total=0)):
             tick.schedule(self.db, self.candidates(), self.codex)
-        self.entry = LocalProject(self.home, review="all", autofix=True)
+        self.entry = self.author_entry(review="all")
         result = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual([j["kind"] for j in result["launch"]], ["autofix"])
         since = self.db.execute("SELECT created FROM rounds WHERE id=?",
@@ -523,7 +527,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual([j["kind"] for j in batch["pending"]], ["autofix"])
 
     def test_new_feedback_on_the_same_revision_reopens_author_work_before_poll(self):
-        self.entry = LocalProject(self.home, autofix=True)
+        self.entry = self.author_entry()
         item = self.lab.add(1, author=dict(id=1), target_tip="a")
         register_thread(self.review, 1, "first", 41)
         item["discussions"].append(dict(id="first", status="open", notes=[note(41, 1)]))
@@ -585,7 +589,7 @@ class DispatcherTest(unittest.TestCase):
             jobs.start(self.db, ident)
 
     def autofix(self):
-        self.entry = LocalProject(self.home, autofix=True)
+        self.entry = self.author_entry()
         parent = self.lab.add(1, author=dict(id=1), target_tip="new")
         self.lab.add(2, author=dict(id=1), target_tip="b",
                      version=dict(version(21, base="b", head="c", target="topic"),
@@ -918,7 +922,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(queue.task_state(self.db, lib), "PENDING")
 
     def test_two_projects_cannot_reserve_overlapping_author_stacks(self):
-        self.entry = LocalProject(self.home, autofix=True)
+        self.entry = self.author_entry()
         self.lab.add(1, author=dict(id=1), target_tip="behind")
         projects, errors = self.candidates()
         projects.append(("lib", self.entry, self.project, self.candidates()[0][0][-1]))
@@ -942,7 +946,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertFalse(plan.select([(2, review)], set(), [fix], limits))
 
     def test_manual_review_still_holds_off_autofix_after_inventory_failure(self):
-        self.entry = LocalProject(self.home, autofix=True)
+        self.entry = self.author_entry()
         self.lab.add(1, author=dict(id=1), target_tip="behind")
         with state.writer("lib") as db:
             reviewer = Review(self.lab, db, MESSAGES)
@@ -957,7 +961,7 @@ class DispatcherTest(unittest.TestCase):
         self.entry = LocalProject(self.home, review="all")
         self.lab.add(1, author=dict(id=1), target_tip="behind")
         projects, errors = self.candidates()
-        projects.append(("lib", LocalProject(self.home, autofix=True),
+        projects.append(("lib", self.author_entry(),
                          self.project, self.candidates()[0][0][-1]))
         with patch.object(plan, "select", return_value=[]):
             tick.schedule(self.db, (projects, errors), self.codex)
@@ -970,7 +974,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertIsNone(row["review"]["waiting_for"])
 
     def test_autofix_status_uses_the_wait_for_another_projects_review(self):
-        self.entry = LocalProject(self.home, autofix=True)
+        self.entry = self.author_entry()
         self.lab.add(1, author=dict(id=1), target_tip="behind")
         with state.writer("lib") as db:
             with db:
@@ -1251,7 +1255,7 @@ class DispatcherTest(unittest.TestCase):
 
     def test_completed_author_input_is_quiet_until_the_stack_changes(self):
         # Only schedule author work here. A released review is independently eligible.
-        self.entry = LocalProject(self.home, autofix=True)
+        self.entry = self.author_entry()
         self.lab.add(1, author=dict(id=1), target_tip="new")
         token = self.review.start(1)["token"]
         self.review.release(1, token)

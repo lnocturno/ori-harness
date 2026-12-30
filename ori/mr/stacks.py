@@ -82,8 +82,10 @@ def findings(item):
             if d["agent_created"] and d["status"] == "open" and not d["mixed"]]
 
 
-def assignments(data, *, handled=None):
+def assignments(data, selected, *, handled=None):
     """Keep related requests together even when only some can publish."""
+    if not selected:
+        return
     user = data["user_id"]
     rows = []
     for item in data["requests"]:
@@ -97,10 +99,13 @@ def assignments(data, *, handled=None):
             raise ValueError(f"{item['reference']} {reason}")
         if version["source_repository"] != version["target_repository"]:
             continue
-        covered = (handled or {}).get(item["iid"], ())
-        threads = [d["id"] for d in findings(item) if d["id"] not in covered]
-        rows.append(dict(iid=item["iid"], web_url=item["web_url"], version=version,
-                         target_tip=target, failed_ci=failed_ci(item),
+        iid = item["iid"]
+        covered = (handled or {}).get(iid, ())
+        threads = []
+        if iid in selected:
+            threads = [d["id"] for d in findings(item) if d["id"] not in covered]
+        rows.append(dict(iid=iid, web_url=item["web_url"], version=version,
+                         target_tip=target, failed_ci=failed_ci(item) if iid in selected else {},
                          threads=threads, reason=item["reason"],
                          review_active=item["claim_expires_at"] is not None))
 
@@ -114,8 +119,9 @@ def assignments(data, *, handled=None):
             row["reason"] = "target_moved"
         # A parent update can require restacking every descendant. Keep
         # unaffected ancestors and sibling branches as dependencies only.
-        row["actionable"] = bool(row["rebase"]["state"] == "direct" or row["failed_ci"]
-                                 or row["threads"] or parent and parent["actionable"])
+        row["actionable"] = row["iid"] in selected and bool(
+            row["rebase"]["state"] == "direct" or row["failed_ci"]
+            or row["threads"] or parent and parent["actionable"])
         parents[row["iid"]] = row
         groups[-1].append(row)
     for group in groups:
@@ -126,7 +132,8 @@ def assignments(data, *, handled=None):
 def discover(args):
     """Refresh once, then read the journal without taking a reviewer claim."""
     dispatch = codex.agent_options(profiles.load()["autofix"])
-    entries = inventory.registered(args.project)
+    entries = {name: entry for name, entry in inventory.registered(args.project).items()
+               if entry.autofix and entry.autofix_requests}
     stacks, waiting, errors = [], [], []
     results = inventory.collect(entries, refresh=True, required=bool(args.project))
     for name, result, error in results:
@@ -138,7 +145,7 @@ def discover(args):
             with mr_journal.reader(name) as db:
                 state = mr_journal.ReviewJournal(db, data["scope"])
                 assess_requests(state, data)
-                groups = list(assignments(data))
+                groups = list(assignments(data, entries[name].selected(data["scope"])))
                 for group in groups:
                     for row in group:
                         if not row["review_active"]:

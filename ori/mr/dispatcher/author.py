@@ -16,7 +16,7 @@ from . import plan
 from .store import ledger, path, task
 
 
-def start(db, ident, job, project, api):
+def start(db, ident, job, project, api, selected):
     """Revalidate only the reserved tree, including dependency-only members."""
     from ori.mr.fix import Author
 
@@ -33,7 +33,7 @@ def start(db, ident, job, project, api):
     with state.reader(project.name) as source:
         worker = Author(api, source)
         assess_requests(worker.state, data)
-        for candidate, group in plan.autofixes(job.project, project, data, db):
+        for candidate, group in plan.autofixes(job.project, project, data, db, selected):
             if candidate.key == job.key and candidate.members == tuple(job.members):
                 pin_stack(worker, group, items)
                 break
