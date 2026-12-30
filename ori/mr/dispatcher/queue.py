@@ -115,21 +115,24 @@ def reserve(db, task, turn):
 
 def dependencies(pending, owners, busy):
     """Include reservations made this turn, even for work that was eligible at selection."""
-    reviewing = {(scope, iid) for _, scope, iid in busy}
-    fixing = set()
-    for job in owners:
-        (reviewing if job.kind == "review" else fixing).update(job.remote_targets())
+    reserved = plan.Reservations(busy, owners)
+    running = {(job.project, job.key) for job in owners}
     for work in pending:
         job = work.job
+        if (job.project, job.key) in running:
+            continue
         if job.kind == "review":
-            if work.deferred or (job.scope, job.iid) in fixing:
+            if work.deferred or (job.scope, job.iid) in reserved.fixing:
                 yield job.project, job.key, job.iid, "autofix"
             elif job.retry_reason:
                 yield job.project, job.key, job.iid, "discussion"
         else:
+            blocked = reserved.blocked_tree(job)
             for iid, *_ in job.targets:
-                if work.deferred or (job.scope, iid) in reviewing:
+                if work.deferred or (job.scope, iid) in reserved.reviewing:
                     yield job.project, job.key, iid, "review"
+                elif blocked:
+                    yield job.project, job.key, iid, "stack"
 
 
 def record_waits(db, pending, owners, busy, turn, partial):

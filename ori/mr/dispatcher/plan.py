@@ -214,36 +214,44 @@ def evaluate(projects, scan_errors, *, ledger=None):
     return reviews, fixes, busy, errors
 
 
+class Reservations:
+    """Share the same remote conflicts between selection and wait reporting."""
+
+    def __init__(self, busy, active):
+        self.occupied = set(busy)
+        self.reviewing = {(scope, iid) for _, scope, iid in busy}
+        self.fixing = set()
+        self.trees = set()
+        for task in active:
+            self.reserve(task)
+
+    def reserve(self, task):
+        self.occupied.update(task.identities())
+        if task.kind == "review":
+            self.reviewing.update(task.remote_targets())
+        else:
+            self.fixing.update(task.remote_targets())
+            self.trees.update(task.remote_members())
+
+    def blocked_tree(self, task):
+        return not task.remote_members().isdisjoint(self.trees)
+
+    def blocked(self, task):
+        if task.kind == "autofix":
+            return self.blocked_tree(task) or not task.remote_targets().isdisjoint(self.reviewing)
+        return ((task.scope, task.iid) in self.fixing
+                or not task.identities().isdisjoint(self.occupied))
+
+
 def select(ordered, busy, active, limits):
     """Reserve a whole tree for one author. Let already running reviews drain."""
-    occupied = set(busy)
-    reviewing = {(scope, iid) for _, scope, iid in busy}
-    fixing = set()
-    trees = set()
-
-    def reserve(task):
-        occupied.update(task.identities())
-        if task.kind == "review":
-            reviewing.update(task.remote_targets())
-        else:
-            fixing.update(task.remote_targets())
-            trees.update(task.remote_members())
-
-    for task in active:
-        reserve(task)
+    reserved = Reservations(busy, active)
     selected = []
     for ident, task in ordered:
-        remote = task.remote_targets()
-        if not remote.isdisjoint(fixing):
-            continue
-        if task.kind == "autofix":
-            # A writer changes the branch in every project sharing this remote.
-            if not remote.isdisjoint(reviewing) or not task.remote_members().isdisjoint(trees):
-                continue
-        elif not task.identities().isdisjoint(occupied):
+        if reserved.blocked(task):
             continue
         if len(active) + len(selected) >= limits["total"]:
             break
         selected.append(ident)
-        reserve(task)
+        reserved.reserve(task)
     return selected
