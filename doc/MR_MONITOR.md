@@ -313,16 +313,20 @@ visible requests.
   positive counts are yellow and a dash indicates unavailable data.
   **Threads** reports the discussion check. A successful check can leave
   findings open.
+- **Rounds** shows file review rounds used on this revision, for example
+  `2/6`. The number beside Code, Tests or Kernel counts interruptions of
+  that reviewer. Two interruptions can come from the same round. Threads
+  has a separate counter such as `✗2/3`.
 - **Code**, **Tests**, **Kernel** and **Threads** show
   a green ✓ for a complete report, an orange ! for gaps, a blue ↻ for a
   confirmed live reviewer, · for a pending report and — for an unassigned
-  role. Each slot counts its own interruptions. Yellow `✗1/3` leaves two
-  attempts, orange `✗2/3` leaves one and red `✗3/3` exhausts the limit.
-  A resumed reviewer shows `↻2/3` and a successful one shows `✓2`.
+  role. A stopped file reviewer shows `✗2` after two interruptions, `↻2`
+  on resume and `✓2` after a successful retry.
   Narrow tables pack just the symbols in the order shown below the table.
   Request details retain the counters. Below 100 columns the table omits
   author and age. Both JSON views expose `review.state`, `review.step`,
-  `review.waiting_for`, `review.interruptions` and the `running` and `waived` flags on each role.
+  `review.waiting_for`, `review.file_rounds`, `review.interruptions` and
+  the `running` and `waived` flags on each role.
   Only a terminal event from the assigned reviewer can mark that role
   interrupted. An accepted report takes precedence. A check mark records
   completion on this revision regardless of whether the reviewer found problems.
@@ -716,8 +720,8 @@ and coverage.
 After an issued reviewer stops without a usable report, run
 `ori mr review interrupt IID ATTEMPT --token TOKEN`. Never count a pending
 reply or a failed launch. Repeated signals for the same attempt count once.
-The journal keeps `interruptions` by slot for this
-review. A new revision starts a fresh count. Accepted reports remain in
+The journal keeps `interruptions` by slot for diagnostics. A new revision
+starts a fresh count. Accepted reports remain in
 `completed_roles`. A role in `waived_roles` contributes no file coverage
 or verdicts and no longer blocks completion.
 
@@ -726,11 +730,15 @@ or verdicts and no longer blocks completion.
   checks files. Include Threads for outstanding discussions. A reply on
   the same revision can require Threads alone. Publishing a finding does
   not by itself schedule another review.
-- Each reviewer slot gets up to three attempts. If Code and Kernel both
-  stop, each records one interruption. Resume only missing reports. A third
-  interruption ends automatic attempts for that slot even if peers still
-  have work. Leave unverified discussions open. A new reply can require a
-  fresh check of the affected discussion.
+- All file reviewers, including extra reviewers, share six rounds per
+  revision. The first accepted file report or confirmed file interruption
+  counts the round once. If Code and Kernel stop while Tests succeeds,
+  `file_rounds` advances by one. Retry only Code and Kernel. In round six,
+  collect every outstanding report before finishing. Missing reports leave
+  partial coverage.
+- Threads gets three attempts independently of the file rounds. Leave
+  unverified discussions open. A new reply can require a fresh check of
+  the affected discussion. Neither Threads nor triage spends a file round.
 - A lost coordinator leaves recorded evidence in the journal. The next
   coordinator resumes at `next_action`. A `reconcile` result still requires
   current discussions, authorized writes and decisions on all candidates.

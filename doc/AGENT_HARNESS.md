@@ -109,7 +109,7 @@ See the [package overview](../ori/README.md) for the other groups.
 | [ori/mr/state.py](../ori/mr/state.py) | Uses the [project journal schema](../ori/journal/database.py) for checkpoints, plans and receipts. Owns per-request locks. |
 | [Report publication](../ori/mr/review/notes.py) | Places a single current report after discussions and retires verified earlier reports while preserving replies. |
 | [Review reports](../ori/mr/review/report.py) | Determines visibility and separates accepted coverage, current [reviewer evidence](../ori/mr/review/evidence.py), publication receipts and the next action. |
-| [ori/mr/review/plan.py](../ori/mr/review/plan.py) | Selects review actions, per-slot retry limits, dispatchable slots and final outcomes. |
+| [ori/mr/review/plan.py](../ori/mr/review/plan.py) | Selects review actions, shared file rounds and independent Threads retries, dispatchable slots and final outcomes. |
 | [Review planner](../ori/mr/review/planner.py) | Pins each slot to a role, revision, scope and executor and starts [investigation attempts](../ori/investigation/runner.py). |
 | [ori/mr/status.py](../ori/mr/status.py), [ori/mr/table.py](../ori/mr/table.py) | Show review progress and [dispatcher activity](../ori/mr/activity.py). Both status views use the [dispatcher plan](../ori/mr/dispatcher/plan.py) and [queue](../ori/mr/dispatcher/queue.py) to distinguish activity, dependencies and manual actions. |
 | [Review history](../ori/mr/review/history.py) | Records review plans, publication labels and discussion verdicts. |
