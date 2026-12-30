@@ -207,4 +207,10 @@ usage counters alongside findings and decisions.
 
 Keep these [state files](DATA.md#local-files) private and together
 when moving or restoring work. Resume with the matching stage command and
-run ID from the same workstation state.
+run ID from the same workstation state. Replaying audit reports can assign
+observation numbers in a different order. Triage checks each number against
+its original assignment and checkpoint before importing saved decisions.
+If they differ, restore the original journal or start a fresh assessment
+of the recovered observations. A reassessment also checks the previous
+decision. If recovery reused its number for a different decision, triage
+skips that observation and keeps the new verdict.
