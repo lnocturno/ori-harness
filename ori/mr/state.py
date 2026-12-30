@@ -11,8 +11,7 @@ from pathlib import Path
 from ori.common.git import CheckError
 from ori.journal import database
 from ori.mr.model import LINEAGE, digest, older
-from ori.mr.review.passes import completeness, coverage_for
-from ori.mr.review.plan import role_of
+from ori.mr.review.passes import completeness
 from ori.storage import paths
 
 
@@ -55,15 +54,6 @@ def mr_write(operation):
                 fcntl.flock(guard, fcntl.LOCK_EX)
             return operation(self, iid, *args, **kwargs)
     return run
-
-
-def full_review_roles(checkpoint):
-    """Keep the initial file checks separate from the current assignments."""
-    if checkpoint["reviewed_from"] is not None:
-        return checkpoint.get("full_review_roles", [])
-    passes = checkpoint["passes"] or {}
-    return list(dict.fromkeys(role_of(slot) for slot in passes.get("required", ())
-                              if slot in passes["results"] and role_of(slot) != "threads"))
 
 
 class ReviewJournal:
@@ -140,19 +130,7 @@ class ReviewJournal:
         if previous and (kind != "reviewed" or older(item, previous)):
             return False
         data = dict(version=item["version"], reviewed_from=reviewed_from, passes=passes)
-        if reviewed_from is not None and previous:
-            data["full_review_roles"] = full_review_roles(previous)
         if kind == "reviewed":
-            # Keep comparing against the last accepted Series, even after several
-            # revisions that finished on Threads alone.
-            data["series_base"] = (passes or {}).get("series_base")
-            series = coverage_for(passes, role="series")
-            if (series and not series["unreviewed"]
-                    and all(s in passes["results"] for s in passes["required"]
-                            if role_of(s) == "series")):
-                data["series_base"] = item["version"]
-            if passes and "initial_roles" in passes:
-                data["full_review_roles"] = passes["initial_roles"]
             data["reviewed_at"] = time.time()
         if "order" in item:
             data["order"] = item["order"]

@@ -4,50 +4,12 @@ from ori.mr.model import LINEAGE, older
 from ori.mr.review import candidates
 
 FINISHED = ("clean", "findings", "partial")
-FIRST = {"code", "tests", "kernel"}
-FIRST_LIMIT = 3
-FILE_LIMIT = 6
-THREAD_LIMIT = 3
+ATTEMPT_LIMIT = 3
 
 
-def attempt_limit(role, review):
-    role = role_of(role)
-    if role == "threads":
-        return THREAD_LIMIT
-    if role == "series":
-        return FILE_LIMIT - review.get("first_rounds", 0)
-    return FIRST_LIMIT
-
-
-def charge_first(plan, role):
-    """Charge a parallel batch once, on its first report or confirmed interruption."""
-    if role_of(role) in FIRST and not plan.get("first_counted"):
-        review = plan["passes"]
-        review["first_rounds"] = review.get("first_rounds", 0) + 1
-        plan["first_counted"] = True
-
-
-def first_slots(roles):
-    return {s for s in roles if role_of(s) in FIRST}
-
-
-def first_ready(review):
-    results = {role_of(s) for s in review["results"]}
-    production = {"code", "kernel"}.intersection(review["required"])
-    return "tests" in results and (not production or bool(production.intersection(results)))
-
-
-def exhausted(review, role):
-    count = (review.get("first_rounds", 0) if role_of(role) in FIRST
-             else review.get("interruptions", {}).get(role, 0))
-    return role not in review["results"] and count >= attempt_limit(role, review)
-
-
-def batch(roles):
-    """Threads shares either file round and never delays the transition to Series."""
-    if first_slots(roles):
-        return [r for r in roles if role_of(r) != "series"]
-    return list(roles)
+def exhausted(review, slot):
+    return (slot not in review["results"]
+            and review.get("interruptions", {}).get(slot, 0) >= ATTEMPT_LIMIT)
 
 
 def outcome(*, partial, opened):
@@ -72,18 +34,6 @@ def same_line(last, item):
             and all(current[key] == previous[key] for key in LINEAGE))
 
 
-def series_reference(saved, item):
-    """Continue an unfinished initial review across pushes without inventing a checkpoint."""
-    if saved and not saved.get("finished") and saved["action"] != "follow_up":
-        passes = saved.get("passes", {})
-        if (saved["action"] == "full_review" and passes and first_ready(passes)
-                and same_line(saved, item)):
-            return saved["version"]
-        if saved.get("initial_version") and same_line(saved, item):
-            return saved["initial_version"]
-    return None
-
-
 def classify(item, last, claim, *, review_existing, include_own, user_id, now):
     version = item["version"]
     plan = claim[1] if claim else None
@@ -102,8 +52,6 @@ def classify(item, last, claim, *, review_existing, include_own, user_id, now):
         reason = "diff_pending"
     elif same_revision and unfinished:
         reason = "unfinished"
-    elif series_reference(plan, item):
-        reason = "continue_series"
     elif not last:
         reason = "new"
     elif version != last["version"]:
@@ -130,9 +78,7 @@ def classify(item, last, claim, *, review_existing, include_own, user_id, now):
         action = plan["action"]
     elif reason in ("threads_changed", "missing_threads", "completion_pending"):
         action = "follow_up"
-    elif reason == "continue_series" or (
-        reason == "changed" and can_review_incrementally(last, item)
-    ):
+    elif reason == "changed" and can_review_incrementally(last, item):
         action = "incremental_review"
     elif reason in ("new", "changed") or (reason == "baseline" and review_existing):
         action = "full_review"
@@ -171,7 +117,6 @@ def interrupt(plan, role):
     stopped = plan.setdefault("stopped", [])
     if role not in stopped:
         stopped.append(role)
-        charge_first(plan, role)
         counts = review.setdefault("interruptions", {})
         counts[role] = counts.get(role, 0) + 1
         if role_of(role) == "threads" and not plan.get("threads_counted"):
@@ -186,30 +131,7 @@ def interrupt(plan, role):
 def waived(plan):
     """Which missing reports can this review finish without?"""
     review = plan.get("passes", {})
-    missing = set(review.get("required", ())) - review.get("results", {}).keys()
-    running = set(plan.get("issued", ())) - set(plan.get("stopped", ()))
-    stopped = review.get("interruptions", {}).keys() - running
-    skipped = set()
-    first = first_slots(missing)
-    if first and not first & running:
-        if review.get("first_rounds", 0) >= FIRST_LIMIT:
-            skipped.update(first)
-        elif first_ready(review):
-            # A requested replica retains its own first-round retry budget.
-            skipped.update(first & stopped & FIRST)
-
-    threads = {s for s in missing if role_of(s) == "threads"}
-    for slot in missing - running - first - threads:
-        # Only a previously reviewed series may defer a failed update to the next push.
-        if exhausted(review, slot) or (
-            slot in stopped and review.get("series_base") and not threads
-            and "threads" in review["results"]
-        ):
-            skipped.add(slot)
-
-    if missing - skipped == threads:
-        skipped.update(s for s in threads - running if exhausted(review, s))
-    return skipped
+    return {slot for slot in review.get("required", ()) if exhausted(review, slot)}
 
 
 def next_step(plan):
@@ -227,9 +149,7 @@ def next_step(plan):
     elif not pending:
         action = "reconcile"
     else:
-        step = batch(pending)
-        stopped = plan.get("stopped", ())
-        waiting = [r for r in step if r not in stopped]
+        waiting = [r for r in pending if r not in plan.get("stopped", ())]
         if not waiting:
             action = "stop"
         elif any(r in plan.get("issued", ()) for r in waiting):
@@ -243,5 +163,4 @@ def next_step(plan):
             action = "triage"
     return dict(next_action=action, completed_roles=completed, pending_roles=pending,
                 ready_roles=ready, waived_roles=sorted(skipped),
-                first_rounds=passes.get("first_rounds", 0),
                 interruptions=passes.get("interruptions", {}))

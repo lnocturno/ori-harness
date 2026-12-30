@@ -48,7 +48,7 @@ def summarize_checkpoint(item):
     passes = (item.get("checkpoint") or {}).get("passes")
     if not passes:
         return
-    for key in ("carried_candidates", "decisions", "duplicate_snapshots", "paths", "carried_paths",
+    for key in ("carried_candidates", "decisions", "duplicate_snapshots", "paths",
                 "verifications", "assignments", "assessments", "assessors", "triage_batch",
                 "triage_profile"):
         passes.pop(key, None)
@@ -225,11 +225,8 @@ class Review(Claims):
             else:
                 action = status["action"]
             since = None
-            initial = None
             if action == "incremental_review":
-                initial = (saved.get("initial_version") if status["reason"] == "unfinished"
-                           else mr_plan.series_reference(saved, item))
-                previous = initial or last["series_base"] or last["version"]
+                previous = last["version"]
                 since = previous["head"]
             elif action == "follow_up":
                 since = last["reviewed_from"]
@@ -243,13 +240,6 @@ class Review(Claims):
                 scheduled=scheduled or owner.get("scheduled", False),
                 started_at=owner.get("started_at", now),
             )
-            if initial:
-                plan["initial_version"] = initial
-                if "initial_roles" in saved:
-                    plan["initial_roles"] = saved["initial_roles"]
-                else:
-                    roles = {mr_plan.role_of(slot) for slot in saved["passes"]["results"]}
-                    plan["initial_roles"] = sorted(mr_plan.FIRST & roles)
             if "order" in item:
                 plan["order"] = item["order"]
             saved = self.collect_claim(iid, retire=True) or saved
@@ -370,8 +360,6 @@ class Review(Claims):
                 plan.pop("receipts", None)
                 plan.pop("checkpoint_errors", None)
                 plan.pop("stopped", None)
-                plan.pop("initial_version", None)
-                plan.pop("initial_roles", None)
             plan.update(action="full_review", reviewed_from=None)
             self.db.execute(
                 "UPDATE claims SET plan=? WHERE scope=? AND iid=? AND token=?",
@@ -436,11 +424,9 @@ class Review(Claims):
                                                   task["dispatch"]["task_name"])
                 findings = journal.report_findings(plan, slot, ids)
                 mr_passes.record(passes, slot, agent, models=models, coverage=coverage,
-                                 findings=findings, thread_verdicts=thread_verdicts,
-                                 waived=mr_plan.waived(plan))
+                                 findings=findings, thread_verdicts=thread_verdicts)
                 if first_result:
                     self.accept(plan, slot, usage)
-                    mr_plan.charge_first(plan, slot)
                 evidence.observe(plan, slot, models)
                 if threads_pass and first_result:
                     for tid, verdict in mr_passes.thread_verdicts(passes).items():
@@ -461,7 +447,7 @@ class Review(Claims):
         if slot is None:
             extra.update({key: passes[key] for key in
                           ("scope", "required", "assignments", "paths", "thread_ids",
-                           "carried_paths", "carried_candidates") if key in passes})
+                           "carried_candidates") if key in passes})
         if slot is None and passes.get("required"):
             extra["assigned_paths"] = passes.get("assigned_paths") or tasks.paths_for(passes, {})
         return {**extra, **mr_plan.next_step(plan),

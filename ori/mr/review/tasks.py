@@ -19,8 +19,8 @@ TEST_PATH = re.compile(
 )
 
 ROLES = {
-    "code": "Compare production behavior at base and head. Trace unintended effects across "
-            "component boundaries.",
+    "code": "Review production behavior across the entire series. Trace interactions "
+            "between commits and components and check the assumptions made by tests.",
     "tests": "Assess whether tests and supporting changes establish the intended behavior. "
              "Follow production behavior as needed to identify incorrect assumptions, "
              "coverage gaps and missed regressions.",
@@ -29,9 +29,6 @@ ROLES = {
               "affected behavior. Verify kernel guarantees against the target version and cite "
               "the relevant sections and code. Return the report here even if a guide suggests "
               "a file or submission.",
-    "series": "Review the entire series independently, including interactions between commits, "
-              "production code, tests and coverage gaps. Look for additional defects even when "
-              "the index is empty. Identify contradictions by journal ID and code location.",
     "threads": "Reassess each assigned discussion independently against the current code. "
                "Check the author's argument and whether the original failure remains possible, "
                "including fixes elsewhere. Return a verdict for every ID, even if missing.",
@@ -58,8 +55,7 @@ def paths_for(saved, options):
         ):
             raise ValueError("expected paths from this plan")
     production = [p for p in paths if p not in tests or p in shared]
-    assigned = dict(code=production, tests=[p for p in paths if p in tests or p in shared],
-                    series=paths)
+    assigned = dict(code=production, tests=[p for p in paths if p in tests or p in shared])
     if "kernel" in roles:
         assigned["kernel"] = production
     return {s: assigned[plan.role_of(s)] for s in roles if plan.role_of(s) != "threads"}
@@ -85,23 +81,15 @@ def brief(slot, item, active, context, assignment, previous):
                           "Keep the returned C- receipt. Never save drafts or uncertainties.")
     if role == "kernel":
         payload["kernel_guide"] = str(ROOT / "vendor/review-prompts/kernel/review-core.md")
-    if role == "series" and plan.FIRST.intersection(saved["required"]):
-        if gap := plan.first_slots(plan.waived(active)):
-            payload["interrupted"] = sorted(gap)
-        directions.append("Consult first-round findings in the journal by O- ID.")
-        payload["unreviewed"] = passes.first_round_coverage(saved)["unreviewed"]
-        payload["covered_skips"] = passes.first_round_covered_skips(saved)
-    if role == "series" and previous:
-        payload["carried_paths"] = saved["carried_paths"]
-        if saved["series_base"]:
-            directions[0] = ("Review new, rewritten and removed changes since the last accepted "
-                             "Series, including tests and interactions with the current base.")
-        directions.append("Inspect the entire current series for carried paths, including "
-                          "unchanged files. Preserve original attribution.")
-    if previous and role in ("threads", "series"):
+    if previous:
         payload["previous"] = previous
-        directions.append("For a changed base compare both series and their range-diff. "
-                          "Otherwise compare the previous and current heads.")
+        if role != "threads":
+            directions.append(
+                "Review the full current base-to-head change, including previously missed "
+                "defects. Focus on the update since previous, including dropped changes. "
+                "Compare both ranges and their range-diff after a rebase. Exclude target-only "
+                "changes. Distinguish original defects from regressions in the update."
+            )
     if role == "threads":
         payload["thread_ids"] = saved["thread_ids"]
         directions.append("Use show with T- followed by the thread ID for notes and seen_at.")
@@ -208,8 +196,7 @@ def prepare(review, iid, token, project, options):
 
     previous = None
     if active["action"] == "incremental_review":
-        previous = (active.get("initial_version") or saved["series_base"]
-                    or review.state.checkpoint(iid)["version"])
+        previous = review.state.checkpoint(iid)["version"]
     saved["assigned_paths"] = paths
     records = journal.snapshot(review, item)
     folder = directory(review, iid, token)
@@ -232,7 +219,7 @@ def prepare(review, iid, token, project, options):
             visible = {
                 key: row for key, row in records.items()
                 if "history" not in row or row["history"][0]["sample"] != saved["sample"]
-                or row["slot"] == slot or (role == "series" and row["role"] in plan.FIRST)
+                or row["slot"] == slot
             }
             private.write(target / "snapshot.json", dict(
                 records=visible, head=item["version"]["head"],

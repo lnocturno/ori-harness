@@ -213,7 +213,7 @@ class ThreadJournal:
                 seen[d["id"]] = d["seen_at"]
 
     def refresh_assignments(self, item, plan):
-        """Spend standalone retries only on snapshots that still have a budget."""
+        """Spend retries only on snapshots that still have a budget."""
         passes = plan["passes"]
         open_ids = set(self.new_assignments(item, plan))
         seen = passes.get("thread_seen", {})
@@ -225,10 +225,7 @@ class ThreadJournal:
 
         failures = passes.get("thread_failures", {})
         targets = set(passes.get("thread_ids", ())) & open_ids
-        if plan["action"] == "follow_up" or not (
-            set(mr_plan.next_step(plan)["pending_roles"]) - slots
-        ):
-            targets = {tid for tid in targets if failures.get(tid, 0) < mr_plan.THREAD_LIMIT}
+        targets = {tid for tid in targets if failures.get(tid, 0) < mr_plan.ATTEMPT_LIMIT}
         if not changed and (not targets or targets == set(passes["thread_ids"])):
             return
         # A different discussion snapshot needs new immutable assignments for all replicas.
@@ -289,7 +286,7 @@ class ThreadJournal:
         if not receipt:
             assigned.difference_update(passes.get("thread_ids", ()))
         for tid, count in passes.get("thread_failures", {}).items():
-            if count >= mr_plan.THREAD_LIMIT and tid not in passes.get("thread_ids", ()):
+            if count >= mr_plan.ATTEMPT_LIMIT and tid not in passes.get("thread_ids", ()):
                 assigned.discard(tid)
         return sorted(d["id"] for d in item["discussions"] if d["id"] in assigned
                       and d["agent_created"] and d["status"] == "open" and d["verdict"] is None)

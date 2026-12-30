@@ -31,21 +31,19 @@ def assignments(action, scope, version, previous, repo, *, thread_ids, changes):
         if tree(base) != tree(version["head"]):
             raise ValueError("the pinned commits do not have an empty diff")
         return discussions
-    if action == "incremental_review" and scope == "standard":
-        return [*discussions, "series"]
-    if action == "full_review" and scope in {"standard", "kernel"}:
+    if scope in {"standard", "kernel"}:
         documentation_only = bool(changes) and all(
             old.endswith(".md") and new.endswith(".md") for old, new in changes
         )
         roles = ["tests"] if documentation_only else ["code", "tests"]
         if scope == "kernel" and not documentation_only:
             roles.append("kernel")
-        return [*roles, *discussions, "series"]
+        return [*roles, *discussions]
     raise ValueError("invalid scope for this review action")
 
 
 def changed_files(repo, base, head):
-    """Return (old, new) paths; a rename carries its old review gap to the new name."""
+    """Return old and new paths for every change, including renames."""
     data = subprocess.check_output([
         "git", "-C", repo, "diff", "--no-relative", "--name-status", "-z", "--find-renames",
         "--ignore-submodules=none", "--end-of-options", base, head, "--",
@@ -74,65 +72,28 @@ def require_inventory(passes):
             raise ValueError(f"missing {field} for {role}")
 
 
-def whole_series(repo, old, version):
-    current = changed_paths(repo, version["base"], version["head"])
-    updates = changed_paths(repo, old["head"], version["head"])
-    return dict(paths=sorted(set(current).union(updates)), carried_paths=dict.fromkeys(current))
+def revision_changes(repo, version, previous=None):
+    """Cover the full current range and any changes removed by this update."""
+    current = changed_files(repo, version["base"], version["head"])
+    if previous is None:
+        return current
+
+    # Compare both MR ranges so unrelated changes on a new target stay out.
+    # A renamed path needs only one assignment under its current name.
+    old = changed_paths(repo, previous["base"], previous["head"])
+    covered = {path for pair in current for path in pair}
+    missing = set(old) - covered
+    if not missing:
+        return current
+    updates = dict(changed_files(repo, previous["head"], version["head"]))
+    dropped = [(path, path) for path in sorted(missing)
+               if path in updates and updates[path] not in covered]
+    return current + dropped
 
 
-def incremental_inventory(repo, previous, version, *, initial=None):
-    if initial:
-        return whole_series(repo, initial, version)
-    if previous.get("passes") is None:
-        raise ValueError("incremental review requires a previous review plan")
-    old = previous.get("series_base") or previous["version"]
-    base, head = version["base"], version["head"]
-    changes = dict(changed_files(repo, old["head"], head))
-    # A full review owes both rounds. A later Series pass can cover the outstanding
-    # range once, even if a different round already examined that file.
-    gaps = {}
-    passes = previous["passes"]
-    summary = coverage_summary(passes)
-    # A missing independent Series pass owes the entire surviving diff, even
-    # when every file was examined in the first round.
-    missing = any(role_of(slot) == "series" and slot not in passes["results"]
-                  for slot in passes["required"])
-    if missing:
-        gaps.update(dict.fromkeys(passes["paths"]))
-    for key in ("file_coverage", "first_round_coverage", "series_coverage"):
-        report = summary[key]
-        if report:
-            for path, reason in report["unreviewed"].items():
-                gaps[path] = reason or gaps.get(path)
-    rebased = old["base"] != base
-    paths = set(changes.values())
-    if not gaps and not rebased:
-        return {"paths": sorted(paths), "carried_paths": {}}
-    current_files = dict(changed_files(repo, base, head))
-    current = set(current_files.values())
-    if not previous.get("series_base") and (missing or "series" not in passes["results"]):
-        gaps.update(dict.fromkeys(current))
-    carried = {}
-    for path, reason in gaps.items():
-        path = changes.get(path, path)
-        if path in current:
-            carried[path] = reason
-    if rebased:
-        # Map base edits through each series' renames even when the head trees match.
-        old_files = dict(changed_files(repo, old["base"], old["head"]))
-        for before, after in changed_files(repo, old["base"], base):
-            previous_path = old_files.get(before, before)
-            paths.add(changes.get(previous_path, previous_path))
-            paths.add(current_files.get(after, after))
-        # Exclude target-only changes but keep files dropped from the old series.
-        paths.intersection_update(current | {changes.get(p, p) for p in old_files.values()})
-    return {"paths": sorted(paths | carried.keys()), "carried_paths": carried}
-
-
-def file_coverage(paths, reports, carried=None):
+def file_coverage(paths, reports):
     """Count each changed path once, across all reviewers who examined it."""
     remaining = dict.fromkeys(paths)
-    remaining.update(carried or {})
     examined = set()
     for report in reports:
         if not isinstance(report, dict) or set(report) - {"reviewed", "skipped"}:
@@ -156,72 +117,26 @@ def file_coverage(paths, reports, carried=None):
     }
 
 
-def coverage_for(passes, role=None):
+def coverage_for(passes):
     if passes is None:
         return None
-    results = passes["results"]
-    roles = [slot for slot in results if role_of(slot) != "threads"
-             and (role is None or role_of(slot) == role)]
-    if role == "series":
-        slots = [slot for slot in passes["required"] if role_of(slot) == role]
-        if not slots:
-            return None
-        # Each independent pass owes every path, even if a peer covered it.
-        gaps = {}
-        for slot in slots:
-            report = results.get(slot, {}).get("coverage")
-            if report is None:
-                for path in passes["paths"]:
-                    gaps.setdefault(path, None)
-            else:
-                gaps.update(file_coverage(passes["paths"], [report])["unreviewed"])
-        total = len(passes["paths"])
-        return dict(total=total, reviewed=total - len(gaps), unreviewed=gaps)
-    if role and not roles:
-        return None
-    reports = (results[name]["coverage"] for name in roles)
-    return file_coverage(passes["paths"], reports, None if role else passes.get("carried_paths"))
-
-
-def first_round_coverage(passes):
-    if not passes or not review_plan.first_slots(passes["required"]):
-        return None
-    reports = []
-    for role in passes["required"]:
-        if role_of(role) not in review_plan.FIRST or role not in passes["results"]:
-            continue
-        receipt = passes["results"][role]
-        reports.append(receipt["coverage"])
+    reports = (row["coverage"] for slot, row in passes["results"].items()
+               if role_of(slot) != "threads")
     return file_coverage(passes["paths"], reports)
 
 
-def first_round_covered_skips(passes):
-    """Keep an independent reviewer's explicit skip visible despite union coverage."""
-    if not passes or not review_plan.first_slots(passes["required"]):
-        return []
-    results = passes.get("results", {})
-    roles = [role for role in passes["required"] if role_of(role) in review_plan.FIRST]
-    reports = {role: results.get(role, {}).get("coverage", {}) for role in roles}
-    # A single role cannot both review and skip a path.
-    reviewed = {path for report in reports.values() for path in report.get("reviewed", ())}
-    skipped = [
-        dict(role=role, path=path, reason=reason)
-        for role, report in reports.items()
-        for path, reason in report.get("skipped", {}).items()
-        if path in reviewed
-    ]
-    return sorted(skipped, key=lambda row: (row["path"], row["role"]))
-
-
 def coverage_summary(passes):
+    """Keep independent skips visible even when a peer read the file."""
     if passes is not None:
         require_inventory(passes)
-    return {
-        "file_coverage": coverage_for(passes),
-        "first_round_coverage": first_round_coverage(passes),
-        "first_round_covered_skips": first_round_covered_skips(passes),
-        "series_coverage": coverage_for(passes, role="series"),
-    }
+    coverage = coverage_for(passes)
+    skips = []
+    for slot, row in (passes or {}).get("results", {}).items():
+        for path, reason in row.get("coverage", {}).get("skipped", {}).items():
+            if path not in coverage["unreviewed"]:
+                skips.append(dict(role=slot, path=path, reason=reason))
+    return dict(file_coverage=coverage,
+                covered_skips=sorted(skips, key=lambda row: (row["path"], row["role"])))
 
 
 def validate_findings(findings):
@@ -250,38 +165,6 @@ def report_fields(report):
     return report
 
 
-def series_brief(passes):
-    """Project first-round reports into a cause index; evidence stays with the coordinator."""
-    required = passes.get("required") if isinstance(passes, dict) else None
-    if not isinstance(required, list) or "tests" not in required or "series" not in required:
-        raise ValueError("expected a full review plan with a series pass")
-    results = passes.get("results")
-    if not isinstance(results, dict):
-        raise ValueError("expected first-round reports under results")
-    candidates = {}
-    for role in required:
-        if role_of(role) not in review_plan.FIRST:
-            continue
-        receipt = results.get(role)
-        if not isinstance(receipt, dict):
-            raise ValueError(f"collect the {role} pass before preparing the series brief")
-        if "findings" not in receipt:
-            raise ValueError(f"missing {role} finding report")
-        validate_findings(receipt["findings"])
-        ids = receipt.get("ids", [])
-        if not isinstance(ids, list) or len(ids) != len(receipt["findings"]):
-            raise ValueError(f"missing {role} observation IDs")
-        for identity, finding in zip(ids, receipt["findings"]):
-            summary = tuple(finding[field] for field in FINDING_SUMMARY)
-            candidates.setdefault(summary, []).append(identity)
-    return {
-        "candidates": [
-            {"ids": ids, **dict(zip(FINDING_SUMMARY, summary))}
-            for summary, ids in candidates.items()
-        ],
-    }
-
-
 def validate_thread_verdicts(verdicts, assigned):
     if not isinstance(verdicts, dict) or set(verdicts) != set(assigned):
         raise ValueError("supply one verdict per assigned discussion ID")
@@ -303,7 +186,7 @@ def validate_thread_verdicts(verdicts, assigned):
 
 
 def record(passes, role, agent, *, models=None, coverage=None, findings=None,
-           thread_verdicts=None, waived=()):
+           thread_verdicts=None):
     require_inventory(passes)
     agent = agent.strip()
     if role not in passes["required"] or not agent:
@@ -331,9 +214,9 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
             raise ValueError("threads cannot report file coverage")
         file_coverage(passes["paths"], [coverage])
         assigned = passes.get("assigned_paths", {}).get(role)
-        if assigned is not None or role_of(role) == "series":
+        if assigned is not None:
             accounted = set(coverage["reviewed"]) | coverage.get("skipped", {}).keys()
-            if accounted != set(assigned if assigned is not None else passes["paths"]):
+            if accounted != set(assigned):
                 raise ValueError(
                     f"report every path as reviewed or skipped with a reason in the {role} pass"
                 )
@@ -345,9 +228,6 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
         return
     if agent in passes.get("assessors", ()) or any(r["agent"] == agent for r in results.values()):
         raise ValueError("each pass needs a fresh reviewer")
-    first = review_plan.first_slots(passes["required"])
-    if role_of(role) == "series" and first - results.keys() - set(waived):
-        raise ValueError("collect the first round before the series pass")
     results[role] = entry
 
 

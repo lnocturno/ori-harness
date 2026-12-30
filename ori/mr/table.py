@@ -8,7 +8,7 @@ from rich.text import Text
 
 from ori.agents import chats
 from ori.mr import status
-from ori.mr.review.plan import attempt_limit, role_of
+from ori.mr.review.plan import ATTEMPT_LIMIT, role_of
 from ori.mr.review.tasks import ROLES
 from ori.ui.console import clean, console, link, text
 from ori.ui.status import STATES, mark
@@ -366,14 +366,7 @@ def role_mark(check, count):
         if count:
             label.append(text(count, "muted"))
         return label
-    limit = check.get("limit") or attempt_limit(check["role"], {})
-    if role_of(check["role"]) == "threads" and count >= limit:
-        if check["running"]:
-            return text(f"↻{count}", "running")
-        if not check.get("waived"):
-            return text(f"✗{count}", "warning")
-        if count > limit:
-            return text(f"✗{count}", "blocked")
+    limit = check.get("limit") or ATTEMPT_LIMIT
     if check["running"]:
         return text("↻" + (f"{count}/{limit}" if count else ""), "running")
     if not check["interrupted"]:
@@ -382,8 +375,6 @@ def role_mark(check, count):
         return mark("FAILED")
     if count >= limit:
         return text(f"✗{count}/{limit}", "blocked")
-    if check.get("waived"):
-        return text(f"✗{count}", "blocked")
     return text(f"✗{count}/{limit}", "partial" if count == limit - 1 else "warning")
 
 
@@ -395,7 +386,7 @@ def role_marks(review):
                                               r.get("interrupted", False), r.get("partial", False)))
             yield role_mark(check, review.get("interruptions", {}).get(check["role"], 0))
         else:
-            yield text("✓" if role in review.get("previous_roles", ()) else "—", "muted")
+            yield text("—", "muted")
 
 
 def review_grid(out, rows, sections):
@@ -526,8 +517,6 @@ def details(out, result):
                 if review["started_at"]:
                     out.print(text(f"Started  {timestamp(review['started_at'])} · "
                                    f"{age(review['started_at'], now)}"))
-                if previous := review.get("previous_roles"):
-                    out.print(text("Previous full review  " + ", ".join(previous), "muted"))
                 if review["roles"]:
                     roles = []
                     for r in review["roles"]:
