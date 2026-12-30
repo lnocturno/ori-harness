@@ -198,7 +198,7 @@ def submit_passes(monitor, token, *, reconcile=True, models=None, scope="standar
         passes = monitor.review_passes(1, token, scope=scope)
     snapshots = {d["id"]: d.get("seen_at") for d in monitor.show(1, token)["discussions"]}
     for role in passes["required"]:
-        coverage = {"reviewed": passes["paths"] if role != "tests" else []}
+        coverage = {"reviewed": passes.get("assigned_paths", {}).get(role, [])}
         submit(
             monitor, 1, token, role=role, agent=role, findings=[], models=models,
             coverage=coverage if role != "threads" else None,
@@ -212,12 +212,12 @@ def submit_passes(monitor, token, *, reconcile=True, models=None, scope="standar
 
 
 class ReviewNoteTest(unittest.TestCase):
-    def test_series_retry_and_completion_keep_one_table_and_verified_models(self):
+    def test_kernel_retry_and_completion_keep_one_table_and_verified_models(self):
         pinned = version(21, head="a5032815f2c8", base="e97110d83b6a")
         files = ["a.c", "b.c", "c.c", "test.c"]
         passes = dict(
-            paths=files, required=["code", "tests", "kernel", "series"],
-            first_rounds=1, interruptions={"kernel": 1, "series": 4},
+            paths=files, required=["code", "tests", "kernel"],
+            file_rounds=1, interruptions={"kernel": 1},
             results={
                 "code": dict(coverage={"reviewed": files[:3]}, models=["model-v1"]),
                 "tests": dict(coverage={"reviewed": files[3:]}, models=["model-v1"]),
@@ -235,26 +235,27 @@ class ReviewNoteTest(unittest.TestCase):
             "| Основное ревью | 🟡 Продолжается |",
             "|---|---|",
             "| Ревизия | `a5032815f` · база <code>develop</code> (`e97110d83`) |",
-            "| Первый проход | ✅ Code · ✅ Tests · ❌ Kernel (без повтора) |",
-            "| Series | ❌ Проверка прервана (4/5) |",
+            "| Файлы | ✅ Code · ✅ Tests · ❌ Kernel · Раунды 1/6 |",
             "| Замечания | Открыто 3 · [1](one) [2](two) [3](three) |",
-            "| Далее | 🔄 Автоповтор · Series |",
+            "| Далее | 🔄 Автоповтор · Kernel |",
             "",
             "— LLM Codex · `model-v1`",
         ]
-        self.assertEqual(render(["series"]), expected)
-        passes["results"]["series"] = dict(coverage={"reviewed": files}, models=["model-v2"])
+        self.assertEqual(render(["kernel"]), expected)
+        passes["file_rounds"] = 2
+        passes["results"]["kernel"] = dict(
+            coverage=dict(reviewed=files[1:3], skipped={files[0]: "missing"}), models=["model-v2"]
+        )
         expected[0] = "| Основное ревью | 🟠 Завершено частично |"
-        expected[4] = "| Series | ✅ Серия проверена |"
-        expected[3] = "| Первый проход | ✅ Code · ✅ Tests · ❌ Kernel |"
-        expected[6] = "| Далее | Автоповтора не будет. Нужна ручная проверка (Kernel). |"
+        expected[3] = "| Файлы | ✅ Code · ✅ Tests · ⚠️ Kernel (пропущены файлы) · Раунды 2/6 |"
+        expected[5] = "| Далее | Автоповтора не будет. Нужна ручная проверка (Kernel). |"
         expected[-1] += " · `model-v2`"
         self.assertEqual(render([]), expected)
 
     def test_follow_up_only_reports_assigned_checks_and_current_verdicts(self):
         passes = dict(
-            paths=["file.c"], required=["threads", "series"], thread_ids=["a", "b", "c", "d"],
-            interruptions={"series": 1}, rechecked={"b": "fixed"},
+            paths=["file.c"], required=["threads", "code"], thread_ids=["a", "b", "c", "d"],
+            file_rounds=6, interruptions={"code": 6}, rechecked={"b": "fixed"},
             results={"threads": dict(thread_verdicts={
                 "a": dict(status="fixed"), "b": dict(status="unchanged"),
                 "c": dict(status="withdrawn"), "d": dict(status="partial"),
@@ -266,17 +267,17 @@ class ReviewNoteTest(unittest.TestCase):
             "| Повторное ревью | 🟠 Завершено частично |",
             "|---|---|",
             "| Ревизия | `old` → `b` · база <code>develop</code> (`a`) |",
+            "| Файлы | ❌ Code · Раунды 6/6 |",
             "| Threads | ✅ Проверено 4 · Закрыто 3 |",
-            "| Series | ❌ Проверка прервана |",
             "| Замечания | [Открыто 1](open) |",
-            "| Далее | Автоповтора не будет. Проверьте серию вручную. |",
+            "| Далее | Лимит попыток исчерпан. Нужна ручная проверка (Code). |",
             "",
             "— LLM Codex · `model-v3`",
         ])
 
     def test_thread_attempts_and_missing_reports_in_english(self):
-        passes = dict(paths=["a.c", "b.c"], required=["threads", "series"], thread_ids=["a", "b"],
-                      results={}, interruptions={"threads": 3, "series": 1})
+        passes = dict(paths=["a.c", "b.c"], required=["threads", "code"], thread_ids=["a", "b"],
+                      results={}, file_rounds=1, interruptions={"threads": 2, "code": 1})
         messages = Messages("en")
 
         def render(pending):
@@ -285,21 +286,22 @@ class ReviewNoteTest(unittest.TestCase):
                                         pending=dict.fromkeys(pending, "retry"),
                                         automatic=True)
 
-        progress = render(["threads", "series"])
-        self.assertIn("| Threads | ❌ Check interrupted · attempts 3 |", progress)
-        self.assertIn("| Next | 🔄 Automatic retry · Threads, Series |", progress)
-        passes["interruptions"].update(threads=4, series=6)
+        progress = render(["threads", "code"])
+        self.assertIn("| Threads | ❌ Check interrupted (2/3) |", progress)
+        self.assertIn("| Next | 🔄 Automatic retry · Threads, Code |", progress)
+        passes["file_rounds"] = 6
+        passes["interruptions"].update(threads=3, code=6)
         final = render([])
         self.assertIn("| Follow-up review | 🟠 Partially completed |", final)
-        self.assertIn("| Threads | ❌ Fixes not verified · attempts 4 |", final)
-        self.assertIn("| Series | ❌ Check interrupted (6/6) |", final)
+        self.assertIn("| Threads | ❌ Fixes not verified (3/3) |", final)
+        self.assertIn("| Files | ❌ Code · Rounds 6/6 |", final)
         self.assertTrue(final.endswith("— LLM Codex"))
 
-    def test_clean_series_and_skipped_series_use_distinct_outcomes(self):
-        series = dict(coverage=dict(reviewed=["a", "b"]), models=["model-v1"])
+    def test_clean_and_skipped_checks_use_distinct_outcomes(self):
+        code = dict(coverage=dict(reviewed=["a", "b"]), models=["model-v1"])
         threads = dict(thread_verdicts={"old": dict(status="fixed")})
-        passes = dict(required=["threads", "series"], series_base=version(20), paths=["a", "b"],
-                      thread_ids=["old"], results=dict(threads=threads, series=series))
+        passes = dict(required=["threads", "code"], paths=["a", "b"],
+                      thread_ids=["old"], results=dict(threads=threads, code=code))
 
         def render():
             return MESSAGES.review_note(version(21), "old", passes=passes, published=set(),
@@ -308,18 +310,18 @@ class ReviewNoteTest(unittest.TestCase):
         note = render()
         self.assertEqual(mr_passes.completeness(passes), "complete")
         self.assertIn("✅ Все прежние треды ревьюера закрыты", note)
-        self.assertIn("✅ Новых замечаний нет", note)
+        self.assertIn("Замечаний нет", note)
         self.assertNotIn("| Замечания |", note)
         self.assertNotIn("файл", note)
         self.assertTrue(note.endswith("— LLM Codex · `model-v1`"))
-        series["coverage"] = dict(reviewed=["a"], skipped={"b": "private reason"})
+        code["coverage"] = dict(reviewed=["a"], skipped={"b": "private reason"})
         note = render()
         self.assertEqual(mr_passes.completeness(passes), "partial")
         self.assertIn("🟠 Завершено частично", note)
-        self.assertIn("⚠️ Часть файлов пропущена", note)
+        self.assertIn("⚠️ Code (пропущены файлы)", note)
         self.assertIn("Автоповтора не будет", note)
         self.assertNotIn("private reason", note)
-        self.assertNotIn("Новых замечаний нет", note)
+        self.assertNotIn("Замечаний нет", note)
 
     def test_unverified_threads_use_the_latest_verdict_and_link_the_open_root(self):
         passes = dict(required=["threads", "threads2"], paths=[], thread_ids=["a"], results={
@@ -347,32 +349,32 @@ class ReviewNoteTest(unittest.TestCase):
             self.assertEqual(merged["results"], current["results"])
             self.assertEqual(mr_passes.completeness(merged), "complete")
 
-    def test_series_leaves_counts_to_findings_and_lists_each_open_thread_once(self):
-        passes = dict(required=["threads", "series"], paths=["a"], series_base=version(20),
+    def test_code_leaves_counts_to_findings_and_lists_each_open_thread_once(self):
+        passes = dict(required=["threads", "code"], paths=["a"],
                       thread_ids=["old"], results={
             "threads": dict(thread_verdicts={"old": dict(status="unchanged")}),
-            "series": dict(coverage=dict(reviewed=["a"])),
+            "code": dict(coverage=dict(reviewed=["a"])),
         }, decisions={
-            "series-1": dict(status="published", discussion="d"),
-            "series-2": dict(status="duplicate", discussion="old"),
-            "series-3": dict(status="published", discussion="missing"),
-            "v1-series-1": dict(status="published", discussion="carried"),
+            "code-1": dict(status="published", discussion="d"),
+            "code-2": dict(status="duplicate", discussion="old"),
+            "code-3": dict(status="published", discussion="missing"),
+            "v1-code-1": dict(status="published", discussion="carried"),
         })
         note = Messages("en").review_note(
             version(21), "old", passes=passes, published={"d", "carried"},
-            threads=dict(old="old-root", d="series-root", carried="previous-root"),
+            threads=dict(old="old-root", d="code-root", carried="previous-root"),
         )
         self.assertIsNone(note)
         passes["results"].pop("threads")
         note = Messages("en").review_note(
             version(21), "old", passes=passes, published={"d", "carried"},
-            threads=dict(old="old-root", d="series-root", carried="previous-root"),
+            threads=dict(old="old-root", d="code-root", carried="previous-root"),
             pending={"threads": "running"},
         )
         self.assertIn("🟡 In progress", note)
-        self.assertIn("| Series | ✅ Changes reviewed |", note)
+        self.assertIn("| Files | ✅ Code |", note)
         self.assertIn("| Findings | 2 published this revision · 3 open · ", note)
-        for url in ("old-root", "series-root", "previous-root"):
+        for url in ("old-root", "code-root", "previous-root"):
             self.assertEqual(note.count(f"]({url})"), 1)
         self.assertEqual(note.count("[1]"), 1)
         self.assertIn("| Next | Awaiting result · Threads |", note)
@@ -380,8 +382,8 @@ class ReviewNoteTest(unittest.TestCase):
     def test_partial_report_requires_explicit_closure_for_a_published_thread(self):
         def render(threads):
             return Messages("en").review_note(
-                version(21), "old", passes=dict(required=["series"], paths=["a"], results={}),
-                published={"new"}, threads=threads, pending={"series": "awaiting"},
+                version(21), "old", passes=dict(required=["code"], paths=["a"], results={}),
+                published={"new"}, threads=threads, pending={"code": "awaiting"},
             )
 
         self.assertIn("1 published this revision · 1 unavailable", render({}))
@@ -399,17 +401,17 @@ class ReviewNoteTest(unittest.TestCase):
         self.assertIn("| Next | No automatic retry. Verify the fixes manually. |", note)
 
     def test_wait_for_sibling_before_announcing_a_retry(self):
-        passes = dict(required=["threads", "series"], paths=["a"], thread_ids=["t"],
-                      results={}, interruptions=dict(series=1))
+        passes = dict(required=["threads", "code"], paths=["a"], thread_ids=["t"],
+                      results={}, file_rounds=1, interruptions=dict(code=1))
         self.assertIsNone(Messages("en").review_note(
             version(21), "old", passes=passes, published=set(), threads={"t": "root"},
-            pending=dict(threads="running", series="retry"), automatic=True,
+            pending=dict(threads="running", code="retry"), automatic=True,
         ))
         note = Messages("en").review_note(
             version(21), "old", passes=passes, published={"t"}, threads={"t": "root"},
-            pending=dict(threads="running", series="retry"), automatic=True,
+            pending=dict(threads="running", code="retry"), automatic=True,
         )
-        self.assertIn("| Series | ❌ Check interrupted (1/6) |", note)
+        self.assertIn("| Files | ❌ Code · Rounds 1/6 |", note)
         self.assertIn("| Threads | 🔵 Running |", note)
         self.assertIn("| Next | Awaiting result · Threads |", note)
         self.assertNotIn("🔄", note)
@@ -631,7 +633,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(snap["review_plan"]["passes"]["thread_ids"], ["old"])
         with self.assertRaisesRegex(ValueError, "missing reviewer results: threads"):
             self.monitor.complete(1, 21, token, snap["threads_at"])
-        self.assertEqual(set(snap["review_plan"]["passes"]["results"]), {"series"})
+        self.assertEqual(set(snap["review_plan"]["passes"]["results"]), {"code", "tests"})
         review_thread(self.monitor, token, "old", "trace at amended", "trigger still reachable")
         self.monitor.complete(1, 21, token, snap["threads_at"])
         self.assertFalse(self.summary()["review_needed"])
@@ -653,7 +655,7 @@ class InventoryTest(unittest.TestCase):
         submit_passes(self.monitor, token)
         item["discussions"].append(delayed)
         snap = self.monitor.show(1, token)
-        self.assertEqual(snap["review_plan"]["passes"]["required"], ["series"])
+        self.assertEqual(snap["review_plan"]["passes"]["required"], ["code", "tests"])
         self.assertFalse(snap["pending_publications"])
         self.assertEqual(snap["recheck_threads"], [delayed["id"]])
         with self.assertRaisesRegex(ValueError, "recheck: " + delayed["id"]):
@@ -680,8 +682,9 @@ class InventoryTest(unittest.TestCase):
         saved = submit(self.monitor, 1, token, role="threads", agent="t",
                        findings=[], thread_verdicts=verdicts)
         self.assertEqual(saved["recheck_threads"], ["outdated"])
-        submit(self.monitor, 1, token, role="series", agent="d",
-                                   findings=[], coverage={"reviewed": passes["paths"]})
+        for role in ("code", "tests"):
+            submit(self.monitor, 1, token, role=role, agent=role, findings=[],
+                   coverage={"reviewed": passes["assigned_paths"][role]})
         snap = self.monitor.show(1, token)
         with self.assertRaisesRegex(ValueError, "recheck: outdated"):
             self.monitor.complete(1, 21, token, snap["threads_at"])
@@ -690,7 +693,7 @@ class InventoryTest(unittest.TestCase):
         token = self.monitor.claim(1, 21)["token"]
         snap = self.monitor.show(1, token)
         self.assertEqual(snap["review_plan"]["passes"]["thread_ids"], ["outdated"])
-        self.assertEqual(set(snap["review_plan"]["passes"]["results"]), {"series"})
+        self.assertEqual(set(snap["review_plan"]["passes"]["results"]), {"code", "tests"})
         review_thread(self.monitor, token, "outdated", "second caller at head",
                       "guard covers only first caller", status="partial")
         self.assertEqual(snap["pending_resolutions"], ["same"])
@@ -991,7 +994,7 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rebase"):
             self.monitor.review_passes(1, token, scope="empty")
         self.assertEqual(
-            self.monitor.review_passes(1, token, scope="standard")["required"], ["series"]
+            self.monitor.review_passes(1, token, scope="standard")["required"], ["code", "tests"]
         )
 
     def test_empty_amend_requires_a_verdict_for_the_authors_reply(self):
@@ -1048,9 +1051,8 @@ class InventoryTest(unittest.TestCase):
 
         manual = monitor.start(1)
         self.assertEqual(manual["ready_roles"], ["kernel"])
-        for role in ("kernel", "series"):
-            submit(monitor, 1, manual["token"], role=role, agent=role, findings=[],
-                   coverage={"reviewed": ["replica.c", "notes.md"]})
+        submit(monitor, 1, manual["token"], role="kernel", agent="kernel", findings=[],
+               coverage={"reviewed": ["replica.c"]})
         monitor.complete(1, 20, manual["token"], manual["threads_at"])
         self.assertEqual(Monitor(monitor).take_next()["reason"], "no_work")
 
@@ -1065,7 +1067,7 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(resumed["prior_reason"], "unfinished")
             self.assertEqual(resumed["action"], "incremental_review")
             self.assertEqual(resumed["previous_version"], version(20))
-            self.assertEqual(resumed["ready_roles"], ["series"])
+            self.assertEqual(resumed["ready_roles"], ["code", "tests"])
             self.assertFalse(self.monitor.release(1, token)["released"])
             submit_passes(self.monitor, resumed["token"])
             self.monitor.complete(1, 21, resumed["token"], resumed["threads_at"])
@@ -1093,8 +1095,8 @@ class InventoryTest(unittest.TestCase):
         self.monitor.release(1, token)
         token = self.monitor.claim(1, 20)["token"]
         saved = self.monitor.review_passes(1, token, scope="standard")
-        self.assertEqual(saved["required"], ["code", "tests", "series"])
-        self.assertEqual(saved["ready_roles"], ["series"])
+        self.assertEqual(saved["required"], ["code", "tests"])
+        self.assertEqual(saved["next_action"], "triage")
         self.assertEqual(saved["pending_candidates"], ["O-1"])
         entry = self.monitor.journal(1)["entries"]["O-1"]
         self.assertEqual(entry["id"], "O-1")
@@ -1129,11 +1131,11 @@ class InventoryTest(unittest.TestCase):
         submit(peer, 1, token, role="code", agent="e",
                coverage={"reviewed": ["replica.c"]}, findings=[])
         peer.release(1, token)
-        resumed = Monitor(peer).take_next(worker="series", review_existing=True)
+        resumed = Monitor(peer).take_next(worker="other", review_existing=True)
         self.assertEqual(resumed["iid"], 1)
         self.assertEqual(resumed["ready_roles"], ["tests"])
         self.assertEqual(resumed["completed_roles"], ["code"])
-        self.assertEqual(resumed["review_plan"]["worker"], "series")
+        self.assertEqual(resumed["review_plan"]["worker"], "other")
         self.assertFalse(peer.release(1, token)["released"])
 
     def test_next_does_not_wait_for_a_slow_gitlab_request_on_another_mr(self):
@@ -1264,8 +1266,9 @@ class InventoryTest(unittest.TestCase):
             busy = queue_view(peer)
             self.assertEqual(busy["expires_at"], 100 + CLAIM_SECONDS)
             self.assertEqual(busy["started_at"], 100)
+            self.assertEqual(busy["file_rounds"], 1)
             self.assertEqual([r["role"] for r in busy["roles"] if r["complete"]], ["code"])
-            self.assertEqual(len(busy["roles"]), 4)
+            self.assertEqual([r["role"] for r in busy["roles"]], ["code", "tests", "kernel"])
             self.assertNotIn(owner, json.dumps(busy))
             self.assertNotIn("agent-id", json.dumps(busy))
             self.assertNotIn("review-1", json.dumps(busy))
@@ -1273,6 +1276,7 @@ class InventoryTest(unittest.TestCase):
             self.monitor.release(1, owner)
             unowned = queue_view(peer)
             self.assertEqual(unowned["reason"], "unfinished")
+            self.assertEqual(unowned["file_rounds"], 1)
             self.assertIsNone(unowned["started_at"])
             peer.start(1, worker="review-2")
             item["version"] = version(21, head="next")
@@ -1282,42 +1286,33 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(job["started_at"], 700)
             self.assertEqual(job["version"], 20)
 
-    def test_status_keeps_full_roles_through_retries_and_successive_updates(self):
+    def test_status_uses_current_roles_through_retries_and_successive_updates(self):
         thread = dict(id="agent", status="open", notes=[note(1, 1)])
         item = self.api.add(1, discussions=[thread])
         register_thread(self.monitor, 1, "agent", 1)
-        full = ["code", "tests", "kernel", "series"]
         token = self.monitor.start(1)["token"]
         submit_passes(self.monitor, token, scope="kernel")
         self.monitor.complete(1, 20, token, self.monitor.show(1, token)["threads_at"])
-        self.assertEqual(queue_view(self.monitor)["previous_roles"], [])
 
         for revision in (21, 22):
             item["version"] = version(revision, head=str(revision))
-            self.assertEqual(queue_view(self.monitor)["previous_roles"], full)
+            self.assertEqual(queue_view(self.monitor)["roles"], [])
             token = self.monitor.start(1)["token"]
             self.monitor.review_passes(1, token, scope="standard")
             self.monitor.release(1, token)
             retry = queue_view(self.monitor)
-            self.assertEqual(retry["previous_roles"], full)
-            self.assertEqual([r["role"] for r in retry["roles"]], ["threads", "series"])
+            self.assertEqual([r["role"] for r in retry["roles"]], ["code", "tests", "threads"])
             self.assertFalse(any(r["complete"] for r in retry["roles"]))
             self.finish("incremental_review")
             done = queue_view(self.monitor)
-            self.assertEqual(done["previous_roles"], full)
             self.assertTrue(all(r["complete"] for r in done["roles"]))
             self.assertEqual(set(self.monitor.state.checkpoint(1)["passes"]["results"]),
-                             {"threads", "series"})
+                             {"code", "tests", "threads"})
 
         thread["notes"].append(note(2, 2))
-        self.assertEqual(queue_view(self.monitor)["previous_roles"], full)
         self.finish("follow_up")
-        self.assertEqual(queue_view(self.monitor)["previous_roles"], full)
-        item["version"] = version(23, head="new", target="release")
-        self.assertEqual(queue_view(self.monitor)["previous_roles"], [])
-        self.finish()
-        item["version"] = version(24, head="next", target="release")
-        self.assertEqual(queue_view(self.monitor)["previous_roles"], ["code", "tests", "series"])
+        self.assertEqual(set(self.monitor.state.checkpoint(1)["passes"]["results"]),
+                         {"threads", "code", "tests"})
 
     def test_status_accepts_claims_without_a_worker_label(self):
         self.api.add(1)
@@ -1352,12 +1347,12 @@ class InventoryTest(unittest.TestCase):
             if role != "kernel":
                 self.assertEqual(saved["next_action"], "wait")
                 self.assertEqual(saved["ready_roles"], [])
-        self.assertEqual(saved["ready_roles"], ["series"])
+        self.assertEqual(saved["next_action"], "reconcile")
         self.monitor.release(1, token)
         resumed = self.monitor.start(1, 20)
-        self.assertEqual(resumed["pending_roles"], ["series"])
+        self.assertEqual(resumed["pending_roles"], [])
         self.assertEqual(resumed["completed_roles"], ["code", "tests", "kernel"])
-        self.assertEqual(resumed["ready_roles"], ["series"])
+        self.assertEqual(resumed["next_action"], "reconcile")
         self.assertEqual(resumed["pending_candidates"], saved["pending_candidates"])
 
     def test_start_claims_a_baseline_with_consistent_review_fields(self):
@@ -1401,12 +1396,12 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "plan-passes"):
             self.monitor.complete(1, 20, token, inspected)
         plan = self.monitor.review_passes(1, token, scope="kernel")
-        self.assertEqual(plan["required"], ["code", "tests", "kernel", "series"])
+        self.assertEqual(plan["required"], ["code", "tests", "kernel"])
 
         def record(role, agent, models=None):
             submit(
                 self.monitor, 1, token, role=role, agent=agent, models=models, findings=[],
-                coverage={"reviewed": plan["paths"] if role == "series" else []}
+                coverage={"reviewed": plan["assigned_paths"][role]}
             )
 
         record("kernel", "k", ["model-c"])
@@ -1415,19 +1410,14 @@ class InventoryTest(unittest.TestCase):
             record("kernel", "k", ["model-b"])
         self.monitor.release(1, token)
         token = self.monitor.claim(1, 20)["token"]
-        with self.assertRaisesRegex(ValueError, "first round"):
-            record("series", "z")
         with self.assertRaisesRegex(ValueError, "fresh reviewer"):
             record("code", "k")
-        with self.assertRaisesRegex(ValueError, "code, tests, series"):
+        with self.assertRaisesRegex(ValueError, "code, tests"):
             self.monitor.complete(1, 20, token, inspected)
         with self.assertRaisesRegex(ValueError, "model IDs"):
             record("code", "a", ["invalid`id"])
         record("code", "a", ["model-a", "model-b"])
-        with self.assertRaisesRegex(ValueError, "first round"):
-            record("series", "series")
         record("tests", "t")
-        record("series", "series", ["model-b"])
         self.monitor.complete(1, 20, token, inspected)
         self.assertEqual(
             self.monitor.state.checkpoint(1)["passes"]["results"]["code"]["agent"], "a"
@@ -1465,13 +1455,7 @@ class InventoryTest(unittest.TestCase):
                       coverage={"reviewed": []})
         self.assertNotIn("results", step)
         self.assertNotIn("evidence", json.dumps(step))
-        self.assertNotIn("series_brief", fresh.show(1, token))
-        plan = fresh.show(1, token)["review_plan"]["passes"]
-        expected = {key: value for key, value in finding.items() if key != "evidence"}
-        self.assertEqual(mr_passes.series_brief(plan)["candidates"],
-                         [{"ids": ["O-1"], **expected}])
-        submit(fresh, 1, token, role="series", agent="s", findings=[],
-               coverage={"reviewed": ["replica.c", "notes.md"]})
+        self.assertEqual(step["next_action"], "triage")
         self.assertEqual(self.api.discussions(1), [])
         self.assertEqual(fresh.show(1, token)["pending_candidates"], ["O-1"])
         for invalid in (
@@ -1507,14 +1491,14 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(claim["previous_version"], version(20))
         self.assertEqual(claim["checkpoint"]["passes"], compact)
         token = claim["token"]
-        series = fresh.review_passes(1, token, scope="standard")
-        submit(fresh, 1, token, role="series", agent="worker-d", findings=[finding],
-                            coverage={"reviewed": series["paths"]})
+        plan = fresh.review_passes(1, token, scope="standard")
+        submit(fresh, 1, token, role="code", agent="worker-d", findings=[finding],
+               coverage={"reviewed": plan["assigned_paths"]["code"]})
         current = fresh.show(1, token)
         self.assertEqual(current["checkpoint"]["passes"], compact)
         passes = current["review_plan"]["passes"]
-        self.assertEqual(passes["results"]["series"]["findings"], [finding])
-        self.assertEqual(passes["paths"], series["paths"])
+        self.assertEqual(passes["results"]["code"]["findings"], [finding])
+        self.assertEqual(passes["paths"], plan["paths"])
         historical = fresh.show(1)["checkpoint"]["passes"]
         self.assertEqual(historical["decisions"], decision)
         self.assertEqual(historical["results"]["code"]["findings"], [finding])
@@ -1567,10 +1551,10 @@ class InventoryTest(unittest.TestCase):
         plan = self.monitor.review_passes(1, token, scope="kernel")
         finding = dict(location="a", cause="b", trigger="c", effect="d", evidence=["private"])
         for role in plan["required"]:
-            count = dict(code=2, kernel=1, tests=0, series=1)[role]
+            count = dict(code=2, kernel=1, tests=1)[role]
             submit(self.monitor, 1, token, role=role, agent=role,
                    findings=[dict(finding, location=str(i)) for i in range(count)],
-                   coverage={"reviewed": plan["paths"]})
+                   coverage={"reviewed": plan["assigned_paths"][role]})
             if role == "code":
                 self.monitor.release(1, token)
                 partial = stats.report([self.db])
@@ -1578,19 +1562,19 @@ class InventoryTest(unittest.TestCase):
                 self.assertEqual(partial["reviews"]["finished"], 0)
                 token = self.monitor.start(1)["token"]
         assess(self.monitor, token, {
-            "O-1": dict(verdict="duplicate", duplicate_of="O-3"),
+            "O-1": dict(verdict="duplicate", duplicate_of="O-4"),
             "O-2": dict(verdict="rejected", reason="guarded"),
         })
         first = dict(finding=dict(priority="high", blocker=True, body="first"))
-        shared = self.approve(token, "O-3", first)["discussion"]
-        self.approve(token, "O-4", dict(finding=dict(priority="medium", body="second")))
+        shared = self.approve(token, "O-4", first)["discussion"]
+        self.approve(token, "O-3", dict(finding=dict(priority="medium", body="second")))
         self.monitor.complete(1, 20, token, self.monitor.show(1, token)["threads_at"])
         result = stats.report([self.db])
         self.assertEqual(result["reviews"], dict(plans=1, finished=1, published=2, blockers=1))
-        self.assertEqual(result["overlap"], {"code,kernel": 1, "series": 1})
+        self.assertEqual(result["overlap"], {"code,kernel": 1, "tests": 1})
         self.assertEqual(result["roles"]["code"]["rejected"], 1)
         self.assertEqual(result["roles"]["code"]["blockers"], 1)
-        self.assertEqual(result["roles"]["series"]["solo"], 1)
+        self.assertEqual(result["roles"]["tests"]["solo"], 1)
         self.assertEqual(result["roles"]["kernel"]["solo"], 0)
         self.assertNotIn("private", json.dumps(result))
 
@@ -1751,9 +1735,8 @@ class InventoryTest(unittest.TestCase):
         self.monitor.interrupt(1, token, current["assessor"]["attempt"])
         with self.assertRaisesRegex(ValueError, "confirmed|confirmation"):
             self.monitor.decide(1, token, {"O-2": dict(status="published", discussion="human")})
-        for role in ("tests", "series"):
-            submit(self.monitor, 1, token, role=role, agent=role, findings=[],
-                   coverage={"reviewed": ["replica.c", "notes.md"]})
+        submit(self.monitor, 1, token, role="tests", agent="tests", findings=[],
+               coverage={"reviewed": ["notes.md"]})
         assess(self.monitor, token, {"O-1": rows["O-1"]})
         self.approve(token, "O-2", {"finding": dict(priority="high", body="bug")})
         self.assertEqual(self.monitor.show(1, token)["pending_candidates"], [])
@@ -1767,24 +1750,11 @@ class InventoryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mr_passes.report_fields(invalid)
 
-    def test_series_brief_requires_explicit_finding_reports(self):
-        passes = dict(required=["code", "tests", "series"], results={}, paths=["file"])
-        mr_passes.record(passes, "code", "agent-e", findings=[], coverage={"reviewed": ["file"]})
-        with self.assertRaisesRegex(ValueError, "collect the tests pass"):
-            mr_passes.series_brief(passes)
-        mr_passes.record(passes, "tests", "agent-t", findings=[], coverage={"reviewed": []})
-        self.assertEqual(mr_passes.series_brief(passes), {"candidates": []})
-        del passes["results"]["code"]["findings"]
-        with self.assertRaisesRegex(ValueError, "missing code finding report"):
-            mr_passes.series_brief(passes)
-        with self.assertRaisesRegex(ValueError, "full review plan"):
-            mr_passes.series_brief({"required": ["threads", "series"], "results": {}})
-
     def test_markdown_only_review_omits_empty_code_assignment(self):
         for changes, expected in (
-            ([("README.md", "README.md")], ["tests", "series"]),
-            ([("guide.md", "doc/guide.md")], ["tests", "series"]),
-            ([("guide.c", "doc/guide.md")], ["code", "tests", "series"]),
+            ([("README.md", "README.md")], ["tests"]),
+            ([("guide.md", "doc/guide.md")], ["tests"]),
+            ([("guide.c", "doc/guide.md")], ["code", "tests"]),
         ):
             with self.subTest(changes=changes):
                 roles = mr_passes.assignments(
@@ -1792,43 +1762,34 @@ class InventoryTest(unittest.TestCase):
                     thread_ids=[], changes=changes,
                 )
                 self.assertEqual(roles, expected)
-        passes = dict(required=["tests", "series"], results={"tests": {"findings": []}})
-        self.assertEqual(mr_passes.series_brief(passes)["candidates"], [])
 
     def test_covered_independent_skip_retains_role_and_reason(self):
         passes = dict(
             paths=["replica.c"],
-            required=["code", "tests", "kernel", "series"],
+            required=["code", "tests", "kernel"],
             results={
                 "code": {"coverage": {"reviewed": ["replica.c"]}},
                 "tests": {"coverage": {"reviewed": []}},
                 "kernel": {
                     "coverage": {"reviewed": [], "skipped": {"replica.c": "no kernel tree"}}
                 },
-                "series": {"coverage": {"reviewed": ["replica.c"]}},
             },
         )
         expected = [dict(role="kernel", path="replica.c", reason="no kernel tree")]
-        self.assertEqual(mr_passes.coverage_summary(passes)["first_round_covered_skips"], expected)
+        self.assertEqual(mr_passes.coverage_summary(passes)["covered_skips"], expected)
         body = MESSAGES.review_note(version(20), None, passes=passes, published=set(), threads={})
         self.assertNotIn("replica.c", body)
         self.assertNotIn("no kernel tree", body)
-        self.assertIn("| Первый проход | ✅ Code · ✅ Tests · ⚠️ Kernel "
+        self.assertIn("| Файлы | ✅ Code · ✅ Tests · ⚠️ Kernel "
                       "(пропущены файлы) |", body)
-        with patch("ori.mr.review.passes.changed_files", return_value=[]):
-            inventory = mr_passes.incremental_inventory(
-                "repo", dict(version=version(20), passes=passes), version(21)
-            )
-        self.assertEqual(inventory["carried_paths"], {})
+        self.assertEqual(mr_passes.completeness(passes), "partial")
 
     def test_incomplete_assignments_cannot_supply_or_reuse_review_evidence(self):
-        with self.assertRaisesRegex(ValueError, "previous review plan"):
-            mr_passes.incremental_inventory(".", {"version": version(20)}, version(21))
-        passes = dict(required=["series"], results={})
+        passes = dict(required=["code"], results={})
         with self.assertRaisesRegex(ValueError, "path inventory"):
-            mr_passes.record(passes, "series", "a", findings=[])
+            mr_passes.record(passes, "code", "a", findings=[])
         self.assertEqual(passes["results"], {})
-        passes.update(paths=["file"], results={"series": dict(agent="a", findings=[])})
+        passes.update(paths=["file"], results={"code": dict(agent="a", findings=[])})
         with self.assertRaisesRegex(ValueError, "missing coverage"):
             mr_passes.require_results(dict(action="incremental_review", passes=passes))
         with self.assertRaisesRegex(ValueError, "assigned discussion IDs"):
@@ -1836,37 +1797,36 @@ class InventoryTest(unittest.TestCase):
                              findings=[], thread_verdicts={})
 
     def test_empty_findings_still_require_the_assigned_evidence(self):
-        for role in ("code", "kernel", "tests", "series", "threads"):
+        for role in ("code", "kernel", "tests", "threads"):
             plan = dict(required=[role], results={}, paths=["a", "b"], thread_ids=[])
             with (self.subTest(role=role),
                   self.assertRaisesRegex(ValueError, "coverage|thread_verdicts")):
                 mr_passes.record(plan, role, role, findings=[])
-            if role == "series":
+            if role != "threads":
+                plan["assigned_paths"] = {role: ["a", "b"]}
                 with self.assertRaisesRegex(ValueError, "every path"):
                     mr_passes.record(plan, role, role, findings=[], coverage={"reviewed": ["a"]})
             self.assertFalse(plan["results"])
 
-    def test_series_cannot_hide_missing_first_round_coverage(self):
+    def test_skipped_files_prevent_an_empty_review_until_covered(self):
         item = self.api.add(1)
         token = self.monitor.claim(1, 20)["token"]
         plan = self.monitor.review_passes(1, token, scope="kernel")
         for role in plan["required"]:
-            coverage = ({"reviewed": plan["paths"]} if role == "series" else
-                        {"reviewed": [], "skipped": {"notes.md": "unavailable"}})
+            coverage = dict(reviewed=[], skipped=dict.fromkeys(plan["assigned_paths"][role],
+                                                              "unavailable"))
             saved = submit(self.monitor, 1, token, role=role, agent=role,
                            findings=[], coverage=coverage)
         snap = self.monitor.show(1, token)
         done = self.monitor.complete(1, 20, token, snap["threads_at"])
         for report in (saved, snap, done, self.monitor.show(1)):
-            self.assertEqual(report["file_coverage"]["reviewed"], 2)
-            self.assertEqual(report["series_coverage"]["reviewed"], 2)
-            self.assertEqual(report["first_round_coverage"]["reviewed"], 0)
+            self.assertEqual(report["file_coverage"]["reviewed"], 0)
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Первый проход | ⚠️ Code (пропущены файлы) · "
-                      "⚠️ Tests (пропущены файлы) · ⚠️ Kernel (пропущены файлы) |", body)
+        self.assertIn("| Файлы | ⚠️ Code (пропущены файлы) · "
+                      "⚠️ Tests (пропущены файлы) · ⚠️ Kernel (пропущены файлы) · "
+                      "Раунды 1/6 |", body)
         self.assertNotIn("notes.md", body)
         self.assertNotIn("unavailable", body)
-        self.assertIn("| Series | ✅ Серия проверена |", body)
 
         item["version"] = version(21, head="amended")
         token = self.monitor.claim(1, 21)["token"]
@@ -1880,19 +1840,16 @@ class InventoryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "outstanding paths"):
                 self.monitor.review_passes(1, token, scope="empty")
             repeat = self.monitor.review_passes(1, token, scope="standard")
-            self.assertEqual(
-                repeat["carried_paths"], {"replica.c": None, "notes.md": "unavailable"}
-            )
+            self.assertEqual(repeat["paths"], plan["paths"])
             submit_passes(self.monitor, token)
             self.monitor.complete(1, 21, token, self.monitor.show(1, token)["threads_at"])
             item["version"] = version(22, head="amended-again")
             token = self.monitor.claim(1, 22)["token"]
             clean = self.monitor.review_passes(1, token, scope="empty")
-            self.assertEqual(clean["carried_paths"], {})
             self.assertEqual(clean["paths"], [])
             self.assertEqual(clean["required"], [])
 
-    def test_full_review_reports_gaps_across_rounds_and_release(self):
+    def test_full_review_reports_gaps_after_release(self):
         item = self.api.add(1)
         token = self.monitor.claim(1, 20)["token"]
         self.monitor.review_passes(1, token, scope="standard")
@@ -1903,30 +1860,21 @@ class InventoryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "conflicting or out-of-diff"):
                 submit(self.monitor, 1, token, role="code", agent="e", findings=[],
                        coverage=invalid)
-        for role in ("code", "tests"):
-            submit(self.monitor, 1, token, role=role, agent=role, findings=[],
-                   coverage={"reviewed": ["replica.c"]})
+        submit(self.monitor, 1, token, role="code", agent="code", findings=[],
+               coverage={"reviewed": ["replica.c"]})
         self.monitor.release(1, token)
         token = self.monitor.claim(1, 20)["token"]
         snap = self.monitor.show(1, token)
         self.assertEqual(snap["file_coverage"], {
             "total": 2, "reviewed": 1, "unreviewed": {"notes.md": None},
         })
-        for incomplete in (None, {"reviewed": ["notes.md"]}):
-            with self.assertRaisesRegex(ValueError, "every path"):
-                submit(self.monitor, 1, token, role="series", agent="s",
-                       findings=[], coverage=incomplete)
-        submit(self.monitor, 1, token, role="series", agent="s", findings=[],
-               coverage={"reviewed": [], "skipped": {
-                   "notes.md": "binary", "replica.c": "source unavailable"
-               }})
+        submit(self.monitor, 1, token, role="tests", agent="tests", findings=[],
+               coverage={"reviewed": [], "skipped": {"notes.md": "binary"}})
         result = self.monitor.complete(1, 20, token, snap["threads_at"])
         self.assertEqual(result["file_coverage"]["unreviewed"], {"notes.md": "binary"})
         self.assertEqual(self.monitor.show(1)["file_coverage"], result["file_coverage"])
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Первый проход | ✅ Code · ✅ Tests |", body)
-        self.assertIn("| Series | ⚠️ Часть файлов пропущена |", body)
-        self.assertEqual(result["series_coverage"]["unreviewed"]["replica.c"], "source unavailable")
+        self.assertIn("| Файлы | ✅ Code · ⚠️ Tests (пропущены файлы) · Раунды 2/6 |", body)
         self.assertNotIn("notes.md", body)
         self.assertNotIn("binary", body)
 
@@ -1944,36 +1892,22 @@ class InventoryTest(unittest.TestCase):
                 self.monitor.review_passes(1, token, scope="empty")
             plan = self.monitor.review_passes(1, token, scope="standard")
         self.assertEqual(plan["paths"], ["notes.md"])
-        self.assertEqual(plan["carried_paths"], {"notes.md": "binary"})
-        self.assertEqual(plan["ready_roles"], ["series"])
-        submit(self.monitor, 1, token, role="series", agent="series", findings=[],
-                                   coverage={"reviewed": [], "skipped": {"notes.md": "binary"}})
+        self.assertEqual(plan["ready_roles"], ["tests"])
+        submit(self.monitor, 1, token, role="tests", agent="tests", findings=[],
+               coverage={"reviewed": [], "skipped": {"notes.md": "binary"}})
         self.monitor.complete(1, 21, token, self.monitor.show(1, token)["threads_at"])
         body = item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Series | ⚠️ Часть файлов пропущена |", body)
+        self.assertIn("| Файлы | ⚠️ Tests (пропущены файлы) · Раунды 1/6 |", body)
         self.assertNotIn("notes.md", body)
 
         item["version"] = version(22, head="updated")
         token = self.monitor.claim(1, 22)["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("notes.md", "guide.md")]):
             plan = self.monitor.review_passes(1, token, scope="standard")
-        self.assertEqual(plan["carried_paths"], {"guide.md": "binary"})
+        self.assertEqual(plan["paths"], ["guide.md"])
         submit_passes(self.monitor, token)
         done = self.monitor.complete(1, 22, token, self.monitor.show(1, token)["threads_at"])
         self.assertEqual(done["file_coverage"]["unreviewed"], {})
-
-    def test_removed_series_change_does_not_carry_an_old_gap(self):
-        previous = dict(version=version(20), passes=dict(
-            paths=["gone.c"], required=["series"],
-            results={"series": {"coverage": {"reviewed": [], "skipped": {"gone.c": "binary"}}}},
-        ))
-
-        def files(repo, base, head):
-            return [("gone.c", "gone.c")] if base == "b" else []
-
-        with patch("ori.mr.review.passes.changed_files", side_effect=files):
-            inventory = mr_passes.incremental_inventory(".", previous, version(21, head="new"))
-        self.assertEqual(inventory, {"paths": ["gone.c"], "carried_paths": {}})
 
     def test_draft_and_published_finding_share_the_same_format(self):
         item = self.api.add(1)
@@ -2316,7 +2250,7 @@ class InventoryTest(unittest.TestCase):
         self.monitor.complete(1, 20, token, snap["threads_at"])
         self.assertFalse(self.summary()["review_needed"])
 
-    def test_new_series_checks_replies_from_an_unfinished_version(self):
+    def test_new_revision_checks_replies_from_an_unfinished_version(self):
         item = self.api.add(1)
         first = self.monitor.claim(1, 20)["token"]
         submit_passes(self.monitor, first)
@@ -2327,13 +2261,13 @@ class InventoryTest(unittest.TestCase):
         item["version"] = version(21, head="amended")
         item["discussions"][0]["notes"].append(note(102, 2, body="Fixed in the new version?"))
         claim = self.monitor.claim(1, 21)
-        self.assertEqual(claim["action"], "incremental_review")
+        self.assertEqual(claim["action"], "full_review")
         token = claim["token"]
         plan = self.monitor.review_passes(1, token, scope="standard")
         self.assertEqual(plan["thread_ids"], [tid])
-        self.assertCountEqual(plan["ready_roles"], ["threads", "series"])
+        self.assertCountEqual(plan["ready_roles"], ["code", "tests", "threads"])
         snap = self.monitor.show(1, token)
-        with self.assertRaisesRegex(ValueError, "missing reviewer results: threads"):
+        with self.assertRaisesRegex(ValueError, "missing reviewer results: code, tests, threads"):
             self.monitor.complete(1, 21, token, snap["threads_at"])
         submit_passes(self.monitor, token, reconcile=False)
         self.monitor.complete(1, 21, token, snap["threads_at"])
@@ -2508,7 +2442,7 @@ class InventoryTest(unittest.TestCase):
     def summary(self):
         return self.queue.scan(summary=True)["merge_requests"][0]
 
-    def test_reopening_adds_threads_without_replacing_the_series_plan(self):
+    def test_reopening_adds_threads_without_replacing_the_file_plan(self):
         thread = dict(id="old", status="resolved", notes=[note(1, 1)])
         item = self.api.add(1, discussions=[thread])
         register_thread(self.monitor, 1, "old", 1)
@@ -2516,15 +2450,16 @@ class InventoryTest(unittest.TestCase):
         item["version"] = version(21, head="amended")
         token = self.monitor.start(1)["token"]
         plan = self.monitor.review_passes(1, token, scope="standard")
-        self.assertEqual(plan["ready_roles"], ["series"])
+        self.assertEqual(plan["ready_roles"], ["code", "tests"])
         thread["status"] = "open"
         self.monitor.release(1, token)
         resumed = self.monitor.start(1)
-        self.assertCountEqual(resumed["pending_roles"], ["series", "threads"])
+        self.assertCountEqual(resumed["pending_roles"], ["code", "tests", "threads"])
         self.assertEqual(resumed["review_plan"]["passes"]["thread_ids"], ["old"])
         token = resumed["token"]
-        submit(self.monitor, 1, token, role="series", agent="a",
-                                   findings=[], coverage={"reviewed": plan["paths"]})
+        for role in ("code", "tests"):
+            submit(self.monitor, 1, token, role=role, agent=role, findings=[],
+                   coverage={"reviewed": plan["assigned_paths"][role]})
         with self.assertRaisesRegex(ValueError, "missing reviewer results: threads"):
             self.monitor.complete(1, 21, token, resumed["threads_at"])
 
@@ -2535,10 +2470,9 @@ class InventoryTest(unittest.TestCase):
         mr["version"] = version(21, head="new")
         token = self.monitor.claim(1, 21)["token"]
         plan = self.monitor.review_passes(1, token, scope="standard")
-        saved = submit(
-            self.monitor, 1, token, role="series", agent="series-agent",
-            findings=[], coverage={"reviewed": plan["paths"]},
-        )
+        for role in ("code", "tests"):
+            saved = submit(self.monitor, 1, token, role=role, agent=role, findings=[],
+                           coverage={"reviewed": plan["assigned_paths"][role]})
         self.monitor.release(1, token)
 
         monitor = ori_monitor(self.api, self.db)
@@ -2585,7 +2519,7 @@ class InventoryTest(unittest.TestCase):
         item["version"] = version(23, head="another")
         self.assertEqual(self.monitor.claim(1, 23)["previous_version"], version(22, head="latest"))
 
-    def test_full_repeat_refreshes_series_note_once_even_after_lost_reply(self):
+    def test_full_repeat_refreshes_review_note_once_even_after_lost_reply(self):
         item = self.api.add(1)
         self.finish()
         item["version"] = version(21, head="v2")

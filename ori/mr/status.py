@@ -39,11 +39,9 @@ def review_step(action, plan):
             return "reconcile"
         if {review_plan.role_of(s) for s in pending} == {"threads"}:
             return "threads"
-        if any(review_plan.role_of(s) == "series" for s in review_plan.batch(pending)):
-            return "series"
     if action == "follow_up":
         return "follow_up"
-    return "series" if action == "incremental_review" else "full"
+    return "update" if action == "incremental_review" else "full"
 
 
 def review_phase(item, enabled, last, queued, work):
@@ -126,7 +124,7 @@ def summarize(state, item, entry, data, reference, approved, *,
         outcome = review_plan.outcome(partial=review["state"] == "partial", opened=bool(findings))
     review.update(reason=reason, open=findings, outcome=outcome, attempts=len(history),
                   failed=sum(a["result"] == "interrupted" for a in history),
-                  started_at=None, roles=[], previous_roles=[], interruptions={}, action=None)
+                  started_at=None, roles=[], file_rounds=0, interruptions={}, action=None)
     if published or "error" in item:
         approved = None
     else:
@@ -160,20 +158,17 @@ def progress(item, state, review, attempts):
         else:
             # Resuming inherits reports, never the previous owner's active tasks.
             plan = dict(plan, issued={}, stopped=[])
-    if checkpoint and review.get("current", True):
-        if review["action"] == "incremental_review":
-            review["previous_roles"] = mr_journal.full_review_roles(checkpoint)
-        elif ((review["action"] == "follow_up" and not passes)
-              or item["reason"] in ("reviewed", "syncing")):
-            passes = checkpoint["passes"] or {}
-            review["previous_roles"] = checkpoint.get("full_review_roles", [])
+    if (checkpoint and review.get("current", True)
+            and ((review["action"] == "follow_up" and not passes)
+                 or item["reason"] in ("reviewed", "syncing"))):
+        passes = checkpoint["passes"] or {}
     if review["state"] in ("running", "pending") and not review["step"]:
         review["step"] = review_step(review["action"], plan)
     if item.get("missing_agent_threads") and review["state"] in ("waiting", "pending"):
         review["error_detail"] = missing_reason(item["missing_agent_threads"])
     interruptions = passes.get("interruptions", {})
     review["interruptions"] = interruptions
-    review["first_rounds"] = passes.get("first_rounds", 0)
+    review["file_rounds"] = passes.get("file_rounds", 0)
     recorded = passes.get("recorded_at", {})
     outcomes = {}
     for attempt in reversed(attempts):
@@ -192,7 +187,6 @@ def progress(item, state, review, attempts):
         interrupted = not (complete or running) and (
             role in interruptions or outcomes.get(role, "idle") != "idle")
         review["roles"].append(dict(role=role, complete=complete, running=running,
-                                    limit=review_plan.attempt_limit(role, passes),
                                     interrupted=interrupted, waived=role in waived,
                                     partial=complete and role in gaps,
                                     issued_at=passes.get("issued_at", {}).get(role),

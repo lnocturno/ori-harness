@@ -8,7 +8,7 @@ from rich.text import Text
 
 from ori.agents import chats
 from ori.mr import status
-from ori.mr.review.plan import attempt_limit, role_of
+from ori.mr.review.plan import FILE_ROUND_LIMIT, role_of
 from ori.mr.review.tasks import ROLES
 from ori.ui.console import clean, console, link, text
 from ori.ui.status import STATES, mark
@@ -360,31 +360,24 @@ def open_count(count):
     return text(count, "warning" if count else "ready")
 
 
-def role_mark(check, count):
+def file_rounds(review):
+    if review.get("current", True) and any(
+        role_of(r["role"]) != "threads" for r in review["roles"]
+    ):
+        return f"{review['file_rounds']}/{FILE_ROUND_LIMIT}"
+    return "—"
+
+
+def role_mark(check):
+    if check.get("partial"):
+        return text("!", "partial")
     if check["complete"]:
-        label = text("!", "partial") if check.get("partial") else mark("PASSED")
-        if count:
-            label.append(text(count, "muted"))
-        return label
-    limit = check.get("limit") or attempt_limit(check["role"], {})
-    if role_of(check["role"]) == "threads" and count >= limit:
-        if check["running"]:
-            return text(f"↻{count}", "running")
-        if not check.get("waived"):
-            return text(f"✗{count}", "warning")
-        if count > limit:
-            return text(f"✗{count}", "blocked")
+        return mark("PASSED")
     if check["running"]:
-        return text("↻" + (f"{count}/{limit}" if count else ""), "running")
-    if not check["interrupted"]:
-        return text("·", "muted")
-    if not count:
-        return mark("FAILED")
-    if count >= limit:
-        return text(f"✗{count}/{limit}", "blocked")
+        return mark("RUNNING")
     if check.get("waived"):
-        return text(f"✗{count}", "blocked")
-    return text(f"✗{count}/{limit}", "partial" if count == limit - 1 else "warning")
+        return mark("FAILED")
+    return text("✗", "warning") if check["interrupted"] else text("·", "muted")
 
 
 def role_marks(review):
@@ -393,15 +386,15 @@ def role_marks(review):
         if slots and review.get("current", True):
             check = max(slots, key=lambda r: (r.get("running", False), not r["complete"],
                                               r.get("interrupted", False), r.get("partial", False)))
-            yield role_mark(check, review.get("interruptions", {}).get(check["role"], 0))
+            yield role_mark(check)
         else:
-            yield text("✓" if role in review.get("previous_roles", ()) else "—", "muted")
+            yield text("—", "muted")
 
 
 def review_grid(out, rows, sections):
     """Keep individual checks and their counters visible while they fit."""
     names = [name.title() for name in ROLES]
-    headers = ["Project", "Author", "MR", "Age", "Status", "Open", *names]
+    headers = ["Project", "Author", "MR", "Age", "Status", "Open", "Rounds", *names]
     checks = slice(headers.index(names[0]), None)
     status_index = headers.index("Status")
     clock_end = status_width(row[status_index] for row in rows)
@@ -426,7 +419,7 @@ def review_grid(out, rows, sections):
     if out.width < 100 or width() - author_width + len("Author") > out.width:
         headers[checks] = ["Checks"]
         for row in rows:
-            row[checks] = [Text().join(cell[:1] for cell in row[checks])]
+            row[checks] = [Text().join(row[checks])]
     if out.width < 100:
         omit("Author")
         omit("Age")
@@ -434,7 +427,7 @@ def review_grid(out, rows, sections):
         limit = max(len("Author"), author_width - extra)
         for row in rows:
             row[1].truncate(limit, overflow="ellipsis")
-    numeric = [headers.index("Open")]
+    numeric = [headers.index("Open"), headers.index("Rounds")]
     if "Age" in headers:
         numeric.append(headers.index("Age"))
     out.print(grid(headers, rows, right=numeric, width=out.width, sections=sections))
@@ -464,7 +457,7 @@ def reviews(out, result):
             author = text(status.author(row) if row["author"]["id"] != previous else "")
             cell = StatusCell(status_label(review), status_time(review, now, show_finished=True))
             rows.append([project, author, ref, age(row["created_at"], now), cell,
-                         open_count(review["open"]), *role_marks(review)])
+                         open_count(review["open"]), file_rounds(review), *role_marks(review)])
             project = ""
             previous = row["author"]["id"]
     if rows:
@@ -526,9 +519,9 @@ def details(out, result):
                 if review["started_at"]:
                     out.print(text(f"Started  {timestamp(review['started_at'])} · "
                                    f"{age(review['started_at'], now)}"))
-                if previous := review.get("previous_roles"):
-                    out.print(text("Previous full review  " + ", ".join(previous), "muted"))
                 if review["roles"]:
+                    if (rounds := file_rounds(review)) != "—":
+                        out.print(text(f"File rounds  {rounds}"))
                     roles = []
                     for r in review["roles"]:
                         issued, done = r["issued_at"], r["recorded_at"]
@@ -538,13 +531,15 @@ def details(out, result):
                             state = text("Partial", "partial")
                         elif r["running"]:
                             state = text("Running", "running")
+                        elif r["waived"]:
+                            state, duration = text("Exhausted", "blocked"), "—"
                         elif r["interrupted"]:
                             state, duration = text("Interrupted", "blocked"), "—"
                         count = review["interruptions"].get(r["role"], 0)
-                        roles.append((r["role"], role_mark(r, count), state, timestamp(issued),
+                        roles.append((r["role"], role_mark(r), state, count, timestamp(issued),
                                       timestamp(done), duration))
-                    out.print(grid(("Role", "Check", "State", "Issued", "Recorded", "Elapsed"),
-                                   roles, width=out.width))
+                    out.print(grid(("Role", "Check", "State", "Interruptions", "Issued",
+                                    "Recorded", "Elapsed"), roles, right=(3,), width=out.width))
             else:
                 fix = row["autofix"]
                 out.print(text("Action  "), action_label(row["action"]), text(" · Approval "),

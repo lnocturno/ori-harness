@@ -410,7 +410,7 @@ class DispatcherTest(unittest.TestCase):
                 submit(self.review, 1, token, role=role, agent=role, ids=[],
                        coverage={"reviewed": files})
         active, = self.status(reviews=True)
-        self.assertEqual(active["review"]["step"], "series")
+        self.assertEqual(active["review"]["step"], "reconcile")
         self.assertEqual(active["review"]["since"], starting["review"]["since"])
 
     def test_published_revision_waits_for_review_before_the_next_poll(self):
@@ -731,7 +731,7 @@ class DispatcherTest(unittest.TestCase):
         result = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual(result["finished"][0]["reason"], "cyber_policy")
         self.assertEqual(result["finished"][0]["stopped_roles"], ["kernel"])
-        self.assertEqual(result["finished"][0]["progress"]["required"], 4)
+        self.assertEqual(result["finished"][0]["progress"]["required"], 3)
         self.assertFalse(result["pending"])
         self.assertEqual(result["archive"][0]["thread"], THREAD)
         self.assertEqual(self.review.state.current_claim(1), (0, saved))
@@ -766,7 +766,7 @@ class DispatcherTest(unittest.TestCase):
                                    ("/root/code_456/triage_123", result)])
         self.assertEqual(turns, [dict(role="triage", **result), dict(role="other", **result)])
 
-    def test_dispatcher_recovers_a_stopped_role_and_partial_review_is_terminal(self):
+    def test_dispatcher_recovers_a_stopped_role_without_repeating_peers(self):
         ident = self.worker()
         token = jobs.start(self.db, ident)["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
@@ -785,26 +785,21 @@ class DispatcherTest(unittest.TestCase):
             row, = store.active(self.db)
             jobs.finish(self.db, row, 1, "turn_aborted", turns=turns)
         row, = self.status(reviews=True)
-        self.assertEqual((row["review"]["state"], row["review"]["step"]), ("pending", "series"))
+        self.assertEqual((row["review"]["state"], row["review"]["step"]), ("pending", "full"))
         resumed = self.review.start(1)
         self.assertEqual(resumed["interruptions"], {"kernel": 1})
-        self.assertEqual(resumed["ready_roles"], ["series"])
+        self.assertEqual(resumed["ready_roles"], ["kernel"])
         token = resumed["token"]
         tasks.prepare(self.review, 1, token, self.project, {})
-        submit(self.review, 1, token, role="series", agent="s", ids=[],
+        submit(self.review, 1, token, role="kernel", agent="s", ids=[],
                coverage=dict(reviewed=["f"]))
         result = self.review.complete(1, 20, token, resumed["threads_at"])
-        self.assertEqual(result["completeness"], "partial")
+        self.assertEqual(result["completeness"], "complete")
         note_body = self.lab.items[1]["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Review | 🟠 Partially completed |", note_body)
-        self.assertIn("| First pass | ✅ Code · ✅ Tests · ❌ Kernel |", note_body)
+        self.assertIn("| Files | ✅ Code · ✅ Tests · ✅ Kernel |", note_body)
         row, = self.status(reviews=True)
-        self.assertEqual(row["review"]["state"], "partial")
-        self.assertEqual([r["role"] for r in row["review"]["roles"] if r["interrupted"]],
-                         ["kernel"])
-        row.update(autofix=dict(state=None), approval=dict(approved=True, open=0),
-                   rebase=dict(state="current"), ci=None, synthetic_ci=None)
-        self.assertEqual(status.action(row), "inspect")
+        self.assertEqual(row["review"]["state"], "complete")
+        self.assertTrue(all(r["complete"] for r in row["review"]["roles"]))
         self.assertFalse(self.review.start(1)["claimed"])
 
     def test_coordinator_failure_does_not_fail_reviewers(self):
@@ -824,7 +819,7 @@ class DispatcherTest(unittest.TestCase):
             with self.db:
                 jobs.record_runs(self.db, row["id"], jobs.review_turns([
                     (None, dict(outcome="idle", seconds=4)),
-                    ("/root/series_1234567890", dict(outcome=outcome, seconds=3)),
+                    ("/root/kernel_1234567890", dict(outcome=outcome, seconds=3)),
                     ("/root/code_1234567890", dict(outcome="idle", seconds=2)),
                     ("/root/code2_1234567890", dict(outcome=outcome, seconds=1)),
                 ]))
@@ -832,9 +827,9 @@ class DispatcherTest(unittest.TestCase):
                 if outcome == "cyber_policy":
                     queue.reserve(self.db, row["task"], 2)
         summary = activity.review_stats(self.db, project="app", iid=1)
-        series = summary["roles"]["series"]
-        self.assertEqual((series["runs"], series["blocked"], series["seconds"]), (2, 1, 6))
-        self.assertEqual((series["first_runs"], series["first_blocked"]), (1, 1))
+        kernel = summary["roles"]["kernel"]
+        self.assertEqual((kernel["runs"], kernel["blocked"], kernel["seconds"]), (2, 1, 6))
+        self.assertEqual((kernel["first_runs"], kernel["first_blocked"]), (1, 1))
         code = summary["roles"]["code"]
         self.assertEqual((code["runs"], code["first_runs"], code["first_blocked"]), (4, 1, 0))
         self.assertFalse(activity.review_stats(self.db, scope=self.lab.scope, iid=2)["roles"])
@@ -1006,11 +1001,11 @@ class DispatcherTest(unittest.TestCase):
                 queue.reserve(self.db, ident, 1)
                 row, = store.active(self.db)
                 jobs.record_runs(self.db, row["id"], jobs.review_turns([
-                    ("/root/series_1234567890", dict(outcome=outcome, seconds=3)),
+                    ("/root/kernel_1234567890", dict(outcome=outcome, seconds=3)),
                 ]))
                 jobs.finish(self.db, row, 1, outcome)
-        series = activity.review_stats(self.db)["roles"]["series"]
-        self.assertEqual((series["first_runs"], series["first_blocked"]), (2, 1))
+        kernel = activity.review_stats(self.db)["roles"]["kernel"]
+        self.assertEqual((kernel["first_runs"], kernel["first_blocked"]), (2, 1))
 
     def test_committed_release_and_completion_report_linked_workspace(self):
         self.lab.add(1)
@@ -1119,7 +1114,7 @@ class DispatcherTest(unittest.TestCase):
         with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
             self.review.review_passes(1, token, scope="standard")
         for role, coverage in (("code", dict(reviewed=[], skipped={"f": "not read"})),
-                               ("tests", dict(reviewed=[])), ("series", dict(reviewed=["f"]))):
+                               ("tests", dict(reviewed=[]))):
             submit(self.review, 1, token, role=role, agent=role, findings=[],
                                       coverage=coverage)
         finding = dict(priority="high", attribution="introduced", body="finding")
@@ -1634,7 +1629,7 @@ class DispatcherTest(unittest.TestCase):
         with self.codex:
             self.codex.execute("INSERT INTO threads (id,rollout_path) VALUES (?,?)",
                                (child, str(self.home / child)))
-        path = "/root/series_123"
+        path = "/root/kernel_123"
         with self.codex:
             self.codex.execute("UPDATE threads SET agent_path=? WHERE id=?", (path, child))
         self.event(child, "task_started")
@@ -1653,9 +1648,9 @@ class DispatcherTest(unittest.TestCase):
                          dict(model="b", execution_seconds=1, tokens={"input_tokens": 72}))
         self.assertEqual(runs.reviewer_model(path), "b")
         for selector in (child, path):
-            self.assertEqual(runs.dispatched_child(THREAD, selector, "series_123"), child)
+            self.assertEqual(runs.dispatched_child(THREAD, selector, "kernel_123"), child)
             with self.assertRaisesRegex(ValueError, "issued task"):
-                runs.dispatched_child(THREAD, selector, "series2_456")
+                runs.dispatched_child(THREAD, selector, "kernel2_456")
         with self.codex:
             self.codex.execute("INSERT INTO threads (id,agent_path) VALUES ('other',?)", (path,))
             self.codex.execute("INSERT INTO thread_spawn_edges VALUES (?, 'other')", (child,))

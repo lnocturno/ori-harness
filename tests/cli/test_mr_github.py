@@ -454,8 +454,7 @@ class GitHubReviewTest(unittest.TestCase):
         self.assertEqual(path, "issues/1/comments")
         self.assertIn("| Revision | `head` · base <code>master</code> (`base`) |", payload["body"])
         self.assertNotIn(self.version, payload["body"])
-        self.assertIn("| First pass | ✅ Code · ✅ Tests |", payload["body"])
-        self.assertIn("| Series | ✅ Series reviewed |", payload["body"])
+        self.assertIn("| Files | ✅ Code · ✅ Tests |", payload["body"])
         self.assertIn("| Outcome | No findings |", payload["body"])
         self.assertEqual(self.monitor.show(1)["reason"], "reviewed")
 
