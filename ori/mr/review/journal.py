@@ -83,14 +83,27 @@ def entries(db, scope, iid):
     return records
 
 
-def snapshot(review, item):
+def snapshot(review, item, sample):
     records = entries(review.db, review.scope, item["iid"])
     for record in records.values():
         del record["worker"], record["agent"]
+        # Current triage can link an older observation to a peer's private evidence.
+        history = record["history"]
+        if history[-1]["sample"] == sample:
+            current = history.pop()
+            if not history:
+                # The originating slot can still recover its own observation.
+                history.append(dict(sample=sample, head=current["head"],
+                                    decision=dict(status="pending")))
+        # A receipt from an earlier revision can carry a peer's latest verdict.
+        for entry in history:
+            entry["decision"].pop("latest_verdict", None)
+    fields = ("id", "status", "outdated", "notes", "seen_at")
     for thread in item["discussions"]:
         if any(not n.get("system") for n in thread["notes"]):
             identity = "T-" + thread["id"]
-            records[identity] = dict(id=identity, discussion=thread)
+            public = {key: thread[key] for key in fields if key in thread}
+            records[identity] = dict(id=identity, discussion=public)
     return records
 
 
