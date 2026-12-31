@@ -11,7 +11,7 @@ from ori.mr.model import digest
 from ori.mr.monitor import Monitor
 from ori.mr.review.findings import FindingJournal
 from ori.mr.review.session import Review
-from ori.mr.threads import completion_marker, reply_marker
+from ori.mr.threads import completion_marker, fingerprint, reply_marker
 from tests.cli.mr_database import journal
 from tests.cli.test_mr_github import MESSAGES
 from tests.cli.test_mr_snapshot import GitLabFixture
@@ -52,12 +52,12 @@ class JournalTest(unittest.TestCase):
 
     def test_ownership_verdict_and_reply_receipt_survive_restart(self):
         root = dict(id=3, author=dict(id=1), body="Review")
-        fingerprint = digest([self.current, "open", [[3, "Review", None, None, None, None]]])
+        snapshot = fingerprint(dict(version=self.current), "open", [root], None)
         verdict = dict(status="fixed", seen_at="seen")
         with self.db:
             self.db.execute("INSERT INTO agent_threads VALUES (?,1,'thread',3)", (self.scope,))
             self.db.execute("INSERT INTO thread_reviews VALUES (?,1,'thread',?,'seen',?,0)",
-                            (self.scope, fingerprint, json.dumps(verdict)))
+                            (self.scope, snapshot, json.dumps(verdict)))
         thread = dict(id="thread", status="open", notes=[root])
         self.api.discussions = Mock(return_value=[thread])
         monitor = self.reopen()

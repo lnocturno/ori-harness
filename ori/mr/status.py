@@ -16,6 +16,7 @@ from ori.mr import activity, chats, stacks
 from ori.mr.dispatcher import jobs, plan, queue
 from ori.mr.review import plan as review_plan
 from ori.mr.review.passes import follow_up, incomplete_roles, thread_checks, with_rechecks
+from ori.mr.review.revision import same_patch
 from ori.mr.threads import agent_finding, missing_reason
 
 
@@ -168,7 +169,7 @@ def progress(item, state, review, attempts):
             # Resuming inherits reports, never the previous owner's active tasks.
             plan = dict(plan, issued={}, stopped=[])
     if (checkpoint and checkpoint["passes"] and review.get("current", True)
-            and checkpoint["version"] == item["version"]):
+            and same_patch(checkpoint, item)):
         if review["action"] == "follow_up":
             passes = follow_up(checkpoint["passes"], passes)
         elif item["reason"] in ("reviewed", "syncing"):

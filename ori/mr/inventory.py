@@ -10,10 +10,11 @@ from contextlib import closing
 
 from ori.common.git import CheckBlocked, CheckError, git, main_checkout
 from ori.journal import database
-from ori.mr import threads
+from ori.mr import state, threads
 from ori.mr.forge import bind
 from ori.mr.model import InventoryForge, digest
 from ori.mr.observations import compact
+from ori.mr.review.revision import identify
 from ori.project import registry as project_registry
 from ori.project.inventory import Target
 from ori.storage import paths
@@ -36,12 +37,14 @@ def observation_times(row, previous, now):
     return clocks
 
 
-def registered_roots(project, scope, requests):
+def journal_inputs(project, scope, requests):
     """Only roots registered before the discussion read can be confirmed missing."""
     with database.connect(project) as db:
         if db is None:
-            return {}
-        return {r["iid"]: threads.registered(db, scope, r["iid"]) for r in requests}
+            return {}, {}
+        journal = state.ReviewJournal(db, scope)
+        return ({r["iid"]: threads.registered(db, scope, r["iid"]) for r in requests},
+                {r["iid"]: journal.progress(r["iid"]) for r in requests})
 
 
 def fetch(api: InventoryForge, project, *, everyone, previous=None):
@@ -57,7 +60,7 @@ def fetch(api: InventoryForge, project, *, everyone, previous=None):
             if (version := row.get("version")) and row.get("target_tip"):
                 bases[row["target_tip"], version["head"]] = version["base"]
     requests = [r for r in rows if everyone or r["author"]["id"] == api.user_id]
-    roots = registered_roots(project, api.scope, requests)
+    roots, previous_work = journal_inputs(project, api.scope, requests)
     records = []
     with ThreadPoolExecutor(max_workers=10) as pool:
         # Only the inventory may consult previous results. Never seed the
@@ -76,6 +79,8 @@ def fetch(api: InventoryForge, project, *, everyone, previous=None):
                 if item["iid"] != listed["iid"] or item["author"]["id"] != listed["author"]["id"]:
                     raise ValueError("request changed during inventory")
                 item["discussions"] = notes.result()
+                if previous_work.get(item["iid"]):
+                    identify(item, api.repo, previous_work[item["iid"]], prior.get(item["iid"]))
                 record.update(compact(item))
                 known = roots.get(item["iid"], {})
                 absent = known.keys() - {d["id"] for d in record["discussions"]

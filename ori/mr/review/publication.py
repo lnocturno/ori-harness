@@ -5,6 +5,7 @@ import ori.mr.review.plan as mr_plan
 from ori.mr.model import diff_identity
 from ori.mr.review import candidates, evidence, history, journal, notes
 from ori.mr.review.findings import render_thread
+from ori.mr.review.revision import reviewed_as
 from ori.mr.state import digest, mr_write
 from ori.mr.threads import agent_finding
 
@@ -32,7 +33,7 @@ def publish_status(review, reviewed, token, passes, since, *, pending=None, auto
     note_id = notes.reconcile(review, reviewed, token, text)
     if not pending:
         with review.db:
-            review.state.record_report(iid, version, note_id)
+            review.state.record_report(iid, reviewed_as(reviewed), note_id)
     return note_id
 
 
@@ -92,7 +93,7 @@ def record_receipt(review, item, plan, receipt):
         passes.update(partial=True, note_due=True)
         review.db.execute(
             "UPDATE followups SET note_id=NULL WHERE scope=? AND iid=? AND revision=?",
-            (review.scope, item["iid"], digest(plan["version"])),
+            (review.scope, item["iid"], digest(reviewed_as(plan))),
         )
     history.sample(review, item["iid"], plan)
 

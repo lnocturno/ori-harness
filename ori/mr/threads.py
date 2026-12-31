@@ -8,6 +8,7 @@ import ori.mr.review.passes as mr_passes
 import ori.mr.review.plan as mr_plan
 from ori.mr.model import ReviewForge
 from ori.mr.review.messages import signed_finding
+from ori.mr.review.revision import reviewed_as
 from ori.mr.state import digest
 
 
@@ -58,12 +59,25 @@ def completion_marker(version):
     return f"<!-- ori-mr-review:{digest(version)} -->"
 
 
-def fingerprint(version, status, notes, outdated):
-    fields = ("id", "body", "position", "updated_at", "resolved", "resolved_at")
-    state = (status, outdated) if outdated is not None else status
-    return digest([version, state, [
+def fingerprint(item, status, notes, outdated):
+    fields = ("id", "author", "body", "updated_at", "resolved", "resolved_at")
+    content = digest([reviewed_as(item), status, [
         [note.get(k) for k in fields] for note in notes
     ]])
+    anchor = digest([outdated, [note.get("position") for note in notes]])
+    return ".".join((content, digest(item["version"]), anchor))
+
+
+def same_snapshot(saved, current):
+    """Ignore anchor movement only across equivalent physical revisions."""
+    if saved == current:
+        return True
+    try:
+        content, pin, _ = saved.split(".")
+        latest, actual, _ = current.split(".")
+    except ValueError:
+        return False
+    return content == latest and pin != actual
 
 
 def missing_reason(ids):
@@ -80,7 +94,7 @@ def summarize_threads(state, item, user_id):
         present = {d["id"] for d in item["discussions"] if d["agent_created"]}
         item["missing_agent_threads"] = sorted(owned.keys() - present)
         return
-    revision = (state.scope, iid, digest(item["version"]))
+    revision = (state.scope, iid, digest(reviewed_as(item)))
     row = state.db.execute(
         """SELECT threads, note_id FROM followups
            WHERE scope=? AND iid=? AND revision=?""", revision,
@@ -88,7 +102,7 @@ def summarize_threads(state, item, user_id):
     previous = json.loads(row[0]) if row else {}
     note_id = row[1] if row else None
     if note_id:
-        marker = completion_marker(item["version"])
+        marker = completion_marker(reviewed_as(item))
         if not any(
             d["notes"] and d["notes"][0]["id"] == note_id
             and d["notes"][0]["author"]["id"] == user_id
@@ -109,7 +123,7 @@ def summarize_threads(state, item, user_id):
                     "SELECT fingerprint, seen_at, verdict FROM thread_reviews "
                     "WHERE scope=? AND iid=? AND discussion=?", (state.scope, iid, key),
                 ).fetchone()
-                if saved and saved[0] == discussion["fingerprint"]:
+                if saved and same_snapshot(saved[0], discussion["fingerprint"]):
                     seen_at = saved[1]
                     verdict = json.loads(saved[2]) if saved[2] else None
             else:
@@ -164,17 +178,17 @@ class ThreadJournal:
         version = item["version"]
 
         messages = [note for note in notes if not note.get("system")]
-        current = fingerprint(version, status, messages, outdated)
+        current = fingerprint(item, status, messages, outdated)
         key = (self.scope, item["iid"], tid)
         row = self.db.execute(
             "SELECT fingerprint, seen_at, verdict FROM thread_reviews "
             "WHERE scope=? AND iid=? AND discussion=?", key,
         ).fetchone()
-        if not row or row[0] != current:
+        if not row or not same_snapshot(row[0], current):
             seen_at = uuid.uuid4().hex
             verdict = None
             if (row and row[2] and messages
-                    and row[0] == fingerprint(version, status, messages[:-1], outdated)):
+                    and same_snapshot(row[0], fingerprint(item, status, messages[:-1], outdated))):
                 # Carry a decision only over the single reply sent for that snapshot.
                 # A fresh read also covers a successful write whose response was lost.
                 last = messages[-1]
@@ -192,6 +206,11 @@ class ThreadJournal:
                             (*key, current, seen_at, json.dumps(verdict) if verdict else None,
                              initial_root))
             return seen_at, verdict
+        if row[0] != current:
+            self.db.execute(
+                "UPDATE thread_reviews SET fingerprint=? WHERE scope=? AND iid=? AND discussion=?",
+                (current, *key),
+            )
         return row[1], json.loads(row[2]) if row[2] else None
 
     def thread_status(self, item):
@@ -213,6 +232,8 @@ class ThreadJournal:
     def candidates(self, item):
         """Own open roots except unchanged findings just published on this revision."""
         published = self.findings.published_discussions(item["iid"], item["version"])
+        if "reviewed_as" in item:
+            published |= self.findings.published_discussions(item["iid"], reviewed_as(item))
         fresh = published & self.initial_roots(item["iid"])
         return {d["id"]: d for d in item["discussions"]
                 if d["agent_created"] and d["status"] == "open" and d["id"] not in fresh}

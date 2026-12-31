@@ -199,6 +199,7 @@ class PublicationForge(Protocol):
 class InventoryForge(Protocol):
     """Submit independent reads for a project to the caller's bounded pool."""
 
+    repo: Path
     scope: str
     project: str
     user_id: Identifier
