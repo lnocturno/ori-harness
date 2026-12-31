@@ -194,7 +194,10 @@ def finish(db, row, turn, terminal, *, turns=()):
     info = store.attempt(row)
     reason = interruption(row["reason"], terminal)
     if row["started"] and job.kind == "review":
-        ended_roles = {t["role"] for t in turns if role_of(t["role"]) in ROLES}
+        # A superseding push retires grants. Only actual failed reviewer
+        # turns spend credit when recovering a missing coordinator report.
+        ended_roles = {t["role"] for t in turns if role_of(t["role"]) in ROLES
+                       and t["outcome"] != "idle" and reason != "revision_changed"}
         receipt = reconcile_review(row, job, info, ended_roles)
         if receipt:
             info["review"] = receipt
