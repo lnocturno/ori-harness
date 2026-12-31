@@ -894,7 +894,8 @@ class PartialReview(unittest.TestCase):
         access = self.repeat()
         key = self.request(access["tests"], "add", finding=OBSERVATION)["id"]
         self.record("tests", key)
-        self.confirm(key, dict(finding=dict(priority="low", body="Other failure.")))
+        candidate, = self.review.show(1, self.token)["pending_candidates"]
+        self.confirm(candidate, dict(finding=dict(priority="low", body="Other failure.")))
         publication.publish_ready(self.review, 1, self.token)
         old = self.item["discussions"][0]
         self.save_thread(access["threads"], old["id"])
