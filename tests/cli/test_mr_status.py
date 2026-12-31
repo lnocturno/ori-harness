@@ -672,14 +672,15 @@ class StatusOrderTest(unittest.TestCase):
         self.assertIn("!1 — ◷ Pending 0 1/6 — — ✓ ✗", " ".join(result.get().split()))
         self.assertNotIn("2/3", result.get())
 
-    def test_thread_limit_survives_compact_checks_and_does_not_change_status(self):
+    def test_thread_progress_survives_compact_checks_and_does_not_change_status(self):
         row = dict(self.row(1, "partial"), created_at=None, author=dict(id=1, username="alice"))
         review = row["review"]
         threads = dict(role="threads", complete=True, partial=True)
-        review.update(thread_limit_reached=True, roles=[dict(role="code", complete=True), threads],
+        review.update(thread_checks=dict(verified=2, total=5),
+                      roles=[dict(role="code", complete=True), threads],
                       interruptions={"code": 1, "threads": 1})
         out = console()
-        for width, checks in ((80, "✓——✗ 3/3"), (140, "✓ — — ✗ 3/3")):
+        for width, checks in ((80, "✓——! 2/5"), (140, "✓ — — ! 2/5")):
             out.width = width
             with out.capture() as result:
                 mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
@@ -687,7 +688,7 @@ class StatusOrderTest(unittest.TestCase):
             self.assertIn(f"! Partial 0 1/6 {checks}", " ".join(result.get().split()))
             self.assertLessEqual(max(map(len, result.get().splitlines())), width)
         threads.update(complete=False, running=True, partial=False)
-        self.assertEqual(list(mr_table.role_marks(review))[-1].plain, "↻ 3/3")
+        self.assertEqual(list(mr_table.role_marks(review))[-1].plain, "↻ 2/5")
 
     def test_dispatch_summary_separates_global_slots_from_visible_findings(self):
         row = dict(self.row(1, "complete"), created_at=None, author=dict(id=1))

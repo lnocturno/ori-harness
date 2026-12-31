@@ -8,7 +8,7 @@ from rich.text import Text
 
 from ori.agents import chats
 from ori.mr import status
-from ori.mr.review.plan import FILE_ROUND_LIMIT, THREAD_ATTEMPT_LIMIT, role_of
+from ori.mr.review.plan import FILE_ROUND_LIMIT, role_of
 from ori.mr.review.tasks import ROLES
 from ori.ui.console import clean, console, link, text
 from ori.ui.status import STATES, mark
@@ -406,12 +406,11 @@ def role_marks(review):
         if slots and review.get("current", True):
             check = max(slots, key=lambda r: (r.get("running", False), not r["complete"],
                                               r.get("interrupted", False), r.get("partial", False)))
-            if role == "threads" and review.get("thread_limit_reached"):
-                label = mark("RUNNING" if check.get("running") else "FAILED")
-                limit = THREAD_ATTEMPT_LIMIT
-                yield label.append(text(f" {limit}/{limit}", "blocked"))
-            else:
-                yield role_mark(check)
+            symbol = role_mark(check)
+            checks = review.get("thread_checks")
+            if role == "threads" and checks and checks["total"]:
+                symbol.append(f" {checks['verified']}/{checks['total']}")
+            yield symbol
         else:
             yield text("—", "muted")
 
@@ -567,6 +566,12 @@ def details(out, result):
                         out.print(text("Retry counts await dispatcher reconciliation", "muted"))
                     elif (rounds := file_rounds(review)) != "—":
                         out.print(text(f"File rounds  {rounds}"))
+                    checks = review.get("thread_checks")
+                    if checks and checks["total"]:
+                        out.print(text(f"Threads verified  {checks['verified']}/{checks['total']}"))
+                        for tid, count in sorted(checks["failures"].items()):
+                            suffix = " · no standalone retry" if tid in checks["exhausted"] else ""
+                            out.print(text(f"  {tid} · interruptions {count}{suffix}"))
                     roles = []
                     for r in review["roles"]:
                         issued, done = r["issued_at"], r["recorded_at"]

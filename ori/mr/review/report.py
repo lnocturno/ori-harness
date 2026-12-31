@@ -5,7 +5,6 @@ from html import escape
 from ori.mr.review import passes as mr_passes
 from ori.mr.review.plan import (
     FILE_ROUND_LIMIT,
-    THREAD_ATTEMPT_LIMIT,
     file_limit_reached,
     outcome,
     role_of,
@@ -29,7 +28,7 @@ class Report:
         self.published = published
         self.threads = threads
         self.opened = {tid: url for tid, url in sorted(threads.items()) if url}
-        self.thread_limit = mr_passes.thread_limit_reached(passes, self.opened)
+        self.checks = mr_passes.thread_checks(passes, self.opened)
         self.outcome = outcome(partial=bool(self.gaps), opened=bool(self.opened))
         self.pending = pending
         self.automatic = automatic
@@ -89,7 +88,7 @@ class Report:
         tr = self.tr
         compact = role_of(role) in ("code", "tests", "kernel")
         name = role.title()
-        if role in self.passes["results"]:
+        if role in self.passes["results"] or (not compact and role not in self.gaps):
             if role_of(role) == "threads":
                 icon = "⚠️" if role in self.gaps else "✅"
                 return f"{icon} {self.thread_summary()}"
@@ -106,16 +105,10 @@ class Report:
             if self.passes.get("interruptions", {}).get(role):
                 return f"❌ {name}"
             return f"⏳ {name}" if phase else f"⚠️ {name} " + tr("(нет отчёта)", "(no report)")
-        if self.thread_limit:
-            message = tr("❌ Исправления не подтверждены", "❌ Fixes not verified")
-            return f"{message} ({THREAD_ATTEMPT_LIMIT}/{THREAD_ATTEMPT_LIMIT})"
-        failures = self.passes.get("thread_failures", {})
-        counts = {failures.get(tid, 0) for tid in self.passes["thread_ids"] if tid in self.opened}
-        if not any(counts):
-            return (tr("⏳ Не начата", "⏳ Not started") if phase
-                    else tr("⚠️ Нет отчёта", "⚠️ No report"))
-        message = tr("❌ Проверка прервана", "❌ Check interrupted")
-        return f"{message} ({counts.pop()}/{THREAD_ATTEMPT_LIMIT})" if len(counts) == 1 else message
+        count = f"{self.checks['verified']}/{self.checks['total']}"
+        if self.checks["failures"]:
+            return "⚠️ " + tr(f"Проверено {count}", f"{count} verified")
+        return tr("⏳ Не начата", "⏳ Not started") if phase else self.thread_summary()
 
     def thread_summary(self):
         tr = self.tr
@@ -167,8 +160,9 @@ class Report:
             return tr("Ожидается запуск", "Awaiting start") + " · " + roles
 
         missing = self.gaps - self.passes["results"].keys()
-        if self.thread_limit or (file_limit_reached(self.passes)
-                                 and any(role_of(r) != "threads" for r in missing)):
+        if self.checks["exhausted"] or (
+            file_limit_reached(self.passes) and any(role_of(r) != "threads" for r in missing)
+        ):
             reason = tr("Лимит попыток исчерпан.", "Attempt limit reached.")
         else:
             reason = tr("Автоповтора не будет.", "No automatic retry.")
