@@ -856,7 +856,8 @@ class StatusOrderTest(unittest.TestCase):
         row["version"]["base"] = "base"
         row.update(history=[], head_changes=dict(total=1, without_completion=1))
         row["review"].update(action="full_review", reason="in_progress", file_interruptions=6,
-                             thread_checks=dict(total=0, verified=0, failures={"a": 3}, exhausted=[]))
+                             thread_checks=dict(total=0, verified=0, failures={"a": 3},
+                                                exhausted=[]))
         with out.capture() as result:
             mr_table.details(out, dict(observed_at=now, projects=groups, reviews=True))
         self.assertIn("File interruptions  6/6", result.get())

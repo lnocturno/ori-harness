@@ -68,7 +68,8 @@ class ProjectReviews(unittest.TestCase):
     def test_lost_publication_response_can_only_be_recovered_by_the_original_account(self):
         other = "gitlab/host/10/42"
         with state.writer("app") as db, db:
-            marker = FindingJournal(db, self.scope, 1).prepare(1, self.version, dict(body="Fix"))
+            findings = FindingJournal(db, self.scope, 1)
+            marker = findings.prepare(1, self.api.items[1], dict(body="Fix"))
         thread = dict(id="thread", status="open", notes=[
             dict(id=45, author=dict(id=1), body="Fix\n\n" + marker),
         ])

@@ -851,7 +851,8 @@ class PartialReview(unittest.TestCase):
             post(*args)
             raise TimeoutError
 
-        with patch.object(self.api, "create_thread", side_effect=lose), self.assertRaises(TimeoutError):
+        with (patch.object(self.api, "create_thread", side_effect=lose),
+              self.assertRaises(TimeoutError)):
             publication.publish_ready(self.review, 1, self.token)
         resumed = self.amend(22, head="again")
         self.assertEqual(resumed["pending_candidates"], [])
@@ -862,7 +863,8 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(decision["discussion"], self.item["discussions"][0]["id"])
         self.assertEqual(set(self.issue()), {"code", "tests"})
         self.item["discussions"][0]["notes"].append(note(501, 2))
-        self.assertEqual(self.review.show(1, self.token)["recheck_threads"], [decision["discussion"]])
+        rechecks = self.review.show(1, self.token)["recheck_threads"]
+        self.assertEqual(rechecks, [decision["discussion"]])
 
     def test_observations_keep_their_own_pins_through_amend_and_replacement(self):
         self.request(self.access["code"], "add", finding=OBSERVATION)
