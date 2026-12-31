@@ -134,6 +134,8 @@ def review_commands(monitor, review):
         action="store_true",
         help="start a fresh full review of the specified version",
     )
+    retry = add("retry", "queue unfinished checks on this partially reviewed revision")
+    retry.add_argument("iid", type=int)
     repeat = add("repeat", "review changes since the last completed version")
     repeat.add_argument("iid", type=int)
     repeat.add_argument("version", help="version.id from the current snapshot")
@@ -298,6 +300,8 @@ def review_action(review, project, args):
         return review.start(args.iid, args.version, again=args.again, worker=args.worker)
     if args.command == "show":
         return review.show(args.iid, args.token)
+    if args.command == "retry":
+        return review.retry(args.iid)
     if args.command == "repeat":
         return review.claim(args.iid, args.version, repeat=True, token=args.token,
                              worker=args.worker)

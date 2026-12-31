@@ -238,7 +238,7 @@ class ThreadJournal:
             if d["id"] in passes["thread_ids"]:
                 seen[d["id"]] = d["seen_at"]
 
-    def refresh_assignments(self, item, plan):
+    def refresh_assignments(self, item, plan, *, retry=False):
         """Plan one round from the current revision, discussion snapshots and saved votes."""
         passes = plan["passes"]
         eligible = self.candidates(item)
@@ -262,13 +262,17 @@ class ThreadJournal:
                 if settled.get(tid, "unverified") == "unverified"}
         extra = set(passes.get("passive_threads", ()))
         extra.update(tid for tid in gaps if tid in settled)
+        if retry:
+            extra.clear()
+            for tid in gaps:
+                passes.get("thread_failures", {}).pop(tid, None)
         passes["passive_threads"] = sorted((extra & gaps) - changed)
         targets = changed | gaps
         triggers = mr_plan.thread_triggers(passes, targets)
         if not triggers and not mr_plan.file_retry(passes):
             targets.clear()
         ids = sorted(triggers) + sorted(targets - triggers)
-        if not changed:
+        if not changed and not (retry and targets):
             if not targets:
                 if "thread_ids" in passes:
                     passes["thread_ids"] = []

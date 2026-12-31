@@ -26,6 +26,9 @@ Use the bound repository and decimal IID. Verify `github_repository` for GitHub.
 - For a current request run `ori mr review start IID`. Pin a scan entry
   with `--version VERSION_ID`. Skip stale queue entries. If unclaimed,
   report the reason, completed work or owner and lease deadline.
+- To queue an explicitly requested retry of unfinished checks on a completed
+  partial review, run `ori mr review retry IID` and report the queued roles.
+  Leave acquisition to the dispatcher unless asked to run the review now.
 - For drafts, historical or explicit repeat requests first run
   `ori mr review show IID`. Treat manually requested draft and closed
   requests as drafts only. For a repeat from the last reviewed version use

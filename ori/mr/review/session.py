@@ -50,7 +50,7 @@ def summarize_checkpoint(item):
         return
     for key in ("carried_candidates", "decisions", "duplicate_snapshots", "paths",
                 "verifications", "assignments", "assessments", "assessors", "triage_batch",
-                "triage_profile"):
+                "triage_profile", "brief", "previous_version"):
         passes.pop(key, None)
     for receipt in passes["results"].values():
         for key in ("coverage", "findings", "ids", "thread_verdicts"):
@@ -177,6 +177,41 @@ class Review(Claims):
             raise StaleReview(f"{ref} is not ready at version {version_id}, scan again")
 
     @mr_write
+    def retry(self, iid):
+        """Queue a fresh budget without taking a worker lease or changing the forge."""
+        item = self.api.discussion_snapshot(iid)
+        self.observe(item)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            claim = self.state.current_claim(iid)
+            if claim and (claim[0] > time.time() or not claim[1].get("finished")):
+                raise ValueError("review already active or pending")
+            last = self.state.checkpoint(iid)
+            if (not last or not last.get("passes") or last.get("completeness") != "partial"
+                    or last["version"] != item["version"]):
+                raise ValueError("retry requires a partial review of the current revision")
+            self.require_ready(item, last["version"]["id"])
+            passes = last["passes"]
+            self.check_scope(passes["scope"])
+            mr_passes.retry_files(passes)
+            action = "incremental_review" if last["reviewed_from"] else "full_review"
+            plan = dict(action=action, version=item["version"], plan_id=uuid.uuid4().hex,
+                        request_url=item["web_url"].rstrip("/"), worker=None,
+                        started_at=int(time.time()), reviewed_from=last["reviewed_from"],
+                        brief=passes.pop("brief", {}), passes=passes)
+            if "order" in item:
+                plan["order"] = item["order"]
+            self.threads.refresh_assignments(item, plan, retry=True)
+            step = mr_plan.next_step(plan)
+            if not step["pending_roles"]:
+                raise ValueError("no unfinished checks on this revision")
+            self.db.execute(
+                "INSERT OR REPLACE INTO claims(scope,iid,token,expires,plan) VALUES(?,?,NULL,0,?)",
+                (self.scope, iid, json.dumps(plan)),
+            )
+        return dict(iid=iid, version=item["version"], queued=True, roles=step["pending_roles"])
+
+    @mr_write
     def start(self, iid, version_id=None, *, again=False, worker=None, scheduled=False,
               include_own=True, review_existing=True, reserved_plan=None):
         """Return one observed snapshot and acquire only a current, eligible MR."""
@@ -244,6 +279,8 @@ class Review(Claims):
             since = None
             if action == "incremental_review":
                 previous = last["version"]
+                if unfinished:
+                    previous = saved.get("passes", {}).get("previous_version", previous)
                 since = previous["head"]
             elif action == "follow_up":
                 since = last["reviewed_from"]
@@ -604,6 +641,8 @@ class Review(Claims):
                 history.sample(self, iid, plan, complete=True)
             if plan["action"] == "follow_up":
                 passes = mr_passes.follow_up(self.state.checkpoint(iid)["passes"], passes)
+            elif "brief" in plan:
+                passes["brief"] = plan["brief"]
             passes = mr_passes.with_rechecks(passes, plan.get("rechecked", {}))
             if not self.state.save(item, "reviewed", since, passes):
                 raise ValueError(f"{self.api.reference(iid)} already has a newer checkpoint")
