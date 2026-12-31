@@ -15,7 +15,7 @@ from ori.common.output import print_result
 from ori.mr import activity, chats, stacks
 from ori.mr.dispatcher import jobs, plan, queue
 from ori.mr.review import plan as review_plan
-from ori.mr.review.passes import follow_up, incomplete_roles, thread_limit_reached, with_rechecks
+from ori.mr.review.passes import follow_up, incomplete_roles, thread_checks, with_rechecks
 from ori.mr.threads import agent_finding, missing_reason
 
 
@@ -131,7 +131,7 @@ def summarize(state, item, entry, data, reference, approved, *,
     review.update(reason=reason, open=findings, outcome=outcome, attempts=len(history),
                   failed=sum(a["result"] == "interrupted" for a in history),
                   started_at=None, roles=[], file_rounds=0, interruptions={}, action=None,
-                  thread_limit_reached=False, threads_syncing=item.get("threads_syncing", False))
+                  thread_checks=None, threads_syncing=item.get("threads_syncing", False))
     if published or "error" in item:
         approved = None
     else:
@@ -183,9 +183,8 @@ def progress(item, state, review, attempts):
     review["interruptions"] = interruptions
     review["file_rounds"] = passes.get("file_rounds", 0)
     open_ids = {d["id"] for d in item["discussions"] if d["status"] == "open"}
-    if item["reason"] == "threads_changed":
-        open_ids.difference_update(item["changed_agent_threads"])
-    review["thread_limit_reached"] = thread_limit_reached(passes, open_ids)
+    changed = item["changed_agent_threads"] if item["reason"] == "threads_changed" else ()
+    checks = review["thread_checks"] = thread_checks(passes, open_ids, changed)
     recorded = passes.get("recorded_at", {})
     outcomes = {}
     for attempt in reversed(attempts):
@@ -199,13 +198,15 @@ def progress(item, state, review, attempts):
     waived = review_plan.waived(dict(plan or {}, passes=passes))
     issued = set((plan or {}).get("issued", ())) - set((plan or {}).get("stopped", ()))
     for role in passes.get("required", ()):
-        complete = role in passes["results"]
+        discussion = review_plan.role_of(role) == "threads"
+        complete = role in passes["results"] or (discussion and checks["total"] > 0
+                                                  and checks["verified"] == checks["total"]
+                                                  and role not in issued)
         running = (not complete and review["state"] == "running"
                    and role in last.get("running_roles", ()))
         interrupted = not (complete or running or role in issued) and (
             role in interruptions or outcomes.get(role, "idle") != "idle")
-        unverified = (review_plan.role_of(role) == "threads" and not review["thread_limit_reached"]
-                      and (review["state"] == "partial" or role in waived))
+        unverified = discussion and (review["state"] == "partial" or role in waived)
         started = passes.get("issued_at", {}).get(role)
         if not (complete or running or interrupted or role in issued):
             started = None

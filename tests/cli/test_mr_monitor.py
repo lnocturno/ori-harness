@@ -289,14 +289,14 @@ class ReviewNoteTest(unittest.TestCase):
                                         automatic=True)
 
         progress = render(["threads", "code"])
-        self.assertIn("| Threads | ❌ Check interrupted (2/3) |", progress)
+        self.assertIn("| Threads | ⚠️ 0/2 verified |", progress)
         self.assertIn("| Next | 🔄 Automatic retry · Threads, Code |", progress)
         passes["file_rounds"] = 6
         passes["interruptions"].update(threads=3, code=6)
         passes["thread_failures"].update(a=3, b=3)
         final = render([])
         self.assertIn("| Follow-up review | 🟠 Partially completed |", final)
-        self.assertIn("| Threads | ❌ Fixes not verified (3/3) |", final)
+        self.assertIn("| Threads | ⚠️ 0/2 verified |", final)
         self.assertIn("| Files | ❌ Code · Rounds 6/6 |", final)
         self.assertTrue(final.endswith("— LLM Codex"))
 

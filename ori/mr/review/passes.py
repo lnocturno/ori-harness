@@ -272,9 +272,16 @@ def unverified_threads(passes):
             if verdicts.get(tid, "unverified") == "unverified"}
 
 
-def thread_limit_reached(passes, open_ids):
-    limited = review_plan.exhausted_threads(passes)
-    return bool(limited and limited.intersection(open_ids) & unverified_threads(passes))
+def thread_checks(passes, open_ids, changed=()):
+    """Progress counts discussions once, regardless of parallel reviewers or retries."""
+    assigned = assigned_threads(passes)
+    changed = assigned.intersection(changed)
+    gaps = unverified_threads(passes) | changed
+    failures = {tid: n for tid, n in passes.get("thread_failures", {}).items()
+                if tid not in changed}
+    exhausted = review_plan.exhausted_threads(passes) & (gaps - changed) & set(open_ids)
+    return dict(total=len(assigned), verified=len(assigned - gaps), failures=failures,
+                exhausted=sorted(exhausted))
 
 
 def with_rechecks(passes, rechecked):

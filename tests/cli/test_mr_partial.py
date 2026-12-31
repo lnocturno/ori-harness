@@ -1339,7 +1339,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(self.item["discussions"][0]["status"], "open")
         self.assertFalse(self.review.start(1)["claimed"])
         body = self.item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("❌ Исправления не подтверждены (3/3)", body)
+        self.assertIn("⚠️ Проверено 0/1", body)
         self.item["version"] = version(22, head="third")
         self.start()
         step = self.review.review_passes(1, self.token, scope="standard")
@@ -1390,7 +1390,7 @@ class PartialReview(unittest.TestCase):
         submit(self.review, 1, self.token, role="threads2", agent="peer", ids=[],
                thread_verdicts=before["results"]["threads"]["thread_verdicts"])
         self.assertEqual(self.complete()["outcome"], "findings")
-        self.assertFalse(queue_view(self.review)["thread_limit_reached"])
+        self.assertFalse(queue_view(self.review)["thread_checks"]["exhausted"])
 
     def test_reply_between_start_and_issue_gets_three_attempts(self):
         self.repeat()
@@ -1525,7 +1525,7 @@ class PartialReview(unittest.TestCase):
 
         def check_waiver():
             view = queue_view(self.review)
-            self.assertTrue(view["thread_limit_reached"])
+            self.assertTrue(view["thread_checks"]["exhausted"])
             self.assertEqual([r["role"] for r in view["roles"] if r["waived"]], ["threads"])
 
         check_waiver()
@@ -1559,18 +1559,20 @@ class PartialReview(unittest.TestCase):
         snap = self.start()
         self.assertEqual(snap["review_plan"]["passes"]["thread_ids"], ["b", "a"])
         self.assertEqual(snap["interruptions"], {"threads": 1})
-        self.assertTrue(queue_view(self.review)["thread_limit_reached"])
+        self.assertTrue(queue_view(self.review)["thread_checks"]["exhausted"])
         grant = self.issue()["threads"]
         self.save_thread(grant, "b")
         step = self.review.interrupt(1, self.token, grant.stem)
         self.assertEqual(step["next_action"], "reconcile")
         self.assertEqual(self.complete()["outcome"], "partial")
-        self.assertTrue(queue_view(self.review)["thread_limit_reached"])
+        checks = queue_view(self.review)["thread_checks"]
+        self.assertEqual(checks["exhausted"], ["a"])
+        self.assertEqual((checks["verified"], checks["total"]), (1, 2))
         self.assertFalse(self.review.start(1)["claimed"])
         old = next(d for d in self.item["discussions"] if d["id"] == "a")
         old["notes"].append(note(501, 2, body="Retry A"))
         self.assertEqual(self.start()["review_plan"]["passes"]["thread_ids"], ["a"])
-        self.assertFalse(queue_view(self.review)["thread_limit_reached"])
+        self.assertFalse(queue_view(self.review)["thread_checks"]["exhausted"])
         self.issue()
         self.record_threads()
         self.assertEqual(self.complete()["completeness"], "complete")
@@ -1584,7 +1586,7 @@ class PartialReview(unittest.TestCase):
         resumed = self.start()
         self.assertEqual(resumed["next_action"], "reconcile")
         self.assertFalse(resumed["review_plan"]["passes"]["thread_ids"])
-        self.assertFalse(queue_view(self.review)["thread_limit_reached"])
+        self.assertFalse(queue_view(self.review)["thread_checks"]["exhausted"])
         self.review.release(1, self.token)
         self.item["discussions"].append(dict(id="new", status="open", notes=[note(600, 1)]))
         register_thread(self.review, 1, "new", 600)
@@ -1594,7 +1596,7 @@ class PartialReview(unittest.TestCase):
         self.issue()
         self.assertEqual(self.exhaust("threads", limit=3)["next_action"], "reconcile")
         self.assertEqual(self.complete()["outcome"], "partial")
-        self.assertTrue(queue_view(self.review)["thread_limit_reached"])
+        self.assertTrue(queue_view(self.review)["thread_checks"]["exhausted"])
 
     def test_last_thread_closes_between_start_and_issue(self):
         self.repeat()
@@ -1621,7 +1623,7 @@ class PartialReview(unittest.TestCase):
         self.review.update_thread(1, self.token, old["id"],
                                   seen_at=snap["discussions"][0]["seen_at"], verdict=dict(
                                       status="unverified", evidence="No trace", remaining="Lag"))
-        self.assertFalse(queue_view(self.review)["thread_limit_reached"])
+        self.assertFalse(queue_view(self.review)["thread_checks"]["exhausted"])
         result = publication.publish_ready(self.review, 1, self.token)
         self.assertIn("status_note", result)
         body = self.item["discussions"][-1]["notes"][0]["body"]
@@ -1648,12 +1650,12 @@ class PartialReview(unittest.TestCase):
         self.review.update_thread(1, self.token, tid, seen_at=thread["seen_at"], verdict=dict(
             status="unverified", evidence="Reply lacks a trace", remaining="Need a trace",
         ))
-        self.assertFalse(queue_view(self.review)["thread_limit_reached"])
+        self.assertFalse(queue_view(self.review)["thread_checks"]["exhausted"])
         self.assertEqual(self.complete()["outcome"], "partial")
         saved = self.review.state.checkpoint(1)["passes"]
         self.assertEqual(saved["thread_seen"][tid], thread["seen_at"])
         self.assertNotIn(tid, saved["thread_failures"])
-        self.assertFalse(queue_view(self.review)["thread_limit_reached"])
+        self.assertFalse(queue_view(self.review)["thread_checks"]["exhausted"])
         body = self.item["discussions"][-1]["notes"][0]["body"]
         self.assertNotIn("3/3", body)
         self.assertNotIn("Лимит попыток исчерпан", body)
@@ -1665,7 +1667,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(resumed["review_plan"]["passes"]["thread_ids"],
                          [self.item["discussions"][0]["id"]])
         self.assertCountEqual(resumed["ready_roles"], ["threads", "threads2"])
-        self.assertFalse(queue_view(self.review)["thread_limit_reached"])
+        self.assertFalse(queue_view(self.review)["thread_checks"]["exhausted"])
 
     def test_recheck_after_closure_retires_only_the_old_snapshot_limit(self):
         self.late_reply_after_closure()

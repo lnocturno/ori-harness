@@ -470,16 +470,18 @@ class BrowserTest(unittest.TestCase):
         expect(self.find(".ticket .signals")).to_contain_text("Rounds 2/6")
         expect(self.find(".ticket .role")).to_have_count(2)
 
-    def test_discussion_retry_limit_is_independent_of_file_rounds(self):
+    def test_discussion_progress_is_independent_of_file_rounds(self):
         review = self.reviews["projects"][0]["merge_requests"][0]["review"]
-        review.update(roles=[dict(role="threads2", running=True)], thread_limit_reached=True)
+        review.update(roles=[dict(role="threads2", running=True)],
+                      thread_checks=dict(verified=2, total=5, failures={"a": 4}, exhausted=["a"]))
         self.page.goto(URL + "#reviews")
         expect(self.find(".row .roles")).not_to_contain_text("/6")
         expect(self.find(".row .role.running")).to_have_count(1)
-        expect(self.find("#details")).to_contain_text("reached the retry limit")
+        expect(self.find(".row .roles")).to_contain_text("2/5")
+        expect(self.find("#details")).to_contain_text("4 interruptions · no standalone retry")
         expect(self.find("#details")).not_to_contain_text("File rounds")
         self.page.set_viewport_size(dict(width=375, height=740))
-        expect(self.find(".ticket .signals")).to_contain_text("reached the retry limit")
+        expect(self.find(".ticket .signals")).to_contain_text("2/5 verified")
         expect(self.find(".ticket .signals")).not_to_contain_text("Rounds")
 
     def test_reviews_show_shared_worker_capacity(self):

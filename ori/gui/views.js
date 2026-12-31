@@ -107,9 +107,10 @@ function fileRounds(review, data) {
   return esc(review.file_rounds) + "/" + esc(data.file_round_limit)
 }
 
-function discussionLimit(review) {
-  return review.current !== false && review.thread_limit_reached
-    ? "An open discussion reached the retry limit" : ""
+function threadProgress(review) {
+  const checks = review.thread_checks
+  return review.current !== false && checks?.total
+    ? esc(checks.verified) + "/" + esc(checks.total) : ""
 }
 
 function slots(review, name) {
@@ -179,12 +180,12 @@ function phoneRow(row, data, title, stack, action) {
   const authorName = data.reviews ? `<span class="by">${esc(author(row))}</span>` : ""
   const parentRef = parent ? `<span>← ${esc(reference[0])}${esc(parent)}</span>` : ""
   const rounds = review && fileRounds(review, data)
-  const limit = review && discussionLimit(review)
+  const verified = review && threadProgress(review)
   const progress = !review ? "" : data.reviews
     ? [
         rounds && `<span>Rounds ${rounds}</span>`,
         ...assigned(review, data.roles).map(name => `<span>${roleCell(review, name)}${label(name)}</span>`),
-        limit && `<span class="failed">${limit}</span>`,
+        verified && `<span>${verified} verified</span>`,
       ].filter(Boolean).join("")
     : [
         ci(row), ci(row, true),
@@ -217,11 +218,11 @@ export function rowView(row, selected, data, phone) {
     ${stack.closed && stack.active ? mark("running", `${stack.active} active in this stack`) : ""}</button>` : ""
   const title = row.draft ? row.title.replace(/^(?:draft:|\[draft\]|\(draft\))\s*/i, "") : row.title
   if (phone) return phoneRow(row, data, title, stackToggle, action)
-  const limit = review && discussionLimit(review)
+  const verified = review && threadProgress(review)
   const tail = !review ? "" : data.reviews
     ? `<div class="roles"><span>${fileRounds(review, data) || "—"}</span>${data.roles.map(name =>
          `<span class="slots">${slots(review, name).map(slot => roleCell(review, slot)).join("")}
-           ${name === "threads" && limit ? mark("failed", limit) : ""}</span>`).join("")}</div>
+           ${name === "threads" && verified ? `<small>${verified}</small>` : ""}</span>`).join("")}</div>
        <span class="open ${review.open ? "warn" : ""}">${review.open ?? "—"}</span>`
     : `<div class="phase-cell">${link(autofix.chat_url,
       autofix.state ? phase(autofix, now) : autofixMode(autofix), "Open Autofix chat", true)}</div>`
@@ -256,7 +257,7 @@ function reviewDetails(row, data) {
   const r = row.review
   const roles = assigned(r, data.roles)
   const rounds = fileRounds(r, data)
-  const limit = discussionLimit(r)
+  const verified = threadProgress(r)
   return `<section><h3>Review ${findings(r.open)}</h3>
     ${pair("Status", phase(r, data.observed_at))}
     ${r.outcome ? pair("Outcome", label(r.outcome)) : ""}
@@ -264,7 +265,10 @@ function reviewDetails(row, data) {
     ${r.action ? pair("Mode", label(r.action)) : ""}
     ${pair("Reviewed revisions", row.rounds)}
     ${rounds ? pair("File rounds", rounds) : ""}
-    ${limit ? `<p class="failed">${limit}</p>` : ""}
+    ${verified ? pair("Threads verified", verified) : ""}
+    ${verified ? Object.entries(r.thread_checks.failures).map(([id, count]) =>
+      pair(esc(id), esc(count) + " interruptions" +
+        (r.thread_checks.exhausted.includes(id) ? " · no standalone retry" : ""))).join("") : ""}
     ${r.last_error ? pair("Last interruption", `<span class="warn">${label(r.last_error)}</span>`) : ""}
     ${r.error_detail ? `<p>${esc(r.error_detail)}</p>` : ""}
     ${roles.map(name => {
