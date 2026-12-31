@@ -112,7 +112,7 @@ def timestamp(date):
 
 
 def summarize(state, item, entry, data, reference, approved, *,
-              history=(), queued=None, work=None, published=None):
+              history=(), queued=None, work=None, published=None, reviews=False):
     user_id = data["user_id"]
     mine = item["author"]["id"] == user_id
     version = item.get("version")
@@ -142,7 +142,7 @@ def summarize(state, item, entry, data, reference, approved, *,
     if published or "error" in item:
         approved = None
     else:
-        progress(item, state, review, attempts)
+        progress(item, state, review, attempts, reviews=reviews)
     return dict(
         iid=item["iid"], reference=reference,
         title=item["title"], web_url=item["web_url"], author=item["author"], mine=mine,
@@ -153,7 +153,25 @@ def summarize(state, item, entry, data, reference, approved, *,
     )
 
 
-def progress(item, state, review, attempts):
+def thread_check_state(item, review, budget):
+    """Summarize discussion coverage once across all reviewer slots."""
+    checks = review["thread_checks"]
+    if not review.get("current", True) or not checks["total"]:
+        return None
+    slots = [r for r in review["roles"] if review_plan.role_of(r["role"]) == "threads"]
+    if any(r["running"] for r in slots):
+        return "running"
+    if checks["verified"] == checks["total"]:
+        return "complete"
+    if review["state"] == "partial":
+        if review_plan.terminal_threads(item, budget, set(checks["exhausted"])):
+            return "failed"
+    elif any(not r["complete"] and not r["waived"] for r in slots):
+        return "pending"
+    return "partial"
+
+
+def progress(item, state, review, attempts, *, reviews):
     """Include accepted reports across attempts, even for a manually acquired claim."""
     assignment = item["assignment"]
     checkpoint = item["checkpoint"]
@@ -224,6 +242,8 @@ def progress(item, state, review, attempts):
                                     interrupted=interrupted, waived=role in waived,
                                     partial=role in gaps and (complete or unverified),
                                     issued_at=started, recorded_at=recorded.get(role)))
+    if reviews:
+        checks["state"] = thread_check_state(item, review, budget)
 
 
 def action(row):
@@ -358,7 +378,7 @@ def fill(group, state, data, entry, project, view, links, ledger=None, *, stoppe
         queued = waiting.get((iid, version["id"])) if version else None
         row = summarize(state, item, entry, data, ref, item.get("approved"),
                         history=history[iid], queued=queued, work=review_jobs.get(iid),
-                        published=published)
+                        published=published, reviews=view.reviews)
         activity.apply_wait_clock(clocks, review_jobs.get(iid), iid, row["review"])
         row["created_at"] = timestamp(item.get("created_at"))
         if view.reviews:

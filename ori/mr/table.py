@@ -379,13 +379,13 @@ def open_count(count):
 
 
 def file_interruptions(review):
-    if review.get("file_interruptions") or any(
-        role_of(r["role"]) != "threads" for r in review["roles"]
-    ):
-        if review["waiting_for"] == "dispatcher":
-            return "…"
-        return f"{review['file_interruptions']}/{FILE_INTERRUPTION_LIMIT}"
-    return "—"
+    count = review["file_interruptions"]
+    if not count and not any(role_of(r["role"]) != "threads" for r in review["roles"]):
+        return text("—", "muted")
+    if review["waiting_for"] == "dispatcher":
+        return text("…", "muted")
+    style = "blocked" if count >= FILE_INTERRUPTION_LIMIT else "warning" if count else "ready"
+    return text(f"{count}/{FILE_INTERRUPTION_LIMIT}", style)
 
 
 def role_mark(check):
@@ -400,17 +400,27 @@ def role_mark(check):
     return text("✗", "warning") if check["interrupted"] else text("·", "muted")
 
 
+THREAD_MARKS = {
+    "complete": ("✓", "ready"),
+    "partial": ("!", "partial"),
+    "failed": ("✗", "blocked"),
+    "running": ("↻", "running"),
+    "pending": ("·", "muted"),
+    None: ("—", "muted"),
+}
+
+
 def role_marks(review):
     for role in ROLES:
+        if role == "threads":
+            checks = review["thread_checks"]
+            yield text(*THREAD_MARKS[checks["state"] if checks else None])
+            continue
         slots = [r for r in review["roles"] if role_of(r["role"]) == role]
         if slots and review.get("current", True):
             check = max(slots, key=lambda r: (r.get("running", False), not r["complete"],
                                               r.get("interrupted", False), r.get("partial", False)))
-            symbol = role_mark(check)
-            checks = review.get("thread_checks")
-            if role == "threads" and checks and checks["total"]:
-                symbol.append(f" {checks['verified']}/{checks['total']}")
-            yield symbol
+            yield role_mark(check)
         else:
             yield text("—", "muted")
 
@@ -418,7 +428,7 @@ def role_marks(review):
 def review_grid(out, rows, sections):
     """Keep individual checks and their counters visible while they fit."""
     names = [name.title() for name in ROLES]
-    headers = ["Project", "Author", "MR", "Age", "Status", "Open", "Files", *names]
+    headers = ["Project", "Author", "MR", "Age", "Status", "Open", "Failed", *names]
     checks = slice(headers.index(names[0]), None)
     status_index = headers.index("Status")
     clock_end = status_width(row[status_index] for row in rows)
@@ -451,7 +461,7 @@ def review_grid(out, rows, sections):
         limit = max(len("Author"), author_width - extra)
         for row in rows:
             row[1].truncate(limit, overflow="ellipsis")
-    numeric = [headers.index("Open"), headers.index("Files")]
+    numeric = [headers.index("Open"), headers.index("Failed")]
     if "Age" in headers:
         numeric.append(headers.index("Age"))
     out.print(grid(headers, rows, right=numeric, width=out.width, sections=sections))
@@ -564,8 +574,8 @@ def details(out, result):
                     reconciling = review["waiting_for"] == "dispatcher"
                     if reconciling:
                         out.print(text("Retry counts await dispatcher reconciliation", "muted"))
-                    elif (rounds := file_interruptions(review)) != "—":
-                        out.print(text(f"File interruptions  {rounds}"))
+                    elif (rounds := file_interruptions(review)).plain != "—":
+                        out.print(text("File interruptions  "), rounds, sep="")
                     checks = review.get("thread_checks")
                     if checks and checks["total"]:
                         out.print(text(f"Threads verified  {checks['verified']}/{checks['total']}"))

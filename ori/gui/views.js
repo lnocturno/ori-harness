@@ -107,6 +107,15 @@ function fileInterruptions(review, data) {
   return esc(review.file_interruptions) + "/" + esc(data.file_interruption_limit)
 }
 
+function failedRounds(review, data) {
+  const rounds = fileInterruptions(review, data)
+  if (!rounds) return ""
+  if (review.waiting_for === "dispatcher") return "…"
+  const count = review.file_interruptions
+  const style = count >= data.file_interruption_limit ? "failed" : count ? "warn" : "complete"
+  return `<span class="${style}" title="Interrupted Code, Tests or Kernel rounds">${rounds}</span>`
+}
+
 function threadProgress(review) {
   const checks = review.thread_checks
   return review.current !== false && checks?.total
@@ -143,10 +152,26 @@ function roleCell(review, name, full = false) {
     ${count ? `<sup>${count}</sup>` : ""}</span>`
 }
 
+function checkCells(review, name, phone = false) {
+  if (name === "threads") {
+    const state = review.thread_checks?.state
+    if (phone && !state) return ""
+    const desc = state === "failed" ? "Automatic retries exhausted" : state ? label(state) : "Not assigned"
+    const symbol = !state ? "—" : state === "pending" ? "·" : mark(state)
+    const cell = `<span class="role ${esc(state || "unassigned")}" aria-label="Threads · ${desc}"
+      title="Threads · ${desc}">${symbol}</span>`
+    return phone ? `<span>${cell}Threads</span>` : cell
+  }
+  return slots(review, name).map(slot => {
+    if (!phone) return roleCell(review, slot)
+    return roleStatus(review, slot)[0] ? `<span>${roleCell(review, slot)}${label(slot)}</span>` : ""
+  }).join("")
+}
+
 export function columns(view, roles) {
   if (view === "reviews") {
     return `<span>Request / Author</span><span>Review</span>
-      <span class="roles"><span>Files</span>${roles.map(name => `<span>${label(name)}</span>`).join("")}</span><span>Open</span>`
+      <span class="roles"><span>Failed</span>${roles.map(name => `<span>${label(name)}</span>`).join("")}</span><span>Open</span>`
   }
   return "<span>Request</span><span>Review</span><span>Autofix</span>"
 }
@@ -179,13 +204,11 @@ function phoneRow(row, data, title, stack, action) {
   const now = data.observed_at
   const authorName = data.reviews ? `<span class="by">${esc(author(row))}</span>` : ""
   const parentRef = parent ? `<span>← ${esc(reference[0])}${esc(parent)}</span>` : ""
-  const rounds = review && fileInterruptions(review, data)
-  const verified = review && threadProgress(review)
+  const rounds = data.reviews && review && failedRounds(review, data)
   const progress = !review ? "" : data.reviews
     ? [
-        rounds && `<span>Files ${rounds}</span>`,
-        ...assigned(review, data.roles).map(name => `<span>${roleCell(review, name)}${label(name)}</span>`),
-        verified && `<span>${verified} verified</span>`,
+        rounds && `<span>Failed ${rounds}</span>`,
+        ...data.roles.map(name => checkCells(review, name, true)),
       ].filter(Boolean).join("")
     : [
         ci(row), ci(row, true),
@@ -218,11 +241,9 @@ export function rowView(row, selected, data, phone) {
     ${stack.closed && stack.active ? mark("running", `${stack.active} active in this stack`) : ""}</button>` : ""
   const title = row.draft ? row.title.replace(/^(?:draft:|\[draft\]|\(draft\))\s*/i, "") : row.title
   if (phone) return phoneRow(row, data, title, stackToggle, action)
-  const verified = review && threadProgress(review)
   const tail = !review ? "" : data.reviews
-    ? `<div class="roles"><span>${fileInterruptions(review, data) || "—"}</span>${data.roles.map(name =>
-         `<span class="slots">${slots(review, name).map(slot => roleCell(review, slot)).join("")}
-           ${name === "threads" && verified ? `<small>${verified}</small>` : ""}</span>`).join("")}</div>
+    ? `<div class="roles"><span>${failedRounds(review, data) || "—"}</span>${data.roles.map(name =>
+         `<span class="slots">${checkCells(review, name)}</span>`).join("")}</div>
        <span class="open ${review.open ? "warn" : ""}">${review.open ?? "—"}</span>`
     : `<div class="phase-cell">${link(autofix.chat_url,
       autofix.state ? phase(autofix, now) : autofixMode(autofix), "Open Autofix chat", true)}</div>`

@@ -1184,16 +1184,16 @@ class PartialReview(unittest.TestCase):
         ])
         gaps = {"gap", "closed", "human"}
         budget = dict(files=6, threads={"gap": 3, "verified": 3})
-        self.assertEqual(plan.notice_targets(item, budget, gaps), {"gap"})
-        self.assertFalse(plan.notice_targets(item, dict(budget, files=5), gaps))
-        self.assertFalse(plan.notice_targets(item, budget, set()))
+        self.assertEqual(plan.terminal_threads(item, budget, gaps), {"gap"})
+        self.assertFalse(plan.terminal_threads(item, dict(budget, files=5), gaps))
+        self.assertFalse(plan.terminal_threads(item, budget, set()))
         item["missing_agent_threads"] = ["missing"]
-        self.assertFalse(plan.notice_targets(item, budget, gaps))
+        self.assertFalse(plan.terminal_threads(item, budget, gaps))
         item["missing_agent_threads"] = []
         budget["threads"]["verified"] = 2
-        self.assertFalse(plan.notice_targets(item, budget, gaps))
+        self.assertFalse(plan.terminal_threads(item, budget, gaps))
         del budget["threads"]["verified"]
-        self.assertFalse(plan.notice_targets(item, budget, gaps))
+        self.assertFalse(plan.terminal_threads(item, budget, gaps))
 
     def test_verified_peer_delays_notices_until_closure(self):
         self.repeat()

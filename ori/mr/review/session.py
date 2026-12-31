@@ -704,7 +704,7 @@ class Review(Claims):
         notices = {}
         if notify_unverified:
             gaps = mr_passes.unverified_threads(passes)
-            targets = mr_plan.notice_targets(item, plan["budget"], gaps)
+            targets = mr_plan.terminal_threads(item, plan["budget"], gaps)
             if targets:
                 text = self.messages.verification_notice(model=runs.reviewer_model())
                 notices = publication.notify_unverified(self, item, token, targets, text)
