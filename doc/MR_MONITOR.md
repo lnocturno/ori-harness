@@ -907,11 +907,16 @@ cannot block completion. Keep all usable evidence from that role.
   published by this review. A resumed partial batch retains its saved votes.
   If the last trigger closes before dispatch, stop.
 - Claimed `show` exposes current `reviewed_threads` for authorized replies
-  and resolutions even when another verdict is missing. On completion with
-  reply authority use `--notify-unverified` to leave a localized notice in
-  each open unverified reviewer discussion. The notice never resolves it.
-  Verified service notices do not trigger review or Autofix. Repeated reads
-  and recovery after a lost reply reuse the existing notice.
+  and resolutions even when another verdict is missing. With reply authority,
+  add `--notify-unverified` to every completion. The CLI waits for a complete
+  inventory, six file interruptions and three interruptions on every open
+  registered reviewer discussion. A verified open discussion with remaining
+  attempts can still trigger another round. Closing it can allow notices on
+  a follow-up that has no new reviewer assignments.
+- Only open unverified discussions receive a notice. Each stays open.
+  The reply uses the project language and the current coordinator's verified
+  model ID when available. It cannot trigger review or Autofix. Recovery
+  after a lost response recognizes the existing notice.
 - A lost coordinator leaves recorded evidence in the journal. The next
   coordinator resumes at `next_action`. A `reconcile` result still requires
   current discussions, authorized writes and decisions on all candidates.
@@ -992,11 +997,11 @@ Reading status and taking a claim never change public comments.
 | Threads | Verification and actual closures are independent. Closing a discussion cannot prove a fix. |
 | Outcome | An empty comparison identifies whether the entire diff or just the latest update was empty. |
 | Findings | Lists open agent threads once. Shows the publication count for this revision when the two sets differ. |
-| Next | 🔄 identifies retries. Only dispatcher claims announce automatic retries. A terminal gap calls for manual review. |
+| Next | Shown only for pending work. Only dispatcher claims announce automatic retries. |
 
-File counts, private skip reasons and interruption codes stay local. The
-footer lists verified models, including those observed on interrupted
-attempts. An unknown model contributes no ID.
+File counts, private skip reasons, interruption budgets and reset instructions
+stay local. The footer lists verified models, including those observed on
+interrupted attempts. An unknown model contributes no ID.
 
 The checkpoint records coverage as `complete` or `partial`. Completion and
 the dispatcher also report `outcome` as `clean`, `findings` or `partial`.
