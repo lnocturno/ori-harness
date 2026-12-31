@@ -637,7 +637,8 @@ class Review(Claims):
             return plan, self.threads.thread_status(item)
 
     @mr_write
-    def complete(self, iid, version_id, token=None, threads_at=None, *, keep_open=()):
+    def complete(self, iid, version_id, token=None, threads_at=None, *, keep_open=(),
+                 notify_unverified=False):
         item = self.api.discussion_snapshot(iid)
         self.require_ready(item, version_id)
         if not token or threads_at is None:
@@ -700,6 +701,9 @@ class Review(Claims):
                 (self.scope, iid),
             )
         note_id = None
+        notices = {}
+        if notify_unverified:
+            notices = publication.notify_unverified(self, item, token, passes, plan["budget"])
         if not item["missing_agent_threads"]:
             note_id = publication.publish_status(self, item, token, passes, since)
         with self.db:
@@ -729,6 +733,7 @@ class Review(Claims):
             "outcome": summary.get("outcome"),
             **mr_passes.coverage_summary(passes),
             "completion_note_id": note_id,
+            "verification_notices": notices,
             "outstanding_agent_threads": item["outstanding_agent_threads"],
             "missing_agent_threads": item["missing_agent_threads"],
             **({"status": "INCOMPLETE", "reason": summary["retry_reason"]}

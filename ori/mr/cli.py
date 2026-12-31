@@ -190,6 +190,8 @@ def review_commands(monitor, review):
     complete.add_argument("iid", type=int)
     complete.add_argument("version", help="version.id from the reviewed snapshot")
     complete.add_argument("--token", required=True, help="this chat's review claim")
+    complete.add_argument("--notify-unverified", action="store_true",
+                          help="reply to unverified open threads when replies are authorized")
     complete.add_argument("--keep-open", action="append", default=[], metavar="THREAD",
                           help="keep a fixed or withdrawn thread open (repeatable)")
     complete.add_argument(
@@ -341,7 +343,8 @@ def review_action(review, project, args):
         return review.release(args.iid, args.token)
     if args.command == "complete":
         return review.complete(
-            args.iid, args.version, args.token, args.threads_at, keep_open=args.keep_open
+            args.iid, args.version, args.token, args.threads_at, keep_open=args.keep_open,
+            notify_unverified=args.notify_unverified,
         )
     if args.command == "confirm":
         return review_publication.confirm(

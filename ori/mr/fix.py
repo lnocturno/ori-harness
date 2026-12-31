@@ -66,7 +66,7 @@ def fix_snapshot(scope, iid, source, owned, discussions):
     # pins the new target separately. Keep the original source and conversation.
     notes = {
         d["id"]: (d["status"], [(n["id"], n["author"]["id"], n["body"])
-                                for n in d["notes"] if not n.get("system")])
+                                for n in mr_threads.substantive(d["notes"])])
         for d in discussions if d["id"] in owned
     }
     return digest([scope, iid, [source[k] for k in LINEAGE], source["head"], owned, notes])
@@ -184,7 +184,7 @@ class Author:
             missing.remove(tid)
             if discussion["status"] != "open":
                 continue
-            notes = [n for n in discussion["notes"] if not n.get("system")]
+            notes = mr_threads.substantive(discussion["notes"])
             if any(n["author"]["id"] != user for n in notes):
                 blocked[tid] = "other participants"
                 continue

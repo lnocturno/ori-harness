@@ -5,7 +5,13 @@ import time
 from ori.mr.review.messages import signed_finding
 from ori.mr.review.plan import classify
 from ori.mr.review.revision import reviewed_as
-from ori.mr.threads import completion_marker, conversation, fingerprint, summarize_threads
+from ori.mr.threads import (
+    completion_marker,
+    conversation,
+    fingerprint,
+    substantive,
+    summarize_threads,
+)
 
 
 def compact(item):
@@ -30,7 +36,7 @@ def compact(item):
         completed = marker in root["body"].splitlines()
         if discussion["status"] == "comment" and not completed:
             continue
-        notes = [n for n in discussion["notes"] if not n.get("system")]
+        notes = substantive(discussion["notes"])
         status = discussion["status"]
         row["discussions"].append(dict(
             id=discussion["id"], status=status, signed=signed_finding(root["body"]),
