@@ -13,6 +13,7 @@ from ori.mr.model import (
     diff_identity,
     digest,
 )
+from ori.mr.review.revision import reviewed_as
 
 
 def render_thread(
@@ -67,10 +68,10 @@ class FindingJournal:
             self.key(iid, version, payload),
         ).fetchone() is not None
 
-    def prepare(self, iid, patch, version, payload):
+    def prepare(self, iid, item, payload):
         """Deduplicate on the logical patch, but retry only the exact pinned write."""
-        key = self.key(iid, patch, payload)
-        delivery = dict(version=version, payload=payload)
+        key = self.key(iid, reviewed_as(item), payload)
+        delivery = dict(version=item["version"], payload=payload)
         marker = f"<!-- ori-mr-finding:{uuid.uuid4().hex} -->"
         return self.db.execute(
             """INSERT INTO finding_publications(scope, iid, revision, identity, payload, marker)

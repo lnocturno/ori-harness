@@ -225,7 +225,7 @@ def _deliver(review, iid, token, inspected, payload):
         if diff_identity(item["diff"]) != diff_identity(refs):
             raise ValueError("diff changed during placement, refresh the request")
         if not retry:
-            marker = review.findings.prepare(iid, reviewed_as(plan), version, pinned)
+            marker = review.findings.prepare(iid, item, pinned)
             history.labels(review.db, plan["passes"]["sample"], marker, payload["finding"])
         authorize(review, iid, token, plan, refs, pinned, marker, inspected)
         receipt = review.findings.receipt(iid, marker)

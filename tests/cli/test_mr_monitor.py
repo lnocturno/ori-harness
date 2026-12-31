@@ -2092,7 +2092,7 @@ class InventoryTest(unittest.TestCase):
         draft = dict(body="signed body", position=dict(
             old_path="p", new_path="p", new_line=1, base="a", head="b"))
         with self.db:
-            marker = self.monitor.findings.prepare(1, item["version"], item["version"], draft)
+            marker = self.monitor.findings.prepare(1, item, draft)
         with self.assertRaisesRegex(ValueError, "structured finding"):
             publish(self.monitor, token, draft)
         receipt = publish(self.monitor, token, {"retry": marker})

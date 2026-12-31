@@ -60,7 +60,7 @@ def summarize_checkpoint(item):
         return
     for key in ("carried_candidates", "decisions", "duplicate_snapshots", "paths",
                 "verifications", "assignments", "assessments", "assessors", "triage_batch",
-                "triage_profile", "brief", "previous_version"):
+                "triage_profile", "brief", "thread_brief", "previous_version"):
         passes.pop(key, None)
     for receipt in passes["results"].values():
         for key in ("coverage", "findings", "ids", "thread_verdicts"):
@@ -349,10 +349,12 @@ class Review(Claims):
                 if warnings:
                     plan["recovery_warnings"] = warnings
             mr_candidates.refresh_duplicates(saved.get("passes"), discussion_evidence(item))
-            marker = saved.get("passes", {}).get("ready", {}).get("marker")
-            if marker and (receipt := self.findings.receipt(iid, marker)):
-                publication.record_receipt(self, item, saved, receipt)
             resume = not again and (status["reason"] == "unfinished" or token)
+            continuing = resume and saved.get("action") == action
+            if not continuing or saved["version"] != plan["version"]:
+                marker = saved.get("passes", {}).get("ready", {}).get("marker")
+                if marker and (receipt := self.findings.receipt(iid, marker)):
+                    publication.record_receipt(self, item, saved, receipt)
             if not again and saved and not saved.get("finished"):
                 if "brief" in saved:
                     plan["brief"] = saved["brief"]
@@ -364,9 +366,9 @@ class Review(Claims):
                     plan["profile"] = saved["profile"]
             if self.profile:
                 plan.setdefault("profile", self.profile)
-            if resume and saved.get("action") == action and "rechecked" in saved:
+            if continuing and "rechecked" in saved:
                 plan["rechecked"] = saved["rechecked"]
-            if resume and saved.get("action") == action and "passes" in saved:
+            if continuing and "passes" in saved:
                 plan["passes"] = saved["passes"]
                 if saved["version"] != plan["version"]:
                     repin(plan["passes"])
