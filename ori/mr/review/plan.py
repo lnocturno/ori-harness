@@ -5,22 +5,23 @@ from ori.mr.review import candidates
 from ori.mr.review.revision import same_patch
 
 FINISHED = ("clean", "findings", "partial")
-FILE_ROUND_LIMIT = 6
-THREAD_ATTEMPT_LIMIT = 3
+FILE_INTERRUPTION_LIMIT = 6
+THREAD_INTERRUPTION_LIMIT = 3
 
 
-def count_file_round(plan, slot):
-    """Charge the parallel file assignments once, on their first confirmed outcome."""
-    if role_of(slot) != "threads" and not plan.get("file_round_counted"):
-        passes = plan["passes"]
-        passes["file_rounds"] = passes.get("file_rounds", 0) + 1
-        plan["file_round_counted"] = True
+def budget_for(checkpoint, claim):
+    """One MR budget. The pending claim supersedes the last committed checkpoint."""
+    current = claim[1] if claim and not claim[1].get("finished") else checkpoint
+    return (current or {}).get("budget", {})
 
 
-def exhausted_threads(review):
-    """Only failures of the same discussion snapshot spend its retry budget."""
-    return {tid for tid, count in review.get("thread_failures", {}).items()
-            if count >= THREAD_ATTEMPT_LIMIT}
+def reset_budget(budget, now):
+    return dict(files=0, threads={}, resets=[*budget.get("resets", []), now])
+
+
+def exhausted_threads(budget):
+    return {tid for tid, count in budget.get("threads", {}).items()
+            if count >= THREAD_INTERRUPTION_LIMIT}
 
 
 def thread_reports(review):
@@ -34,18 +35,20 @@ def thread_scope(review, slot):
     return [tid for tid in review["thread_ids"] if tid not in done]
 
 
-def thread_triggers(review, ids):
-    return set(ids) - exhausted_threads(review) - set(review.get("passive_threads", ()))
+def thread_triggers(plan, ids):
+    passive = plan.get("passes", {}).get("passive_threads", ())
+    return set(ids) - exhausted_threads(plan.get("budget", {})) - set(passive)
 
 
-def file_retry(review):
-    return not file_limit_reached(review) and any(
+def file_retry(plan):
+    review = plan["passes"]
+    return not file_limit_reached(plan.get("budget", {})) and any(
         role_of(s) != "threads" and s not in review["results"] for s in review["required"]
     )
 
 
-def file_limit_reached(review):
-    return review.get("file_rounds", 0) >= FILE_ROUND_LIMIT
+def file_limit_reached(budget):
+    return budget.get("files", 0) >= FILE_INTERRUPTION_LIMIT
 
 
 def outcome(*, partial, opened):
@@ -153,16 +156,19 @@ def interrupt(plan, role):
     stopped = plan.setdefault("stopped", [])
     if role not in stopped:
         stopped.append(role)
-        count_file_round(plan, role)
+        budget = plan.setdefault("budget", {})
         counts = review.setdefault("interruptions", {})
         counts[role] = counts.get(role, 0) + 1
         if role_of(role) == "threads":
             counted = plan.setdefault("threads_counted", [])
-            failures = review.setdefault("thread_failures", {})
+            failures = budget.setdefault("threads", {})
             for tid in thread_scope(review, role):
                 if tid not in counted:
-                    failures[tid] = failures.get(tid, 0) + 1
+                    failures[tid] = min(THREAD_INTERRUPTION_LIMIT, failures.get(tid, 0) + 1)
                     counted.append(tid)
+        elif not plan.get("file_interrupted"):
+            plan["file_interrupted"] = True
+            budget["files"] = min(FILE_INTERRUPTION_LIMIT, budget.get("files", 0) + 1)
         if review.get("partial"):
             review["note_due"] = bool(next_step(plan)["pending_roles"])
 
@@ -170,15 +176,15 @@ def interrupt(plan, role):
 def waived(plan):
     """Which missing reports can this review finish without?"""
     review = plan.get("passes", {})
-    # The first result in round six must not waive its still-running peers.
+    # An interruption at the limit cannot waive still-running peers.
     active = set(plan.get("issued", ())) - set(plan.get("stopped", ()))
     missing = set(review.get("required", ())) - active - review.get("results", {}).keys()
     threads = {slot for slot in missing if role_of(slot) == "threads"}
-    skipped = missing - threads if file_limit_reached(review) else set()
+    skipped = missing - threads if file_limit_reached(plan.get("budget", {})) else set()
     outstanding = {s: thread_scope(review, s) for s in threads}
     missing_ids = {tid for ids in outstanding.values() for tid in ids}
-    triggers = thread_triggers(review, missing_ids)
-    if triggers or (missing_ids and file_retry(review)):
+    triggers = thread_triggers(plan, missing_ids) if missing_ids else set()
+    if triggers or (missing_ids and file_retry(plan)):
         skipped.update(s for s, ids in outstanding.items() if not ids)
     else:
         skipped.update(threads)
@@ -214,5 +220,5 @@ def next_step(plan):
             action = "triage"
     return dict(next_action=action, completed_roles=completed, pending_roles=pending,
                 ready_roles=ready, waived_roles=sorted(skipped),
-                file_rounds=passes.get("file_rounds", 0),
+                file_interruptions=plan.get("budget", {}).get("files", 0),
                 interruptions=passes.get("interruptions", {}))

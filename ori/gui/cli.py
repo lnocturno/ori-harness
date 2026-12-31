@@ -10,7 +10,7 @@ from pathlib import Path
 from ori.gui import lan, revision, workspace
 from ori.mr import inventory, status
 from ori.mr.dispatcher.jobs import REASONS
-from ori.mr.review.plan import FILE_ROUND_LIMIT
+from ori.mr.review.plan import FILE_INTERRUPTION_LIMIT
 from ori.mr.review.tasks import ROLES
 
 ASSETS = {
@@ -137,7 +137,7 @@ class Handler(BaseHTTPRequestHandler):
             phone_status(result)
         result["access"] = access
         result["roles"] = list(ROLES)
-        result["file_round_limit"] = FILE_ROUND_LIMIT
+        result["file_interruption_limit"] = FILE_INTERRUPTION_LIMIT
         self.json(result, cookie=cookie)
 
     def do_GET(self):

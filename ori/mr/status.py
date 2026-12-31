@@ -15,7 +15,13 @@ from ori.common.output import print_result
 from ori.mr import activity, chats, stacks
 from ori.mr.dispatcher import jobs, plan, queue
 from ori.mr.review import plan as review_plan
-from ori.mr.review.passes import follow_up, incomplete_roles, thread_checks, with_rechecks
+from ori.mr.review.passes import (
+    follow_up,
+    incomplete_roles,
+    thread_checks,
+    with_closures,
+    with_rechecks,
+)
 from ori.mr.review.revision import same_patch
 from ori.mr.threads import agent_finding, missing_reason
 
@@ -131,7 +137,7 @@ def summarize(state, item, entry, data, reference, approved, *,
         outcome = review_plan.outcome(partial=review["state"] == "partial", opened=bool(findings))
     review.update(reason=reason, open=findings, outcome=outcome, attempts=len(history),
                   failed=sum(a["result"] == "interrupted" for a in history),
-                  started_at=None, roles=[], file_rounds=0, interruptions={}, action=None,
+                  started_at=None, roles=[], file_interruptions=0, interruptions={}, action=None,
                   thread_checks=None, threads_syncing=item.get("threads_syncing", False))
     if published or "error" in item:
         approved = None
@@ -155,8 +161,10 @@ def progress(item, state, review, attempts):
     review["action"] = item["action"]
     plan = None
     passes = {}
+    claim = state.current_claim(item["iid"])
+    budget = review_plan.budget_for(checkpoint, claim)
     if assignment:
-        plan = state.current_claim(item["iid"])[1]
+        plan = claim[1]
         passes = plan.get("passes", {})
         live = review["state"] == "running" and item["reason"] == "in_progress"
         review.update(action=assignment["action"], current=assignment["current"],
@@ -182,10 +190,11 @@ def progress(item, state, review, attempts):
         review["error_detail"] = missing_reason(item["missing_agent_threads"])
     interruptions = passes.get("interruptions", {})
     review["interruptions"] = interruptions
-    review["file_rounds"] = passes.get("file_rounds", 0)
+    review["file_interruptions"] = budget.get("files", 0)
+    passes = with_closures(passes, item)
     open_ids = {d["id"] for d in item["discussions"] if d["status"] == "open"}
     changed = item["changed_agent_threads"] if item["reason"] == "threads_changed" else ()
-    checks = review["thread_checks"] = thread_checks(passes, open_ids, changed)
+    checks = review["thread_checks"] = thread_checks(passes, open_ids, budget, changed)
     recorded = passes.get("recorded_at", {})
     outcomes = {}
     for attempt in reversed(attempts):
@@ -196,7 +205,7 @@ def progress(item, state, review, attempts):
         for role, outcome in attempt.get("role_outcomes", {}).items():
             outcomes.setdefault(role, outcome)
     gaps = incomplete_roles(passes) if passes else set()
-    waived = review_plan.waived(dict(plan or {}, passes=passes))
+    waived = review_plan.waived(dict(plan or {}, passes=passes, budget=budget))
     issued = set((plan or {}).get("issued", ())) - set((plan or {}).get("stopped", ()))
     for role in passes.get("required", ()):
         discussion = review_plan.role_of(role) == "threads"

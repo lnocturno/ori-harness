@@ -4,7 +4,7 @@ from html import escape
 
 from ori.mr.review import passes as mr_passes
 from ori.mr.review.plan import (
-    FILE_ROUND_LIMIT,
+    FILE_INTERRUPTION_LIMIT,
     file_limit_reached,
     outcome,
     role_of,
@@ -19,16 +19,18 @@ def link_threads(label, urls):
 
 
 class Report:
-    def __init__(self, tr, passes, published, threads, pending, automatic):
+    def __init__(self, tr, passes, published, threads, pending, automatic, budget):
         mr_passes.require_inventory(passes)
         self.tr = tr
-        self.passes = passes
+        closed = {tid for tid, url in threads.items() if url is None}
+        self.passes = passes = mr_passes.exclude_closed(passes, closed)
         self.gaps = mr_passes.incomplete_roles(passes)
         self.late_threads = "threads" in self.gaps and "threads" not in passes["required"]
         self.published = published
         self.threads = threads
         self.opened = {tid: url for tid, url in sorted(threads.items()) if url}
-        self.checks = mr_passes.thread_checks(passes, self.opened)
+        self.budget = budget
+        self.checks = mr_passes.thread_checks(passes, self.opened, budget)
         self.outcome = outcome(partial=bool(self.gaps), opened=bool(self.opened))
         self.pending = pending
         self.automatic = automatic
@@ -61,9 +63,10 @@ class Report:
         required = self.passes["required"]
         files = [self.check(slot) for slot in required if role_of(slot) != "threads"]
         if files:
-            rounds = self.passes.get("file_rounds", 0)
+            rounds = self.budget.get("files", 0)
             if rounds and any(role_of(s) != "threads" for s in self.gaps):
-                files.append(tr("Раунды", "Rounds") + f" {rounds}/{FILE_ROUND_LIMIT}")
+                label = tr("Прерывания", "Interruptions")
+                files.append(f"{label} {rounds}/{FILE_INTERRUPTION_LIMIT}")
             yield tr("Файлы", "Files"), " · ".join(files)
         for slot in required:
             if role_of(slot) == "threads":
@@ -113,11 +116,11 @@ class Report:
     def thread_summary(self):
         tr = self.tr
         assigned = mr_passes.assigned_threads(self.passes)
-        closed = sum(tid in self.threads and self.threads[tid] is None for tid in assigned)
+        closed = len(self.passes.get("closed_threads", []))
         unverified = len(mr_passes.unverified_threads(self.passes))
         verified = len(assigned) - unverified
         parts = []
-        if closed == len(assigned):
+        if not assigned:
             parts.append(tr("Все прежние треды ревьюера закрыты",
                             "All previous reviewer threads closed"))
         else:
@@ -161,7 +164,7 @@ class Report:
 
         missing = self.gaps - self.passes["results"].keys()
         if self.checks["exhausted"] or (
-            file_limit_reached(self.passes) and any(role_of(r) != "threads" for r in missing)
+            file_limit_reached(self.budget) and any(role_of(r) != "threads" for r in missing)
         ):
             reason = tr("Лимит попыток исчерпан.", "Attempt limit reached.")
         else:

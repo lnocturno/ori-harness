@@ -155,7 +155,7 @@ class ReviewJournal:
             "SELECT count(*) FROM followups WHERE scope=? AND iid=?", (self.scope, iid)
         ).fetchone()[0]
 
-    def save(self, item, kind, reviewed_from=None, passes=None):
+    def save(self, item, kind, reviewed_from=None, passes=None, *, budget=None):
         # The writer owns the transaction. An initial scan may only fill missing rows.
         previous = self.checkpoint(item["iid"])
         if previous and (kind != "reviewed" or older(item, previous)):
@@ -163,6 +163,7 @@ class ReviewJournal:
         data = dict(version=item["version"], reviewed_from=reviewed_from, passes=passes)
         if kind == "reviewed":
             data["reviewed_at"] = time.time()
+            data["budget"] = budget or {}
             if "reviewed_as" in item:
                 data["reviewed_as"] = item["reviewed_as"]
         if "order" in item:

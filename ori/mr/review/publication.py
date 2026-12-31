@@ -27,6 +27,7 @@ def publish_status(review, reviewed, token, passes, since, *, pending=None, auto
     version = reviewed["version"]
     text = review.messages.review_note(
         version, since, passes=passes, pending=pending, automatic=automatic,
+        budget=review.state.current_claim(iid)[1].get("budget", {}),
         published=review.findings.published_discussions(iid, version),
         threads=thread_links(reviewed, review.api.user_id),
     )

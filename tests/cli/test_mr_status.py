@@ -489,7 +489,7 @@ class StatusOrderTest(unittest.TestCase):
                     review=dict(state=None if state == "draft" else state, since=since,
                                 step=None, waiting_for=None, open=0, interruptions={},
                                 outcome="clean" if state == "complete" else state,
-                                file_rounds=1, action="full_review", last_error=None),
+                                file_interruptions=1, action="full_review", last_error=None),
                     approval=dict(approved=approved, open=opened), draft=state == "draft",
                     autofix=idle(), action=None, rebase=dict(state="current"),
                     rounds=1, web_url=f"https://example.org/{iid}")
@@ -778,7 +778,7 @@ class StatusOrderTest(unittest.TestCase):
             mr_table.reviews(out, dict(observed_at=100, projects=[self.group("app", row)],
                                        last_round=None))
         rendered = " ".join(result.get().split())
-        self.assertIn("MR Age Status Open Rounds Code Tests Kernel Threads", rendered)
+        self.assertIn("MR Age Status Open Files Code Tests Kernel Threads", rendered)
         self.assertNotIn("Failed/Done", rendered)
         self.assertNotIn("Step", rendered)
         self.assertNotIn("4/1", rendered)
@@ -811,7 +811,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 200
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=now, projects=groups, last_round=None))
-        self.assertIn("!1 12d ↻ Running 3m 0 — — — — —",
+        self.assertIn("!1 12d ↻ Running 3m 0 1/6 — — — —",
                       " ".join(result.get().split()))
         row["version"]["base"] = "base"
         row.update(history=[], head_changes=dict(total=1, without_completion=1))
@@ -847,7 +847,7 @@ class StatusOrderTest(unittest.TestCase):
             output = result.get()
             self.assertNotIn("In state", output)
             header = next(line for line in output.splitlines() if "Status" in line)
-            self.assertIn(f"Status Open Rounds {checks}", " ".join(header.split()))
+            self.assertIn(f"Status Open Files {checks}", " ".join(header.split()))
             status = slice(header.index("Status"), header.index("Open"))
             cells = [line[status].rstrip() for line in output.splitlines() if "!" in line]
             self.assertEqual([" ".join(cell.split()) for cell in cells],
@@ -931,7 +931,7 @@ class StatusOrderTest(unittest.TestCase):
         out.width = 180
         with out.capture() as result:
             mr_table.reviews(out, dict(observed_at=1021, projects=groups, last_round=None))
-        self.assertIn("!483 — … Autofix 1 — — — — —",
+        self.assertIn("!483 — … Autofix 1 1/6 — — — —",
                       " ".join(result.get().split()))
 
     def test_autofix_waits_show_the_native_parent_and_keep_the_worker_link(self):
