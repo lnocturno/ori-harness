@@ -261,7 +261,20 @@ def assigned_threads(passes):
     """Include earlier batches and discussions discovered only by the coordinator."""
     return set(passes.get("thread_ids", ())).union(
         passes.get("thread_seen", ()), passes.get("rechecked", ())
-    )
+    ).difference(passes.get("closed_threads", ()))
+
+
+def with_closures(passes, item):
+    """Keep receipts for closed discussions without treating them as outstanding work."""
+    if not passes:
+        return passes
+    closed = {d["id"] for d in item["discussions"] if d["status"] == "resolved"}
+    return exclude_closed(passes, closed)
+
+
+def exclude_closed(passes, closed):
+    assigned = assigned_threads(dict(passes, closed_threads=[]))
+    return dict(passes, closed_threads=sorted(assigned & closed))
 
 
 def unverified_threads(passes):
@@ -272,14 +285,13 @@ def unverified_threads(passes):
             if verdicts.get(tid, "unverified") == "unverified"}
 
 
-def thread_checks(passes, open_ids, changed=()):
+def thread_checks(passes, open_ids, budget, changed=()):
     """Progress counts discussions once, regardless of parallel reviewers or retries."""
     assigned = assigned_threads(passes)
     changed = assigned.intersection(changed)
     gaps = unverified_threads(passes) | changed
-    failures = {tid: n for tid, n in passes.get("thread_failures", {}).items()
-                if tid not in changed}
-    exhausted = review_plan.exhausted_threads(passes) & (gaps - changed) & set(open_ids)
+    failures = {tid: n for tid, n in budget.get("threads", {}).items() if tid in open_ids}
+    exhausted = review_plan.exhausted_threads(budget) & gaps & set(open_ids)
     return dict(total=len(assigned), verified=len(assigned - gaps), failures=failures,
                 exhausted=sorted(exhausted))
 
@@ -296,9 +308,6 @@ def with_rechecks(passes, rechecked):
     if changed:
         updated["thread_seen"] = seen | changed
         updated["thread_ids"] = [tid for tid in passes["thread_ids"] if tid not in changed]
-        updated["thread_failures"] = {
-            tid: n for tid, n in passes.get("thread_failures", {}).items() if tid not in changed
-        }
     return updated
 
 
@@ -339,12 +348,9 @@ def follow_up(previous, current):
     settled = previous.get("rechecked", {}).copy()
     for tid, verdict in thread_verdicts(previous).items():
         settled.setdefault(tid, verdict["status"])
-    failures = previous.get("thread_failures", {}).copy()
     for tid in touched:
         settled.pop(tid, None)
-        failures.pop(tid, None)
     merged["rechecked"] = settled | current.get("rechecked", {})
-    merged["thread_failures"] = failures | current.get("thread_failures", {})
     # Compare only reports from the same assignment snapshot.
     files = [s for s in previous["required"] if role_of(s) != "threads"]
     merged["required"] = files + current["required"]
@@ -362,11 +368,10 @@ def retry_files(passes):
     files = {slot for slot in incomplete_roles(passes) if role_of(slot) != "threads"}
     if not files:
         return
-    passes["file_rounds"] = 0
     passes["file_batch"] = passes.get("file_batch", 1) + 1
     for slot in files:
         if prior := passes["results"].pop(slot, None):
-            passes["assigned_paths"][slot] = list(prior["coverage"]["skipped"])
+            passes.setdefault("assigned_paths", {})[slot] = list(prior["coverage"]["skipped"])
             passes.setdefault("in_progress", {})[slot] = prior
         for key in ("issued_at", "recorded_at"):
             passes.get(key, {}).pop(slot, None)

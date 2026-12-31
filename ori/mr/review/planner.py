@@ -6,7 +6,7 @@ import uuid
 from ori.agents import cli_executor, profiles
 from ori.investigation import runner
 from ori.mr.review import passes as inventory
-from ori.mr.review.plan import role_of, thread_scope
+from ori.mr.review.plan import exhausted_threads, role_of, thread_scope
 
 
 def reviewers(roles, profile, extras):
@@ -41,7 +41,9 @@ def assign_threads(review, plan):
 
 
 def create(review, iid, item, plan, scope, extras):
-    thread_ids = sorted(review.threads.candidates(item))
+    eligible = set(review.threads.candidates(item))
+    exhausted = exhausted_threads(plan.get("budget", {}))
+    thread_ids = sorted(eligible - exhausted) + sorted(eligible & exhausted)
     previous = None
     if plan["action"] == "incremental_review":
         last = review.state.checkpoint(iid)

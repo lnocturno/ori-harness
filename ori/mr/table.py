@@ -8,7 +8,7 @@ from rich.text import Text
 
 from ori.agents import chats
 from ori.mr import status
-from ori.mr.review.plan import FILE_ROUND_LIMIT, role_of
+from ori.mr.review.plan import FILE_INTERRUPTION_LIMIT, role_of
 from ori.mr.review.tasks import ROLES
 from ori.ui.console import clean, console, link, text
 from ori.ui.status import STATES, mark
@@ -378,13 +378,13 @@ def open_count(count):
     return text(count, "warning" if count else "ready")
 
 
-def file_rounds(review):
-    if review.get("current", True) and any(
+def file_interruptions(review):
+    if review.get("file_interruptions") or any(
         role_of(r["role"]) != "threads" for r in review["roles"]
     ):
         if review["waiting_for"] == "dispatcher":
             return "…"
-        return f"{review['file_rounds']}/{FILE_ROUND_LIMIT}"
+        return f"{review['file_interruptions']}/{FILE_INTERRUPTION_LIMIT}"
     return "—"
 
 
@@ -418,7 +418,7 @@ def role_marks(review):
 def review_grid(out, rows, sections):
     """Keep individual checks and their counters visible while they fit."""
     names = [name.title() for name in ROLES]
-    headers = ["Project", "Author", "MR", "Age", "Status", "Open", "Rounds", *names]
+    headers = ["Project", "Author", "MR", "Age", "Status", "Open", "Files", *names]
     checks = slice(headers.index(names[0]), None)
     status_index = headers.index("Status")
     clock_end = status_width(row[status_index] for row in rows)
@@ -451,7 +451,7 @@ def review_grid(out, rows, sections):
         limit = max(len("Author"), author_width - extra)
         for row in rows:
             row[1].truncate(limit, overflow="ellipsis")
-    numeric = [headers.index("Open"), headers.index("Rounds")]
+    numeric = [headers.index("Open"), headers.index("Files")]
     if "Age" in headers:
         numeric.append(headers.index("Age"))
     out.print(grid(headers, rows, right=numeric, width=out.width, sections=sections))
@@ -489,7 +489,7 @@ def reviews(out, result):
             count = text("?", "waiting") if review.get("threads_syncing") else open_count(
                 review["open"])
             rows.append([project, author, ref, age(row["created_at"], now), cell,
-                         count, file_rounds(review), *role_marks(review)])
+                         count, file_interruptions(review), *role_marks(review)])
             project = ""
             previous = row["author"]["id"]
     if rows:
@@ -564,8 +564,8 @@ def details(out, result):
                     reconciling = review["waiting_for"] == "dispatcher"
                     if reconciling:
                         out.print(text("Retry counts await dispatcher reconciliation", "muted"))
-                    elif (rounds := file_rounds(review)) != "—":
-                        out.print(text(f"File rounds  {rounds}"))
+                    elif (rounds := file_interruptions(review)) != "—":
+                        out.print(text(f"File interruptions  {rounds}"))
                     checks = review.get("thread_checks")
                     if checks and checks["total"]:
                         out.print(text(f"Threads verified  {checks['verified']}/{checks['total']}"))

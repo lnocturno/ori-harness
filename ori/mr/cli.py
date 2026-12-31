@@ -134,7 +134,7 @@ def review_commands(monitor, review):
         action="store_true",
         help="start a fresh full review of the specified version",
     )
-    retry = add("retry", "queue unfinished checks on this partially reviewed revision")
+    retry = add("retry", "reset MR interruption budgets and queue outstanding checks")
     retry.add_argument("iid", type=int)
     repeat = add("repeat", "review changes since the last completed version")
     repeat.add_argument("iid", type=int)

@@ -26,9 +26,10 @@ Use the bound repository and decimal IID. Verify `github_repository` for GitHub.
 - For a current request run `ori mr review start IID`. Pin a scan entry
   with `--version VERSION_ID`. Skip stale queue entries. If unclaimed,
   report the reason, completed work or owner and lease deadline.
-- To queue an explicitly requested retry of unfinished checks on a completed
-  partial review, run `ori mr review retry IID` and report the queued roles.
-  Leave acquisition to the dispatcher unless asked to run the review now.
+- Only on an explicit budget reset or retry request, run
+  `ori mr review retry IID`. Report whether work was queued and the
+  remaining roles or planning step. Leave acquisition to the dispatcher
+  unless asked to run the review now.
 - For drafts, historical or explicit repeat requests first run
   `ori mr review show IID`. Treat manually requested draft and closed
   requests as drafts only. For a repeat from the last reviewed version use
@@ -139,9 +140,16 @@ For drafts report the interruption and stop. For a claim collect permitted
 outstanding results. Run `ori mr review interrupt IID ATTEMPT --token TOKEN`
 once per issued reviewer that ended without a usable report. Exclude
 launch failures, pending responses and coordinator failures. Follow `next_action`.
-Keep accepted reports. The planner counts parallel file checks together
-and includes unresolved verification gaps in each new reviewer round.
-Use the assigned order. Collect outstanding reports even in the final round.
+Keep accepted reports. The planner charges confirmed interruptions once per
+file round and once per unfinished discussion. Budgets survive pushes and
+replies. Each new round revisits open discussions in assigned order.
+A resumed batch keeps saved votes. Collect outstanding reports even at the limit.
+
+After an interruption or while other checks run, refresh claimed `show`.
+Act on each current `reviewed_threads` decision with the usual reply and
+resolution authority. Address partial fixes and new arguments with useful
+evidence. Recheck disagreements and avoid repeating an existing explanation.
+Do this even when the remaining roles require a later worker.
 
 On `stop` with pending roles, publish only independently assessed, authorized
 journal findings. Run `publish-ready` after the batch for a due partial report.

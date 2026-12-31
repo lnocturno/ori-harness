@@ -199,29 +199,49 @@ class Review(Claims):
             if claim and (claim[0] > time.time() or not claim[1].get("finished")):
                 raise ValueError("review already active or pending")
             last = self.state.checkpoint(iid)
-            if (not last or not last.get("passes") or last.get("completeness") != "partial"
-                    or last["version"] != item["version"]):
-                raise ValueError("retry requires a partial review of the current revision")
-            self.require_ready(item, last["version"]["id"])
-            passes = last["passes"]
-            self.check_scope(passes["scope"])
-            mr_passes.retry_files(passes)
-            action = "incremental_review" if last["reviewed_from"] else "full_review"
-            plan = dict(action=action, version=item["version"], plan_id=uuid.uuid4().hex,
+            if not last or last.get("kind") != "reviewed" or not last.get("passes"):
+                raise ValueError("retry requires a previous review")
+            if not item["version"] or older(item, last):
+                raise ValueError("the current revision is not available")
+            self.require_ready(item, item["version"]["id"])
+            budget = mr_plan.budget_for(last, claim)
+            reset = mr_plan.reset_budget(budget, time.time())
+            same = revision.same_patch(last, item)
+            incremental = mr_plan.can_review_incrementally(last, item)
+            since = last["version"]["head"] if incremental else None
+            if same:
+                since = last["reviewed_from"]
+            plan = dict(action="incremental_review" if since else "full_review",
+                        version=item["version"], plan_id=uuid.uuid4().hex,
                         request_url=item["web_url"].rstrip("/"), worker=None,
-                        started_at=int(time.time()), reviewed_from=last["reviewed_from"],
-                        brief=passes.pop("brief", {}), passes=passes)
+                        started_at=int(time.time()), reviewed_from=since, budget=reset)
+            if "reviewed_as" in item:
+                plan["reviewed_as"] = item["reviewed_as"]
             if "order" in item:
                 plan["order"] = item["order"]
-            self.threads.refresh_assignments(item, plan, retry=True)
+            if same:
+                passes = mr_passes.with_closures(last["passes"], item)
+                self.check_scope(passes["scope"])
+                if last["version"] != item["version"]:
+                    repin(passes)
+                mr_passes.retry_files(passes)
+                plan.update(brief=passes.pop("brief", {}), passes=passes)
+                self.threads.refresh_assignments(item, plan, retry=True)
             step = mr_plan.next_step(plan)
-            if not step["pending_roles"]:
-                raise ValueError("no unfinished checks on this revision")
+            if same and not step["pending_roles"]:
+                if not budget.get("files") and not budget.get("threads"):
+                    raise ValueError("no partial checks or interruptions on this revision")
+                self.db.execute(
+                    "UPDATE checkpoints SET version=json_set(version,'$.budget',json(?)) "
+                    "WHERE scope=? AND iid=?", (json.dumps(reset), self.scope, iid),
+                )
+                return dict(iid=iid, version=item["version"], queued=False, roles=[], reset=True)
             self.db.execute(
                 "INSERT OR REPLACE INTO claims(scope,iid,token,expires,plan) VALUES(?,?,NULL,0,?)",
                 (self.scope, iid, json.dumps(plan)),
             )
-        return dict(iid=iid, version=item["version"], queued=True, roles=step["pending_roles"])
+        return dict(iid=iid, version=item["version"], queued=True, reset=True,
+                    next_action=step["next_action"], roles=step["pending_roles"])
 
     @mr_write
     def start(self, iid, version_id=None, *, again=False, worker=None, scheduled=False,
@@ -299,6 +319,7 @@ class Review(Claims):
             now = int(time.time())
             plan = dict(
                 action=action,
+                budget=mr_plan.budget_for(last, claim),
                 plan_id=unfinished if unfinished and not again else uuid.uuid4().hex,
                 request_url=item["web_url"].rstrip("/"),
                 reviewed_from=since,
@@ -351,7 +372,7 @@ class Review(Claims):
                     publication.record_receipt(self, item, saved, receipt)
                 plan.update(carry_review(saved, item["version"]))
             if action == "follow_up" and "passes" not in plan:
-                if checks := self.threads.follow_up(item, last["passes"]):
+                if checks := self.threads.follow_up(item, plan["budget"]):
                     plan["passes"] = dict(checks, planned_at=now)
                     self.threads.pin_assignments(item, plan["passes"])
                     history.sample(self, iid, plan)
@@ -426,8 +447,6 @@ class Review(Claims):
                 plan.pop("receipts", None)
                 plan.pop("checkpoint_errors", None)
                 plan.pop("stopped", None)
-                plan.pop("file_round_counted", None)
-                plan.pop("threads_counted", None)
             plan.update(action="full_review", reviewed_from=None)
             self.db.execute(
                 "UPDATE claims SET plan=? WHERE scope=? AND iid=? AND token=?",
@@ -519,7 +538,6 @@ class Review(Claims):
         result = passes["results"][slot]
         task = plan["issued"][slot]
         journal.seal(plan, slot)
-        mr_plan.count_file_round(plan, slot)
         prior = passes.get("in_progress", {}).pop(slot, {})
         result["ids"] = prior.get("ids", [])
         usage = dict(usage or {}, agent=result["agent"], models=result.get("models", []))
@@ -587,6 +605,15 @@ class Review(Claims):
             item["publication_due"] = bool(notes.obsolete(self, item))
             if passes := item["review_plan"].get("passes"):
                 item["pending_candidates"] = mr_candidates.pending(passes)
+                # A stopped batch may already have decisions that can be acted on.
+                current = mr_passes.thread_verdicts(passes) | item["review_plan"].get(
+                    "rechecked", {}
+                )
+                item["reviewed_threads"] = {
+                    d["id"]: d["verdict"]["status"] for d in item["discussions"]
+                    if d["agent_created"] and d["status"] == "open" and d.get("verdict")
+                    and current.get(d["id"], {}).get("seen_at") == d["seen_at"]
+                }
                 item["publication_due"] |= bool(passes.get("ready") or passes.get("note_due"))
         record = item.get("review_plan", {})
         if not record or record["action"] == "follow_up":
@@ -662,7 +689,8 @@ class Review(Claims):
             elif "brief" in plan:
                 passes["brief"] = plan["brief"]
             passes = mr_passes.with_rechecks(passes, plan.get("rechecked", {}))
-            if not self.state.save(item, "reviewed", since, passes):
+            passes = mr_passes.with_closures(passes, item)
+            if not self.state.save(item, "reviewed", since, passes, budget=plan["budget"]):
                 raise ValueError(f"{self.api.reference(iid)} already has a newer checkpoint")
             # A lost status reply can leave this finished claim to expire.
             tasks.retain_errors(self, iid, token, plan)

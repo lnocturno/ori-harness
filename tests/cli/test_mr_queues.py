@@ -91,7 +91,7 @@ repository = "/missing"
                          [("app", 1), ("lib", 1)])
         table, errors = self.cli("status", table=True)
         self.assertEqual(errors, "")
-        self.assertRegex(table, r"Project\s+Author\s+MR\s+Age\s+Status\s+Open\s+Rounds\s+"
+        self.assertRegex(table, r"Project\s+Author\s+MR\s+Age\s+Status\s+Open\s+Files\s+"
                                 r"(?:Code|Cod|Checks)")
         self.assertEqual(table.count("!1"), 2)
         self.assertFalse((self.home / "ori/projects").exists())
@@ -321,10 +321,6 @@ review_existing = false
         record("tests", reviewed=[])
         self.cli("retry", "1", *repo, status="FAIL")
         self.cli("complete", "1", "20", "--threads-at", start["threads_at"], *args)
-        revision = self.app.items[1]["version"]
-        revision["id"] = 21
-        self.cli("retry", "1", *repo, status="FAIL")
-        revision["id"] = 20
         queued = self.cli("retry", "1", *repo)
         self.assertTrue(queued["queued"])
         self.assertNotIn("token", queued)

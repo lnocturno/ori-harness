@@ -102,9 +102,9 @@ function approval(row, full = false) {
 
 const roleName = slot => slot.replace(/[0-9]+$/, "")
 
-function fileRounds(review, data) {
-  if (review.current === false || !review.roles.some(r => roleName(r.role) !== "threads")) return ""
-  return esc(review.file_rounds) + "/" + esc(data.file_round_limit)
+function fileInterruptions(review, data) {
+  if (!review.file_interruptions && !review.roles.some(r => roleName(r.role) !== "threads")) return ""
+  return esc(review.file_interruptions) + "/" + esc(data.file_interruption_limit)
 }
 
 function threadProgress(review) {
@@ -146,7 +146,7 @@ function roleCell(review, name, full = false) {
 export function columns(view, roles) {
   if (view === "reviews") {
     return `<span>Request / Author</span><span>Review</span>
-      <span class="roles"><span>Rounds</span>${roles.map(name => `<span>${label(name)}</span>`).join("")}</span><span>Open</span>`
+      <span class="roles"><span>Files</span>${roles.map(name => `<span>${label(name)}</span>`).join("")}</span><span>Open</span>`
   }
   return "<span>Request</span><span>Review</span><span>Autofix</span>"
 }
@@ -179,11 +179,11 @@ function phoneRow(row, data, title, stack, action) {
   const now = data.observed_at
   const authorName = data.reviews ? `<span class="by">${esc(author(row))}</span>` : ""
   const parentRef = parent ? `<span>← ${esc(reference[0])}${esc(parent)}</span>` : ""
-  const rounds = review && fileRounds(review, data)
+  const rounds = review && fileInterruptions(review, data)
   const verified = review && threadProgress(review)
   const progress = !review ? "" : data.reviews
     ? [
-        rounds && `<span>Rounds ${rounds}</span>`,
+        rounds && `<span>Files ${rounds}</span>`,
         ...assigned(review, data.roles).map(name => `<span>${roleCell(review, name)}${label(name)}</span>`),
         verified && `<span>${verified} verified</span>`,
       ].filter(Boolean).join("")
@@ -220,7 +220,7 @@ export function rowView(row, selected, data, phone) {
   if (phone) return phoneRow(row, data, title, stackToggle, action)
   const verified = review && threadProgress(review)
   const tail = !review ? "" : data.reviews
-    ? `<div class="roles"><span>${fileRounds(review, data) || "—"}</span>${data.roles.map(name =>
+    ? `<div class="roles"><span>${fileInterruptions(review, data) || "—"}</span>${data.roles.map(name =>
          `<span class="slots">${slots(review, name).map(slot => roleCell(review, slot)).join("")}
            ${name === "threads" && verified ? `<small>${verified}</small>` : ""}</span>`).join("")}</div>
        <span class="open ${review.open ? "warn" : ""}">${review.open ?? "—"}</span>`
@@ -256,7 +256,7 @@ function revision(row) {
 function reviewDetails(row, data) {
   const r = row.review
   const roles = assigned(r, data.roles)
-  const rounds = fileRounds(r, data)
+  const rounds = fileInterruptions(r, data)
   const verified = threadProgress(r)
   return `<section><h3>Review ${findings(r.open)}</h3>
     ${pair("Status", phase(r, data.observed_at))}
@@ -264,7 +264,7 @@ function reviewDetails(row, data) {
     ${pair("Reason", label(r.reason))}
     ${r.action ? pair("Mode", label(r.action)) : ""}
     ${pair("Reviewed revisions", row.rounds)}
-    ${rounds ? pair("File rounds", rounds) : ""}
+    ${rounds ? pair("File interruptions", rounds) : ""}
     ${verified ? pair("Threads verified", verified) : ""}
     ${verified ? Object.entries(r.thread_checks.failures).map(([id, count]) =>
       pair(esc(id), esc(count) + " interruptions" +

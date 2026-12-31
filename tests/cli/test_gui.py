@@ -23,7 +23,7 @@ from ori.journal import database, query
 from ori.journal import store as journal
 from ori.mr import inventory, state
 from ori.mr.dispatcher import store
-from ori.mr.review.plan import FILE_ROUND_LIMIT
+from ori.mr.review.plan import FILE_INTERRUPTION_LIMIT
 from ori.project.registry import LocalProject
 from tests.cli import test_audit as audit
 from tests.cli.test_mr_monitor import FakeGitLab
@@ -259,7 +259,7 @@ class BrowserStatusTest(unittest.TestCase):
             self.assertTrue(collect.call_args.kwargs["local"])
             self.assertTrue(collect.call_args.kwargs["queue"])
             self.assertEqual(queue["roles"], ["code", "tests", "kernel", "threads"])
-            self.assertEqual(queue["file_round_limit"], FILE_ROUND_LIMIT)
+            self.assertEqual(queue["file_interruption_limit"], FILE_INTERRUPTION_LIMIT)
             other, = queue["projects"][0]["merge_requests"]
             self.assertEqual(other["iid"], 2)
             self.assertNotIn("chat_url", other)
