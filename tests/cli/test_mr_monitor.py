@@ -24,6 +24,7 @@ from ori.mr.review.messages import Messages
 from ori.mr.review.session import CLAIM_SECONDS, Review
 from ori.mr.state import digest
 from ori.mr.status import View, fill
+from ori.mr.threads import save_verdict
 from ori.project.registry import LocalProject
 from tests.cli.mr_database import assess, journal, submit, transport
 from tests.fixture_projects import fixture
@@ -607,7 +608,8 @@ class InventoryTest(unittest.TestCase):
         snap = self.monitor.show(1, token)
         self.assertEqual(snap["missing_agent_threads"], ["ours"])
         self.assertFalse(snap["discussions"])
-        verdicts = {"ours": dict(status="unverified", evidence="discussion missing from show",
+        seen = self.monitor.state.current_claim(1)[1]["passes"]["thread_seen"]["ours"]
+        verdicts = {"ours": dict(status="unverified", seen_at=seen, evidence="missing evidence",
                                  remaining="cannot inspect the reported trigger")}
         report = submit(self.monitor, 1, token, role="threads", agent="reviewer",
                         findings=[], thread_verdicts=verdicts)
@@ -791,7 +793,7 @@ class InventoryTest(unittest.TestCase):
         # Older monitors acknowledged the discussion even if resolve was skipped.
         seen = self.monitor.show(1)["discussions"][0]["seen_at"]
         with self.db:
-            self.monitor.threads.save_verdict(1, "ours", seen, dict(
+            save_verdict(self.monitor.state, 1, "ours", seen, dict(
                 status="fixed", evidence="guard at head", remaining=None))
         self.assertEqual(self.summary()["action"], "follow_up")
         token = self.monitor.claim(1, 20)["token"]
@@ -2811,8 +2813,15 @@ class InventoryTest(unittest.TestCase):
         after = self.monitor.show(1, token)
         with self.assertRaisesRegex(ValueError, "missing reviewer results: threads"):
             self.monitor.complete(1, 20, token, after["threads_at"])
-        submit_passes(self.monitor, token)
-        self.monitor.complete(1, 20, token, after["threads_at"])
+        # Issue against the latest reply, as the real coordinator does before dispatch.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            self.monitor.state, "directory", Path(tmp)
+        ):
+            batch = tasks.prepare(self.monitor, 1, token, fixture("app"), {})
+            self.assertEqual(batch["tasks"][0]["threads"],
+                             {"ours": after["discussions"][0]["seen_at"]})
+            submit_passes(self.monitor, token)
+            self.monitor.complete(1, 20, token, after["threads_at"])
         self.assertFalse(self.summary()["review_needed"])
         ours["status"] = "resolved"
         self.assertEqual(self.summary()["action"], "follow_up")

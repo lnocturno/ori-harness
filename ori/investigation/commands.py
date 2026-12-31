@@ -84,7 +84,7 @@ def decision(line):
 
 def dispatch(args):
     # A slow producer must not hold up the coordinator's final drain.
-    needs_input = args.action == "add" or (args.action == "assess" and args.id == "-")
+    needs_input = args.action in ("add", "verdict") or (args.action == "assess" and args.id == "-")
     body = sys.stdin.read() if needs_input else None
     with private.access(args.journal_assignment) as grant:
         return assigned(args.journal_assignment.parent, grant, args, body)
@@ -105,6 +105,7 @@ def assigned(folder, grant, args, body):
         require(role == "assessor" or review_assessor, "only assessors can record decisions")
     if role == "reviewer":
         return review(folder, args, body)
+    require(args.action != "verdict", "verdict requires a review assignment")
     if args.action == "assess":
         require(not args.finding, "finding links require a direct decision")
         require(review_assessor or args.discussion is None,
@@ -148,6 +149,9 @@ def assigned(folder, grant, args, body):
 
 def review(folder, args, body):
     from ori.mr.review import workspace
+
+    if args.action == "verdict":
+        return workspace.request(folder, "verdict", args.thread, json.loads(body))
 
     if args.action == "add":
         require(all(getattr(args, k) is None for k in (

@@ -20,7 +20,7 @@ from ori.investigation import runner
 from ori.mr.model import ReviewForge, ReviewMessages, older
 from ori.mr.review.findings import FindingJournal
 from ori.mr.state import ReviewJournal, digest, mr_write
-from ori.mr.threads import ThreadJournal, discussion_evidence, missing_reason
+from ori.mr.threads import ThreadJournal, discussion_evidence, missing_reason, save_verdict
 
 CLAIM_SECONDS = 2 * 60 * 60
 
@@ -67,6 +67,12 @@ class Claims:
 
     def collect(self, iid, plan, **options):
         if journal.collect(self, iid, plan, **options):
+            for tid, verdict in mr_passes.thread_verdicts(plan["passes"]).items():
+                if tid in plan.get("rechecked", {}) or tid in plan["passes"].get("rechecked", {}):
+                    continue
+                seen = plan["passes"]["thread_seen"][tid]
+                # Disagreement cancels any earlier verdict on this exact snapshot.
+                save_verdict(self.state, iid, tid, seen, verdict if "seen_at" in verdict else None)
             history.sample(self, iid, plan)
 
     def collect_claim(self, iid, *, owner=None, retire=False):
@@ -292,19 +298,12 @@ class Review(Claims):
                     publication.record_receipt(self, item, saved, receipt)
                 plan.update(carry_review(saved, item["version"]))
             if action == "follow_up" and "passes" not in plan:
-                if ids := self.threads.new_assignments(item, plan):
-                    plan["passes"] = dict(scope="threads", required=["threads"], paths=[],
-                                          results={}, thread_ids=ids, planned_at=now)
+                if checks := self.threads.follow_up(item, last["passes"]):
+                    plan["passes"] = dict(checks, planned_at=now)
                     self.threads.pin_assignments(item, plan["passes"])
                     history.sample(self, iid, plan)
-            if passes := plan.get("passes"):
-                if "threads" in passes["required"] and "threads" not in passes.get(
-                    "assignments", {}
-                ):
-                    profile = planner.profile_for(self, plan)
-                    passes.setdefault("assignments", {}).update(
-                        planner.reviewers(["threads"], profile, ())
-                    )
+            if plan.get("passes"):
+                planner.assign_threads(self, plan)
             # A restored plan may predate the current project configuration.
             self.check_scope(plan.get("passes", {}).get("scope"))
             token = token or uuid.uuid4().hex
@@ -399,7 +398,7 @@ class Review(Claims):
     @mr_write
     def review_passes(
         self, iid, token, *, scope=None, extras=(), attempt=None, agent=None,
-        models=None, coverage=None, thread_verdicts=None, ids=None, usage=None,
+        models=None, coverage=None, ids=None, usage=None,
     ):
         self.check_scope(scope)
         if (scope is None) == (attempt is None):
@@ -435,20 +434,14 @@ class Review(Claims):
                     agent = runs.dispatched_child(plan["coordinator"], agent.strip(),
                                                   task["dispatch"]["task_name"])
                 findings = journal.report_findings(plan, slot, ids)
+                thread_verdicts = None
+                if threads_pass:
+                    thread_verdicts = mr_plan.thread_reports(passes).get(slot, {})
                 mr_passes.record(passes, slot, agent, models=models, coverage=coverage,
                                  findings=findings, thread_verdicts=thread_verdicts)
                 if first_result:
-                    self.accept(plan, slot, usage)
+                    self.accept(plan, slot, usage, coverage)
                 evidence.observe(plan, slot, models)
-                if threads_pass and first_result:
-                    for tid, verdict in mr_passes.thread_verdicts(passes).items():
-                        if "seen_at" in verdict:
-                            self.threads.save_verdict(iid, tid, verdict["seen_at"], verdict)
-                        else:
-                            # A missing discussion has no inspected snapshot to bind.
-                            self.db.execute("UPDATE thread_reviews SET verdict=NULL "
-                                            "WHERE scope=? AND iid=? AND discussion=?",
-                                            (self.scope, iid, tid))
             history.sample(self, iid, plan)
             self.state.save_plan(iid, token, plan)
             extra = {}
@@ -466,7 +459,7 @@ class Review(Claims):
                 "pending_candidates": mr_candidates.pending(passes),
                 **mr_passes.coverage_summary(passes)}
 
-    def accept(self, plan, slot, usage):
+    def accept(self, plan, slot, usage, coverage):
         passes = plan["passes"]
         result = passes["results"][slot]
         task = plan["issued"][slot]
@@ -478,6 +471,12 @@ class Review(Claims):
         indices = sorted(set(plan.get("receipts", {}).get(slot, {}).values()))
         response = dict(result, ids=[result["ids"][i] for i in indices],
                         findings=[result["findings"][i] for i in indices])
+        # Credit only work performed in this attempt, even on a partial retry.
+        if coverage is not None:
+            response["coverage"] = coverage
+        else:
+            votes = result["thread_verdicts"]
+            response["thread_verdicts"] = {tid: votes[tid] for tid in task["threads"]}
         runner.finish(self.db, task["attempt"], time.time(), report=result,
                       response=response, usage=usage)
         passes.setdefault("recorded_at", {})[slot] = int(time.time())

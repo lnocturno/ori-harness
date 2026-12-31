@@ -149,22 +149,31 @@ def collect(review, iid, plan, *, expires=None, stop=()):
             continue
         path = Path(task["assignment"])
         folder = path.parent
+        verdicts = {}
         try:
             with private.lock(folder):
                 if role in stop:
                     path.unlink(missing_ok=True)
                 elif expires is not None:
                     private.issue(folder, "reviewer", folder.name, expires=expires)
-                rows, errors = workspace.checkpoints(folder)
+                rows, verdicts, errors = workspace.checkpoints(folder, task.get("threads", {}))
         except FileNotFoundError:
             rows, errors = {}, ["missing assignment directory"]
         except NotADirectoryError:
             rows, errors = {}, ["assignment path is not a directory"]
         receipts = plan.setdefault("receipts", {}).setdefault(role, {})
-        if rows or receipts:
+        if rows or receipts or verdicts:
             report = saved.setdefault("in_progress", {}).setdefault(
                 role, dict(agent=None, role=task["role"], slot=role, findings=[], ids=[])
             )
+            if verdicts:
+                votes = report.setdefault("thread_verdicts", {})
+                for tid, verdict in verdicts.items():
+                    if tid not in votes:
+                        votes[tid] = verdict
+                        changed.add(role)
+                    elif votes[tid] != verdict:
+                        errors.append(f"{tid}: changed discussion verdict")
             findings = report["findings"]
             for key, index in receipts.items():
                 if rows.get(key) != findings[index]:
@@ -183,7 +192,8 @@ def collect(review, iid, plan, *, expires=None, stop=()):
                 if usage:
                     evidence.observe(plan, role, [usage["model"]])
                     changed.add(role)
-            runner.finish(review.db, task["attempt"], time.time(), usage=usage)
+            partial = dict(thread_verdicts=verdicts) if verdicts else None
+            runner.finish(review.db, task["attempt"], time.time(), usage=usage, response=partial)
         failures = plan.setdefault("checkpoint_errors", {})
         if errors:
             failures[role] = errors
@@ -199,7 +209,12 @@ def seal(plan, role):
     task = plan["issued"][role]
     path = Path(task["assignment"])
     with private.lock(path.parent):
-        rows, errors = workspace.checkpoints(path.parent)
+        threads = task.get("threads", {})
+        rows, verdicts, errors = workspace.checkpoints(path.parent, threads)
+        if threads:
+            saved = plan["passes"]["results"][role]["thread_verdicts"]
+            if verdicts != {tid: saved[tid] for tid in threads}:
+                raise ValueError("review verdicts changed, collect the complete report")
         receipts = plan.get("receipts", {}).get(role, {})
         findings = plan["passes"]["results"][role]["findings"]
         if errors or rows != {key: findings[n] for key, n in receipts.items()}:

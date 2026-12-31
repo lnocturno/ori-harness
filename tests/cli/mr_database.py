@@ -24,12 +24,17 @@ def journal(file=":memory:", *, timeout=5):
 
 def submit(review, iid, token, *, role, findings=None, ids=None, **report):
     """Simulate a reviewer with a private grant in tests that omit prompt preparation."""
+    def finish(task):
+        for tid, verdict in (report.pop("thread_verdicts", None) or {}).items():
+            workspace.request(Path(task["assignment"]).parent, "verdict", tid, verdict)
+        return review.review_passes(iid, token, attempt=task["attempt"], ids=ids, **report)
+
     _, plan = review.state.current_claim(iid)
     issued = plan.setdefault("issued", {})
     if ids is not None or role in issued:
         if ids is None:
             ids = list(plan["receipts"][role])
-        return review.review_passes(iid, token, attempt=issued[role]["attempt"], ids=ids, **report)
+        return finish(issued[role])
 
     passes.validate_findings(findings)
     with tempfile.TemporaryDirectory() as tmp:
@@ -39,11 +44,12 @@ def submit(review, iid, token, *, role, findings=None, ids=None, **report):
             folder = Path(tmp) / attempt
             (folder / "observations").mkdir(parents=True)
             task["assignment"] = str(private.issue(folder, "reviewer", attempt))
-            private.write(folder / "snapshot.json", dict(follow_up=plan["action"] == "follow_up"))
+            private.write(folder / "snapshot.json", dict(follow_up=plan["action"] == "follow_up",
+                                                         threads=task.get("threads", {})))
             ids = [workspace.request(folder, "add", finding=f)["id"] for f in findings]
             review.state.save_plan(iid, token, plan)
         try:
-            return review.review_passes(iid, token, attempt=attempt, ids=ids, **report)
+            return finish(task)
         except ValueError:
             with review.db:
                 _, saved = review.state.current_claim(iid)

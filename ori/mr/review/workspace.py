@@ -3,17 +3,39 @@
 import json
 
 from ori.investigation import journal as private
+from ori.mr.model import digest
 from ori.mr.review import passes
 
 
-def checkpoints(folder):
-    def validate(key, finding):
+def checkpoints(folder, threads):
+    """Validate private files against the controller's issued discussion snapshots."""
+    def validate(key, item):
+        if key.startswith("V-"):
+            tid = item.get("thread")
+            if not isinstance(tid, str) or key != "V-" + digest(tid):
+                raise ValueError("unexpected discussion receipt")
+            validate_verdict(threads, tid, item.get("verdict"))
+            return
         prefix = f"C-{folder.name}-"
         if not key.startswith(prefix) or not key.removeprefix(prefix).isdigit():
             raise ValueError("unexpected review receipt")
-        passes.validate_findings([finding])
+        passes.validate_findings([item])
 
-    return private.checkpoints(folder, validate)
+    rows, errors = private.checkpoints(folder, validate)
+    verdicts = {}
+    for key in list(rows):
+        if key.startswith("V-"):
+            item = rows.pop(key)
+            verdicts[item["thread"]] = item["verdict"]
+    return rows, verdicts, errors
+
+
+def validate_verdict(threads, tid, verdict):
+    if tid not in threads:
+        raise ValueError("discussion outside this assignment")
+    passes.validate_thread_verdicts({tid: verdict}, [tid])
+    if verdict.get("seen_at") != threads[tid]:
+        raise ValueError("verdict requires the assigned seen_at")
 
 
 def browse(records, action, selector):
@@ -42,10 +64,17 @@ def browse(records, action, selector):
 
 
 def request(folder, action, selector="", finding=None):
-    rows, errors = checkpoints(folder)
+    snapshot = json.loads((folder / "snapshot.json").read_bytes())
+    threads = snapshot.get("threads", {})
+    rows, verdicts, errors = checkpoints(folder, threads)
     if errors:
         raise ValueError("invalid checkpoints: " + ", ".join(errors))
-    snapshot = json.loads((folder / "snapshot.json").read_bytes())
+    if action == "verdict":
+        validate_verdict(threads, selector, finding)
+        if selector in verdicts and verdicts[selector] != finding:
+            raise ValueError("a different verdict was already saved")
+        private.stage(folder, "V-" + digest(selector), dict(thread=selector, verdict=finding))
+        return dict(thread=selector)
     if action == "add":
         if snapshot["follow_up"]:
             raise ValueError("a discussion follow-up accepts verdicts only")

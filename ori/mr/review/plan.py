@@ -22,6 +22,27 @@ def exhausted_threads(review):
             if count >= THREAD_ATTEMPT_LIMIT}
 
 
+def thread_reports(review):
+    return {s: report.get("thread_verdicts", {}) for s, report in
+            (review.get("in_progress", {}) | review["results"]).items() if role_of(s) == "threads"}
+
+
+def thread_scope(review, slot):
+    """Check only the snapshots still missing from this reviewer's own journal."""
+    done = thread_reports(review).get(slot, {})
+    return [tid for tid in review["thread_ids"] if tid not in done]
+
+
+def thread_triggers(review, ids):
+    return set(ids) - exhausted_threads(review) - set(review.get("passive_threads", ()))
+
+
+def file_retry(review):
+    return not file_limit_reached(review) and any(
+        role_of(s) != "threads" and s not in review["results"] for s in review["required"]
+    )
+
+
 def file_limit_reached(review):
     return review.get("file_rounds", 0) >= FILE_ROUND_LIMIT
 
@@ -134,11 +155,13 @@ def interrupt(plan, role):
         count_file_round(plan, role)
         counts = review.setdefault("interruptions", {})
         counts[role] = counts.get(role, 0) + 1
-        if role_of(role) == "threads" and not plan.get("threads_counted"):
-            plan["threads_counted"] = True
+        if role_of(role) == "threads":
+            counted = plan.setdefault("threads_counted", [])
             failures = review.setdefault("thread_failures", {})
-            for tid in review["thread_ids"]:
-                failures[tid] = failures.get(tid, 0) + 1
+            for tid in thread_scope(review, role):
+                if tid not in counted:
+                    failures[tid] = failures.get(tid, 0) + 1
+                    counted.append(tid)
         if review.get("partial"):
             review["note_due"] = bool(next_step(plan)["pending_roles"])
 
@@ -151,7 +174,12 @@ def waived(plan):
     missing = set(review.get("required", ())) - active - review.get("results", {}).keys()
     threads = {slot for slot in missing if role_of(slot) == "threads"}
     skipped = missing - threads if file_limit_reached(review) else set()
-    if not set(review.get("thread_ids", ())) - exhausted_threads(review):
+    outstanding = {s: thread_scope(review, s) for s in threads}
+    missing_ids = {tid for ids in outstanding.values() for tid in ids}
+    triggers = thread_triggers(review, missing_ids)
+    if triggers or (missing_ids and file_retry(review)):
+        skipped.update(s for s, ids in outstanding.items() if not ids)
+    else:
         skipped.update(threads)
     return skipped
 

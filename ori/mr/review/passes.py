@@ -162,8 +162,8 @@ def validate_findings(findings):
 
 def report_fields(report):
     if (not isinstance(report, dict) or not isinstance(report.get("ids"), list)
-            or set(report) not in ({"ids", "coverage"}, {"ids", "thread_verdicts"})):
-        raise ValueError("report journal ids and either coverage or thread verdicts")
+            or set(report) not in ({"ids", "coverage"}, {"ids"})):
+        raise ValueError("report journal ids and file coverage for file assignments")
     if "coverage" in report and not isinstance(report["coverage"], dict):
         raise ValueError("coverage must be a file report")
     return report
@@ -236,15 +236,16 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
 
 
 def thread_verdicts(passes):
-    """Wait for every thread reviewer. Disagreement requires a fresh inspection."""
-    slots = [slot for slot in passes["required"] if role_of(slot) == "threads"]
-    if not slots or not all(slot in passes["results"] for slot in slots):
+    """A discussion can reach consensus before any reviewer finishes the batch."""
+    slots = [slot for slot in passes.get("required", ()) if role_of(slot) == "threads"]
+    if not slots:
         return {}
-    reports = [passes["results"][slot]["thread_verdicts"] for slot in slots]
+    reports = review_plan.thread_reports(passes)
+    votes = [reports.get(slot, {}) for slot in slots]
     verdicts = {}
-    for tid, row in reports[0].items():
-        if len({(r[tid]["status"], r[tid].get("seen_at")) for r in reports}) == 1:
-            verdicts[tid] = row
+    for tid in set.intersection(*(set(report) for report in votes)):
+        if len({(r[tid]["status"], r[tid].get("seen_at")) for r in votes}) == 1:
+            verdicts[tid] = votes[0][tid]
         else:
             verdicts[tid] = dict(status="unverified")
     return verdicts
@@ -291,7 +292,7 @@ def with_rechecks(passes, rechecked):
 def incomplete_roles(passes):
     """Credit each assigned check independently of other reviewers' coverage."""
     results = passes["results"]
-    roles = set(passes["required"]) - results.keys()
+    roles = {s for s in passes["required"] if role_of(s) != "threads" and s not in results}
     roles.update(role for role, result in results.items()
                  if result.get("coverage", {}).get("skipped"))
     if unverified_threads(passes):
@@ -334,7 +335,9 @@ def follow_up(previous, current):
     # Compare only reports from the same assignment snapshot.
     files = [s for s in previous["required"] if role_of(s) != "threads"]
     merged["required"] = files + current["required"]
-    for field in ("results", "assignments", "interruptions", "issued_at", "recorded_at"):
+    merged["passive_threads"] = current.get("passive_threads", [])
+    for field in ("results", "in_progress", "assignments", "interruptions", "issued_at",
+                  "recorded_at"):
         saved = previous.get(field, {})
         merged[field] = {s: saved[s] for s in files if s in saved} | current.get(field, {})
     merged["attempts"] = previous.get("attempts", {}) | current.get("attempts", {})

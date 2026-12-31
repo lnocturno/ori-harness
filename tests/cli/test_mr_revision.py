@@ -70,7 +70,7 @@ class TwoVersionReview(unittest.TestCase):
     def update_plan(self, root, base, old, head, *, target=None):
         review = Mock()
         review.api.repo = root
-        review.threads.new_assignments.return_value = []
+        review.threads.candidates.return_value = {}
         review.state.checkpoint.return_value = dict(version=dict(base=base, head=old))
         plan = dict(action="incremental_review", profile={})
         return planner.create(review, 1, dict(version=dict(base=target or base, head=head)),
@@ -236,12 +236,13 @@ class TwoVersionReview(unittest.TestCase):
                                      access[role], "add", "--json"], finding)
                         report["ids"].append(entry["id"])
                     if role == "threads":
-                        report["thread_verdicts"] = {stale: {
+                        run([*MR_CLI[:-1], "journal", "--assignment", access[role],
+                             "verdict", stale, "--json"], {
                             "seen_at": next(d["seen_at"] for d in snap["discussions"]
                                             if d["id"] == stale),
                             "status": "partial", "evidence": "replica.c checks local lag",
                             "remaining": "remote reads still accept stale copies",
-                        }}
+                        })
                     elif role == "code" and version == "1":
                         report["coverage"] = dict(
                             reviewed=[], skipped={"replica.c": "partial inspection"}
