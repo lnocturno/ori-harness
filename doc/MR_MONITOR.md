@@ -456,21 +456,29 @@ visible requests.
   completion.
 - **Open** beside Status counts outstanding agent threads. Zero is green,
   positive counts are yellow and a dash indicates unavailable data.
-  **Threads** reports the discussion check. A successful check can leave
-  findings open.
-- **Files** counts interrupted file rounds across the request, for example
-  `2/6`. Successful checks leave this count unchanged.
-  At `6/6` the final reports can still be in flight. Status tells you when
-  the review has finished.
-- **Code**, **Tests**, **Kernel** and **Threads** show
+- **Failed** counts interrupted Code, Tests or Kernel rounds across the
+  request. Parallel interruptions spend one round. The count is green
+  at `0/6`, yellow at `1/6` through `5/6` and red at `6/6`. Successful
+  rounds leave it unchanged. At `6/6` the final reports can still be in
+  flight. Status tells you when the review has finished.
+- **Code**, **Tests** and **Kernel** show
   a green ✓ for a complete report, an orange ! for gaps, a blue ↻ for a
   confirmed live reviewer, · for a pending report and — for an unassigned
   role. A yellow ✗ marks an interruption and a red ✗ marks exhaustion.
-  Threads shows verified discussions over assigned discussions, for example
-  `↻ 2/5`. Each discussion counts once even with multiple reviewers.
+- **Threads** combines all discussion reviewers into one mark. A ✓ means
+  all assigned open discussions were verified. Findings can remain open.
+  A ↻ means running, · means pending and — means no check applies.
+  An orange ! marks gaps. A red ✗ means the review finished with unverified
+  discussions, Failed reached `6/6` and every open registered reviewer
+  discussion reached its limit. Even one verified open discussion with
+  credit can bring the others into another round. The mark describes review
+  coverage independently of permission to post a notice.
+
   Narrow tables pack the symbols in the order shown below the table.
   Below 100 columns the table omits author and age. Request details show
-  interruptions by reviewer and discussion. Both JSON views expose
+  verified and assigned counts and interruptions by reviewer and discussion.
+  The review queue exposes the combined mark as `review.thread_checks.state`.
+  Both JSON views expose
   `review.state`, `review.step`, `review.waiting_for`, `review.file_interruptions`,
   `review.thread_checks` (verified, total, failures and exhausted IDs),
   `review.interruptions` and
