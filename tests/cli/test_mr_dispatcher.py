@@ -902,7 +902,10 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(turns, [dict(role="triage", **result), dict(role="other", **result)])
 
     def test_dispatcher_excludes_reviewers_cancelled_by_a_push(self):
-        ident = self.worker()
+        item = self.lab.add(1)
+        register_thread(self.review, 1, "finding", 41)
+        item["discussions"].append(dict(id="finding", status="open", notes=[note(41, 1)]))
+        ident = self.launch()
         token = jobs.start(self.db, ident)["token"]
         with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
             self.review.review_passes(1, token, scope="standard")
@@ -913,7 +916,9 @@ class DispatcherTest(unittest.TestCase):
             self.db.execute("UPDATE attempts SET reason='revision_changed' WHERE id=?", (ident,))
             row, = store.active(self.db)
             jobs.finish(self.db, row, 1, "cyber_policy", turns=turns)
-        self.assertEqual(self.review.start(1)["file_interruptions"], 0)
+        resumed = self.review.start(1)
+        self.assertEqual(resumed["file_interruptions"], 0)
+        self.assertEqual(resumed["review_plan"]["budget"]["threads"], {"finding": 1})
 
     def test_dispatcher_recovers_a_stopped_role_without_repeating_peers(self):
         ident = self.worker()

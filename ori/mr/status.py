@@ -211,9 +211,7 @@ def progress(item, state, review, attempts, *, reviews):
     review["file_interruptions"] = budget.get("files", 0)
     passes = with_closures(passes, item)
     open_ids = {d["id"] for d in item["discussions"] if d["status"] == "open"}
-    seen = passes.get("thread_seen", {})
-    changed = {d["id"] for d in item["discussions"] if d["id"] in seen
-               and d.get("observed_snapshot") != seen[d["id"]]}
+    changed = {d["id"] for d in item["discussions"] if d.get("has_verdict") is False}
     if item["reason"] == "threads_changed":
         changed.update(item["changed_agent_threads"])
     checks = review["thread_checks"] = thread_checks(passes, open_ids, budget, changed)

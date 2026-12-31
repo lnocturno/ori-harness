@@ -895,6 +895,7 @@ class PartialReview(unittest.TestCase):
         sent = reply()
         resumed = self.amend(22, head="amended")
         self.assertEqual(resumed["discussions"][0]["verdict"]["status"], "unchanged")
+        self.assertEqual(queue_view(self.review)["thread_checks"]["verified"], 1)
         self.assertEqual(reply(), sent)
         self.assertEqual(len(thread["notes"]), 2)
 
