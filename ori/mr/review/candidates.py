@@ -1,5 +1,7 @@
 """Account for every private reviewer candidate before completing a review."""
 
+from ori.journal import query
+
 from . import evidence
 
 
@@ -29,7 +31,12 @@ def confirmed(passes, key):
     return assessment
 
 
-def carry(plan):
+def versions(db, keys):
+    origins = query.review_origins(db, (int(key[2:]) for key in keys))
+    return {f"O-{number}": version for number, (_, version) in origins.items()}
+
+
+def carry(db, plan):
     """Keep unresolved evidence across pushes without crediting old passes."""
     if not plan or plan.get("finished"):
         return {}
@@ -39,6 +46,7 @@ def carry(plan):
     unresolved = set(pending(passes))
     unresolved.update([key for key, row in passes.get("decisions", {}).items()
                        if row.get("candidate") in unresolved])
+    pins = versions(db, unresolved)
     saved = {}
     for key, result, finding in candidates(passes):
         if key not in unresolved:
@@ -46,7 +54,7 @@ def carry(plan):
         if key in passes.get("carried_candidates", {}):
             entry = dict(result)
         else:
-            entry = dict(version=plan["version"], role=result["role"], slot=result["slot"],
+            entry = dict(version=pins[key], role=result["role"], slot=result["slot"],
                          agent=result["agent"], models=evidence.finding_models(passes, key),
                          finding=finding)
         if assessment := passes.get("assessments", {}).get(key):

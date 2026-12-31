@@ -80,12 +80,12 @@ class JournalTest(unittest.TestCase):
         with self.db:
             self.db.execute("INSERT INTO claims VALUES (?,1,'token',?,?)",
                             (self.scope, time.time() + 3600, json.dumps(plan)))
-            marker = findings.prepare(1, self.current, payload)
+            marker = findings.prepare(1, self.current, self.current, payload)
         monitor = self.reopen()
         item = monitor.show(1, "token")
         self.assertEqual(item["review_plan"]["passes"], plan["passes"])
         self.assertEqual(item["pending_publications"][0]["version"], self.current)
-        self.assertEqual(monitor.findings.prepare(1, self.current, payload), marker)
+        self.assertEqual(monitor.findings.prepare(1, self.current, self.current, payload), marker)
         self.assertEqual(monitor.findings.retry(1, self.current, marker), payload)
 
     def test_unsupported_schemas_leave_every_record_untouched(self):

@@ -835,6 +835,67 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(history[0]["decision"]["reason"], "Compared base and head.")
         self.assertEqual(history[0]["decision"]["root_note"], thread["notes"][0]["id"])
 
+    def amend(self, number, **pins):
+        self.review.release(1, self.token)
+        self.item["version"] = version(number, **pins)
+        with patch("ori.mr.review.revision.equivalent", return_value=True):
+            return self.start()
+
+    def test_amend_recovers_a_lost_receipt_on_an_intermediate_commit(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        self.amend(21, head="amended")
+        self.confirm()
+        post = self.api.create_thread
+
+        def lose(*args):
+            post(*args)
+            raise TimeoutError
+
+        with patch.object(self.api, "create_thread", side_effect=lose), self.assertRaises(TimeoutError):
+            publication.publish_ready(self.review, 1, self.token)
+        resumed = self.amend(22, head="again")
+        self.assertEqual(resumed["pending_candidates"], [])
+        self.assertEqual(resumed["ready_roles"], ["code", "tests"])
+        self.assertEqual(resumed["recheck_threads"], [])
+        decision = self.review.journal(1)["entries"]["O-1"]["history"][0]["decision"]
+        self.assertEqual(decision["status"], "published")
+        self.assertEqual(decision["discussion"], self.item["discussions"][0]["id"])
+        self.assertEqual(set(self.issue()), {"code", "tests"})
+        self.item["discussions"][0]["notes"].append(note(501, 2))
+        self.assertEqual(self.review.show(1, self.token)["recheck_threads"], [decision["discussion"]])
+
+    def test_observations_keep_their_own_pins_through_amend_and_replacement(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        self.amend(21, head="rebased", base="advanced")
+        self.request(self.issue()["tests"], "add", finding=dict(OBSERVATION, cause="second"))
+        self.review.release(1, self.token)
+        self.item["version"] = version(22, head="changed")
+        self.start()
+        carried = self.review.review_passes(1, self.token, scope="standard")["carried_candidates"]
+        entries = self.review.journal(1)["entries"]
+        for key, pin in (("O-1", version(20)), ("O-2", version(21, "advanced", "rebased"))):
+            self.assertEqual(carried[key]["version"], pin)
+            original, current = entries[key]["history"]
+            self.assertEqual((original["base"], original["head"]), (pin["base"], pin["head"]))
+            self.assertEqual(current["head"], "changed")
+
+    def test_reply_receipt_survives_an_amend_before_readback(self):
+        self.repeat()
+        self.record_threads()
+        thread = self.item["discussions"][0]
+        tid = thread["id"]
+        seen = self.review.show(1, self.token)["discussions"][0]["seen_at"]
+
+        def reply():
+            return self.review.update_thread(1, self.token, tid, "Still missing.",
+                                             model="writer", seen_at=seen)
+
+        sent = reply()
+        resumed = self.amend(22, head="amended")
+        self.assertEqual(resumed["discussions"][0]["verdict"]["status"], "unchanged")
+        self.assertEqual(reply(), sent)
+        self.assertEqual(len(thread["notes"]), 2)
+
     def test_running_role_keeps_its_snapshot_and_validates_its_own_receipts(self):
         saved = self.request(self.access["tests"], "add", finding=OBSERVATION)
         self.record("tests", saved["id"])

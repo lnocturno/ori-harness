@@ -82,8 +82,9 @@ def prepare(review, iid, token, project, options=None):
     tasks.pin_brief(plan, options)
     rows = {key: dict(id=key, path=f["location"].partition(":")[0], title=f["cause"], **f)
             for key, _, f in candidates.candidates(saved)}
-    for key, entry in saved.get("carried_candidates", {}).items():
-        rows[key]["version"] = entry["version"]
+    for key, version in candidates.versions(review.db, rows).items():
+        if version != plan["version"]:
+            rows[key]["version"] = version
     if "triage_profile" not in saved:
         saved["triage_profile"] = profiles.load()["default"]
     profile = saved["triage_profile"]
