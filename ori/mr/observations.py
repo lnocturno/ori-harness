@@ -4,6 +4,7 @@ import time
 
 from ori.mr.review.messages import signed_finding
 from ori.mr.review.plan import classify
+from ori.mr.review.revision import reviewed_as
 from ori.mr.threads import completion_marker, conversation, fingerprint, summarize_threads
 
 
@@ -18,7 +19,9 @@ def compact(item):
                         if k in checks}
         else:
             row[key] = None
-    marker = completion_marker(item["version"])
+    if "reviewed_as" in item:
+        row["reviewed_as"] = item["reviewed_as"]
+    marker = completion_marker(reviewed_as(item))
     row["discussions"] = []
     for discussion in item["discussions"]:
         if not discussion["notes"]:
@@ -33,7 +36,7 @@ def compact(item):
             id=discussion["id"], status=status, signed=signed_finding(root["body"]),
             mixed=any(n["author"]["id"] != root["author"]["id"] for n in notes),
             conversation=conversation(notes),
-            fingerprint=fingerprint(item["version"], status, notes, discussion.get("outdated")),
+            fingerprint=fingerprint(item, status, notes, discussion.get("outdated")),
             notes=[dict(id=root["id"], author=root["author"], system=root.get("system"),
                         body=marker if completed else "", created_at=root.get("created_at"))],
         ))

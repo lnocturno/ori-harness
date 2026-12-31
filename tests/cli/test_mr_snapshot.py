@@ -14,6 +14,7 @@ from tests.cli.test_mr_github import MESSAGES, Fixture
 
 
 class GitLabFixture(GitLab):
+    repo = "."
     project = "group/driver"
     project_id = 10
     host = "lab"

@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 
 from ori.mr.model import Identifier, digest
+from ori.mr.review.revision import reviewed_as
 from ori.mr.threads import completion_marker
 
 STAMP = re.compile(r"<!-- ori-mr-report:([0-9a-f]{64}):([0-9a-f]{64}) -->")
@@ -46,7 +47,7 @@ def reports(review, item):
 
 
 def obsolete(review, item):
-    current = completion_marker(item["version"])
+    current = completion_marker(reviewed_as(item))
     return [note for note in reports(review, item) if note.revision != current]
 
 
@@ -107,7 +108,7 @@ def reconcile(review, reviewed, token, text):
         return None
 
     iid = item["iid"]
-    revision = completion_marker(item["version"])
+    revision = completion_marker(reviewed_as(item))
     place = position(item, managed)
     current = [n for n in managed if n.revision == revision and n.position == place]
     same = next((n for n in current if n.text == text), None)

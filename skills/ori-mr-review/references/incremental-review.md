@@ -28,7 +28,9 @@ current range and both versions. Focus on the update, including removed
 changes, while looking for previously missed defects throughout the series.
 Distinguish issues introduced by the update from those already present on
 the earlier head. Attribute findings against the pinned MR base.
-Reuse completed reports only when resuming the same revision.
+The monitor reuses equivalent patches before scheduling. A changed SHA
+alone cannot authorize reusing reports or posting to old coordinates.
+Use the returned plan and current pinned SHA for every write.
 
 **`threads`** reads the full discussions and `seen_at` values for its assigned
 `thread_ids` from the assignment journal using `show` with each `T-` ID. The coordinator handles late

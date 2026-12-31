@@ -125,6 +125,12 @@ class ReviewJournal:
                     return True
         return False
 
+    def progress(self, iid):
+        claim = self.current_claim(iid)
+        if claim and not claim[1].get("finished"):
+            return claim[1]
+        return self.checkpoint(iid)
+
     def checkpoint(self, iid):
         row = self.db.execute(
             "SELECT kind, version FROM checkpoints WHERE scope=? AND iid=?", (self.scope, iid)
@@ -157,6 +163,8 @@ class ReviewJournal:
         data = dict(version=item["version"], reviewed_from=reviewed_from, passes=passes)
         if kind == "reviewed":
             data["reviewed_at"] = time.time()
+            if "reviewed_as" in item:
+                data["reviewed_as"] = item["reviewed_as"]
         if "order" in item:
             data["order"] = item["order"]
         self.db.execute(

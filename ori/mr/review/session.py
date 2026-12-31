@@ -13,6 +13,7 @@ import ori.mr.review.passes as mr_passes
 import ori.mr.review.plan as mr_plan
 import ori.mr.review.planner as planner
 import ori.mr.review.publication as publication
+import ori.mr.review.revision as revision
 import ori.mr.review.tasks as tasks
 import ori.mr.review.triage as triage
 from ori.agents.codex import runs
@@ -41,6 +42,14 @@ def carry_review(previous, version):
     if carried := mr_candidates.carry(previous):
         saved["carried_candidates"] = carried
     return saved
+
+
+def repin(passes):
+    """Retain coverage but issue fresh grants at the new physical commit."""
+    for name in ("file_batch", "thread_batch", "triage_batch"):
+        passes[name] = passes.get(name, 1) + 1
+    # Placement and publication approval belong to the old forge coordinates.
+    passes.pop("ready", None)
 
 
 def summarize_checkpoint(item):
@@ -150,6 +159,8 @@ class Review(Claims):
     def describe(self, item, review_existing=False, *, include_own=True):
         """Classify a snapshot without replaying its observations into the journal."""
         iid = item["iid"]
+        if "discussions" not in item:
+            revision.identify(item, self.api.repo, self.state.progress(iid))
         claim = self.state.current_claim(iid)
         return self.classify(item, claim, review_existing, include_own)
 
@@ -163,6 +174,7 @@ class Review(Claims):
     def observe(self, item):
         # Commit complete observations even if a later operation is rejected.
         if item["version"] is not None and "discussions" in item:
+            revision.identify(item, self.api.repo, self.state.progress(item["iid"]))
             with self.db:
                 return self.threads.thread_status(item)
 
@@ -297,6 +309,8 @@ class Review(Claims):
             )
             if "order" in item:
                 plan["order"] = item["order"]
+            if "reviewed_as" in item:
+                plan["reviewed_as"] = item["reviewed_as"]
             saved = self.collect_claim(iid, retire=True) or saved
             if token:
                 tasks.retain_errors(self, iid, token, saved)
@@ -325,6 +339,8 @@ class Review(Claims):
                 plan["rechecked"] = saved["rechecked"]
             if resume and saved.get("action") == action and "passes" in saved:
                 plan["passes"] = saved["passes"]
+                if saved["version"] != plan["version"]:
+                    repin(plan["passes"])
                 self.threads.refresh_assignments(item, plan)
                 if status["reason"] == "unfinished" and "brief" in saved:
                     plan["brief"] = saved["brief"]
@@ -378,6 +394,8 @@ class Review(Claims):
         plan = json.loads(row[0])
         if plan["version"] != item["version"] or older(item, plan):
             raise ValueError("review version changed, release and claim again")
+        if "reviewed_as" in plan:
+            item["reviewed_as"] = plan["reviewed_as"]
         if older(plan, item):
             plan["order"] = item["order"]
         # The request lock spans both transactions. Publish the new deadline
@@ -573,7 +591,7 @@ class Review(Claims):
         record = item.get("review_plan", {})
         if not record or record["action"] == "follow_up":
             record = item.get("checkpoint") or {}
-        if record and record["version"] == item["version"]:
+        if record and revision.same_patch(record, item):
             item.update(mr_passes.coverage_summary(record.get("passes")))
         return item
 
@@ -624,7 +642,7 @@ class Review(Claims):
                 threads[tid] = "kept:" + threads[tid]
             # Readback includes the acknowledgement we are about to commit.
             item["threads_at"] = digest(threads)
-            key = (self.scope, iid, digest(item["version"]))
+            key = (self.scope, iid, digest(revision.reviewed_as(item)))
             self.db.execute(
                 """INSERT INTO followups(scope, iid, revision, threads) VALUES (?, ?, ?, ?)
                    ON CONFLICT(scope, iid, revision)

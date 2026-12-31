@@ -2,6 +2,7 @@
 
 from ori.mr.model import LINEAGE, older
 from ori.mr.review import candidates
+from ori.mr.review.revision import same_patch
 
 FINISHED = ("clean", "findings", "partial")
 FILE_ROUND_LIMIT = 6
@@ -72,7 +73,7 @@ def same_line(last, item):
 def classify(item, last, claim, *, review_existing, include_own, user_id, now):
     version = item["version"]
     plan = claim[1] if claim else None
-    same_revision = plan and plan["version"] == version
+    same_revision = plan and same_patch(plan, item)
     unfinished = plan and not plan.get("finished")
     # A push invalidates the old owner's writes immediately. Keep its slot
     # until the owner stops its reviewers and releases it, or the lease expires.
@@ -89,7 +90,7 @@ def classify(item, last, claim, *, review_existing, include_own, user_id, now):
         reason = "unfinished"
     elif not last:
         reason = "new"
-    elif version != last["version"]:
+    elif not same_patch(last, item):
         reason = "changed"
     elif last["kind"] == "reviewed" and (
         item.get("changed_agent_threads")
@@ -127,7 +128,7 @@ def classify(item, last, claim, *, review_existing, include_own, user_id, now):
             started_at=plan["started_at"] if busy else None,
             version=plan["version"]["id"],
             target_branch=plan["version"]["target_branch"],
-            current=bool(same_revision),
+            current=bool(plan["version"] == version or (same_revision and not busy)),
             action=plan["action"],
             next_action=step["next_action"],
             completed_roles=step["completed_roles"],
