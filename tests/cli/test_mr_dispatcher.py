@@ -544,6 +544,21 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual([(j["kind"], j["iid"]) for j in batch["launch"]], [("review", 2)])
         self.assertEqual([j["kind"] for j in batch["pending"]], ["autofix"])
 
+    def test_autofix_revalidates_the_reserved_patch_after_an_amend(self):
+        self.entry = self.author_entry()
+        item = self.lab.add(1, author=dict(id=1), target_tip="a")
+        register_thread(self.review, 1, "first", 41)
+        item["discussions"].append(dict(id="first", status="open", notes=[note(41, 1)]))
+        with self.journal:
+            self.review.state.save(item, "reviewed")
+        item["version"] = version(21, head="amended")
+        with patch("ori.mr.review.revision.equivalent", return_value=True), patch.object(
+                author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
+            ident = self.launch()
+            jobs.start(self.db, ident)
+        pin, = self.db.execute("SELECT pin FROM author_work WHERE job=?", (ident,)).fetchone()
+        self.assertIn("first", json.loads(pin)["feedback"])
+
     def test_new_feedback_on_the_same_revision_reopens_author_work_before_poll(self):
         self.entry = self.author_entry()
         item = self.lab.add(1, author=dict(id=1), target_tip="a")
@@ -892,10 +907,12 @@ class DispatcherTest(unittest.TestCase):
         with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
             self.review.review_passes(1, token, scope="standard")
         tasks.prepare(self.review, 1, token, self.project, {})
-        turns = jobs.review_turns([("/root/code_123", dict(outcome="turn_aborted"))])
+        turns = jobs.review_turns([("/root/code_123", dict(outcome="turn_aborted")),
+                                   ("/root/threads_123", dict(outcome="cyber_policy"))])
         with self.db:
+            self.db.execute("UPDATE attempts SET reason='revision_changed' WHERE id=?", (ident,))
             row, = store.active(self.db)
-            jobs.finish(self.db, row, 1, "revision_changed", turns=turns)
+            jobs.finish(self.db, row, 1, "cyber_policy", turns=turns)
         self.assertEqual(self.review.start(1)["file_interruptions"], 0)
 
     def test_dispatcher_recovers_a_stopped_role_without_repeating_peers(self):

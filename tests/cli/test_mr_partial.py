@@ -2303,6 +2303,19 @@ class PartialReview(unittest.TestCase):
         diagnostic, = code.parent.parent.glob("*.errors.json")
         self.assertIn("broken.json", diagnostic.read_text())
 
+    def test_promotion_starts_a_new_round_without_resetting_failures(self):
+        access = self.repeat()
+        for role in ("code", "threads"):
+            self.review.interrupt(1, self.token, access[role].stem)
+        self.review.promote_full(1, self.token)
+        self.review.review_passes(1, self.token, scope="standard")
+        access = self.issue()
+        for role in ("code", "threads"):
+            self.review.interrupt(1, self.token, access[role].stem)
+        plan = self.review.state.current_claim(1)[1]
+        self.assertEqual(self.review.show(1, self.token)["file_interruptions"], 2)
+        self.assertEqual(plan["budget"]["threads"], {self.item["discussions"][0]["id"]: 2})
+
     def test_promotion_keeps_the_damaged_code_checkpoint(self):
         code = self.repeat()["code"]
         broken = code.parent / "observations/broken.json"
