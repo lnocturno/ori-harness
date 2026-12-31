@@ -886,6 +886,18 @@ class DispatcherTest(unittest.TestCase):
                                    ("/root/code_456/triage_123", result)])
         self.assertEqual(turns, [dict(role="triage", **result), dict(role="other", **result)])
 
+    def test_dispatcher_excludes_reviewers_cancelled_by_a_push(self):
+        ident = self.worker()
+        token = jobs.start(self.db, ident)["token"]
+        with patch("ori.mr.review.passes.changed_files", return_value=[("f", "f")]):
+            self.review.review_passes(1, token, scope="standard")
+        tasks.prepare(self.review, 1, token, self.project, {})
+        turns = jobs.review_turns([("/root/code_123", dict(outcome="turn_aborted"))])
+        with self.db:
+            row, = store.active(self.db)
+            jobs.finish(self.db, row, 1, "revision_changed", turns=turns)
+        self.assertEqual(self.review.start(1)["file_interruptions"], 0)
+
     def test_dispatcher_recovers_a_stopped_role_without_repeating_peers(self):
         ident = self.worker()
         token = jobs.start(self.db, ident)["token"]

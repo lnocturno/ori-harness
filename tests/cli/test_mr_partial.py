@@ -1107,6 +1107,122 @@ class PartialReview(unittest.TestCase):
         self.record("code")
         self.record("tests")
 
+    def test_successful_pushes_spend_no_budget_and_again_cannot_replenish_it(self):
+        for number in range(21, 29):
+            self.record_files()
+            self.assertEqual(self.complete()["outcome"], "clean")
+            self.item["version"] = version(number, head=f"push-{number}")
+            self.start()
+            step = self.review.review_passes(1, self.token, scope="standard")
+            self.assertEqual(step["file_interruptions"], 0)
+            self.issue()
+        self.record("tests")
+        self.exhaust("code")
+        self.complete()
+        self.token = self.review.start(1, 28, again=True)["token"]
+        step = self.review.review_passes(1, self.token, scope="standard")
+        self.assertEqual(step["file_interruptions"], 6)
+        self.assertEqual(step["ready_roles"], [])
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.item["version"] = version(29, head="fresh")
+        queued = self.review.retry(1)
+        self.assertEqual(queued["next_action"], "plan_passes")
+        self.assertEqual(self.start()["file_interruptions"], 0)
+        step = self.review.review_passes(1, self.token, scope="standard")
+        self.assertEqual(step["ready_roles"], ["code", "tests"])
+
+    def test_rebase_preserves_pending_work_and_reset_does_not_repeat_success(self):
+        self.record("tests")
+        self.review.interrupt(1, self.token, self.files["code"].stem)
+        self.review.release(1, self.token)
+        self.item["version"] = version(21, base="advanced", head="rebased")
+        with patch("ori.mr.review.revision.equivalent", return_value=True):
+            resumed = self.start()
+        self.assertEqual(resumed["completed_roles"], ["tests"])
+        self.assertEqual(resumed["ready_roles"], ["code"])
+        self.assertEqual(resumed["file_interruptions"], 1)
+        self.assertEqual(resumed["review_plan"]["version"]["head"], "rebased")
+        self.assertEqual(set(self.issue()), {"code"})
+        self.record("code")
+        self.assertEqual(self.complete()["outcome"], "clean")
+        self.assertFalse(self.review.retry(1)["queued"])
+        self.assertEqual(self.review.state.checkpoint(1)["budget"]["files"], 0)
+        self.assertFalse(self.review.start(1)["claimed"])
+
+    def test_file_limit_leaves_threads_active_after_push_and_reset_keeps_history(self):
+        self.repeat()
+        self.record("tests")
+        self.record_threads()
+        for attempt in range(6):
+            self.review.interrupt(1, self.token, self.files["code"].stem)
+            if attempt < 5:
+                self.review.release(1, self.token)
+                self.assertEqual(self.start()["ready_roles"], ["code", "threads"])
+                self.issue()
+                self.record_threads()
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.item["version"] = version(22, head="updated")
+        self.start()
+        step = self.review.review_passes(1, self.token, scope="standard")
+        self.assertEqual(step["waived_roles"], ["code", "tests"])
+        self.assertEqual(step["ready_roles"], ["threads"])
+        self.issue()
+        self.record_threads()
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.assertEqual(set(self.review.retry(1)["roles"]), {"code", "tests", "threads"})
+        plan = self.start()["review_plan"]
+        self.assertEqual(plan["budget"]["files"], 0)
+        self.assertEqual(len(plan["budget"]["resets"]), 1)
+
+    def test_terminal_notice_is_idempotent_and_invisible_to_review_and_autofix(self):
+        from ori.mr.observations import compact
+
+        self.repeat()
+        self.record_files()
+        thread = self.item["discussions"][0]
+        self.exhaust("threads", limit=3)
+        before = compact(self.api.discussion_snapshot(1))["discussions"][0]
+        snap = self.review.show(1, self.token)
+        send = self.api.reply
+
+        def lost(*args):
+            send(*args)
+            raise TimeoutError
+
+        with patch.object(self.api, "reply", side_effect=lost), self.assertRaises(TimeoutError):
+            self.review.complete(1, 21, self.token, snap["threads_at"], notify_unverified=True)
+        self.assertEqual(thread["status"], "open")
+        self.assertIn("Лимит прерываний", thread["notes"][-1]["body"])
+        after = compact(self.api.discussion_snapshot(1))["discussions"][0]
+        self.assertEqual(before, after)
+        self.review.release(1, self.token)
+        snap = self.start()
+        self.assertEqual(snap["next_action"], "reconcile")
+        result = self.review.complete(1, 21, self.token, snap["threads_at"], notify_unverified=True)
+        self.assertEqual(result["verification_notices"], {})
+        self.assertEqual(len(thread["notes"]), 2)
+        self.assertFalse(self.review.start(1)["claimed"])
+        thread["notes"].append(note(700, 2, body="Please reconsider"))
+        self.assertEqual(self.start()["ready_roles"], [])
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.assertEqual(len(thread["notes"]), 3)
+
+    def test_verified_peer_is_rechecked_when_another_discussion_triggers_a_round(self):
+        self.repeat()
+        self.record_files()
+        self.record_threads()
+        self.complete()
+        first = self.item["discussions"][0]["id"]
+        self.item["discussions"].append(dict(id="new", status="open", notes=[note(600, 1)]))
+        register_thread(self.review, 1, "new", 600)
+        self.assertEqual(self.start()["review_plan"]["passes"]["thread_ids"], ["new", first])
+        grant = self.issue()["threads"]
+        self.save_thread(grant, "new", "partial")
+        self.review.interrupt(1, self.token, grant.stem)
+        snap = self.review.show(1, self.token)
+        self.assertEqual(snap["reviewed_threads"], {"new": "partial"})
+        self.assertEqual(snap["review_plan"]["budget"]["threads"], {first: 1})
+
     def test_third_code_attempt_can_finish_with_the_first_test_report(self):
         self.record("tests")
         for count in (1, 2):

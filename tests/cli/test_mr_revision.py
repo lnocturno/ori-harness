@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import ori.mr.review.passes as mr_passes
-from ori.mr.review import planner, tasks
+from ori.mr.review import planner, revision, tasks
 
 TESTS = Path(__file__).resolve().parents[1]
 FIXTURE = TESTS / "evals/mr_review/two_versions.py"
@@ -154,6 +154,65 @@ class TwoVersionReview(unittest.TestCase):
         previous = dict(base=base, head=old)
         current = dict(base=advanced, head=head)
         self.assertEqual(mr_passes.revision_changes(root, current, previous), [("old.c", "new.c")])
+
+    def test_clean_rebase_and_amend_reuse_review_without_touching_index(self):
+        from tests.cli.mr_database import journal
+        from tests.cli.test_mr_monitor import (
+            FakeGitLab,
+            note,
+            ori_monitor,
+            register_thread,
+            submit_passes,
+            version,
+        )
+
+        root, git, commit = self.repository()
+        source = root / "file.c"
+        source.write_text("before\\n")
+        base = commit("Base")
+        source.write_text("after\\n")
+        old = commit("Change")
+        api = FakeGitLab()
+        api.repo = root
+        item = api.add(1, version=version(20, base, old))
+        review = ori_monitor(api, self.enterContext(journal()))
+        thread = dict(id="old", status="open", outdated=False, notes=[note(1, 1)])
+        item["discussions"].append(thread)
+        register_thread(review, 1, "old", 1)
+        token = review.start(1)["token"]
+        submit_passes(review, token)
+        review.complete(1, 20, token, review.show(1, token)["threads_at"])
+        git("commit", "--amend", "-qm", "Rename change")
+        item["version"] = version(21, base, git("rev-parse", "HEAD"))
+        self.assertFalse(review.start(1)["claimed"])
+        git("checkout", "-q", "--detach", base)
+        (root / "unrelated").write_bytes(b"target")
+        target = commit("Advance base")
+        git("cherry-pick", old)
+        new = git("rev-parse", "HEAD")
+        item["version"] = version(22, target, new)
+        thread.update(outdated=True)
+        thread["notes"][0]["position"] = dict(line=12)
+        source.write_text("local edits")
+        git("add", "file.c")
+        index = git("write-tree")
+        child = root / "subdirectory"
+        child.mkdir()
+        self.assertTrue(revision.equivalent(child, version(20, base, old), item["version"]))
+        self.assertFalse(revision.equivalent(child, version(20, base, old),
+                                             version(23, target, target)))
+        snap = review.start(1)
+        self.assertFalse(snap["claimed"])
+        self.assertEqual(snap["reviewed_as"]["head"], old)
+        self.assertEqual(snap["version"]["head"], new)
+        self.assertEqual(snap["discussions"][0]["verdict"]["status"], "unchanged")
+        self.assertFalse(review.start(1)["claimed"])
+        self.assertEqual(git("write-tree"), index)
+        changed = commit("Genuine change")
+        self.assertFalse(revision.equivalent(root, version(20, base, old),
+                                             version(23, target, changed)))
+        item["version"] = version(23, target, changed)
+        self.assertEqual(review.start(1)["action"], "incremental_review")
 
     def test_amended_fix_and_new_finding(self):
         self.check_update("amend")
