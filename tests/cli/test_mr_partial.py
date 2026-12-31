@@ -866,6 +866,46 @@ class PartialReview(unittest.TestCase):
         rechecks = self.review.show(1, self.token)["recheck_threads"]
         self.assertEqual(rechecks, [decision["discussion"]])
 
+    def test_amended_claim_recovers_a_receipt_visible_only_after_start(self):
+        self.request(self.access["code"], "add", finding=OBSERVATION)
+        self.confirm()
+        with patch.object(self.review.findings, "confirm", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                publication.publish_ready(self.review, 1, self.token)
+        root = self.item["discussions"].pop()
+        resumed = self.amend(21, head="amended")
+        pending, = resumed["pending_publications"]
+        self.assertEqual(pending["version"], version(20))
+        self.assertNotIn("ready", resumed["review_plan"]["passes"])
+        with self.assertRaisesRegex(ValueError, "pending marker"):
+            publication.publish_ready(self.review, 1, self.token, retry=pending["marker"])
+        self.item["discussions"].append(root)
+        recovered = self.review.show(1, self.token)
+        self.assertEqual(recovered["pending_candidates"], [])
+        self.assertEqual(recovered["pending_publications"], [])
+        decision = self.review.journal(1)["entries"]["O-1"]["history"][0]["decision"]
+        self.assertEqual(decision["status"], "published")
+        self.assertEqual(decision["discussion"], root["id"])
+        self.issue()
+        self.record_files()
+        self.assertEqual(self.complete()["outcome"], "findings")
+
+    def test_progress_does_not_count_an_invalidated_vote(self):
+        access = self.repeat()
+        key = self.request(access["tests"], "add", finding=OBSERVATION)["id"]
+        self.record("tests", key)
+        self.confirm(key, dict(finding=dict(priority="low", body="Other failure.")))
+        publication.publish_ready(self.review, 1, self.token)
+        old = self.item["discussions"][0]
+        self.save_thread(access["threads"], old["id"])
+        self.review.interrupt(1, self.token, access["threads"].stem)
+        old["notes"].append(note(601, 2, body="New evidence"))
+        publication.publish_ready(self.review, 1, self.token)
+        body = self.item["discussions"][-1]["notes"][0]["body"]
+        self.assertIn("| Threads |", body)
+        self.assertNotIn("| Threads | ✅", body)
+        self.assertEqual(self.review.show(1, self.token)["recheck_threads"], [old["id"]])
+
     def test_observations_keep_their_own_pins_through_amend_and_replacement(self):
         self.request(self.access["code"], "add", finding=OBSERVATION)
         self.amend(21, head="rebased", base="advanced")
@@ -1906,6 +1946,72 @@ class PartialReview(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "recheck"):
             self.complete()
 
+    def test_follow_up_without_dispatch_preserves_an_untouched_vote(self):
+        self.repeat(extras=["threads=other"])
+        self.record_files()
+        a = self.item["discussions"][0]["id"]
+        b = self.add_peer()
+        self.review.release(1, self.token)
+        self.start()
+        self.issue()
+        self.record_threads()
+        self.exhaust("threads2", limit=3)
+        self.complete()
+        b["notes"].append(note(601, 2))
+        self.assertEqual(self.start()["ready_roles"], [])
+        self.complete()
+        self.item["discussions"].append(dict(id="new", status="open", notes=[note(602, 1)]))
+        register_thread(self.review, 1, "new", 602)
+        self.start()
+        self.issue()
+        issued = self.review.state.current_claim(1)[1]["issued"]
+        self.assertCountEqual(issued["threads"]["threads"], ["new", "peer"])
+        self.assertCountEqual(issued["threads2"]["threads"], ["new", "peer", a])
+
+    def test_split_survives_restarting_a_follow_up_for_another_discussion(self):
+        self.repeat(extras=["threads=other"])
+        self.record_files()
+        self.record_threads()
+        a = self.item["discussions"][0]["id"]
+        self.exhaust("threads2", limit=3)
+        self.complete()
+        self.add_peer()
+        self.start()
+        access = self.issue()
+        self.save_thread(access["threads2"], "peer")
+        self.save_thread(access["threads2"], a, "fixed")
+        submit(self.review, 1, self.token, role="threads2", agent="t2", ids=[])
+        self.review.release(1, self.token, ended_roles=["threads"])
+        resumed = self.start()
+        self.assertEqual(resumed["recheck_threads"], [a])
+        self.assertNotIn(a, resumed["review_plan"]["passes"].get("rechecked", {}))
+        self.assertEqual(list(self.issue()), ["threads"])
+        self.save_thread(self.files["threads"], "peer")
+        submit(self.review, 1, self.token, role="threads", agent="t", ids=[])
+        with self.assertRaisesRegex(ValueError, "resolution requires"):
+            self.review.update_thread(1, self.token, a)
+        with self.assertRaisesRegex(ValueError, "recheck"):
+            self.complete()
+
+    def test_manual_retry_cancelled_before_dispatch_keeps_verified_peers(self):
+        self.repeat()
+        self.record_files()
+        a = self.item["discussions"][0]["id"]
+        b = self.add_peer()
+        self.review.release(1, self.token)
+        self.start()
+        grant = self.issue()["threads"]
+        self.save_thread(grant, a)
+        self.save_thread(grant, "peer", "unverified")
+        submit(self.review, 1, self.token, role="threads", agent="t", ids=[])
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.review.retry(1)
+        self.start()
+        b["status"] = "resolved"
+        self.assertEqual(self.issue(), {})
+        self.assertEqual(self.complete()["completeness"], "complete")
+        self.assertEqual(queue_view(self.review)["thread_checks"]["verified"], 1)
+
     def test_unverified_arbitration_can_be_retried(self):
         self.repeat(extras=["threads=other"])
         self.record_files()
@@ -2418,6 +2524,23 @@ class PartialReview(unittest.TestCase):
         self.item["version"] = version(21, head="amended")
         with patch("ori.mr.review.revision.equivalent", return_value=True):
             self.assertEqual(self.review.retry(1)["roles"], ["code"])
+        self.start()
+        self.check_refreshed_brief()
+
+    def test_closure_on_equivalent_head_drops_the_old_file_intent(self):
+        self.instructed_review()
+        self.skip_code()
+        peer = self.add_peer()
+        seen = self.review.show(1, self.token)["discussions"][-1]["seen_at"]
+        self.review.update_thread(1, self.token, "peer", seen_at=seen, verdict=dict(
+            status="unchanged", evidence="trace", remaining="lag"))
+        self.complete()
+        self.item["version"] = version(21, head="amended")
+        peer["status"] = "resolved"
+        with patch("ori.mr.review.revision.equivalent", return_value=True):
+            self.assertEqual(self.start()["action"], "follow_up")
+        self.complete()
+        self.assertEqual(self.review.retry(1)["roles"], ["code"])
         self.start()
         self.check_refreshed_brief()
 

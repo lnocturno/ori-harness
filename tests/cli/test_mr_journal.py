@@ -88,6 +88,30 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(monitor.findings.prepare(1, plan, payload), marker)
         self.assertEqual(monitor.findings.retry(1, self.current, marker), payload)
 
+    def test_position_identity_uses_patch_coordinates_and_delivery_keeps_exact_pins(self):
+        journal = FindingJournal(self.db, self.scope, 1)
+        first = dict(version=self.current)
+        amended = dict(version=dict(self.current, head="new", base="next"),
+                       reviewed_as=self.current)
+        for i, position in enumerate((dict(path="file"), dict(path="file", side="RIGHT", line=4),
+                                      dict(old_path="file", new_path="file", new_line=4,
+                                           base=self.current["base"]))):
+            original = dict(body="Fix", position=dict(position, head=self.current["head"]))
+            moved = dict(original, position=dict(position, head="new"))
+            if "base" in position:
+                moved["position"]["base"] = "next"
+            marker = journal.prepare(1, first, original)
+            root = dict(id=i + 1, author=dict(id=1), body="Fix\n\n" + marker,
+                        position=original["position"])
+            journal.confirm(1, marker, dict(id=str(i), status="open", notes=[root]))
+            self.assertTrue(journal.already_published(1, self.current, moved))
+            self.assertEqual(journal.prepare(1, amended, moved), marker)
+            self.assertEqual(journal.retry(1, self.current, marker), original)
+            with self.assertRaisesRegex(ValueError, "revision"):
+                journal.retry(1, amended["version"], marker)
+        other = dict(body="Fix", position=dict(path="file", side="RIGHT", line=5, head="new"))
+        self.assertFalse(journal.already_published(1, self.current, other))
+
     def test_unsupported_schemas_leave_every_record_untouched(self):
         with self.db:
             issued = {"code": {"role": "code", "prompt": "file", "dispatch": {}}}

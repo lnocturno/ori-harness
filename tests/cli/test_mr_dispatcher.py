@@ -17,6 +17,7 @@ from ori.mr import activity, inventory, state, status
 from ori.mr.dispatcher import author, jobs, plan, queue, report, store, tick
 from ori.mr.review import tasks
 from ori.mr.review.session import Review
+from ori.mr.threads import save_verdict
 from ori.project.registry import LocalProject, Registry
 from tests.cli.mr_database import submit
 from tests.cli.test_mr_github import MESSAGES
@@ -544,6 +545,34 @@ class DispatcherTest(unittest.TestCase):
         batch = tick.schedule(self.db, self.candidates(), self.codex)
         self.assertEqual([(j["kind"], j["iid"]) for j in batch["launch"]], [("review", 2)])
         self.assertEqual([j["kind"] for j in batch["pending"]], ["autofix"])
+
+    def test_autofix_waits_for_a_fresh_verdict_after_publishing_a_clean_rebase(self):
+        self.entry = self.author_entry()
+        item = self.lab.add(1, author=dict(id=1), target_tip="a")
+        register_thread(self.review, 1, "first", 41)
+        item["discussions"].append(dict(id="first", status="open", notes=[note(41, 1)]))
+        seen = self.review.show(1)["discussions"][0]["seen_at"]
+        verdict = dict(status="unchanged", evidence="trace", remaining="lag")
+        with self.journal:
+            self.review.state.save(item, "reviewed")
+            save_verdict(self.review.state, 1, "first", seen, verdict, item["version"]["head"])
+        ident = self.launch()
+        with patch.object(author, "git", return_value=SimpleNamespace(returncode=1, stdout="")):
+            jobs.start(self.db, ident)
+        with self.db:
+            author.record(self.db, ident, 1, "published", "rebased")
+            jobs.finish(self.db, store.active(self.db)[0], 1, "idle")
+        item["version"] = version(21, base="next", head="rebased")
+        item["target_tip"] = "next"
+        with patch("ori.mr.review.revision.equivalent", return_value=True):
+            current = self.review.show(1)["discussions"][0]
+            self.assertEqual(current["verdict"], verdict)
+            self.assertEqual(current["seen_at"], seen)
+            self.assertFalse(tick.schedule(self.db, self.candidates())["launch"])
+            with self.journal:
+                save_verdict(self.review.state, 1, "first", seen, verdict, "rebased")
+            launch, = tick.schedule(self.db, self.candidates())["launch"]
+        self.assertEqual(launch["kind"], "autofix")
 
     def test_autofix_revalidates_the_reserved_patch_after_an_amend(self):
         self.entry = self.author_entry()
