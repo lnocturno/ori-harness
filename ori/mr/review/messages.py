@@ -115,9 +115,8 @@ class Messages:
         return "\n\n".join([*paragraphs, signature(finding.get("models", []))])
 
     def review_note(self, version, reviewed_from, *, passes, published, threads,
-                    pending=None, automatic=False, budget=None):
-        report = Report(self.phrase, passes, published, threads, pending or {}, automatic,
-                        budget or {})
+                    pending=None, automatic=False):
+        report = Report(self.phrase, passes, published, threads, pending or {}, automatic)
         if not report.visible():
             return None
         lines = [f"| {label} | {value} |" for label, value in report.rows(version, reviewed_from)]

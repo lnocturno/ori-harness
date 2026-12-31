@@ -3,12 +3,7 @@
 from html import escape
 
 from ori.mr.review import passes as mr_passes
-from ori.mr.review.plan import (
-    FILE_INTERRUPTION_LIMIT,
-    file_limit_reached,
-    outcome,
-    role_of,
-)
+from ori.mr.review.plan import outcome, role_of
 
 
 def link_threads(label, urls):
@@ -19,7 +14,7 @@ def link_threads(label, urls):
 
 
 class Report:
-    def __init__(self, tr, passes, published, threads, pending, automatic, budget):
+    def __init__(self, tr, passes, published, threads, pending, automatic):
         mr_passes.require_inventory(passes)
         self.tr = tr
         closed = {tid for tid, url in threads.items() if url is None}
@@ -29,8 +24,9 @@ class Report:
         self.published = published
         self.threads = threads
         self.opened = {tid: url for tid, url in sorted(threads.items()) if url}
-        self.budget = budget
-        self.checks = mr_passes.thread_checks(passes, self.opened, budget)
+        self.assigned = len(mr_passes.assigned_threads(passes))
+        self.unverified = len(mr_passes.unverified_threads(passes))
+        self.verified = self.assigned - self.unverified
         self.outcome = outcome(partial=bool(self.gaps), opened=bool(self.opened))
         self.pending = pending
         self.automatic = automatic
@@ -63,10 +59,6 @@ class Report:
         required = self.passes["required"]
         files = [self.check(slot) for slot in required if role_of(slot) != "threads"]
         if files:
-            rounds = self.budget.get("files", 0)
-            if rounds and any(role_of(s) != "threads" for s in self.gaps):
-                label = tr("Прерывания", "Interruptions")
-                files.append(f"{label} {rounds}/{FILE_INTERRUPTION_LIMIT}")
             yield tr("Файлы", "Files"), " · ".join(files)
         for slot in required:
             if role_of(slot) == "threads":
@@ -84,7 +76,7 @@ class Report:
             yield tr("Замечания", "Findings"), self.findings()
         elif required and not self.gaps:
             yield tr("Итог", "Outcome"), tr("Замечаний нет", "No findings")
-        if self.pending or self.gaps:
+        if self.pending:
             yield tr("Далее", "Next"), self.next_action()
 
     def check(self, role):
@@ -108,28 +100,25 @@ class Report:
             if self.passes.get("interruptions", {}).get(role):
                 return f"❌ {name}"
             return f"⏳ {name}" if phase else f"⚠️ {name} " + tr("(нет отчёта)", "(no report)")
-        count = f"{self.checks['verified']}/{self.checks['total']}"
-        if self.checks["failures"]:
-            return "⚠️ " + tr(f"Проверено {count}", f"{count} verified")
-        return tr("⏳ Не начата", "⏳ Not started") if phase else self.thread_summary()
+        if phase == "waiting":
+            return tr("⏳ Не начата", "⏳ Not started")
+        count = f"{self.verified}/{self.assigned}"
+        return "⚠️ " + tr(f"Проверено {count}", f"{count} verified")
 
     def thread_summary(self):
         tr = self.tr
-        assigned = mr_passes.assigned_threads(self.passes)
         closed = len(self.passes.get("closed_threads", []))
-        unverified = len(mr_passes.unverified_threads(self.passes))
-        verified = len(assigned) - unverified
         parts = []
-        if not assigned:
+        if not self.assigned:
             parts.append(tr("Все прежние треды ревьюера закрыты",
                             "All previous reviewer threads closed"))
         else:
-            if verified:
-                parts.append(tr(f"Проверено {verified}", f"{verified} verified"))
+            if self.verified:
+                parts.append(tr(f"Проверено {self.verified}", f"{self.verified} verified"))
             if closed:
                 parts.append(tr(f"Закрыто {closed}", f"{closed} closed"))
-        if unverified:
-            parts.append(tr(f"Не проверено {unverified}", f"{unverified} unverified"))
+        if self.unverified:
+            parts.append(tr(f"Не проверено {self.unverified}", f"{self.unverified} unverified"))
         return " · ".join(parts)
 
     def findings(self):
@@ -149,33 +138,14 @@ class Report:
 
     def next_action(self):
         tr = self.tr
-        if self.pending:
-            active = [r for r, state in self.pending.items() if state in ("running", "awaiting")]
-            if active:
-                roles = ", ".join(r.title() for r in active)
-                return tr("Ожидается результат", "Awaiting result") + " · " + roles
-            retries = [role.title() for role in self.pending if self.pending[role] == "retry"]
-            if retries:
-                label = (tr("🔄 Автоповтор", "🔄 Automatic retry") if self.automatic
-                         else tr("🔄 Требуется повтор", "🔄 Retry needed"))
-                return label + " · " + ", ".join(retries)
-            roles = ", ".join(role.title() for role in self.pending)
-            return tr("Ожидается запуск", "Awaiting start") + " · " + roles
-
-        missing = self.gaps - self.passes["results"].keys()
-        if self.checks["exhausted"] or (
-            file_limit_reached(self.budget) and any(role_of(r) != "threads" for r in missing)
-        ):
-            reason = tr("Лимит попыток исчерпан.", "Attempt limit reached.")
-        else:
-            reason = tr("Автоповтора не будет.", "No automatic retry.")
-        roles_with_gaps = {role_of(slot) for slot in self.gaps}
-        if roles_with_gaps == {"threads"}:
-            action = tr("Проверьте исправления вручную.", "Verify the fixes manually.")
-        else:
-            gaps = [role.title() for role in self.passes["required"] if role in self.gaps]
-            if self.late_threads:
-                gaps.append("Threads")
-            roles = ", ".join(gaps)
-            action = tr(f"Нужна ручная проверка ({roles}).", f"Review manually ({roles}).")
-        return f"{reason} {action}"
+        active = [r for r, state in self.pending.items() if state in ("running", "awaiting")]
+        if active:
+            roles = ", ".join(r.title() for r in active)
+            return tr("Ожидается результат", "Awaiting result") + " · " + roles
+        retries = [role.title() for role in self.pending if self.pending[role] == "retry"]
+        if retries:
+            label = (tr("🔄 Автоповтор", "🔄 Automatic retry") if self.automatic
+                     else tr("🔄 Требуется повтор", "🔄 Retry needed"))
+            return label + " · " + ", ".join(retries)
+        roles = ", ".join(role.title() for role in self.pending)
+        return tr("Ожидается запуск", "Awaiting start") + " · " + roles

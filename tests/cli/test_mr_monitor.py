@@ -225,10 +225,8 @@ class ReviewNoteTest(unittest.TestCase):
             },
         )
 
-        budget = dict(files=1)
-
         def render(pending):
-            return MESSAGES.review_note(pinned, None, passes=passes, budget=budget,
+            return MESSAGES.review_note(pinned, None, passes=passes,
                                         published={"a", "b", "c"},
                                         threads=dict(a="one", b="two", c="three"),
                                         pending=dict.fromkeys(pending, "retry"),
@@ -238,20 +236,19 @@ class ReviewNoteTest(unittest.TestCase):
             "| Основное ревью | 🟡 Продолжается |",
             "|---|---|",
             "| Ревизия | `a5032815f` · база <code>develop</code> (`e97110d83`) |",
-            "| Файлы | ✅ Code · ✅ Tests · ❌ Kernel · Прерывания 1/6 |",
+            "| Файлы | ✅ Code · ✅ Tests · ❌ Kernel |",
             "| Замечания | Открыто 3 · [1](one) [2](two) [3](three) |",
             "| Далее | 🔄 Автоповтор · Kernel |",
             "",
             "— LLM Codex · `model-v1`",
         ]
         self.assertEqual(render(["kernel"]), expected)
-        budget["files"] = 2
         passes["results"]["kernel"] = dict(
             coverage=dict(reviewed=files[1:3], skipped={files[0]: "missing"}), models=["model-v2"]
         )
         expected[0] = "| Основное ревью | 🟠 Завершено частично |"
-        expected[3] = "| Файлы | ✅ Code · ✅ Tests · ⚠️ Kernel (пропущены файлы) · Прерывания 2/6 |"
-        expected[5] = "| Далее | Автоповтора не будет. Нужна ручная проверка (Kernel). |"
+        expected[3] = "| Файлы | ✅ Code · ✅ Tests · ⚠️ Kernel (пропущены файлы) |"
+        del expected[5]
         expected[-1] += " · `model-v2`"
         self.assertEqual(render([]), expected)
 
@@ -265,16 +262,14 @@ class ReviewNoteTest(unittest.TestCase):
             }, models=["model-v3"])},
         )
         note = MESSAGES.review_note(version(21), "old", passes=passes, published=set(),
-                                    threads=dict(a=None, b=None, c=None, d="open"),
-                                    budget=dict(files=6))
+                                    threads=dict(a=None, b=None, c=None, d="open"))
         self.assertEqual(note.splitlines(), [
             "| Повторное ревью | 🟠 Завершено частично |",
             "|---|---|",
             "| Ревизия | `old` → `b` · база <code>develop</code> (`a`) |",
-            "| Файлы | ❌ Code · Прерывания 6/6 |",
+            "| Файлы | ❌ Code |",
             "| Threads | ✅ Проверено 1 · Закрыто 3 |",
             "| Замечания | [Открыто 1](open) |",
-            "| Далее | Лимит попыток исчерпан. Нужна ручная проверка (Code). |",
             "",
             "— LLM Codex · `model-v3`",
         ])
@@ -282,12 +277,10 @@ class ReviewNoteTest(unittest.TestCase):
     def test_thread_attempts_and_missing_reports_in_english(self):
         passes = dict(paths=["a.c", "b.c"], required=["threads", "code"], thread_ids=["a", "b"],
                       results={}, interruptions={"threads": 2, "code": 1})
-        budget = dict(files=1, threads={"a": 2, "b": 2})
         messages = Messages("en")
 
         def render(pending):
             return messages.review_note(version(21), "old", passes=passes, published={"c"},
-                                        budget=budget,
                                         threads=dict(a="one", b="two", c="three"),
                                         pending=dict.fromkeys(pending, "retry"),
                                         automatic=True)
@@ -295,13 +288,13 @@ class ReviewNoteTest(unittest.TestCase):
         progress = render(["threads", "code"])
         self.assertIn("| Threads | ⚠️ 0/2 verified |", progress)
         self.assertIn("| Next | 🔄 Automatic retry · Threads, Code |", progress)
-        budget["files"] = 6
         passes["interruptions"].update(threads=3, code=6)
-        budget["threads"].update(a=3, b=3)
         final = render([])
         self.assertIn("| Follow-up review | 🟠 Partially completed |", final)
         self.assertIn("| Threads | ⚠️ 0/2 verified |", final)
-        self.assertIn("| Files | ❌ Code · Interruptions 6/6 |", final)
+        self.assertIn("| Files | ❌ Code |", final)
+        self.assertNotIn("| Next |", final)
+        self.assertNotIn("Interruptions", final)
         self.assertTrue(final.endswith("— LLM Codex"))
 
     def test_clean_and_skipped_checks_use_distinct_outcomes(self):
@@ -326,7 +319,7 @@ class ReviewNoteTest(unittest.TestCase):
         self.assertEqual(mr_passes.completeness(passes), "partial")
         self.assertIn("🟠 Завершено частично", note)
         self.assertIn("⚠️ Code (пропущены файлы)", note)
-        self.assertIn("Автоповтора не будет", note)
+        self.assertNotIn("| Далее |", note)
         self.assertNotIn("private reason", note)
         self.assertNotIn("Замечаний нет", note)
 
@@ -340,7 +333,7 @@ class ReviewNoteTest(unittest.TestCase):
         self.assertIn("| Threads | ⚠️ 1 unverified |", note)
         self.assertIn("| Threads2 | ⚠️ 1 unverified |", note)
         self.assertIn("| Findings | [1 open](root) |", note)
-        self.assertIn("Verify the fixes manually", note)
+        self.assertNotIn("| Next |", note)
         passes["rechecked"] = {"a": "unchanged"}
         self.assertEqual(mr_passes.completeness(passes), "complete")
 
@@ -412,13 +405,13 @@ class ReviewNoteTest(unittest.TestCase):
                       results={}, interruptions=dict(code=1))
         self.assertIsNone(Messages("en").review_note(
             version(21), "old", passes=passes, published=set(), threads={"t": "root"},
-            pending=dict(threads="running", code="retry"), automatic=True, budget=dict(files=1),
+            pending=dict(threads="running", code="retry"), automatic=True,
         ))
         note = Messages("en").review_note(
             version(21), "old", passes=passes, published={"t"}, threads={"t": "root"},
-            pending=dict(threads="running", code="retry"), automatic=True, budget=dict(files=1),
+            pending=dict(threads="running", code="retry"), automatic=True,
         )
-        self.assertIn("| Files | ❌ Code · Interruptions 1/6 |", note)
+        self.assertIn("| Files | ❌ Code |", note)
         self.assertIn("| Threads | 🔵 Running |", note)
         self.assertIn("| Next | Awaiting result · Threads |", note)
         self.assertNotIn("🔄", note)

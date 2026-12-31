@@ -622,7 +622,7 @@ class PartialReview(unittest.TestCase):
         self.assertIn("— LLM Codex · `model-code`", finding["body"])
         self.assertNotIn("model-tests", finding["body"])
         self.assertIn("— LLM Codex · `model-code` · `model-tests`", report["body"])
-        self.assertIn("| Файлы | ❌ Code · ❌ Tests · Прерывания 1/6 |", report["body"])
+        self.assertIn("| Файлы | ❌ Code · ❌ Tests |", report["body"])
         self.assertIn("| Далее | 🔄 Автоповтор · Code, Tests |", report["body"])
         self.assertEqual(report["body"].count("🔄"), 1)
 
@@ -632,7 +632,7 @@ class PartialReview(unittest.TestCase):
                    side_effect=[("running", "model-retry"), None]):
             update = publication.publish_ready(self.review, 1, self.token)
         self.assertEqual(update["status_note"], status)
-        self.assertIn("| Файлы | 🔵 Code · ⏳ Tests · Прерывания 1/6 |", report["body"])
+        self.assertIn("| Файлы | 🔵 Code · ⏳ Tests |", report["body"])
         self.assertNotIn("🔄", report["body"])
         self.record("code")
         self.record("tests")
@@ -1264,8 +1264,8 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(step["interruptions"], dict.fromkeys(first, 6))
         self.assertEqual(self.complete()["outcome"], "partial")
         body = self.item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("❌ Code · ❌ Tests · ❌ Kernel · Прерывания 6/6", body)
-        self.assertIn("Лимит попыток исчерпан", body)
+        self.assertIn("❌ Code · ❌ Tests · ❌ Kernel", body)
+        self.assertNotIn("| Далее |", body)
 
         self.item["discussions"].append(dict(id="new", status="open", notes=[note(600, 1)]))
         register_thread(self.review, 1, "new", 600)
@@ -1355,8 +1355,8 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(result["outcome"], "partial")
         self.assertEqual(result["file_coverage"]["reviewed"], 1)
         body = self.item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("❌ Tests · Прерывания 6/6", body)
-        self.assertIn("Лимит попыток исчерпан. Нужна ручная проверка (Tests).", body)
+        self.assertIn("❌ Tests", body)
+        self.assertNotIn("| Далее |", body)
         self.verify_new_revision(6)
 
     def test_exhausted_code_still_requires_assessment(self):
@@ -1370,8 +1370,8 @@ class PartialReview(unittest.TestCase):
         assess(self.review, self.token, {"O-1": dict(verdict="rejected")})
         self.assertEqual(self.complete()["outcome"], "partial")
         body = self.item["discussions"][-1]["notes"][0]["body"]
-        self.assertIn("| Файлы | ❌ Code · ✅ Tests · Прерывания 6/6 |", body)
-        self.assertIn("Лимит попыток исчерпан. Нужна ручная проверка (Code).", body)
+        self.assertIn("| Файлы | ❌ Code · ✅ Tests |", body)
+        self.assertNotIn("| Далее |", body)
         self.verify_new_revision(6)
 
     def test_fixed_threads_do_not_waive_interrupted_code(self):
@@ -1850,7 +1850,7 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(result["tasks"], [])
         self.assertEqual(self.complete()["outcome"], "clean")
 
-    def test_progress_note_keeps_limit_after_coordinator_recheck(self):
+    def test_coordinator_recheck_keeps_limits_private(self):
         access = self.repeat()
         key = self.request(access["tests"], "add", finding=OBSERVATION)["id"]
         self.record("tests", key)
@@ -1899,7 +1899,7 @@ class PartialReview(unittest.TestCase):
         self.assertTrue(queue_view(self.review)["thread_checks"]["exhausted"])
         body = self.item["discussions"][-1]["notes"][0]["body"]
         self.assertNotIn("3/3", body)
-        self.assertIn("Лимит попыток исчерпан", body)
+        self.assertNotIn("| Далее |", body)
 
     def test_closed_and_exhausted_threads_cannot_reactivate_each_other(self):
         self.late_reply_after_closure()
