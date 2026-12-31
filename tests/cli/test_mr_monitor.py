@@ -213,6 +213,12 @@ def submit_passes(monitor, token, *, reconcile=True, models=None, scope="standar
 
 
 class ReviewNoteTest(unittest.TestCase):
+    def test_english_notice_uses_the_reply_signature_and_no_operator_instructions(self):
+        self.assertEqual(Messages("en").verification_notice(model="writer-v2"), (
+            "I couldn't verify this finding automatically. I'm leaving the discussion open."
+            "\n\n— LLM Codex · `writer-v2`"
+        ))
+
     def test_kernel_retry_and_completion_keep_one_table_and_verified_models(self):
         pinned = version(21, head="a5032815f2c8", base="e97110d83b6a")
         files = ["a.c", "b.c", "c.c", "test.c"]

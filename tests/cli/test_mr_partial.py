@@ -17,7 +17,7 @@ from ori.common.git import CheckError
 from ori.investigation import journal as private
 from ori.journal import database, query, repair, stats, store
 from ori.mr.forge import github_threads
-from ori.mr.review import publication, tasks, triage, workspace
+from ori.mr.review import plan, publication, tasks, triage, workspace
 from ori.mr.review.messages import Messages
 from ori.mr.review.session import Review
 from tests.cli.mr_database import assess, journal, submit
@@ -1016,9 +1016,10 @@ class PartialReview(unittest.TestCase):
         submit(self.review, 1, self.token, role=role, agent=role, ids=list(ids),
                coverage=dict(reviewed=[] if role == "tests" else ["a.c"]))
 
-    def complete(self):
+    def complete(self, *, notify_unverified=False):
         snap = self.review.show(1, self.token)
-        return self.review.complete(1, snap["version"]["id"], self.token, snap["threads_at"])
+        return self.review.complete(1, snap["version"]["id"], self.token, snap["threads_at"],
+                                    notify_unverified=notify_unverified)
 
     def repeat(self, with_threads=True, extras=(), scope="standard"):
         ids = []
@@ -1174,6 +1175,64 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(plan["budget"]["files"], 0)
         self.assertEqual(len(plan["budget"]["resets"]), 1)
 
+    def test_notice_requires_all_owned_open_budgets_and_complete_inventory(self):
+        item = dict(missing_agent_threads=[], discussions=[
+            dict(id="gap", status="open", agent_created=True),
+            dict(id="verified", status="open", agent_created=True),
+            dict(id="closed", status="resolved", agent_created=True),
+            dict(id="human", status="open", agent_created=False),
+        ])
+        gaps = {"gap", "closed", "human"}
+        budget = dict(files=6, threads={"gap": 3, "verified": 3})
+        self.assertEqual(plan.notice_targets(item, budget, gaps), {"gap"})
+        self.assertFalse(plan.notice_targets(item, dict(budget, files=5), gaps))
+        self.assertFalse(plan.notice_targets(item, budget, set()))
+        item["missing_agent_threads"] = ["missing"]
+        self.assertFalse(plan.notice_targets(item, budget, gaps))
+        item["missing_agent_threads"] = []
+        budget["threads"]["verified"] = 2
+        self.assertFalse(plan.notice_targets(item, budget, gaps))
+        del budget["threads"]["verified"]
+        self.assertFalse(plan.notice_targets(item, budget, gaps))
+
+    def test_verified_peer_delays_notices_until_closure(self):
+        self.repeat()
+        self.record("tests")
+        self.exhaust("code", "threads", limit=5)
+        self.review.release(1, self.token)
+        old = self.item["discussions"][0]
+        peer = dict(id="peer", status="open", notes=[note(600, 1)])
+        self.item["discussions"].append(peer)
+        register_thread(self.review, 1, "peer", 600)
+        self.start()
+        grants = self.issue()
+        self.save_thread(grants["threads"], "peer")
+        self.review.interrupt(1, self.token, grants["code"].stem)
+        self.review.interrupt(1, self.token, grants["threads"].stem)
+        first = self.complete(notify_unverified=True)
+        self.assertEqual(first["verification_notices"], {})
+        budget = self.review.state.checkpoint(1)["budget"]
+        self.assertEqual(budget["files"], 6)
+        self.assertEqual(budget["threads"], {old["id"]: 3})
+        self.assertEqual(len(old["notes"]), 1)
+
+        peer["status"] = "resolved"
+        self.assertEqual(self.start()["next_action"], "reconcile")
+        with patch("ori.agents.codex.runs.reviewer_model", return_value=None):
+            done = self.complete(notify_unverified=True)
+        self.assertEqual(done["verification_notices"], {old["id"]: old["notes"][-1]["id"]})
+        self.assertEqual(len(peer["notes"]), 1)
+        self.assertEqual(len(old["notes"]), 2)
+        self.assertIn("\n\n— LLM Codex\n\n<!--", old["notes"][-1]["body"])
+        self.assertFalse(self.review.start(1)["claimed"])
+
+    def test_exhaustion_alone_does_not_authorize_replies(self):
+        self.repeat()
+        self.record("tests")
+        self.exhaust("code", "threads")
+        self.assertEqual(self.complete()["verification_notices"], {})
+        self.assertEqual(len(self.item["discussions"][0]["notes"]), 1)
+
     def test_terminal_notice_is_idempotent_and_invisible_to_review_and_autofix(self):
         from ori.mr.observations import compact
 
@@ -1189,10 +1248,15 @@ class PartialReview(unittest.TestCase):
             send(*args)
             raise TimeoutError
 
-        with patch.object(self.api, "reply", side_effect=lost), self.assertRaises(TimeoutError):
+        with (patch.object(self.api, "reply", side_effect=lost),
+              patch("ori.agents.codex.runs.reviewer_model", return_value="coordinator-v2"),
+              self.assertRaises(TimeoutError)):
             self.review.complete(1, 21, self.token, snap["threads_at"], notify_unverified=True)
         self.assertEqual(thread["status"], "open")
-        self.assertIn("Не удалось автоматически проверить", thread["notes"][-1]["body"])
+        self.assertEqual(thread["notes"][-1]["body"].split("\n\n<!--")[0], (
+            "Не удалось автоматически проверить это замечание. Оставляю обсуждение открытым."
+            "\n\n— LLM Codex · `coordinator-v2`"
+        ))
         after = compact(self.api.discussion_snapshot(1))["discussions"][0]
         self.assertEqual(before, after)
         self.review.release(1, self.token)
@@ -1452,8 +1516,10 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(step["next_action"], "reconcile")
         self.assertEqual(step["waived_roles"], ["threads"])
         self.assertEqual(len(self.item["discussions"]), 1)
-        result = self.complete()
+        result = self.complete(notify_unverified=True)
         self.assertEqual(result["completeness"], "partial")
+        self.assertEqual(result["verification_notices"], {})
+        self.assertEqual(len(self.item["discussions"][0]["notes"]), 1)
         self.assertEqual(self.item["discussions"][0]["status"], "open")
         self.assertFalse(self.review.start(1)["claimed"])
         body = self.item["discussions"][-1]["notes"][0]["body"]
