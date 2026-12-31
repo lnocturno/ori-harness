@@ -458,8 +458,8 @@ visible requests.
   positive counts are yellow and a dash indicates unavailable data.
   **Threads** reports the discussion check. A successful check can leave
   findings open.
-- **Rounds** shows the shared file rounds used on this revision, for example
-  `2/6`. A discussion follow-up keeps the file checks and rounds visible.
+- **Files** counts interrupted file rounds across the request, for example
+  `2/6`. Successful checks leave this count unchanged.
   At `6/6` the final reports can still be in flight. Status tells you when
   the review has finished.
 - **Code**, **Tests**, **Kernel** and **Threads** show
@@ -471,7 +471,7 @@ visible requests.
   Narrow tables pack the symbols in the order shown below the table.
   Below 100 columns the table omits author and age. Request details show
   interruptions by reviewer and discussion. Both JSON views expose
-  `review.state`, `review.step`, `review.waiting_for`, `review.file_rounds`,
+  `review.state`, `review.step`, `review.waiting_for`, `review.file_interruptions`,
   `review.thread_checks` (verified, total, failures and exhausted IDs),
   `review.interruptions` and
   the `running` and `waived` flags on each role.
@@ -681,14 +681,14 @@ their original range and evidence. After planning, read them from
 `review_plan.passes.carried_candidates` and assess them on the new version.
 The new assignment starts with no completed passes.
 
-To queue unfinished checks after a partial completion, run
-`ori mr review retry IID` in the bound repository. This renews the budgets
-for missing file reports, skipped paths and open unverified discussions
-on the current revision. Accepted work, review instructions and attempt
-history stay in the journal. The command leaves the request unclaimed.
-The next eligible dispatcher poll can pick it up. Use `start IID` to take
-it manually. Active or queued reviews, changed revisions and reviews
-without any remaining checks cannot be retried this way.
+Use `ori mr review retry IID` to reset the request's file and discussion
+budgets and queue outstanding checks. This is the only reset. It preserves
+attempt history, observations, accepted reports and the review instructions.
+On the same patch it reissues missing reports, skipped paths and open
+verification gaps. A changed patch needs planning against the last review.
+If only the counters need clearing, the command returns `queued=false`.
+Active or pending reviews cannot be replaced this way. The next eligible
+dispatcher poll can claim queued work, or use `start IID` to take it manually.
 
 For an explicit incremental review, use `ori mr review repeat IID VERSION_ID`.
 Read `version.id` from `show IID`. The command acquires
@@ -887,32 +887,31 @@ and coverage.
 After an issued reviewer stops without a usable report, run
 `ori mr review interrupt IID ATTEMPT --token TOKEN`. Never count a pending
 reply or a failed launch. Repeated signals for the same attempt count once.
-The journal keeps `interruptions` by slot for diagnostics. A new revision
-starts a fresh count. Accepted reports remain in
-`completed_roles`. A role in `waived_roles` contributes no file coverage
-or verdicts and no longer blocks completion.
+The journal keeps `interruptions` by slot for diagnostics and a separate
+request budget through claims and checkpoints. Only explicit `retry`
+resets it. Accepted reports remain in `completed_roles`. A waived role
+cannot block completion. Keep all usable evidence from that role.
 
-- On every revision with changes to inspect, launch Code, Tests and any
-  applicable Kernel reviewer together. For Markdown-only changes only Tests
-  checks files. Include Threads for outstanding discussions. A reply on
-  the same revision can require Threads alone. Publishing a finding does
-  not by itself schedule another review.
-- All file reviewers, including extra reviewers, share six rounds per
-  revision. The first accepted file report or confirmed file interruption
-  counts the round once. If Code and Kernel stop while Tests succeeds,
-  `file_rounds` advances by one. Retry only Code and Kernel. In round six,
-  collect every outstanding report before finishing. Missing reports leave
-  partial coverage.
-- A discussion can trigger another round until three interruptions on
-  its current snapshot. Count an interrupted batch once per discussion
-  still missing a verdict, even with multiple Threads reviewers. A reply
-  renews only that discussion's budget. A returned `unverified` verdict
-  alone never starts a round.
-- When files or another discussion need a reviewer, check the triggering
-  discussions first, then all other open verification gaps, even those
-  with three or more interruptions. If the last trigger closes before
-  dispatch, stop. Keep current `partial` and `unchanged` decisions. Leave
-  unverified discussions open. Threads and triage spend no file rounds.
+- Code, Tests, Kernel and additional file reviewers share six interrupted
+  rounds for the lifetime of the request. Parallel interruptions spend one.
+  Success, findings, coordinator failures, triage and cancellation on a push
+  spend none. Collect all active reports at the limit. A new patch still
+  needs coverage. If file checks are exhausted it remains partial.
+- Each discussion has three interruptions across pushes, replies, closures
+  and reopenings. Charge only missing votes, once per discussion in a round.
+  An `unverified` verdict alone never starts a round. A new discussion starts
+  at zero. Closed discussions keep their history and leave current coverage.
+- When files or another discussion start a round, check triggering
+  discussions first, then all other open reviewer discussions, including
+  exhausted ones and previously checked ones. Skip unchanged findings just
+  published by this review. A resumed partial batch retains its saved votes.
+  If the last trigger closes before dispatch, stop.
+- Claimed `show` exposes current `reviewed_threads` for authorized replies
+  and resolutions even when another verdict is missing. On completion with
+  reply authority use `--notify-unverified` to leave a localized notice in
+  each open unverified reviewer discussion. The notice never resolves it.
+  Verified service notices do not trigger review or Autofix. Repeated reads
+  and recovery after a lost reply reuse the existing notice.
 - A lost coordinator leaves recorded evidence in the journal. The next
   coordinator resumes at `next_action`. A `reconcile` result still requires
   current discussions, authorized writes and decisions on all candidates.
@@ -925,12 +924,19 @@ each reviewed path once. `covered_skips` retains the role, path and reason
 when a peer reviewed a skipped file. A missing report or an explicit skip
 makes the result partial even if every path was read by someone else.
 
-Each update includes the entire current MR diff and changes dropped since
-the last completed review. Reviewers compare the two revisions, focusing on
-what changed and looking for missed defects throughout their assignments.
-A push before the first completed review starts a full review. An identical
-tree on the same base allows an empty comparison only if the previous file
-checks left no gaps.
+On a new head the monitor first checks patch equivalence within the same
+repositories and branches. On the same base it compares trees. For a rebase
+it replays the old binary-capable diff on the new base in a private Git index
+and requires the exact new tree. A proven match retains the original
+`reviewed_as` revision, coverage, discussion decisions and pending work.
+CI, worker grants and publication still require the current physical SHA.
+A change in the target can affect behavior even with an identical patch.
+Use an explicit full repeat when the new context warrants one.
+
+If equivalence cannot be established, review the entire current MR diff
+and changes dropped since the last completed review, subject to the same
+interruption budgets. A changed patch before the first completed review
+requires a full review.
 
 After any [interruption](../skills/ori-mr-review/SKILL.md#interrupted-reviews),
 the journal retains individual observations and accepted passes. Check
