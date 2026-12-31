@@ -466,14 +466,13 @@ visible requests.
   a green ✓ for a complete report, an orange ! for gaps, a blue ↻ for a
   confirmed live reviewer, · for a pending report and — for an unassigned
   role. A yellow ✗ marks an interruption and a red ✗ marks exhaustion.
-  Threads shows `✗ 3/3` if an open discussion ran out of attempts, or
-  `↻ 3/3` while other discussions are being checked. Each discussion has
-  its own budget, so there is no shared intermediate count.
-  Narrow tables pack the symbols in the order shown below the table and
-  keep the limit visible. Request details show interruption counts by
-  reviewer. Below 100 columns the table omits
-  author and age. Both JSON views expose `review.state`, `review.step`,
-  `review.waiting_for`, `review.file_rounds`, `review.thread_limit_reached`,
+  Threads shows verified discussions over assigned discussions, for example
+  `↻ 2/5`. Each discussion counts once even with multiple reviewers.
+  Narrow tables pack the symbols in the order shown below the table.
+  Below 100 columns the table omits author and age. Request details show
+  interruptions by reviewer and discussion. Both JSON views expose
+  `review.state`, `review.step`, `review.waiting_for`, `review.file_rounds`,
+  `review.thread_checks` (verified, total, failures and exhausted IDs),
   `review.interruptions` and
   the `running` and `waived` flags on each role.
   Only a terminal event from the assigned reviewer can mark that role
@@ -682,6 +681,15 @@ their original range and evidence. After planning, read them from
 `review_plan.passes.carried_candidates` and assess them on the new version.
 The new assignment starts with no completed passes.
 
+To queue unfinished checks after a partial completion, run
+`ori mr review retry IID` in the bound repository. This renews the budgets
+for missing file reports, skipped paths and open unverified discussions
+on the current revision. Accepted work, review instructions and attempt
+history stay in the journal. The command leaves the request unclaimed.
+The next eligible dispatcher poll can pick it up. Use `start IID` to take
+it manually. Active or queued reviews, changed revisions and reviews
+without any remaining checks cannot be retried this way.
+
 For an explicit incremental review, use `ori mr review repeat IID VERSION_ID`.
 Read `version.id` from `show IID`. The command acquires
 the claim and returns `previous_version` and the token for `$ori-mr-review`.
@@ -814,8 +822,8 @@ While reviewers are running, `show` and repeated `tasks` return `wait`.
 The latter returns the original outstanding tasks with the same keys and
 snapshots. A new claim issues fresh keys for the remaining roles.
 
-`record-pass IID ATTEMPT AGENT --token TOKEN` reads `ids` and coverage or thread
-verdicts on stdin. Include each ID returned by `add` for that assignment once,
+`record-pass IID ATTEMPT AGENT --token TOKEN` reads a JSON object with
+`ids` and, for file reviewers only, `coverage` on stdin. Include each ID returned by `add` for that assignment once,
 or an empty list. The CLI verifies these receipts and the assigned paths
 and looks up the direct child's model locally by UUID or unique full agent
 path under the coordinator. A code report might contain
@@ -824,11 +832,10 @@ independently, even when a reviewer never returns a coverage report.
 
 After release and reclaim,
 `show IID --token TOKEN` returns the reports under `review_plan.passes.results`.
-The `threads` report also persists `thread_verdicts` by assigned discussion ID
-with the reviewed discussion's `seen_at`, status, evidence and remaining
-trigger. When several Threads reviewers disagree on status or the inspected
-snapshot, recheck the discussion before resolving it. Only `unverified` may omit `seen_at` when the thread was missing
-at inspection. Resolution
+Threads reviewers [save one verdict at a time](JOURNAL.md#review-assignments)
+in assignment order. A reviewer that stops retains its saved verdicts.
+When several reviewers are assigned, each discussion needs all their
+verdicts. A disagreement requires the coordinator to recheck it. Resolution
 requires a verdict bound to the current snapshot. Completion checks that
 assigned open threads still have current verdicts. A registered thread that
 was closed or missing at assignment and has since reopened also needs a
@@ -896,12 +903,16 @@ or verdicts and no longer blocks completion.
   `file_rounds` advances by one. Retry only Code and Kernel. In round six,
   collect every outstanding report before finishing. Missing reports leave
   partial coverage.
-- Threads gets three attempts per discussion snapshot. One interrupted batch
-  spends one attempt on each assigned discussion, even with multiple Threads
-  reviewers. On resume, exclude closed and exhausted discussions. A new
-  discussion or a new reply starts with its own full budget. Other discussions
-  keep their counts. Leave unverified discussions open. Neither Threads nor
-  triage spends a file round.
+- A discussion can trigger another round until three interruptions on
+  its current snapshot. Count an interrupted batch once per discussion
+  still missing a verdict, even with multiple Threads reviewers. A reply
+  renews only that discussion's budget. A returned `unverified` verdict
+  alone never starts a round.
+- When files or another discussion need a reviewer, check the triggering
+  discussions first, then all other open verification gaps, even those
+  with three or more interruptions. If the last trigger closes before
+  dispatch, stop. Keep current `partial` and `unchanged` decisions. Leave
+  unverified discussions open. Threads and triage spend no file rounds.
 - A lost coordinator leaves recorded evidence in the journal. The next
   coordinator resumes at `next_action`. A `reconcile` result still requires
   current discussions, authorized writes and decisions on all candidates.

@@ -47,6 +47,19 @@ If the command fails, report the error to the coordinator and leave the
 pass pending. Never send a private observation to the project journal as
 a fallback.
 
+For Threads, read `show T-42` and save the verdict before reading the next
+assigned discussion. Use the bare ID and copy the inspected `seen_at`.
+
+```sh
+ori journal --assignment "$FILE" verdict 42 --json < verdict.json
+```
+
+Include `status`, `seen_at`, `evidence` and `remaining`. Use null for
+`remaining` on `fixed` or `withdrawn`. Explain the remaining trigger or
+uncertainty for `partial`, `unchanged` or `unverified`. An identical write
+is safe to repeat. The final Threads report contains only the `ids` of
+any observations saved with `add`.
+
 A separate [review assessor](MR_MONITOR.md#independent-assessment) can read
 the selected observations and record one verdict per assigned ID. Use
 `ori journal --assignment FILE show --remaining --json` for outstanding
