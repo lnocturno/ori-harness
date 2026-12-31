@@ -203,7 +203,10 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
     if thread_verdicts is not None:
         if role_of(role) != "threads":
             raise ValueError("only the threads reviewer reports thread verdicts")
-        validate_thread_verdicts(thread_verdicts, passes["thread_ids"])
+        # A slot can also hold votes outside the current grant, including a split
+        # awaiting arbitration. Never allow the report to invent another discussion.
+        prior = review_plan.thread_reports(passes).get(role, {})
+        validate_thread_verdicts(thread_verdicts, set(passes["thread_ids"]) | prior.keys())
         for tid, verdict in thread_verdicts.items():
             if "seen_at" not in verdict and verdict["status"] != "unverified":
                 raise ValueError(f"{tid}: {verdict['status']} requires the inspected seen_at")
@@ -363,6 +366,15 @@ def follow_up(previous, current):
                   "recorded_at"):
         saved = previous.get(field, {})
         merged[field] = {s: saved[s] for s in files if s in saved} | current.get(field, {})
+    # Untouched, incomplete votes belong to the discussion, not to the last batch.
+    # Preserve only the votes, without copying private findings into a new report.
+    for slot, votes in review_plan.thread_reports(previous).items():
+        keep = {tid: row for tid, row in votes.items() if tid not in touched and tid not in settled}
+        if not keep or slot not in current["required"]:
+            continue
+        reports = merged["results"] if slot in merged["results"] else merged["in_progress"]
+        prior = reports.get(slot, dict(slot=slot, role="threads", agent=None, ids=[], findings=[]))
+        reports[slot] = dict(prior, thread_verdicts=keep | prior.get("thread_verdicts", {}))
     merged["attempts"] = previous.get("attempts", {}) | current.get("attempts", {})
     return merged
 

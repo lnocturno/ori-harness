@@ -307,7 +307,8 @@ class ThreadJournal:
             passes.get("rechecked", {}).pop(tid, None)
 
         reports = mr_passes.thread_verdicts(passes)
-        settled = {tid: row["status"] for tid, row in reports.items()}
+        # Split votes have no common snapshot and require a coordinator decision.
+        settled = {tid: row["status"] for tid, row in reports.items() if "seen_at" in row}
         settled.update(passes.get("rechecked", {}))
         split = {tid for tid, row in reports.items() if "seen_at" not in row}
         conflicts = split - passes.get("rechecked", {}).keys() - changed
@@ -332,10 +333,13 @@ class ThreadJournal:
         if not targets and not changed:
             if "thread_ids" in passes:
                 passes["thread_ids"] = []
-            if plan["action"] == "follow_up" and not passes.get("issued_at"):
-                # The trigger closed before dispatch. Peers still have their prior receipts.
-                for tid in extra:
-                    seen.pop(tid, None)
+            if not any(mr_plan.role_of(s) == "threads" for s in passes.get("issued_at", {})):
+                # The trigger closed before dispatch. Keep the existing live receipts.
+                for tid in extra & eligible.keys():
+                    if plan["action"] == "follow_up":
+                        seen.pop(tid, None)
+                    elif seen.get(tid) == eligible[tid]["seen_at"] and eligible[tid]["verdict"]:
+                        passes.setdefault("rechecked", {})[tid] = eligible[tid]["verdict"]["status"]
             return
         if (not changed and not fresh and ids == passes.get("thread_ids")
                 and not targets.intersection(settled)):
@@ -353,7 +357,7 @@ class ThreadJournal:
         for tid in targets:
             passes.get("rechecked", {}).pop(tid, None)
             plan.get("rechecked", {}).pop(tid, None)
-        keep = targets - changed - settled.keys()
+        keep = set(passes.get("thread_seen", ())) - changed - settled.keys()
         for slot in passes["required"]:
             if mr_plan.role_of(slot) != "threads":
                 continue

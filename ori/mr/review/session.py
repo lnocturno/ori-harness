@@ -694,7 +694,11 @@ class Review(Claims):
             if passes and not plan.get("finished"):
                 history.sample(self, iid, plan, complete=True)
             if plan["action"] == "follow_up":
-                previous = self.state.checkpoint(iid)["passes"]
+                checkpoint = self.state.checkpoint(iid)
+                previous = checkpoint["passes"]
+                if checkpoint["version"] != plan["version"]:
+                    repin(previous)
+                    previous.get("brief", {}).pop("intent", None)
                 if passes and passes.get("issued_at") and "brief" in plan:
                     previous["thread_brief"] = plan["brief"]
                 passes = mr_passes.follow_up(previous, passes)
