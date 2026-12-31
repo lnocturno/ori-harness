@@ -51,8 +51,8 @@ Return signed drafts individually in copyable blocks with intended locations.
 
 Use the [same independent reviewers](references/full-review.md) for the initial
 revision and each [new push](references/incremental-review.md).
-For `follow_up`, dispatch only the Threads task if requested. It returns
-verdicts only. Reassess `recheck_threads` and finish authorized replies or resolutions.
+For `follow_up`, dispatch only the Threads task if requested. It saves
+verdicts in its assignment journal. Reassess `recheck_threads` and finish authorized replies or resolutions.
 Leave missing threads unverified and closed discussions alone.
 
 On resume, use saved reports even at the same SHA. Check `pending_publications`
@@ -107,8 +107,9 @@ instructions separate from author intent.
 
 For each native result on a claim pipe the report to
 `ori mr review record-pass IID ATTEMPT AGENT_ID --token TOKEN`.
-Include `ids` with this attempt's private `C-` receipts ([] if none), plus
-`thread_verdicts` for Threads or `coverage` for other roles. The CLI checks
+Include `ids` with this attempt's private `C-` receipts ([] if none).
+Add `coverage` for file roles only. Threads checkpoints each verdict
+before proceeding to the next discussion. The CLI checks
 the IDs, paths and [model evidence](references/publication.md#reviewer-models).
 Keep findings in the journal. Never invent a report for an unfinished role.
 
@@ -136,8 +137,8 @@ outstanding results. Run `ori mr review interrupt IID ATTEMPT --token TOKEN`
 once per issued reviewer that ended without a usable report. Exclude
 launch failures, pending responses and coordinator failures. Follow `next_action`.
 Keep accepted reports. The planner counts parallel file checks together
-and retries Threads independently. Collect outstanding reports even in
-the final round.
+and includes unresolved verification gaps in each new reviewer round.
+Use the assigned order. Collect outstanding reports even in the final round.
 
 On `stop` with pending roles, publish only independently assessed, authorized
 journal findings. Run `publish-ready` after the batch for a due partial report.

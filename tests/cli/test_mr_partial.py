@@ -1351,15 +1351,16 @@ class PartialReview(unittest.TestCase):
         self.record("tests")
         self.request(access["code"], "add", finding=OBSERVATION)
         step = self.exhaust("code", "threads", limit=3, between="triage")
-        self.assertEqual(step["waived_roles"], ["threads"])
+        self.assertEqual(step["waived_roles"], [])
         self.assertEqual(step["file_rounds"], 3)
         for n in range(4, 7):
             self.review.release(1, self.token)
-            self.assertEqual(self.start()["ready_roles"], ["code"])
+            self.assertEqual(self.start()["ready_roles"], ["code", "threads"])
             self.issue()
-            step = self.review.interrupt(1, self.token, self.files["code"].stem)
+            self.review.interrupt(1, self.token, self.files["code"].stem)
+            step = self.review.interrupt(1, self.token, self.files["threads"].stem)
             self.assertEqual(step["file_rounds"], n)
-        self.assertEqual(step["interruptions"], {"code": 6, "threads": 3})
+        self.assertEqual(step["interruptions"], {"code": 6, "threads": 6})
         self.assertEqual(step["waived_roles"], ["code", "threads"])
         with self.assertRaisesRegex(ValueError, "pending candidate decisions"):
             self.complete()
@@ -1367,27 +1368,29 @@ class PartialReview(unittest.TestCase):
         assess(self.review, self.token, {"O-2": dict(verdict="rejected")})
         self.assertEqual(self.complete()["completeness"], "partial")
 
-    def test_empty_retry_preserves_the_accepted_threads_replica(self):
+    def test_file_retry_preserves_the_accepted_threads_replica(self):
         self.repeat(extras=["threads=other"])
         self.record("tests")
         self.record_threads()
         step = self.exhaust("code", "threads2", limit=3)
-        self.assertEqual(step["waived_roles"], ["threads2"])
+        self.assertEqual(step["waived_roles"], [])
         before = self.review.show(1, self.token)["review_plan"]["passes"]
         self.review.release(1, self.token)
         resumed = self.start()
-        self.assertEqual(resumed["ready_roles"], ["code"])
+        self.assertEqual(resumed["ready_roles"], ["code", "threads2"])
         self.assertCountEqual(resumed["completed_roles"], ["tests", "threads"])
-        self.assertEqual(resumed["waived_roles"], ["threads2"])
+        self.assertEqual(resumed["waived_roles"], [])
         after = resumed["review_plan"]["passes"]
-        self.assertEqual(after["thread_ids"], [])
+        self.assertEqual(after["thread_ids"], before["thread_ids"])
         for field in ("results", "issued_at", "recorded_at"):
             self.assertEqual(after[field]["threads"], before[field]["threads"])
         self.assertIsNone(resumed["discussions"][0]["verdict"])
         self.issue()
         self.record("code")
-        self.assertEqual(self.complete()["outcome"], "partial")
-        self.assertTrue(queue_view(self.review)["thread_limit_reached"])
+        submit(self.review, 1, self.token, role="threads2", agent="peer", ids=[],
+               thread_verdicts=before["results"]["threads"]["thread_verdicts"])
+        self.assertEqual(self.complete()["outcome"], "findings")
+        self.assertFalse(queue_view(self.review)["thread_limit_reached"])
 
     def test_reply_between_start_and_issue_gets_three_attempts(self):
         self.repeat()
@@ -1445,6 +1448,13 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(next_batch["interruptions"], {"tests": 1})
         self.assertEqual(next_batch["file_rounds"], 1)
         self.assertEqual(next_batch["ready_roles"], ["tests"])
+
+    def save_thread(self, grant, tid, status="unchanged"):
+        discussion = self.request(grant, "show", "T-" + tid)["discussion"]
+        verdict = dict(status=status, seen_at=discussion["seen_at"], evidence="pinned lag guard",
+                       remaining=None if status == "fixed" else "lag")
+        self.assertEqual(self.request(grant, "verdict", tid, verdict), dict(thread=tid))
+        return verdict
 
     def record_threads(self):
         snap = self.review.show(1, self.token)
@@ -1547,13 +1557,16 @@ class PartialReview(unittest.TestCase):
             self.review.interrupt(1, self.token, self.files["threads"].stem)
             self.review.release(1, self.token)
         snap = self.start()
-        self.assertEqual(snap["review_plan"]["passes"]["thread_ids"], ["b"])
+        self.assertEqual(snap["review_plan"]["passes"]["thread_ids"], ["b", "a"])
         self.assertEqual(snap["interruptions"], {"threads": 1})
         self.assertTrue(queue_view(self.review)["thread_limit_reached"])
-        self.issue()
-        self.record_threads()
+        grant = self.issue()["threads"]
+        self.save_thread(grant, "b")
+        step = self.review.interrupt(1, self.token, grant.stem)
+        self.assertEqual(step["next_action"], "reconcile")
         self.assertEqual(self.complete()["outcome"], "partial")
         self.assertTrue(queue_view(self.review)["thread_limit_reached"])
+        self.assertFalse(self.review.start(1)["claimed"])
         old = next(d for d in self.item["discussions"] if d["id"] == "a")
         old["notes"].append(note(501, 2, body="Retry A"))
         self.assertEqual(self.start()["review_plan"]["passes"]["thread_ids"], ["a"])

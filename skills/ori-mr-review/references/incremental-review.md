@@ -30,7 +30,7 @@ Distinguish issues introduced by the update from those already present on
 the earlier head. Attribute findings against the pinned MR base.
 Reuse completed reports only when resuming the same revision.
 
-**`threads`** reads the full discussions and `seen_at` values for the plan's
+**`threads`** reads the full discussions and `seen_at` values for its assigned
 `thread_ids` from the assignment journal using `show` with each `T-` ID. The coordinator handles late
 registrations and reopenings in `recheck_threads` separately. Reassess
 each original trigger at NEW, including fixes outside the commented lines.
@@ -39,14 +39,14 @@ unverified), the evidence and any remaining trigger. Use `withdrawn`
 when you can demonstrate that the original finding
 was mistaken. Check the author's argument independently against the code.
 A disagreement alone leaves the finding open.
-For the `threads` receipt include `thread_verdicts` keyed by every discussion
-ID in the plan's `thread_ids`. Include `status`, `evidence` (pinned code
-and reasoning), `remaining` (trigger or uncertainty, null for fixed or withdrawn) and the
-inspected discussion's `seen_at`. If an assigned thread is missing from
-that `show`, return `unverified`, describe the missing evidence and omit
-`seen_at`.
-On resume read these decisions from the receipt and reconcile newer replies
-or reopens before acting.
+
+Process the assigned IDs in order. Save each verdict immediately with
+`ori journal --assignment FILE verdict ID --json` using the bare discussion
+ID. Pipe one JSON object with `status`, `evidence` (pinned code and reasoning),
+`remaining` (trigger or uncertainty, null for fixed or withdrawn) and the
+inspected discussion's `seen_at`. Use `unverified` for insufficient evidence.
+If the assignment itself is unreadable, stop and report the error.
+Return only `ids` with the observation receipts for this attempt.
 
 Reconcile the thread verdicts with the file reviewers' observations before
 completing the review.

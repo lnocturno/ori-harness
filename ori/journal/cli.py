@@ -103,6 +103,9 @@ def add_commands(group):
     add.add_argument("--thread", help="forge discussion ID")
     add.add_argument("--head", help="reviewed MR or PR commit SHA")
 
+    verdict = action("verdict", "Save one assigned discussion verdict from JSON on stdin")
+    verdict.add_argument("thread", help="assigned discussion ID")
+
     assess = action("assess", "Record an assessment and its rationale")
     assess.add_argument("id", help="observation ID or - for a batch inside a triage assignment")
     assess.add_argument("assessment", nargs="?", choices=journal.ASSESSMENTS)
@@ -240,6 +243,7 @@ def run_journal(args):
 
         args.display = print_payload
         return dict(status="PASS", **commands.dispatch(args))
+    require(args.action != "verdict", "verdict requires a review assignment")
     cwd = Path.cwd()
     require_coordinator(cwd)
     return dict(status="PASS", **dispatch(cwd, args))

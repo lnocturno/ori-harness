@@ -94,15 +94,18 @@ def brief(slot, item, active, context, assignment, previous):
                 "changes. Distinguish original defects from regressions in the update."
             )
     if role == "threads":
-        payload["thread_ids"] = saved["thread_ids"]
-        directions.append("Use show with T- followed by the thread ID for notes and seen_at.")
+        payload["thread_ids"] = plan.thread_scope(saved, slot)
+        directions.append(
+            "Process thread_ids in order. Use show T-ID for notes and seen_at. "
+            "Before moving on, pipe one JSON verdict to "
+            "'ori journal --assignment FILE verdict ID --json' using the bare discussion ID. "
+            "Supply seen_at, status (fixed, withdrawn if mistaken, partial, unchanged or "
+            "unverified), evidence and remaining (null for fixed or withdrawn). "
+            "Explain missing evidence in an unverified verdict."
+        )
         if active["action"] == "follow_up":
-            directions.append("This is a discussion follow-up. Return verdicts only. "
-                              "Do not add findings. Return ids as [].")
-        report = ("Include thread_verdicts keyed by ID with status (fixed, withdrawn if "
-                  "mistaken, partial, unchanged or unverified), evidence, remaining (null "
-                  "for fixed or withdrawn) and the supplied seen_at. For missing evidence "
-                  "use unverified and omit absent seen_at.")
+            directions.append("This is a discussion follow-up. Do not add findings.")
+        report = "Return only ids after saving each verdict. Use [] for no findings."
     else:
         payload["paths"] = saved["assigned_paths"][slot]
         report = ("Account for exactly the assigned paths in coverage.reviewed (list) and "
@@ -197,15 +200,15 @@ def prepare(review, iid, token, project, options):
                    if role in step["pending_roles"] and role not in active.get("stopped", ())]
         return dict(next_action="wait", tasks=running, assigned_paths=paths)
 
-    if any(plan.role_of(slot) == "threads" for slot in ready):
-        # Charge the discussion snapshot in the grant, including replies since start.
-        review.threads.refresh_assignments(item, active)
-        step = plan.next_step(active)
-        ready = step["ready_roles"]
-        if not ready:
-            with review.db:
-                review.state.save_plan(iid, token, active)
-            return dict(next_action=step["next_action"], tasks=[], assigned_paths=paths)
+    # A reply or closure since acquisition can change the reason to run.
+    review.threads.refresh_assignments(item, active)
+    planner.assign_threads(review, active)
+    step = plan.next_step(active)
+    ready = step["ready_roles"]
+    if not ready:
+        with review.db:
+            review.state.save_plan(iid, token, active)
+        return dict(next_action=step["next_action"], tasks=[], assigned_paths=paths)
 
     previous = None
     if active["action"] == "incremental_review":
@@ -235,7 +238,7 @@ def prepare(review, iid, token, project, options):
                 or row["slot"] == slot
             }
             private.write(target / "snapshot.json", dict(
-                records=visible, head=item["version"]["head"],
+                records=visible, head=item["version"]["head"], threads=task.get("threads", {}),
                 follow_up=active["action"] == "follow_up",
             ))
             private.issue(target, "reviewer", target.name, expires=expires)

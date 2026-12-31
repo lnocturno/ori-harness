@@ -142,6 +142,16 @@ def summarize_threads(state, item, user_id):
     return threads
 
 
+def save_verdict(journal, iid, tid, seen_at, verdict):
+    saved = journal.db.execute("UPDATE thread_reviews SET verdict=? WHERE scope=? AND iid=? "
+                               "AND discussion=? AND seen_at=?",
+                               (json.dumps(verdict) if verdict else None,
+                                journal.scope, iid, tid, seen_at))
+    if saved.rowcount:
+        status = verdict["status"] if verdict else "unverified"
+        history.verdict(journal.db, journal.scope, iid, tid, status)
+
+
 class ThreadJournal:
     def __init__(self, journal, api: ReviewForge, findings):
         self.journal = journal
@@ -200,16 +210,26 @@ class ThreadJournal:
             self.observe_thread(item, key, "missing", [])
         return threads
 
-    def new_assignments(self, item, plan):
-        """Assign registered open roots, excluding our own unchanged publication."""
+    def candidates(self, item):
+        """Own open roots except unchanged findings just published on this revision."""
         published = self.findings.published_discussions(item["iid"], item["version"])
-        initial = self.initial_roots(item["iid"])
-        fresh = published & initial
-        return sorted(d["id"] for d in item["discussions"]
-                      if d["agent_created"] and d["status"] == "open"
-                      and d["id"] not in fresh
-                      and (plan["action"] != "follow_up"
-                           or d["id"] in item["changed_agent_threads"] and d["verdict"] is None))
+        fresh = published & self.initial_roots(item["iid"])
+        return {d["id"]: d for d in item["discussions"]
+                if d["agent_created"] and d["status"] == "open" and d["id"] not in fresh}
+
+    def follow_up(self, item, previous):
+        """Only new activity starts a check. Bring older gaps along without renewing them."""
+        eligible = self.candidates(item)
+        changed = {tid for tid in item["changed_agent_threads"]
+                   if tid in eligible and eligible[tid]["verdict"] is None}
+        if not changed:
+            return None
+        previous = previous or {}
+        extra = (mr_passes.unverified_threads(previous) & eligible.keys()) - changed
+        failures = previous.get("thread_failures", {})
+        return dict(scope="threads", required=["threads"], paths=[], results={},
+                    thread_ids=sorted(changed) + sorted(extra), passive_threads=sorted(extra),
+                    thread_failures={tid: failures[tid] for tid in extra if tid in failures})
 
     @staticmethod
     def pin_assignments(item, passes):
@@ -219,33 +239,68 @@ class ThreadJournal:
                 seen[d["id"]] = d["seen_at"]
 
     def refresh_assignments(self, item, plan):
-        """Spend retries only on snapshots that still have a budget."""
+        """Plan one round from the current revision, discussion snapshots and saved votes."""
         passes = plan["passes"]
-        open_ids = set(self.new_assignments(item, plan))
+        eligible = self.candidates(item)
+        if not eligible and "thread_ids" not in passes:
+            return
         seen = passes.get("thread_seen", {})
-        changed = {d["id"] for d in item["discussions"] if d["id"] in open_ids
-                   and d["verdict"] is None and d["seen_at"] != seen.get(d["id"])}
-        slots = {s for s in passes["required"] if mr_plan.role_of(s) == "threads"}
-        if not changed and slots and slots <= passes["results"].keys():
-            return
+        changed = {tid for tid, d in eligible.items()
+                   if d["verdict"] is None and d["seen_at"] != seen.get(tid)
+                   and (plan["action"] != "follow_up" or tid in item["changed_agent_threads"])}
+        for tid in changed:
+            plan.get("rechecked", {}).pop(tid, None)
+            passes.get("rechecked", {}).pop(tid, None)
+            passes.get("thread_failures", {}).pop(tid, None)
 
-        previous = set(passes.get("thread_ids", ()))
-        targets = (previous & open_ids) - mr_plan.exhausted_threads(passes)
-        if not changed and targets == previous:
-            return
-        if not changed and not targets:
-            # Nothing will replace an accepted replica's report.
-            passes["thread_ids"] = []
-            return
-        # A different discussion snapshot needs new immutable assignments for all replicas.
-        passes["thread_batch"] = passes.get("thread_batch", 1) + 1
-        if verdicts := mr_passes.thread_verdicts(passes):
-            for tid, verdict in verdicts.items():
-                if tid not in changed:
-                    passes.setdefault("rechecked", {})[tid] = verdict["status"]
+        reports = mr_passes.thread_verdicts(passes)
+        settled = {tid: row["status"] for tid, row in reports.items()}
+        settled.update(passes.get("rechecked", {}))
+        settled.update({tid: row["status"] for tid, row in plan.get("rechecked", {}).items()})
+        conflicts = {tid for tid, row in reports.items() if "seen_at" not in row}
+        gaps = {tid for tid in (mr_passes.assigned_threads(passes) & eligible.keys()) - conflicts
+                if settled.get(tid, "unverified") == "unverified"}
+        extra = set(passes.get("passive_threads", ()))
+        extra.update(tid for tid in gaps if tid in settled)
+        passes["passive_threads"] = sorted((extra & gaps) - changed)
+        targets = changed | gaps
+        triggers = mr_plan.thread_triggers(passes, targets)
+        if not triggers and not mr_plan.file_retry(passes):
             targets.clear()
-        for slot in slots:
-            if prior := passes["results"].pop(slot, None):
+        ids = sorted(triggers) + sorted(targets - triggers)
+        if not changed:
+            if not targets:
+                if "thread_ids" in passes:
+                    passes["thread_ids"] = []
+                return
+            if ids == passes.get("thread_ids") and not targets.intersection(settled):
+                return
+
+        self.assign_round(item, plan, ids, changed, settled)
+
+    def assign_round(self, item, plan, ids, changed, settled):
+        """Keep independent votes when a new scope needs fresh immutable grants."""
+        passes = plan["passes"]
+        targets = set(ids)
+        passes["thread_batch"] = passes.get("thread_batch", 1) + 1
+        for tid, status in settled.items():
+            if tid not in targets and tid not in changed:
+                passes.setdefault("rechecked", {})[tid] = status
+        for tid in targets:
+            passes.get("rechecked", {}).pop(tid, None)
+            plan.get("rechecked", {}).pop(tid, None)
+        keep = targets - changed - settled.keys()
+        for slot in passes["required"]:
+            if mr_plan.role_of(slot) != "threads":
+                continue
+            prior = passes["results"].get(slot) or passes.get("in_progress", {}).get(slot)
+            if prior:
+                votes = prior.get("thread_verdicts", {})
+                prior["thread_verdicts"] = {tid: row for tid, row in votes.items()
+                                            if tid in keep}
+                if targets <= prior["thread_verdicts"].keys():
+                    continue
+                passes["results"].pop(slot, None)
                 passes.setdefault("in_progress", {})[slot] = prior
             for key in ("issued_at", "recorded_at"):
                 passes.get(key, {}).pop(slot, None)
@@ -253,11 +308,7 @@ class ThreadJournal:
                 passes.get("interruptions", {}).pop(slot, None)
         if "threads" not in passes["required"]:
             passes["required"].append("threads")
-        for tid in changed:
-            plan.get("rechecked", {}).pop(tid, None)
-            passes.get("rechecked", {}).pop(tid, None)
-            passes.get("thread_failures", {}).pop(tid, None)
-        passes["thread_ids"] = sorted(targets | changed)
+        passes["thread_ids"] = ids
         self.pin_assignments(item, passes)
 
     def initial_roots(self, iid):
@@ -274,28 +325,21 @@ class ThreadJournal:
         elif passes:
             # A lost publication response can leave an older root unregistered
             # until the final read, even when Threads ran out of retries.
-            assigned = set(self.new_assignments(item, plan))
+            assigned = set(self.candidates(item))
         else:
             published = self.findings.published_discussions(item["iid"], item["version"])
             assigned = published - self.initial_roots(item["iid"])
-        # A late reply must not inherit the exhausted snapshot's exemption.
-        exhausted = mr_plan.exhausted_threads(passes)
-        assigned.difference_update(exhausted)
+        # Missing votes belong to the reviewers. Disagreement and late replies need
+        # independent reconciliation even if an earlier snapshot ran out of retries.
         seen = passes.get("thread_seen", {})
+        pending = seen.keys() - set(receipt or ()) - passes.get("rechecked", {}).keys()
+        assigned.difference_update(pending)
+        pending &= mr_plan.thread_triggers(passes, passes.get("thread_ids", ()))
         assigned.update(d["id"] for d in item["discussions"]
-                        if d["id"] in seen and d.get("seen_at") != seen[d["id"]])
-        if not receipt:
-            # The assigned reviewers still own the check while they can report or retry.
-            assigned.difference_update(set(passes.get("thread_ids", ())) - exhausted)
+                        if d["id"] in seen and d["id"] not in pending
+                        and d.get("seen_at") != seen[d["id"]])
         return sorted(d["id"] for d in item["discussions"] if d["id"] in assigned
                       and d["agent_created"] and d["status"] == "open" and d["verdict"] is None)
-
-    def save_verdict(self, iid, tid, seen_at, verdict):
-        saved = self.db.execute("UPDATE thread_reviews SET verdict=? WHERE scope=? AND iid=? "
-                                "AND discussion=? AND seen_at=?",
-                                (json.dumps(verdict), self.scope, iid, tid, seen_at))
-        if saved.rowcount:
-            history.verdict(self.db, self.scope, iid, tid, verdict["status"])
 
     def update(self, item, discussion_id, body, verdict, seen_at):
         iid = item["iid"]
@@ -317,7 +361,7 @@ class ThreadJournal:
             if verdict.get("seen_at", seen_at) != seen_at:
                 raise ValueError("verdict belongs to another discussion snapshot")
             with self.db:
-                self.save_verdict(iid, discussion_id, seen_at, verdict)
+                save_verdict(self.journal, iid, discussion_id, seen_at, verdict)
             return {"discussion": discussion_id, "verdict": verdict}
         if body is None:
             if (thread["verdict"] or {}).get("status") not in mr_passes.RESOLVABLE:

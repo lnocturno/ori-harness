@@ -6,7 +6,7 @@ import uuid
 from ori.agents import cli_executor, profiles
 from ori.investigation import runner
 from ori.mr.review import passes as inventory
-from ori.mr.review.plan import role_of
+from ori.mr.review.plan import role_of, thread_scope
 
 
 def reviewers(roles, profile, extras):
@@ -31,8 +31,17 @@ def profile_for(review, plan):
     return plan["profile"]
 
 
+def assign_threads(review, plan):
+    """Late replies can introduce the first discussion after file planning."""
+    passes = plan["passes"]
+    if "threads" in passes["required"] and "threads" not in passes.get("assignments", {}):
+        passes.setdefault("assignments", {}).update(
+            reviewers(["threads"], profile_for(review, plan), ())
+        )
+
+
 def create(review, iid, item, plan, scope, extras):
-    thread_ids = review.threads.new_assignments(item, plan)
+    thread_ids = sorted(review.threads.candidates(item))
     previous = None
     if plan["action"] == "incremental_review":
         last = review.state.checkpoint(iid)
@@ -75,9 +84,17 @@ def start(db, plan, slot):
     paths = passes.get("assigned_paths", {}).get(slot, passes["paths"])
     batch = 1
     if role == "threads":
-        paths = passes["thread_ids"]
+        paths = thread_scope(passes, slot)
+        # A partial replica may resume on a smaller scope than its peers.
         batch = passes.get("thread_batch", 1)
-    return issue(db, plan, slot, batch, role, paths, selected)
+        scopes = passes.setdefault("thread_scopes", {})
+        if slot in scopes and scopes[slot] != paths:
+            batch = passes["thread_batch"] = batch + 1
+        scopes[slot] = paths
+    task = issue(db, plan, slot, batch, role, paths, selected)
+    if role == "threads":
+        task["threads"] = {tid: passes["thread_seen"][tid] for tid in paths}
+    return task
 
 
 def issue(db, plan, slot, batch, role, scope, selected, **context):
