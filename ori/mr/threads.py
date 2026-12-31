@@ -147,6 +147,8 @@ def summarize_threads(state, item, user_id):
             else:
                 seen_at = discussion["seen_at"]
                 verdict = discussion["verdict"]
+            # A compact inventory has no live verdict body. Expose the snapshot it covers.
+            discussion["observed_snapshot"] = seen_at
             threads[key] = seen_at if status == "open" else status
             discussion["remaining"] = (digest([seen_at, verdict]) if verdict and
                                         verdict["status"] in ("partial", "unchanged") else None)

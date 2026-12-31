@@ -855,9 +855,13 @@ class StatusOrderTest(unittest.TestCase):
                       " ".join(result.get().split()))
         row["version"]["base"] = "base"
         row.update(history=[], head_changes=dict(total=1, without_completion=1))
-        row["review"].update(action="full_review", reason="in_progress")
+        row["review"].update(action="full_review", reason="in_progress", file_interruptions=6,
+                             thread_checks=dict(total=0, verified=0, failures={"a": 3}, exhausted=[]))
         with out.capture() as result:
             mr_table.details(out, dict(observed_at=now, projects=groups, reviews=True))
+        self.assertIn("File interruptions  6/6", result.get())
+        self.assertIn("a · interruptions 3", result.get())
+        self.assertNotIn("Threads verified", result.get())
         self.assertIn("Age 12d", result.get())
         self.assertIn("Step  Update", result.get())
         self.assertIn("Reviewed revisions  1", result.get())
@@ -867,6 +871,15 @@ class StatusOrderTest(unittest.TestCase):
         self.assertIn("HEAD  a12345678b", result.get())
         self.assertRegex(result.get(), r"Started  .* · 20m")
         self.assertEqual(row["review"]["last_error"], reason)
+
+        row["review"].update(roles=[dict(role="threads", complete=True, running=False,
+                                         interrupted=False, waived=True, issued_at=now - 10,
+                                         recorded_at=None)],
+                             thread_checks=dict(total=1, verified=1, failures={}, exhausted=[]))
+        with out.capture() as result:
+            mr_table.details(out, dict(observed_at=now, projects=groups, reviews=True))
+        self.assertIn("Done", result.get())
+        self.assertNotIn("Exhausted", result.get())
 
     def test_review_clocks_align_inside_status_across_projects(self):
         complete = self.row(1, "complete", since=1)
