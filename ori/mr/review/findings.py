@@ -59,6 +59,11 @@ class FindingJournal:
         body, separator, footer = payload["body"].rpartition("\n\n")
         if separator and has_review_signature(footer):
             payload = dict(payload, body=body)
+        # Paths, side and lines locate the finding on this patch. Physical commit
+        # coordinates remain part of the exact delivery, never its identity.
+        if position := payload.get("position"):
+            payload = dict(payload, position={k: v for k, v in position.items()
+                                              if k not in ("head", "base")})
         return self.scope, iid, json.dumps(version, sort_keys=True), digest(payload)
 
     def already_published(self, iid, version, payload):

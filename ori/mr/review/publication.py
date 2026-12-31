@@ -98,10 +98,21 @@ def confirm(review, iid, token, inspected, candidate, reason, payload):
     return dict(confirmed=candidate, id=candidate)
 
 
+def recover(review, item, plan, *, replacing=False):
+    """Match late forge visibility even after the permission to send was retired."""
+    passes = plan.get("passes", {})
+    intent = passes.get("awaiting_receipt") or (passes.get("ready") if replacing else None)
+    if intent and (marker := intent.get("marker")):
+        if receipt := review.findings.receipt(item["iid"], marker):
+            record_receipt(review, item, plan, receipt)
+            return True
+    return False
+
+
 def record_receipt(review, item, plan, receipt):
     """Apply the receipt to its original revision, even if a push has replaced it."""
     passes = plan["passes"]
-    ready = passes.pop("ready")
+    ready = passes.pop("awaiting_receipt", None) or passes.pop("ready")
     key = ready["candidate"]
     passes.setdefault("verifications", {})[key] = ready["reason"]
     decision = dict(status="published", discussion=receipt["discussion"])
@@ -159,6 +170,14 @@ def publish_ready(review, iid, token, retry=None):
         history.sample(review, iid, plan)
         review.state.save_plan(iid, token, plan)
     progress = mr_passes.with_rechecks(passes, plan.get("rechecked", {}))
+    # A reply can invalidate a saved vote before the progress note is rendered.
+    # Project only live coverage without changing the grants or coordinator decisions.
+    assigned = mr_passes.assigned_threads(progress)
+    stale = {d["id"]: "unverified" for d in item["discussions"]
+             if d["agent_created"] and d["status"] == "open" and not d["verdict"]
+             and d["id"] in assigned}
+    if stale:
+        progress = dict(progress, rechecked=progress.get("rechecked", {}) | stale)
     note = publish_status(review, item, token, progress, plan["reviewed_from"], pending=phases,
                           automatic=plan["scheduled"])
     with review.db:
@@ -257,8 +276,9 @@ def discard(review, iid, token, marker):
         review.findings.discard(iid, marker)
         review.db.execute("UPDATE review_decisions SET marker=NULL WHERE marker=?", (marker,))
         passes = plan.get("passes", {})
-        if passes.get("ready", {}).get("marker") == marker:
-            del passes["ready"]
-            journal.save(review.db, plan)
-            review.state.save_plan(iid, token, plan)
+        for key in ("ready", "awaiting_receipt"):
+            if passes.get(key, {}).get("marker") == marker:
+                del passes[key]
+                journal.save(review.db, plan)
+                review.state.save_plan(iid, token, plan)
         return {"discarded": True}

@@ -35,7 +35,7 @@ def carry_review(db, previous, version):
     saved = {}
     if previous.get("version") == version and not previous.get("finished"):
         passes = previous.get("passes", {})
-        if passes.get("ready", {}).get("marker"):
+        if passes.get("ready", {}).get("marker") or passes.get("awaiting_receipt"):
             raise ValueError("reconcile the attempted publication before replacing the review")
         if passes.get("partial") or previous.get("partial"):
             saved["partial"] = True
@@ -50,7 +50,9 @@ def repin(passes):
         passes[name] = passes.get(name, 1) + 1
     passes.get("thread_brief", {}).pop("intent", None)
     # Placement and publication approval belong to the old forge coordinates.
-    passes.pop("ready", None)
+    ready = passes.pop("ready", {})
+    if ready.get("marker"):
+        passes["awaiting_receipt"] = {k: ready[k] for k in ("marker", "candidate", "reason")}
 
 
 def summarize_checkpoint(item):
@@ -355,10 +357,8 @@ class Review(Claims):
             mr_candidates.refresh_duplicates(saved.get("passes"), discussion_evidence(item))
             resume = not again and (status["reason"] == "unfinished" or token)
             continuing = resume and saved.get("action") == action
-            if not continuing or saved["version"] != plan["version"]:
-                marker = saved.get("passes", {}).get("ready", {}).get("marker")
-                if marker and (receipt := self.findings.receipt(iid, marker)):
-                    publication.record_receipt(self, item, saved, receipt)
+            publication.recover(self, item, saved,
+                                replacing=not continuing or saved["version"] != plan["version"])
             if not again and saved and not saved.get("finished"):
                 if "brief" in saved:
                     plan["brief"] = saved["brief"]
@@ -575,7 +575,7 @@ class Review(Claims):
             passes = plan.get("passes")
             if plan.get("finished") or not passes:
                 raise ValueError("expected an unfinished reviewer assignment")
-            ready = passes.get("ready")
+            ready = passes.get("ready") or passes.get("awaiting_receipt")
             if ready and isinstance(decisions, dict) and ready["candidate"] in decisions:
                 if ready.get("marker"):
                     raise ValueError("reconcile the attempted publication first")
@@ -646,7 +646,10 @@ class Review(Claims):
             ):
                 history.sample(self, item["iid"], plan)
                 self.state.save_plan(item["iid"], token, plan)
-            return plan, self.threads.thread_status(item)
+            threads = self.threads.thread_status(item)
+            if publication.recover(self, item, plan):
+                self.state.save_plan(item["iid"], token, plan)
+            return plan, threads
 
     @mr_write
     def complete(self, iid, version_id, token=None, threads_at=None, *, keep_open=(),

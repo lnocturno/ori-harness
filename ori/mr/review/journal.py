@@ -41,7 +41,7 @@ def save(db, plan):
         decision = review.get("decisions", {}).get(key)
         if key in review.get("verifications", {}):
             decision = dict(decision, reason=review["verifications"][key])
-        ready = review.get("ready", {})
+        ready = review.get("ready") or review.get("awaiting_receipt", {})
         marker = None
         if ready.get("candidate") == key:
             decision = dict(status="confirmed", reason=ready["reason"])
