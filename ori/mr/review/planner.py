@@ -101,6 +101,13 @@ def start(db, plan, slot):
     return task
 
 
+def role_brief(plan, role):
+    brief = plan.get("brief", {})
+    if role == "threads":
+        return brief | plan["passes"].get("thread_brief", {})
+    return brief
+
+
 def issue(db, plan, slot, batch, role, scope, selected, **context):
     passes = plan["passes"]
     version = plan["version"]
@@ -110,7 +117,7 @@ def issue(db, plan, slot, batch, role, scope, selected, **context):
     assignment = runner.Assignment(
         run, slot, batch, role, version["head"],
         dict(version=version, previous=plan["reviewed_from"],
-             intent=plan.get("brief", {}).get("intent", ""), **context),
+             intent=role_brief(plan, role).get("intent", ""), **context),
         scope,
         selected["executor"], selected["model"], selected["effort"], selected.get("timeout"),
     )
