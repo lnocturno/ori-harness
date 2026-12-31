@@ -1577,6 +1577,88 @@ class PartialReview(unittest.TestCase):
         self.record_threads()
         self.assertEqual(self.complete()["completeness"], "complete")
 
+    def test_verdict_survives_release_and_only_unfinished_checks_resume(self):
+        self.record_files()
+        self.complete()
+        for i, tid in enumerate(("a", "b"), 400):
+            self.item["discussions"].append(dict(id=tid, status="open", notes=[note(i, 1)]))
+            register_thread(self.review, 1, tid, i)
+        self.start()
+        grant = self.issue()["threads"]
+        verdict = self.save_thread(grant, "a", "fixed")
+        self.cli(grant, "verdict", "a", finding=verdict)
+        self.cli(grant, "verdict", "a", finding=dict(verdict, evidence="changed"), expected=2)
+        self.cli(grant, "verdict", "b", finding=verdict, expected=2)
+        self.cli(grant, "verdict", "other", finding=verdict, expected=2)
+        self.review.release(1, self.token, ended_roles=["threads"])
+        paused, = self.db.execute(
+            "SELECT response FROM attempts WHERE id=?", (grant.stem,)
+        ).fetchone()
+        self.assertEqual(json.loads(paused)["thread_verdicts"], {"a": verdict})
+        resumed = self.start()
+        self.assertEqual(resumed["pending_resolutions"], ["a"])
+        passes = resumed["review_plan"]["passes"]
+        self.assertEqual(passes["thread_failures"], {"b": 1})
+        self.assertEqual(passes["thread_ids"], ["b"])
+        self.issue()
+        self.record_threads()
+        self.review.update_thread(1, self.token, "a")
+        self.assertEqual(self.complete()["completeness"], "complete")
+
+    def test_closed_last_gap_stops_after_an_interrupted_partial_report(self):
+        self.repeat()
+        self.record_files()
+        self.review.release(1, self.token)
+        thread = dict(id="other", status="open", notes=[note(600, 1)])
+        self.item["discussions"].append(thread)
+        register_thread(self.review, 1, "other", 600)
+        self.start()
+        grant = self.issue()["threads"]
+        self.save_thread(grant, self.item["discussions"][0]["id"])
+        self.review.interrupt(1, self.token, grant.stem)
+        self.review.release(1, self.token)
+        thread["status"] = "resolved"
+        self.assertEqual(self.start()["next_action"], "reconcile")
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.assertFalse(self.review.start(1)["claimed"])
+
+    def test_new_reply_brings_exhausted_discussion_unless_trigger_closes(self):
+        self.repeat()
+        self.record_files()
+        self.exhaust("threads", limit=3)
+        self.complete()
+        old = self.item["discussions"][0]["id"]
+        thread = dict(id="new", status="open", notes=[note(600, 1), note(601, 2)])
+        self.item["discussions"].append(thread)
+        register_thread(self.review, 1, "new", 600)
+        snap = self.start()
+        self.assertEqual(snap["review_plan"]["passes"]["thread_ids"], ["new", old])
+        thread["status"] = "resolved"
+        self.assertEqual(self.issue(), {})
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.assertFalse(self.review.start(1)["claimed"])
+        thread["status"] = "open"
+        self.assertEqual(self.start()["review_plan"]["passes"]["thread_ids"], ["new", old])
+        self.issue()
+        self.record_threads()
+        self.assertEqual(self.complete()["completeness"], "complete")
+
+    def test_unverified_verdict_joins_file_retry_without_starting_one(self):
+        self.repeat()
+        self.record("tests")
+        tid = self.item["discussions"][0]["id"]
+        self.save_thread(self.files["threads"], tid, "unverified")
+        submit(self.review, 1, self.token, role="threads", agent="t", ids=[])
+        self.review.interrupt(1, self.token, self.files["code"].stem)
+        self.review.release(1, self.token)
+        self.assertEqual(self.start()["ready_roles"], ["code", "threads"])
+        self.issue()
+        self.record("code")
+        self.save_thread(self.files["threads"], tid, "unverified")
+        self.review.interrupt(1, self.token, self.files["threads"].stem)
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.assertFalse(self.review.start(1)["claimed"])
+
     def test_closed_thread_leaves_no_retry_and_a_new_one_has_three_attempts(self):
         self.repeat()
         self.record_files()
