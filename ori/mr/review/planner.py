@@ -64,6 +64,8 @@ def create(review, iid, item, plan, scope, extras):
     slots = reviewers(roles, profile, extras)
     passes = dict(scope=scope, required=list(slots), assignments=slots, results={},
                   planned_at=int(time.time()))
+    if previous:
+        passes["previous_version"] = previous
     passes["paths"] = list(dict.fromkeys(new for _, new in changes))
     passes["renames"] = [(old, new) for old, new in changes if old != new]
     if plan.pop("partial", False):
@@ -82,7 +84,7 @@ def start(db, plan, slot):
     selected = passes["assignments"][slot]
     role = selected["role"]
     paths = passes.get("assigned_paths", {}).get(slot, passes["paths"])
-    batch = 1
+    batch = passes.get("file_batch", 1)
     if role == "threads":
         paths = thread_scope(passes, slot)
         # A partial replica may resume on a smaller scope than its peers.

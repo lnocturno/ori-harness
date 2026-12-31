@@ -124,8 +124,8 @@ def file_coverage(paths, reports):
 def coverage_for(passes):
     if passes is None:
         return None
-    reports = (row["coverage"] for slot, row in passes["results"].items()
-               if role_of(slot) != "threads")
+    reports = (row["coverage"] for row in
+               (passes.get("in_progress", {}) | passes["results"]).values() if "coverage" in row)
     return file_coverage(passes["paths"], reports)
 
 
@@ -224,6 +224,12 @@ def record(passes, role, agent, *, models=None, coverage=None, findings=None,
                 raise ValueError(
                     f"report every path as reviewed or skipped with a reason in the {role} pass"
                 )
+            # A manual retry assigns just the gaps. A replay of its receipt must
+            # reconstruct the same cumulative coverage after the first acceptance.
+            prior = results.get(role) or passes.get("in_progress", {}).get(role, {})
+            reviewed = prior.get("coverage", {}).get("reviewed", ())
+            kept = [path for path in reviewed if path not in accounted]
+            coverage = dict(coverage, reviewed=kept + coverage["reviewed"])
         entry["coverage"] = coverage
     if role in results:
         previous = results[role]
@@ -342,6 +348,21 @@ def follow_up(previous, current):
         merged[field] = {s: saved[s] for s in files if s in saved} | current.get(field, {})
     merged["attempts"] = previous.get("attempts", {}) | current.get("attempts", {})
     return merged
+
+
+def retry_files(passes):
+    """Retry missing reports and skipped paths under new immutable assignments."""
+    files = {slot for slot in incomplete_roles(passes) if role_of(slot) != "threads"}
+    if not files:
+        return
+    passes["file_rounds"] = 0
+    passes["file_batch"] = passes.get("file_batch", 1) + 1
+    for slot in files:
+        if prior := passes["results"].pop(slot, None):
+            passes["assigned_paths"][slot] = list(prior["coverage"]["skipped"])
+            passes.setdefault("in_progress", {})[slot] = prior
+        for key in ("issued_at", "recorded_at"):
+            passes.get(key, {}).pop(slot, None)
 
 
 def require_results(plan):

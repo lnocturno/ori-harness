@@ -212,7 +212,7 @@ def prepare(review, iid, token, project, options):
 
     previous = None
     if active["action"] == "incremental_review":
-        previous = review.state.checkpoint(iid)["version"]
+        previous = saved["previous_version"]
     saved["assigned_paths"] = paths
     records = journal.snapshot(review, item, saved["sample"])
     folder = directory(review, iid, token)
