@@ -76,13 +76,17 @@ class Claims:
         self.scope = scope
 
     def collect(self, iid, plan, **options):
+        previous = mr_passes.thread_verdicts(plan.get("passes", {}))
         if journal.collect(self, iid, plan, **options):
             for tid, verdict in mr_passes.thread_verdicts(plan["passes"]).items():
+                if previous.get(tid) == verdict:
+                    continue
                 if tid in plan.get("rechecked", {}) or tid in plan["passes"].get("rechecked", {}):
                     continue
                 seen = plan["passes"]["thread_seen"][tid]
                 # Disagreement cancels any earlier verdict on this exact snapshot.
-                save_verdict(self.state, iid, tid, seen, verdict if "seen_at" in verdict else None)
+                save_verdict(self.state, iid, tid, seen, verdict if "seen_at" in verdict else None,
+                             plan["version"]["head"])
             history.sample(self, iid, plan)
 
     def collect_claim(self, iid, *, owner=None, retire=False):
