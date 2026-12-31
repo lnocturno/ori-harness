@@ -191,7 +191,7 @@ def review_commands(monitor, review):
     complete.add_argument("version", help="version.id from the reviewed snapshot")
     complete.add_argument("--token", required=True, help="this chat's review claim")
     complete.add_argument("--notify-unverified", action="store_true",
-                          help="reply to unverified open threads when replies are authorized")
+                          help="authorize notices when all review budgets are exhausted")
     complete.add_argument("--keep-open", action="append", default=[], metavar="THREAD",
                           help="keep a fixed or withdrawn thread open (repeatable)")
     complete.add_argument(

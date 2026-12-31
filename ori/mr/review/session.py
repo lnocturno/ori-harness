@@ -703,7 +703,11 @@ class Review(Claims):
         note_id = None
         notices = {}
         if notify_unverified:
-            notices = publication.notify_unverified(self, item, token, passes, plan["budget"])
+            gaps = mr_passes.unverified_threads(passes)
+            targets = mr_plan.notice_targets(item, plan["budget"], gaps)
+            if targets:
+                text = self.messages.verification_notice(model=runs.reviewer_model())
+                notices = publication.notify_unverified(self, item, token, targets, text)
         if not item["missing_agent_threads"]:
             note_id = publication.publish_status(self, item, token, passes, since)
         with self.db:

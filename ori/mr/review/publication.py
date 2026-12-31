@@ -22,12 +22,10 @@ def thread_links(item, user_id):
     return links
 
 
-def notify_unverified(review, reviewed, token, passes, budget):
-    """Only after completion. Re-read each discussion before an authorized reply."""
-    gaps = mr_passes.unverified_threads(passes)
-    exhausted = mr_plan.exhausted_threads(budget)
+def notify_unverified(review, reviewed, token, targets, text):
+    """Re-read the completed review's discussions before each authorized reply."""
     sent = {}
-    for tid in sorted(gaps):
+    for tid in sorted(targets):
         item = notes.refresh(review, reviewed, token)
         thread = next((d for d in item["discussions"] if d["id"] == tid), None)
         if not thread or not thread["agent_created"] or thread["status"] != "open":
@@ -35,7 +33,6 @@ def notify_unverified(review, reviewed, token, passes, budget):
         messages = [n for n in thread["notes"] if not n.get("system")]
         if is_notice(messages[0], messages[-1]):
             continue
-        text = review.messages.verification_notice(tid in exhausted)
         body = notice_body(messages[0], text)
         reply = review.api.reply(item["iid"], tid, body)
         if (not reply.get("id") or reply.get("system") or reply["body"] != body

@@ -1178,9 +1178,9 @@ class PartialReview(unittest.TestCase):
         from ori.mr.observations import compact
 
         self.repeat()
-        self.record_files()
+        self.record("tests")
         thread = self.item["discussions"][0]
-        self.exhaust("threads", limit=3)
+        self.exhaust("code", "threads")
         before = compact(self.api.discussion_snapshot(1))["discussions"][0]
         snap = self.review.show(1, self.token)
         send = self.api.reply
@@ -1192,7 +1192,7 @@ class PartialReview(unittest.TestCase):
         with patch.object(self.api, "reply", side_effect=lost), self.assertRaises(TimeoutError):
             self.review.complete(1, 21, self.token, snap["threads_at"], notify_unverified=True)
         self.assertEqual(thread["status"], "open")
-        self.assertIn("Лимит прерываний", thread["notes"][-1]["body"])
+        self.assertIn("Не удалось автоматически проверить", thread["notes"][-1]["body"])
         after = compact(self.api.discussion_snapshot(1))["discussions"][0]
         self.assertEqual(before, after)
         self.review.release(1, self.token)
