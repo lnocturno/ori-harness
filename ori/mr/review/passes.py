@@ -305,10 +305,11 @@ def with_rechecks(passes, rechecked):
     updated = dict(passes, rechecked=passes.get("rechecked", {}) | statuses)
     seen = passes.get("thread_seen", {})
     changed = {tid: row["seen_at"] for tid, row in rechecked.items()
-               if tid in seen and seen[tid] != row["seen_at"]}
+               if seen.get(tid) != row["seen_at"]}
     if changed:
         updated["thread_seen"] = seen | changed
-        updated["thread_ids"] = [tid for tid in passes["thread_ids"] if tid not in changed]
+        if "thread_ids" in passes:
+            updated["thread_ids"] = [tid for tid in passes["thread_ids"] if tid not in changed]
     return updated
 
 
@@ -341,8 +342,10 @@ def follow_up(previous, current):
     """Project a live or finished discussion check onto this revision's file work."""
     if not current:
         return previous
-    merged = previous.copy()
     touched = assigned_threads(current)
+    if not touched and not current.get("issued_at"):
+        return previous
+    merged = previous.copy()
     # Only the last batch determines waivers. Keep cumulative coverage in thread_seen.
     merged["thread_ids"] = current["thread_ids"]
     merged["thread_seen"] = previous.get("thread_seen", {}) | current.get("thread_seen", {})

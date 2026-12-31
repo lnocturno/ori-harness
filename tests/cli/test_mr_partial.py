@@ -1868,6 +1868,108 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(self.complete()["outcome"], "findings")
         self.assertFalse(self.review.start(1)["claimed"])
 
+    def add_peer(self):
+        peer = dict(id="peer", status="open", notes=[note(600, 1)])
+        self.item["discussions"].append(peer)
+        register_thread(self.review, 1, "peer", 600)
+        return peer
+
+    def test_follow_up_only_requests_missing_votes_on_an_unchanged_peer(self):
+        self.repeat(extras=["threads=other"])
+        self.record_files()
+        self.record_threads()
+        tid = self.item["discussions"][0]["id"]
+        self.exhaust("threads2", limit=3)
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.add_peer()
+        self.start()
+        access = self.issue()
+        self.assertEqual(set(access), {"threads", "threads2"})
+        saved = self.review.state.current_claim(1)[1]
+        self.assertEqual(saved["passes"]["assignments"]["threads2"]["model"], "other")
+        self.assertEqual(list(saved["issued"]["threads"]["threads"]), ["peer"])
+        self.assertEqual(list(saved["issued"]["threads2"]["threads"]), ["peer", tid])
+        for slot in ("threads", "threads2"):
+            self.save_thread(access[slot], "peer")
+            if slot == "threads2":
+                self.save_thread(access[slot], tid, "fixed")
+            submit(self.review, 1, self.token, role=slot, agent=slot, ids=[])
+        self.assertEqual(self.review.show(1, self.token)["recheck_threads"], [tid])
+        with self.assertRaisesRegex(ValueError, "resolution requires"):
+            self.review.update_thread(1, self.token, tid)
+        with self.assertRaisesRegex(ValueError, "recheck"):
+            self.complete()
+
+    def test_unverified_arbitration_can_be_retried(self):
+        self.repeat(extras=["threads=other"])
+        self.record_files()
+        tid = self.item["discussions"][0]["id"]
+        for slot, status in (("threads", "fixed"), ("threads2", "unchanged")):
+            vote = self.save_thread(self.files[slot], tid, status)
+            submit(self.review, 1, self.token, role=slot, agent=slot, ids=[])
+        self.review.update_thread(1, self.token, tid, seen_at=vote["seen_at"],
+                                  verdict=dict(vote, status="unverified"))
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.assertEqual(self.review.retry(1)["roles"], ["threads", "threads2"])
+        self.start()
+        self.assertEqual(set(self.issue()), {"threads", "threads2"})
+
+    def test_cancelled_follow_up_keeps_verified_peers(self):
+        self.repeat()
+        self.record_files()
+        self.record_threads()
+        self.complete()
+        peer = self.add_peer()
+        self.start()
+        peer["status"] = "resolved"
+        self.assertEqual(self.issue(), {})
+        self.assertEqual(self.complete()["completeness"], "complete")
+        self.assertEqual(queue_view(self.review)["thread_checks"]["verified"], 1)
+
+    def test_retry_after_closure_only_resets_counters(self):
+        self.repeat()
+        self.record_files()
+        self.exhaust("threads", limit=3)
+        self.complete()
+        self.item["discussions"][0]["status"] = "resolved"
+        self.start()
+        self.complete()
+        self.assertFalse(self.review.retry(1)["queued"])
+        self.assertEqual(self.review.state.checkpoint(1)["budget"]["threads"], {})
+        self.assertFalse(self.review.start(1)["claimed"])
+
+    def test_reopened_discussion_between_retry_and_claim_is_dispatched(self):
+        self.repeat()
+        self.record_files()
+        self.record_threads()
+        self.complete()
+        first = self.item["discussions"][0]
+        first["status"] = "resolved"
+        self.add_peer()
+        self.start()
+        self.save_thread(self.issue()["threads"], "peer", "unverified")
+        submit(self.review, 1, self.token, role="threads", agent="t", ids=[])
+        self.complete()
+        self.review.retry(1)
+        first["status"] = "open"
+        self.start()
+        self.issue()
+        saved = self.review.state.current_claim(1)[1]
+        self.assertCountEqual(saved["issued"]["threads"]["threads"], ["peer", first["id"]])
+
+    def test_settled_partial_verdict_is_visible_on_resume(self):
+        self.repeat()
+        self.record_files()
+        self.review.release(1, self.token)
+        self.add_peer()
+        self.start()
+        self.save_thread(self.issue()["threads"], "peer", "partial")
+        self.review.release(1, self.token, ended_roles=["threads"])
+        resumed = self.start()
+        self.assertEqual(resumed["reviewed_threads"], {"peer": "partial"})
+        self.item["discussions"][-1]["notes"].append(note(601, 2))
+        self.assertEqual(self.review.show(1, self.token)["reviewed_threads"], {})
+
     def test_new_reply_brings_exhausted_discussion_unless_trigger_closes(self):
         self.repeat()
         self.record_files()
