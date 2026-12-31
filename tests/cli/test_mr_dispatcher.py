@@ -514,7 +514,8 @@ class DispatcherTest(unittest.TestCase):
         item["discussions"].pop()
         with self.journal:
             self.journal.execute("UPDATE thread_reviews SET verdict=? WHERE discussion='first'",
-                                 (json.dumps(dict(status="partial", remaining="still fails")),))
+                                 (json.dumps(dict(status="partial", remaining="still fails",
+                                                  checked_head="updated")),))
         self.assertEqual(assigned(), [["first"]])
         batch = tick.schedule(self.db, self.candidates(), self.codex)
         # The older review retains priority. The confirmed issue now queues a fix.

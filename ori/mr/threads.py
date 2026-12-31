@@ -150,7 +150,10 @@ def summarize_threads(state, item, user_id):
                 seen_at = discussion["seen_at"]
                 verdict = discussion["verdict"]
             threads[key] = seen_at if status == "open" else status
-            discussion["remaining"] = (digest([seen_at, verdict]) if verdict and
+            # A reused verdict counts for coverage. Only a review of the author's
+            # output can reopen already handled feedback on that head.
+            fresh = verdict and verdict.pop("checked_head", None) == item["version"]["head"]
+            discussion["remaining"] = (digest([seen_at, verdict]) if fresh and
                                         verdict["status"] in ("partial", "unchanged") else None)
             verdict = (verdict or {}).get("status")
             if status == "open" and verdict in mr_passes.RESOLVABLE:
@@ -176,7 +179,9 @@ def summarize_threads(state, item, user_id):
     return threads
 
 
-def save_verdict(journal, iid, tid, seen_at, verdict):
+def save_verdict(journal, iid, tid, seen_at, verdict, head):
+    if verdict:
+        verdict = dict(verdict, checked_head=head)
     saved = journal.db.execute("UPDATE thread_reviews SET verdict=? WHERE scope=? AND iid=? "
                                "AND discussion=? AND seen_at=?",
                                (json.dumps(verdict) if verdict else None,
@@ -428,7 +433,8 @@ class ThreadJournal:
             if verdict.get("seen_at", seen_at) != seen_at:
                 raise ValueError("verdict belongs to another discussion snapshot")
             with self.db:
-                save_verdict(self.journal, iid, discussion_id, seen_at, verdict)
+                save_verdict(self.journal, iid, discussion_id, seen_at, verdict,
+                             item["version"]["head"])
             return {"discussion": discussion_id, "verdict": verdict}
         if body is None:
             if (thread["verdict"] or {}).get("status") not in mr_passes.RESOLVABLE:

@@ -808,7 +808,7 @@ class InventoryTest(unittest.TestCase):
         seen = self.monitor.show(1)["discussions"][0]["seen_at"]
         with self.db:
             save_verdict(self.monitor.state, 1, "ours", seen, dict(
-                status="fixed", evidence="guard at head", remaining=None))
+                status="fixed", evidence="guard at head", remaining=None), version(20)["head"])
         self.assertEqual(self.summary()["action"], "follow_up")
         token = self.monitor.claim(1, 20)["token"]
         snap = self.monitor.show(1, token)
