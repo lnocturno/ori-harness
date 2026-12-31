@@ -447,6 +447,8 @@ class Review(Claims):
                 plan.pop("receipts", None)
                 plan.pop("checkpoint_errors", None)
                 plan.pop("stopped", None)
+                plan.pop("file_interrupted", None)
+                plan.pop("threads_counted", None)
             plan.update(action="full_review", reviewed_from=None)
             self.db.execute(
                 "UPDATE claims SET plan=? WHERE scope=? AND iid=? AND token=?",

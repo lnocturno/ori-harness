@@ -10,6 +10,7 @@ from ori.mr import state
 from ori.mr.autofix import require_enabled
 from ori.mr.forge import bind
 from ori.mr.observations import assess_requests, compact
+from ori.mr.review.revision import identify
 from ori.mr.threads import conversation
 from ori.project import selection
 from ori.snapshot.worktree import resolve_commit
@@ -30,10 +31,12 @@ def start(db, ident, job, project, api, selected):
                 or not item["version"] or item["author"]["id"] != api.user_id):
             return None
         items[iid] = item
-    data = dict(scope=api.scope, user_id=api.user_id,
-                requests=[compact(item) for item in items.values()])
     with state.reader(project.name) as source:
         worker = Author(api, source)
+        for iid, item in items.items():
+            identify(item, api.repo, worker.state.progress(iid))
+        data = dict(scope=api.scope, user_id=api.user_id,
+                    requests=[compact(item) for item in items.values()])
         assess_requests(worker.state, data)
         for candidate, group in plan.autofixes(job.project, project, data, db, selected):
             if candidate.key == job.key and candidate.members == tuple(job.members):

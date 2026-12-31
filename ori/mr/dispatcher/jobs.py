@@ -196,8 +196,11 @@ def finish(db, row, turn, terminal, *, turns=()):
     if row["started"] and job.kind == "review":
         # A superseding push retires grants. Only actual failed reviewer
         # turns spend credit when recovering a missing coordinator report.
+        ignored = {"idle"}
+        if row["reason"] == "revision_changed":
+            ignored.add("turn_aborted")
         ended_roles = {t["role"] for t in turns if role_of(t["role"]) in ROLES
-                       and t["outcome"] != "idle" and reason != "revision_changed"}
+                       and t["outcome"] not in ignored}
         receipt = reconcile_review(row, job, info, ended_roles)
         if receipt:
             info["review"] = receipt
