@@ -144,11 +144,11 @@ def summarize_threads(state, item, user_id):
                 if saved and same_snapshot(saved[0], discussion["fingerprint"]):
                     seen_at = saved[1]
                     verdict = json.loads(saved[2]) if saved[2] else None
+                # A confirmed reply can carry the verdict to a new snapshot.
+                discussion["has_verdict"] = verdict is not None
             else:
                 seen_at = discussion["seen_at"]
                 verdict = discussion["verdict"]
-            # A compact inventory has no live verdict body. Expose the snapshot it covers.
-            discussion["observed_snapshot"] = seen_at
             threads[key] = seen_at if status == "open" else status
             discussion["remaining"] = (digest([seen_at, verdict]) if verdict and
                                         verdict["status"] in ("partial", "unchanged") else None)
