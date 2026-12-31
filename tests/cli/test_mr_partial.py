@@ -1185,6 +1185,7 @@ class PartialReview(unittest.TestCase):
         gaps = {"gap", "closed", "human"}
         budget = dict(files=6, threads={"gap": 3, "verified": 3})
         self.assertEqual(plan.terminal_threads(item, budget, gaps), {"gap"})
+        self.assertFalse(plan.terminal_threads(dict(item, threads_syncing=True), budget, gaps))
         self.assertFalse(plan.terminal_threads(item, dict(budget, files=5), gaps))
         self.assertFalse(plan.terminal_threads(item, budget, set()))
         item["missing_agent_threads"] = ["missing"]
@@ -1215,12 +1216,14 @@ class PartialReview(unittest.TestCase):
         self.assertEqual(budget["files"], 6)
         self.assertEqual(budget["threads"], {old["id"]: 3})
         self.assertEqual(len(old["notes"]), 1)
+        self.assertEqual(queue_view(self.review)["thread_checks"]["state"], "partial")
 
         peer["status"] = "resolved"
         self.assertEqual(self.start()["next_action"], "reconcile")
         with patch("ori.agents.codex.runs.reviewer_model", return_value=None):
             done = self.complete(notify_unverified=True)
         self.assertEqual(done["verification_notices"], {old["id"]: old["notes"][-1]["id"]})
+        self.assertEqual(queue_view(self.review)["thread_checks"]["state"], "failed")
         self.assertEqual(len(peer["notes"]), 1)
         self.assertEqual(len(old["notes"]), 2)
         self.assertIn("\n\n— LLM Codex\n\n<!--", old["notes"][-1]["body"])
@@ -1230,7 +1233,9 @@ class PartialReview(unittest.TestCase):
         self.repeat()
         self.record("tests")
         self.exhaust("code", "threads")
+        self.assertEqual(queue_view(self.review)["thread_checks"]["state"], "partial")
         self.assertEqual(self.complete()["verification_notices"], {})
+        self.assertEqual(queue_view(self.review)["thread_checks"]["state"], "failed")
         self.assertEqual(len(self.item["discussions"][0]["notes"]), 1)
 
     def test_terminal_notice_is_idempotent_and_invisible_to_review_and_autofix(self):
@@ -1330,6 +1335,7 @@ class PartialReview(unittest.TestCase):
         body = self.item["discussions"][-1]["notes"][0]["body"]
         self.assertIn("❌ Code · ❌ Tests · ❌ Kernel", body)
         self.assertNotIn("| Далее |", body)
+        self.assertIsNone(queue_view(self.review)["thread_checks"]["state"])
 
         self.item["discussions"].append(dict(id="new", status="open", notes=[note(600, 1)]))
         register_thread(self.review, 1, "new", 600)
@@ -1341,7 +1347,9 @@ class PartialReview(unittest.TestCase):
         self.assertEqual([r["role"] for r in view["roles"] if r["waived"]], first)
         self.record_threads()
         self.assertEqual(self.complete()["outcome"], "partial")
-        self.assertEqual(queue_view(self.review)["file_interruptions"], 6)
+        view = queue_view(self.review)
+        self.assertEqual(view["file_interruptions"], 6)
+        self.assertEqual(view["thread_checks"]["state"], "complete")
 
     def test_sixth_round_waits_for_each_outstanding_file_report(self):
         self.repeat(with_threads=False, scope="kernel")
@@ -1710,6 +1718,7 @@ class PartialReview(unittest.TestCase):
         def check_waiver():
             view = queue_view(self.review)
             self.assertTrue(view["thread_checks"]["exhausted"])
+            self.assertEqual(view["thread_checks"]["state"], "partial")
             self.assertEqual([r["role"] for r in view["roles"] if r["waived"]], ["threads"])
 
         check_waiver()

@@ -100,6 +100,7 @@ class PersonalStatusTest(unittest.TestCase):
         self.assertEqual(self.summary()["review"]["state"], "pending")
         note = self.complete()["notes"][0]
         self.assertEqual(self.summary()["review"]["state"], "complete")
+        self.assertNotIn("state", self.summary()["review"]["thread_checks"])
         note["author"]["id"] = 2
         self.assertEqual(self.summary()["review"]["state"], "pending")
         note["author"]["id"] = 1
@@ -673,6 +674,41 @@ class StatusOrderTest(unittest.TestCase):
                                        last_round=None))
         self.assertIn("!1 — ◷ Pending 0 1/6 — — ✓ ·", " ".join(result.get().split()))
         self.assertNotIn("2/3", result.get())
+
+    def test_failed_rounds_use_the_shared_limit_and_wait_for_reconciliation(self):
+        review = dict(roles=[dict(role="kernel")], waiting_for=None)
+        for n, style in [(0, "ready"), (1, "warning"), (5, "warning"), (6, "blocked")]:
+            cell = mr_table.file_interruptions(dict(review, file_interruptions=n))
+            self.assertEqual((cell.plain, cell.style), (f"{n}/6", style))
+        review.update(file_interruptions=6, waiting_for="dispatcher")
+        self.assertEqual(mr_table.file_interruptions(review).plain, "…")
+
+    def test_thread_mark_combines_replicas_and_waits_for_final_coverage(self):
+        item = dict(missing_agent_threads=[],
+                    discussions=[dict(id="a", status="open", agent_created=True)])
+        budget = dict(files=6, threads={"a": 3})
+        checks = dict(total=1, verified=0, exhausted=["a"])
+        slots = [dict(role="threads1", complete=True, running=False, waived=False),
+                 dict(role="threads2", complete=False, running=True, waived=False)]
+        review = dict(state="running", roles=slots, thread_checks=checks)
+
+        def check(state, symbol, style):
+            checks["state"] = mr_status.thread_check_state(item, review, budget)
+            self.assertEqual(checks["state"], state)
+            mark = list(mr_table.role_marks(review))[-1]
+            self.assertEqual((mark.plain, mark.style), (symbol, style))
+
+        check("running", "↻", "running")
+        slots[1].update(running=False, interrupted=True)
+        check("pending", "·", "muted")
+        slots[1].update(waived=True)
+        check("partial", "!", "partial")
+        review.update(state="partial")
+        check("failed", "✗", "blocked")
+        checks.update(verified=1, exhausted=[])
+        check("complete", "✓", "ready")
+        review.update(current=False)
+        check(None, "—", "muted")
 
     def test_thread_summary_uses_one_mark_in_wide_and_compact_tables(self):
         row = dict(self.row(1, "partial"), created_at=None, author=dict(id=1, username="alice"))

@@ -462,7 +462,8 @@ class BrowserTest(unittest.TestCase):
         self.page.goto(URL + "#reviews")
         expect(self.find(".row .slots")).to_have_count(4)
         expect(self.find(".row .role.unassigned")).to_have_count(3)
-        expect(self.find(".row .roles")).to_contain_text("2/6")
+        expect(self.find("#columns .roles")).to_contain_text("Failed")
+        expect(self.find(".row .roles .warn")).to_have_text("2/6")
         expect(self.find(".row .role.complete")).to_have_count(1)
         expect(self.find(".row .role.running sup")).to_have_text("1")
         expect(self.find("#details")).to_contain_text("Code2")
@@ -487,6 +488,27 @@ class BrowserTest(unittest.TestCase):
         expect(self.find(".ticket .signals")).to_contain_text("Threads")
         expect(self.find(".ticket .signals")).not_to_contain_text("2/5")
         expect(self.find(".ticket .signals")).not_to_contain_text("Failed")
+
+    def test_review_queue_shows_one_thread_mark_and_keeps_replica_details(self):
+        review = self.reviews["projects"][0]["merge_requests"][0]["review"]
+        review.update(state="partial", file_interruptions=6, interruptions={"threads2": 3},
+                      roles=[dict(role="threads1", complete=True),
+                             dict(role="threads2", partial=True)],
+                      thread_checks=dict(state="failed", verified=1, total=2,
+                                         failures={"a": 3}, exhausted=["a"]))
+        self.page.goto(URL + "#reviews")
+        expect(self.find(".row .roles").locator("span.failed").first).to_have_text("6/6")
+        expect(self.find(".row .slots").last.locator(".role")).to_have_count(1)
+        expect(self.find(".row .role.failed")).to_have_attribute(
+            "aria-label", "Threads · Automatic retries exhausted")
+        expect(self.find(".row .roles")).not_to_contain_text("1/2")
+        expect(self.find("#details")).to_contain_text("Threads1")
+        expect(self.find("#details")).to_contain_text("Threads2")
+        expect(self.find("#details")).to_contain_text("1/2")
+        self.page.set_viewport_size(dict(width=375, height=740))
+        expect(self.find(".ticket .signals")).to_contain_text("Failed 6/6")
+        expect(self.find(".ticket .role.failed")).to_have_count(1)
+        expect(self.find(".ticket .signals")).not_to_contain_text("1/2")
 
     def test_reviews_show_shared_worker_capacity(self):
         self.reviews.update(last_round=dict(id=7, status="PASS", created=60),
