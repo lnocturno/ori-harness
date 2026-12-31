@@ -1658,6 +1658,55 @@ class PartialReview(unittest.TestCase):
         self.review.interrupt(1, self.token, self.files["threads"].stem)
         self.assertEqual(self.complete()["outcome"], "partial")
         self.assertFalse(self.review.start(1)["claimed"])
+        self.assertEqual(self.review.retry(1)["roles"], ["threads"])
+        self.start()
+        self.issue()
+        self.record_threads()
+        self.assertEqual(self.complete()["outcome"], "findings")
+
+    def test_disagreement_on_manual_retry_requires_a_fresh_verdict(self):
+        self.repeat(extras=["threads=other"])
+        self.record_files()
+        tid = self.item["discussions"][0]["id"]
+        for slot in ("threads", "threads2"):
+            self.save_thread(self.files[slot], tid, "unverified")
+            submit(self.review, 1, self.token, role=slot, agent=slot, ids=[])
+        self.assertEqual(self.complete()["outcome"], "partial")
+        self.review.retry(1)
+        self.start()
+        self.issue()
+        for slot, status in (("threads", "fixed"), ("threads2", "unchanged")):
+            verdict = self.save_thread(self.files[slot], tid, status)
+            submit(self.review, 1, self.token, role=slot, agent=slot, ids=[])
+        self.assertEqual(self.review.show(1, self.token)["recheck_threads"], [tid])
+        with self.assertRaisesRegex(ValueError, "recheck"):
+            self.complete()
+        self.review.update_thread(1, self.token, tid, seen_at=verdict["seen_at"], verdict=verdict)
+        self.assertEqual(self.complete()["outcome"], "findings")
+
+    def test_manual_retry_keeps_incremental_range_and_finished_roles(self):
+        self.repeat()
+        self.record("tests")
+        self.exhaust("code", "threads")
+        self.assertEqual(self.complete()["outcome"], "partial")
+        before = self.review.state.checkpoint(1)["passes"]
+        self.assertEqual(self.review.retry(1)["roles"], ["code", "threads"])
+        self.assertEqual(queue_view(self.review)["state"], "pending")
+        with self.assertRaisesRegex(ValueError, "pending"):
+            self.review.retry(1)
+        resumed = self.start()
+        self.assertEqual(resumed["previous_version"], version(20))
+        self.assertEqual(resumed["completed_roles"], ["tests"])
+        self.assertEqual(resumed["file_rounds"], 0)
+        passes = resumed["review_plan"]["passes"]
+        self.assertEqual(passes["thread_failures"], {})
+        self.assertEqual(passes["attempts"], before["attempts"])
+        self.assertEqual(set(self.issue()), {"code", "threads"})
+        self.record("code")
+        self.record_threads()
+        self.assertEqual(self.complete()["outcome"], "findings")
+        with self.assertRaisesRegex(ValueError, "partial"):
+            self.review.retry(1)
 
     def test_closed_thread_leaves_no_retry_and_a_new_one_has_three_attempts(self):
         self.repeat()

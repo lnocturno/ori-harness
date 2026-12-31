@@ -303,6 +303,46 @@ review_existing = false
         self.assertEqual(resumed["ready_roles"], ["tests"])
         self.assertNotEqual(resumed["token"], token)
 
+    def test_retry_queues_only_skipped_paths_for_the_current_revision(self):
+        repo = ("--repo", str(self.app.repo))
+        start = self.cli("start", "1", *repo)
+        args = ("--token", start["token"], *repo)
+        paths = [("a.c", "a.c"), ("b.c", "b.c")]
+        with patch("ori.mr.review.passes.changed_files", return_value=paths):
+            self.cli("plan-passes", "1", "standard", *args)
+        issued = self.issue("1", *args)
+
+        def record(slot, **coverage):
+            report = dict(ids=[], coverage=coverage)
+            with patch.object(sys, "stdin", io.StringIO(json.dumps(report))):
+                return self.cli("record-pass", "1", issued[slot], slot, *args)
+
+        record("code", reviewed=["a.c"], skipped={"b.c": "missing context"})
+        record("tests", reviewed=[])
+        self.cli("retry", "1", *repo, status="FAIL")
+        self.cli("complete", "1", "20", "--threads-at", start["threads_at"], *args)
+        revision = self.app.items[1]["version"]
+        revision["id"] = 21
+        self.cli("retry", "1", *repo, status="FAIL")
+        revision["id"] = 20
+        queued = self.cli("retry", "1", *repo)
+        self.assertTrue(queued["queued"])
+        self.assertNotIn("token", queued)
+        start = self.cli("start", "1", *repo)
+        args = ("--token", start["token"], *repo)
+        self.assertEqual(start["ready_roles"], ["code"])
+        self.assertEqual(start["review_plan"]["passes"]["assigned_paths"]["code"], ["b.c"])
+        issued = self.issue("1", *args)
+        for _ in range(2):
+            self.assertEqual(record("code", reviewed=["b.c"])["file_coverage"]["reviewed"], 2)
+        with state.reader("app") as db:
+            response, = db.execute(
+                "SELECT response FROM attempts WHERE id=?", (issued["code"],)
+            ).fetchone()
+        self.assertEqual(json.loads(response)["coverage"]["reviewed"], ["b.c"])
+        result = self.cli("complete", "1", "20", "--threads-at", start["threads_at"], *args)
+        self.assertEqual(result["outcome"], "clean")
+
     def test_retry_only_the_interrupted_production_reviewer(self):
         repo = ("--repo", str(self.app.repo))
         self.app.add(2)
