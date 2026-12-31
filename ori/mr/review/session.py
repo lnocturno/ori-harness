@@ -48,6 +48,7 @@ def repin(passes):
     """Retain coverage but issue fresh grants at the new physical commit."""
     for name in ("file_batch", "thread_batch", "triage_batch"):
         passes[name] = passes.get(name, 1) + 1
+    passes.get("thread_brief", {}).pop("intent", None)
     # Placement and publication approval belong to the old forge coordinates.
     passes.pop("ready", None)
 
@@ -219,13 +220,17 @@ class Review(Claims):
                 plan["reviewed_as"] = item["reviewed_as"]
             if "order" in item:
                 plan["order"] = item["order"]
+            if "brief" in last["passes"]:
+                plan["brief"] = last["passes"].pop("brief")
+                if last["version"] != item["version"]:
+                    plan["brief"].pop("intent", None)
             if same:
                 passes = mr_passes.with_closures(last["passes"], item)
                 self.check_scope(passes["scope"])
                 if last["version"] != item["version"]:
                     repin(passes)
                 mr_passes.retry_files(passes)
-                plan.update(brief=passes.pop("brief", {}), passes=passes)
+                plan["passes"] = passes
                 self.threads.refresh_assignments(item, plan, retry=True)
             step = mr_plan.next_step(plan)
             if same and not step["pending_roles"]:
@@ -366,8 +371,6 @@ class Review(Claims):
                 if saved["version"] != plan["version"]:
                     repin(plan["passes"])
                 self.threads.refresh_assignments(item, plan)
-                if status["reason"] == "unfinished" and "brief" in saved:
-                    plan["brief"] = saved["brief"]
                 history.sample(self, iid, plan)
             else:
                 plan.update(carry_review(self.db, saved, item["version"]))
@@ -688,7 +691,10 @@ class Review(Claims):
             if passes and not plan.get("finished"):
                 history.sample(self, iid, plan, complete=True)
             if plan["action"] == "follow_up":
-                passes = mr_passes.follow_up(self.state.checkpoint(iid)["passes"], passes)
+                previous = self.state.checkpoint(iid)["passes"]
+                if passes and passes.get("issued_at") and "brief" in plan:
+                    previous["thread_brief"] = plan["brief"]
+                passes = mr_passes.follow_up(previous, passes)
             elif "brief" in plan:
                 passes["brief"] = plan["brief"]
             passes = mr_passes.with_rechecks(passes, plan.get("rechecked", {}))

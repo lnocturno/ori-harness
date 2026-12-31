@@ -135,7 +135,8 @@ def coverage_summary(passes):
         require_inventory(passes)
     coverage = coverage_for(passes)
     skips = []
-    for slot, row in (passes or {}).get("results", {}).items():
+    reports = (passes.get("in_progress", {}) | passes["results"]) if passes else {}
+    for slot, row in reports.items():
         for path, reason in row.get("coverage", {}).get("skipped", {}).items():
             if path not in coverage["unreviewed"]:
                 skips.append(dict(role=slot, path=path, reason=reason))

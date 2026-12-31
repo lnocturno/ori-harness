@@ -10,6 +10,7 @@ from ori.agents.codex import threads
 from ori.investigation import journal as private
 from ori.mr.model import digest
 from ori.mr.review import evidence, history, journal, passes, plan, planner
+from ori.mr.review.revision import reviewed_as
 from ori.mr.state import mr_write
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -166,7 +167,7 @@ def pin_brief(active, options):
     context = active.setdefault("brief", {})
     inputs = {key: options[key] for key in ("intent", "instructions") if key in options}
     for key, value in inputs.items():
-        if ("assigned_paths" in active["passes"] or key in context) and value != context.get(key):
+        if key in context and value != context[key]:
             raise ValueError("cannot change issued assignments")
     context.update(inputs)
     context.setdefault("instructions", "")
@@ -195,6 +196,7 @@ def prepare(review, iid, token, project, options):
         if saved.get("assigned_paths", paths) != paths:
             raise ValueError("cannot change issued assignments")
     context = pin_brief(active, options)
+    context.setdefault("intent", "")
     if step["next_action"] == "wait":
         running = [task for role, task in active["issued"].items()
                    if role in step["pending_roles"] and role not in active.get("stopped", ())]
@@ -229,7 +231,8 @@ def prepare(review, iid, token, project, options):
             role = task["role"]
             target = folder / task["attempt"]
             assignment = private.grant_path(target, target.name)
-            text = brief(slot, item, active, context, assignment, previous)
+            instructions = planner.role_brief(active, role)
+            text = brief(slot, item, active, context | instructions, assignment, previous)
             path = execution.write_prompt(target, text)
             (target / "observations").mkdir(mode=0o700)
             visible = {
@@ -253,8 +256,9 @@ def prepare(review, iid, token, project, options):
                 )
             tasks.append(task)
         active.setdefault("issued", {}).update({task["slot"]: task for task in tasks})
-        if saved.get("partial"):
-            saved["note_due"] = True
+        if active["action"] != "follow_up" and review.findings.published_discussions(
+                iid, reviewed_as(active)):
+            saved.update(partial=True, note_due=True)
         active["coordinator"] = threads.current_thread()
         review.state.save_plan(iid, token, active)
     return dict(next_action="dispatch", tasks=tasks, assigned_paths=paths,

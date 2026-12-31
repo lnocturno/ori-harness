@@ -1863,6 +1863,8 @@ class InventoryTest(unittest.TestCase):
         self.assertIn("| Файлы | ✅ Code · ✅ Tests · ⚠️ Kernel "
                       "(пропущены файлы) |", body)
         self.assertEqual(mr_passes.completeness(passes), "partial")
+        mr_passes.retry_files(passes)
+        self.assertEqual(mr_passes.coverage_summary(passes)["covered_skips"], expected)
 
     def test_incomplete_assignments_cannot_supply_or_reuse_review_evidence(self):
         passes = dict(required=["code"], results={})

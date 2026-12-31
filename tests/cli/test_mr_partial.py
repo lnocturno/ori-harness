@@ -2274,6 +2274,91 @@ class PartialReview(unittest.TestCase):
             JOIN runs r ON r.id=a.run WHERE a.slot='code2'
         """).fetchone(), (inputs["instructions"], "other", "review", second["attempt"]))
 
+    def instructed_review(self):
+        self.review.release(1, self.token)
+        self.token = self.review.start(1, again=True)["token"]
+        self.review.review_passes(1, self.token, scope="standard")
+        inputs = dict(instructions="Verify ordering.", intent="Original goal.")
+        batch = tasks.prepare(self.review, 1, self.token, fixture("app"), inputs)
+        return Path(batch["tasks"][0]["assignment"])
+
+    def skip_code(self, *ids):
+        submit(self.review, 1, self.token, role="code", agent="worker", ids=list(ids),
+               coverage=dict(reviewed=[], skipped={"a.c": "No build tree"}))
+        self.record("tests")
+
+    def check_refreshed_brief(self):
+        project = fixture("app")
+        batch = tasks.prepare(self.review, 1, self.token, project, dict(intent="Revised goal."))
+        prompt = Path(batch["tasks"][0]["prompt"]).read_text()
+        self.assertIn("Verify ordering.", prompt)
+        self.assertIn("Revised goal.", prompt)
+        self.assertNotIn("Original goal.", prompt)
+        with self.assertRaisesRegex(ValueError, "cannot change"):
+            tasks.prepare(self.review, 1, self.token, project, dict(intent="Another goal."))
+
+    def test_amended_resume_accepts_new_intent_once(self):
+        self.instructed_review()
+        self.record("tests")
+        self.amend(21, head="amended")
+        self.check_refreshed_brief()
+
+    def test_retry_after_amend_pins_the_new_intent(self):
+        self.instructed_review()
+        self.skip_code()
+        self.complete()
+        self.item["version"] = version(21, head="amended")
+        with patch("ori.mr.review.revision.equivalent", return_value=True):
+            self.assertEqual(self.review.retry(1)["roles"], ["code"])
+        self.start()
+        self.check_refreshed_brief()
+
+    def test_retry_after_patch_change_preserves_instructions(self):
+        self.instructed_review()
+        self.skip_code()
+        self.complete()
+        self.item["version"] = version(21, head="changed")
+        self.assertTrue(self.review.retry(1)["queued"])
+        self.start()
+        self.review.review_passes(1, self.token, scope="standard")
+        self.check_refreshed_brief()
+
+    def test_retry_preserves_distinct_file_and_follow_up_instructions(self):
+        self.instructed_review()
+        self.skip_code()
+        self.complete()
+        self.item["discussions"].append(dict(id="a", status="open", notes=[note(600, 1)]))
+        register_thread(self.review, 1, "a", 600)
+        self.start()
+        project = fixture("app")
+        batch = tasks.prepare(self.review, 1, self.token, project,
+                              dict(instructions="Check the new trace."))
+        self.save_thread(Path(batch["tasks"][0]["assignment"]), "a", "unverified")
+        submit(self.review, 1, self.token, role="threads", agent="t", ids=[])
+        self.complete()
+        self.assertEqual(self.review.retry(1)["roles"], ["code", "threads"])
+        self.start()
+        batch = tasks.prepare(self.review, 1, self.token, project, {})
+        prompts = {task["role"]: Path(task["prompt"]).read_text() for task in batch["tasks"]}
+        self.assertIn("Verify ordering.", prompts["code"])
+        self.assertIn("Check the new trace.", prompts["threads"])
+        self.assertNotIn("Check the new trace.", prompts["code"])
+
+    def test_dispatch_refreshes_the_partial_report_after_late_publication(self):
+        key = self.request(self.access["code"], "add", finding=OBSERVATION)["id"]
+        self.skip_code(key)
+        self.confirm()
+        self.assertFalse(publication.publish_ready(self.review, 1, self.token)["note_due"])
+        self.assertEqual(self.complete()["outcome"], "partial")
+        before = json.dumps(self.item["discussions"])
+        self.review.retry(1)
+        self.assertEqual(json.dumps(self.item["discussions"]), before)
+        self.start()
+        batch = tasks.prepare(self.review, 1, self.token, fixture("app"), {})
+        self.assertTrue(batch["note_due"])
+        self.assertIn("status_note", publication.publish_ready(self.review, 1, self.token))
+        self.assertNotEqual(json.dumps(self.item["discussions"]), before)
+
     def test_push_carries_unreported_observation_and_original_instructions(self):
         self.review.release(1, self.token)
         self.token = self.review.start(1, 20, again=True)["token"]
