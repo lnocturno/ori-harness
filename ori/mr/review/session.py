@@ -375,7 +375,7 @@ class Review(Claims):
             else:
                 plan.update(carry_review(self.db, saved, item["version"]))
             if action == "follow_up" and "passes" not in plan:
-                if checks := self.threads.follow_up(item, plan["budget"]):
+                if checks := self.threads.follow_up(item, plan["budget"], last["passes"]):
                     plan["passes"] = dict(checks, planned_at=now)
                     self.threads.pin_assignments(item, plan["passes"])
                     history.sample(self, iid, plan)
@@ -611,9 +611,10 @@ class Review(Claims):
             if passes := item["review_plan"].get("passes"):
                 item["pending_candidates"] = mr_candidates.pending(passes)
                 # A stopped batch may already have decisions that can be acted on.
-                current = mr_passes.thread_verdicts(passes) | item["review_plan"].get(
-                    "rechecked", {}
-                )
+                current = mr_passes.thread_verdicts(passes)
+                for tid in passes.get("rechecked", {}):
+                    current[tid] = dict(seen_at=passes["thread_seen"][tid])
+                current.update(item["review_plan"].get("rechecked", {}))
                 item["reviewed_threads"] = {
                     d["id"]: d["verdict"]["status"] for d in item["discussions"]
                     if d["agent_created"] and d["status"] == "open" and d.get("verdict")

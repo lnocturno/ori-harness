@@ -689,20 +689,25 @@ class InventoryTest(unittest.TestCase):
             status="unverified", evidence="Missing trace", remaining="Need a trace"))
         return snap
 
-    def test_coordinator_recheck_counts_after_retrying_only_the_original_thread(self):
+    def test_unverified_coordinator_recheck_joins_the_original_thread_retry(self):
         item, delayed = self.delayed_publication()
         token, active, attempt = self.finish_files_with_threads_pending(item)
         self.monitor.interrupt(1, token, attempt)
         self.recheck_delayed_publication(item, delayed, token)
         self.monitor.release(1, token)
         resumed = self.monitor.start(1)
-        self.assertEqual(resumed["review_plan"]["passes"]["thread_ids"], [active["id"]])
+        passes = resumed["review_plan"]["passes"]
+        self.assertEqual(passes["thread_ids"], [active["id"], delayed["id"]])
+        self.assertEqual(passes["passive_threads"], [delayed["id"]])
         token = resumed["token"]
-        review_thread(self.monitor, token, "active", "trace at latest", "original trigger")
+        reports = {d["id"]: dict(status="unchanged", seen_at=d["seen_at"],
+                                 remaining="original trigger", evidence="trace at latest")
+                   for d in resumed["discussions"] if d["id"] in passes["thread_ids"]}
+        submit(self.monitor, 1, token, role="threads", agent="worker", findings=[],
+               thread_verdicts=reports)
         done = self.monitor.complete(1, 22, token, self.monitor.show(1, token)["threads_at"])
-        self.assertEqual(done["outcome"], "partial")
-        self.assertEqual(queue_view(self.monitor)["state"], "partial")
-        self.assertIn("Проверено 1 · Не проверено 1", item["discussions"][-1]["notes"][0]["body"])
+        self.assertEqual(done["completeness"], "complete")
+        self.assertEqual(queue_view(self.monitor)["thread_checks"]["verified"], 2)
 
     def check_delayed_publication(self, *, waive_threads):
         item, delayed = self.delayed_publication()

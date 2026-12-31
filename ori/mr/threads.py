@@ -252,7 +252,7 @@ class ThreadJournal:
         return {d["id"]: d for d in item["discussions"]
                 if d["agent_created"] and d["status"] == "open" and d["id"] not in fresh}
 
-    def follow_up(self, item, budget):
+    def follow_up(self, item, budget, previous):
         """A real reply starts a new round only if a changed thread has credit."""
         eligible = self.candidates(item)
         changed = {tid for tid in item["changed_agent_threads"]
@@ -261,9 +261,22 @@ class ThreadJournal:
             return None
         triggers = changed - mr_plan.exhausted_threads(budget)
         extra = eligible.keys() - changed if triggers else set()
-        return dict(scope="threads", required=["threads"], paths=[], results={},
-                    thread_ids=sorted(triggers) + sorted(changed - triggers | extra),
-                    passive_threads=sorted(extra))
+        slots = [s for s in previous["required"] if mr_plan.role_of(s) == "threads"]
+        assignments = previous.get("assignments", {})
+        checks = dict(scope="threads", required=slots or ["threads"], paths=[], results={},
+                      assignments={s: assignments[s] for s in slots},
+                      thread_ids=sorted(triggers) + sorted(changed - triggers | extra),
+                      passive_threads=sorted(extra))
+        # A reply on a peer cannot turn a missing independent vote into consensus.
+        partial = extra - mr_passes.thread_verdicts(previous).keys() - previous.get("rechecked", {}).keys()
+        for slot, votes in mr_plan.thread_reports(previous).items():
+            saved = {tid: row for tid, row in votes.items()
+                     if tid in partial and row.get("seen_at") == eligible[tid]["seen_at"]}
+            if saved:
+                checks.setdefault("in_progress", {})[slot] = dict(
+                    slot=slot, role="threads", agent=None, ids=[], findings=[], thread_verdicts=saved,
+                )
+        return checks
 
     @staticmethod
     def pin_assignments(item, passes):
@@ -275,6 +288,7 @@ class ThreadJournal:
     def refresh_assignments(self, item, plan, *, retry=False):
         """Distinguish a new round from recovery of a partially saved batch."""
         passes = plan["passes"]
+        passes.update(mr_passes.with_closures(passes, item))
         eligible = self.candidates(item)
         if not eligible and "thread_ids" not in passes:
             return
@@ -290,8 +304,10 @@ class ThreadJournal:
         settled = {tid: row["status"] for tid, row in reports.items()}
         settled.update(passes.get("rechecked", {}))
         settled.update({tid: row["status"] for tid, row in plan.get("rechecked", {}).items()})
-        conflicts = {tid for tid, row in reports.items() if "seen_at" not in row}
-        gaps = {tid for tid in (mr_passes.assigned_threads(passes) & eligible.keys()) - conflicts
+        reconciled = passes.get("rechecked", {}).keys() | plan.get("rechecked", {}).keys()
+        conflicts = {tid for tid, row in reports.items() if "seen_at" not in row} - reconciled - changed
+        assigned = mr_passes.assigned_threads(passes) | reconciled
+        gaps = {tid for tid in (assigned & eligible.keys()) - conflicts
                 if settled.get(tid, "unverified") == "unverified"}
         extra = set(passes.get("passive_threads", ())) | (gaps & settled.keys())
         passes["passive_threads"] = sorted((extra & gaps) - changed) if not retry else []
@@ -308,14 +324,16 @@ class ThreadJournal:
         elif not triggers and not files:
             targets = changed
         ids = sorted(triggers) + sorted(targets - triggers)
-        if not changed and not fresh:
-            if not targets:
-                if "thread_ids" in passes:
-                    passes["thread_ids"] = []
-                return
-            if ids == passes.get("thread_ids") and not targets.intersection(settled):
-                return
-        if not ids and not changed:
+        if not targets and not changed:
+            if "thread_ids" in passes:
+                passes["thread_ids"] = []
+            if plan["action"] == "follow_up" and not passes.get("issued_at"):
+                # The trigger closed before dispatch. Peers still have their prior receipts.
+                for tid in extra:
+                    seen.pop(tid, None)
+            return
+        if (not changed and not fresh and ids == passes.get("thread_ids")
+                and not targets.intersection(settled)):
             return
         self.assign_round(item, plan, ids, changed, settled)
 
@@ -361,6 +379,7 @@ class ThreadJournal:
         receipt = passes and mr_passes.thread_verdicts(passes)
         if plan["action"] == "follow_up":
             assigned = set(item["changed_agent_threads"])
+            assigned.update(tid for tid, row in receipt.items() if "seen_at" not in row)
         elif passes:
             # A lost publication response can leave an older root unregistered
             # until the final read, even when Threads ran out of retries.
