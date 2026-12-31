@@ -51,6 +51,17 @@ def file_limit_reached(budget):
     return budget.get("files", 0) >= FILE_INTERRUPTION_LIMIT
 
 
+def notice_targets(item, budget, unverified):
+    """Any open reviewer discussion with credit can bring the others into a later round."""
+    if not unverified or item["missing_agent_threads"] or not file_limit_reached(budget):
+        return set()
+    opened = {d["id"] for d in item["discussions"]
+              if d["agent_created"] and d["status"] == "open"}
+    if opened - exhausted_threads(budget):
+        return set()
+    return opened & unverified
+
+
 def outcome(*, partial, opened):
     """Classify a finished review separately from its coverage."""
     if partial:
