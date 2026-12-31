@@ -167,8 +167,20 @@ def measured_model(usage):
     return models[0] if len(models) == 1 else "unknown"
 
 
+def review_origins(db, observations):
+    """One review sample can span several equivalent physical revisions."""
+    rows = db.execute("""
+        SELECT o.id, json_extract(o.provenance, '$.sample'), json_extract(a.context, '$.version')
+        FROM observations o JOIN assignments a ON a.id=o.assignment
+        WHERE o.id IN (SELECT value FROM json_each(?)) AND o.source='review'
+    """, (json.dumps(list(observations)),))
+    return {number: (sample, json.loads(version)) for number, sample, version in rows}
+
+
 def reviews(db, observations):
     """Project the same revision and receipt history for a reviewer and a journal reader."""
+    observations = list(observations)
+    origins = review_origins(db, observations)
     rows = db.execute("""
         SELECT h.observation,h.scope,h.iid,h.sample,h.version,h.base,h.head,h.decision,
                h.discussion,h.root_note,h.verdict,a.id,a.verdict,a.reason,a.attribution,
@@ -179,6 +191,9 @@ def reviews(db, observations):
     """, (json.dumps(list(observations)),))
     for row in rows:
         number, scope, iid, sample, version, base, head = row[:7]
+        if number in origins and origins[number][0] == sample:
+            pin = origins[number][1]
+            version, base, head = str(pin["id"]), pin["base"], pin["head"]
         choice, discussion, root, verdict = row[7:11]
         decision = json.loads(choice) if choice else dict(status="pending")
         if root is not None:

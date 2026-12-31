@@ -47,7 +47,7 @@ def publish_status(review, reviewed, token, passes, since, *, pending=None, auto
     version = reviewed["version"]
     text = review.messages.review_note(
         version, since, passes=passes, pending=pending, automatic=automatic,
-        published=review.findings.published_discussions(iid, version),
+        published=review.findings.published_discussions(iid, reviewed_as(reviewed)),
         threads=thread_links(reviewed, review.api.user_id),
     )
     note_id = notes.reconcile(review, reviewed, token, text)
@@ -86,7 +86,7 @@ def confirm(review, iid, token, inspected, candidate, reason, payload):
     models = evidence.finding_models(passes, candidate)
     pinned = render_thread(review.api, review.messages, iid, refs["id"], payload, expected=refs,
                            models=models)
-    if review.findings.already_published(iid, item["version"], pinned):
+    if review.findings.already_published(iid, reviewed_as(item), pinned):
         raise ValueError("finding already published, link the existing discussion")
     passes["ready"] = dict(candidate=candidate, assessment=assessment["id"],
                            reason=reason, inspected=inspected, models=models,
@@ -105,7 +105,7 @@ def record_receipt(review, item, plan, receipt):
     key = ready["candidate"]
     passes.setdefault("verifications", {})[key] = ready["reason"]
     decision = dict(status="published", discussion=receipt["discussion"])
-    published = review.findings.published_discussions(item["iid"], plan["version"])
+    published = review.findings.published_discussions(item["iid"], reviewed_as(plan))
     if receipt["discussion"] not in published:
         raise ValueError("missing publication receipt for this revision")
     passes.setdefault("decisions", {})[key] = decision
@@ -225,7 +225,7 @@ def _deliver(review, iid, token, inspected, payload):
         if diff_identity(item["diff"]) != diff_identity(refs):
             raise ValueError("diff changed during placement, refresh the request")
         if not retry:
-            marker = review.findings.prepare(iid, version, pinned)
+            marker = review.findings.prepare(iid, reviewed_as(plan), version, pinned)
             history.labels(review.db, plan["passes"]["sample"], marker, payload["finding"])
         authorize(review, iid, token, plan, refs, pinned, marker, inspected)
         receipt = review.findings.receipt(iid, marker)

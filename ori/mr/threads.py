@@ -193,8 +193,6 @@ class ThreadJournal:
         self.findings = findings
 
     def observe_thread(self, item, tid, status, notes, *, outdated=None):
-        version = item["version"]
-
         messages = substantive(notes)
         current = fingerprint(item, status, messages, outdated)
         key = (self.scope, item["iid"], tid)
@@ -212,7 +210,7 @@ class ThreadJournal:
                 last = messages[-1]
                 body, sep, marker = last["body"].rpartition("\n\n")
                 if (sep and last["author"]["id"] == self.api.user_id
-                        and marker == reply_marker(version, tid, body, row[1])):
+                        and marker == reply_marker(reviewed_as(item), tid, body, row[1])):
                     verdict = json.loads(row[2])
                     if "seen_at" in verdict:
                         verdict["seen_at"] = seen_at
@@ -249,9 +247,7 @@ class ThreadJournal:
 
     def candidates(self, item):
         """Own open roots except unchanged findings just published on this revision."""
-        published = self.findings.published_discussions(item["iid"], item["version"])
-        if "reviewed_as" in item:
-            published |= self.findings.published_discussions(item["iid"], reviewed_as(item))
+        published = self.findings.published_discussions(item["iid"], reviewed_as(item))
         fresh = published & self.initial_roots(item["iid"])
         return {d["id"]: d for d in item["discussions"]
                 if d["agent_created"] and d["status"] == "open" and d["id"] not in fresh}
@@ -370,7 +366,7 @@ class ThreadJournal:
             # until the final read, even when Threads ran out of retries.
             assigned = set(self.candidates(item))
         else:
-            published = self.findings.published_discussions(item["iid"], item["version"])
+            published = self.findings.published_discussions(item["iid"], reviewed_as(item))
             assigned = published - self.initial_roots(item["iid"])
         # Missing votes belong to the reviewers. Disagreement and late replies need
         # independent reconciliation even if an earlier snapshot ran out of retries.
@@ -390,7 +386,7 @@ class ThreadJournal:
         if not thread or not thread["agent_created"]:
             raise ValueError("expected a registered agent thread")
         if isinstance(body, str) and body.strip() and seen_at:
-            marker = reply_marker(item["version"], discussion_id, body, seen_at)
+            marker = reply_marker(reviewed_as(item), discussion_id, body, seen_at)
             for note in thread["notes"][1:]:
                 if (not note.get("system") and note["author"]["id"] == self.api.user_id
                         and note["body"] == body + "\n\n" + marker):

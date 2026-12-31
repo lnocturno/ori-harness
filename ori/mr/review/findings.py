@@ -67,26 +67,28 @@ class FindingJournal:
             self.key(iid, version, payload),
         ).fetchone() is not None
 
-    def prepare(self, iid, version, payload):
-        key = self.key(iid, version, payload)
+    def prepare(self, iid, patch, version, payload):
+        """Deduplicate on the logical patch, but retry only the exact pinned write."""
+        key = self.key(iid, patch, payload)
+        delivery = dict(version=version, payload=payload)
         marker = f"<!-- ori-mr-finding:{uuid.uuid4().hex} -->"
         return self.db.execute(
             """INSERT INTO finding_publications(scope, iid, revision, identity, payload, marker)
                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(scope, iid, revision, identity)
                DO UPDATE SET discarded=0, payload=CASE WHEN discarded THEN excluded.payload
                                                        ELSE payload END RETURNING marker""",
-            (*key, json.dumps(payload, sort_keys=True), marker),
+            (*key, json.dumps(delivery, sort_keys=True), marker),
         ).fetchone()[0]
 
     def retry(self, iid, version, marker):
         row = self.db.execute(
             """SELECT payload FROM finding_publications
-               WHERE scope=? AND iid=? AND revision=? AND marker=? AND discarded=0""",
-            (self.scope, iid, json.dumps(version, sort_keys=True), marker),
+               WHERE scope=? AND iid=? AND marker=? AND discarded=0""",
+            (self.scope, iid, marker),
         ).fetchone()
-        if not row:
+        if not row or (delivery := json.loads(row[0]))["version"] != version:
             raise ValueError("unknown finding marker for this revision")
-        return json.loads(row[0])
+        return delivery["payload"]
 
     def confirm(self, iid, marker, discussion, *, sent=None):
         root = next(iter(discussion["notes"]), None)
@@ -124,7 +126,7 @@ class FindingJournal:
         ).fetchone()
         if not row:
             return False
-        expected = json.loads(row[0])
+        expected = json.loads(row[0])["payload"]
         expected["body"] += "\n\n" + row[1]
         return matches(note, expected)
 
@@ -137,7 +139,7 @@ class FindingJournal:
 
     def reconcile(self, iid, discussions):
         rows = self.db.execute(
-            """SELECT marker, revision, payload, discarded FROM finding_publications
+            """SELECT marker, payload, discarded FROM finding_publications
                WHERE scope=? AND iid=? AND discussion IS NULL""",
             (self.scope, iid),
         ).fetchall()
@@ -154,18 +156,17 @@ class FindingJournal:
                             raise ValueError("ambiguous finding marker, inspect discussions")
                         by_marker[line] = discussion
         pending = []
-        for marker, revision, payload, discarded in rows:
+        for marker, raw, discarded in rows:
+            delivery = json.loads(raw)
             if marker in by_marker:
                 discussion = by_marker[marker]
-                if discussion["notes"][0].get("position") != json.loads(payload).get("position"):
+                if discussion["notes"][0].get("position") != delivery["payload"].get("position"):
                     raise ValueError("marked finding is at a different position")
                 # A root edited after publication still belongs to the agent.
                 # Only the original text can pass without a fresh verdict.
                 self.confirm(iid, marker, discussion)
             elif not discarded:
-                pending.append(
-                    dict(marker=marker, version=json.loads(revision), payload=json.loads(payload))
-                )
+                pending.append(dict(marker=marker, **delivery))
         return pending
 
     def discard(self, iid, marker):

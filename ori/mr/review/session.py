@@ -30,7 +30,7 @@ class StaleReview(ValueError):
     """The requested revision is no longer reviewable."""
 
 
-def carry_review(previous, version):
+def carry_review(db, previous, version):
     """Replace coverage while keeping evidence and this revision's public status."""
     saved = {}
     if previous.get("version") == version and not previous.get("finished"):
@@ -39,7 +39,7 @@ def carry_review(previous, version):
             raise ValueError("reconcile the attempted publication before replacing the review")
         if passes.get("partial") or previous.get("partial"):
             saved["partial"] = True
-    if carried := mr_candidates.carry(previous):
+    if carried := mr_candidates.carry(db, previous):
         saved["carried_candidates"] = carried
     return saved
 
@@ -344,6 +344,9 @@ class Review(Claims):
                 if warnings:
                     plan["recovery_warnings"] = warnings
             mr_candidates.refresh_duplicates(saved.get("passes"), discussion_evidence(item))
+            marker = saved.get("passes", {}).get("ready", {}).get("marker")
+            if marker and (receipt := self.findings.receipt(iid, marker)):
+                publication.record_receipt(self, item, saved, receipt)
             resume = not again and (status["reason"] == "unfinished" or token)
             if not again and saved and not saved.get("finished"):
                 if "brief" in saved:
@@ -367,10 +370,7 @@ class Review(Claims):
                     plan["brief"] = saved["brief"]
                 history.sample(self, iid, plan)
             else:
-                marker = saved.get("passes", {}).get("ready", {}).get("marker")
-                if marker and (receipt := self.findings.receipt(iid, marker)):
-                    publication.record_receipt(self, item, saved, receipt)
-                plan.update(carry_review(saved, item["version"]))
+                plan.update(carry_review(self.db, saved, item["version"]))
             if action == "follow_up" and "passes" not in plan:
                 if checks := self.threads.follow_up(item, plan["budget"]):
                     plan["passes"] = dict(checks, planned_at=now)
@@ -441,7 +441,7 @@ class Review(Claims):
                 mr_candidates.refresh_duplicates(plan.get("passes"), discussion_evidence(item))
                 self.collect(iid, plan, stop=plan.get("issued", ()))
                 tasks.retain_errors(self, iid, token, plan)
-                plan.update(carry_review(plan, item["version"]))
+                plan.update(carry_review(self.db, plan, item["version"]))
                 plan.pop("passes", None)
                 plan.pop("issued", None)
                 plan.pop("receipts", None)
