@@ -883,6 +883,7 @@ class PartialReview(unittest.TestCase):
 
     def test_reply_receipt_survives_an_amend_before_readback(self):
         self.repeat()
+        self.record_files()
         self.record_threads()
         thread = self.item["discussions"][0]
         tid = thread["id"]
@@ -895,7 +896,9 @@ class PartialReview(unittest.TestCase):
         sent = reply()
         resumed = self.amend(22, head="amended")
         self.assertEqual(resumed["discussions"][0]["verdict"]["status"], "unchanged")
-        self.assertEqual(queue_view(self.review)["thread_checks"]["verified"], 1)
+        # Inventory needs the same journal to identify the equivalent patch.
+        with patch.object(database, "connect", return_value=self.db):
+            self.assertEqual(queue_view(self.review)["thread_checks"]["verified"], 1)
         self.assertEqual(reply(), sent)
         self.assertEqual(len(thread["notes"]), 2)
 
