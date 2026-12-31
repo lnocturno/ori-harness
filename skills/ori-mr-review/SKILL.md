@@ -176,6 +176,9 @@ Refresh the claimed inventory. Handle `recheck_threads` and `pending_resolutions
 For fixed or withdrawn findings with unanswered questions, explain them in
 chat and pass `--keep-open THREAD`. Refresh after writes, then run
 `ori mr review complete IID VERSION_ID --token TOKEN --threads-at THREADS_AT`.
+When authorized to reply, append `--notify-unverified` to completion for
+the CLI to post one terminal notice per open verification gap. Without
+reply permission, report those gaps in chat. Never close an unverified thread.
 On a recheck request update the listed verdicts and retry with fresh evidence.
 Completion records the outcome and removes the report for full reviews
 with open agent findings. Leave all report changes to the CLI.

@@ -62,6 +62,20 @@ class Messages:
         validate_body(body, "reply")
         return body.rstrip() + "\n\n" + signature([] if model is None else [model])
 
+    def verification_notice(self, exhausted):
+        reason = self.phrase(
+            "Не удалось завершить автоматическую проверку этого замечания. "
+            "Лимит прерываний исчерпан.",
+            "Automatic verification of this finding stopped at the interruption limit.",
+        ) if exhausted else self.phrase(
+            "Недостаточно данных, чтобы подтвердить исправление.",
+            "There is insufficient evidence to verify this fix.",
+        )
+        return self.format_reply(reason + " " + self.phrase(
+            "Оставляю обсуждение открытым. Проверку можно повторить вручную.",
+            "I’m leaving this discussion open. You can retry verification manually.",
+        ))
+
     def format_finding(self, finding, *, location=None):
         fields = {"priority", "attribution", "test", "blocker", "likelihood", "body", "models"}
         if not isinstance(finding, dict) or set(finding) - fields:

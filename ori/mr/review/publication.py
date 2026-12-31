@@ -7,7 +7,7 @@ from ori.mr.review import candidates, evidence, history, journal, notes
 from ori.mr.review.findings import render_thread
 from ori.mr.review.revision import reviewed_as
 from ori.mr.state import digest, mr_write
-from ori.mr.threads import agent_finding
+from ori.mr.threads import agent_finding, is_notice, notice_body
 
 
 def thread_links(item, user_id):
@@ -20,6 +20,29 @@ def thread_links(item, user_id):
         url = root.get("url") or f"{item['web_url']}#note_{root['id']}"
         links[thread["id"]] = url if thread["status"] == "open" else None
     return links
+
+
+def notify_unverified(review, reviewed, token, passes, budget):
+    """Only after completion. Re-read each discussion before an authorized reply."""
+    gaps = mr_passes.unverified_threads(passes)
+    exhausted = mr_plan.exhausted_threads(budget)
+    sent = {}
+    for tid in sorted(gaps):
+        item = notes.refresh(review, reviewed, token)
+        thread = next((d for d in item["discussions"] if d["id"] == tid), None)
+        if not thread or not thread["agent_created"] or thread["status"] != "open":
+            continue
+        messages = [n for n in thread["notes"] if not n.get("system")]
+        if is_notice(messages[0], messages[-1]):
+            continue
+        text = review.messages.verification_notice(tid in exhausted)
+        body = notice_body(messages[0], text)
+        reply = review.api.reply(item["iid"], tid, body)
+        if (not reply.get("id") or reply.get("system") or reply["body"] != body
+                or reply["author"]["id"] != review.api.user_id):
+            raise ValueError("could not confirm the verification notice, refresh the discussion")
+        sent[tid] = reply["id"]
+    return sent
 
 
 def publish_status(review, reviewed, token, passes, since, *, pending=None, automatic=False):

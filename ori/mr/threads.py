@@ -34,16 +34,34 @@ def agent_finding(thread, user_id):
     return thread["signed"] if "signed" in thread else signed_finding(root["body"])
 
 
+def notice_body(root, text):
+    stamp = digest([root["id"], root["author"]["id"], text])
+    return f"{text}\n\n<!-- ori-mr-unverified:{stamp} -->"
+
+
+def is_notice(root, note):
+    body = note.get("body") or ""
+    text, _, marker = body.rpartition("\n\n")
+    return (marker.startswith("<!-- ori-mr-unverified:") and note["id"] != root["id"]
+            and note["author"]["id"] == root["author"]["id"]
+            and body == notice_body(root, text))
+
+
+def substantive(notes):
+    """Keep terminal notices out of review evidence and author feedback."""
+    return [n for n in notes if not n.get("system") and not is_notice(notes[0], n)]
+
+
 def conversation(notes):
     """Match author feedback across pushes that move anchors or mark lines outdated."""
-    return digest([(n["id"], n["author"]["id"], n["body"]) for n in notes if not n.get("system")])
+    return digest([(n["id"], n["author"]["id"], n["body"]) for n in substantive(notes)])
 
 
 def discussion_evidence(item):
     snapshots = {}
     for thread in item["discussions"]:
-        messages = [(n["id"], n["author"]["id"], n["body"]) for n in thread["notes"]
-                    if not n.get("system") and n.get("body", "").strip()]
+        messages = [(n["id"], n["author"]["id"], n["body"])
+                    for n in substantive(thread["notes"]) if n.get("body", "").strip()]
         if messages:
             state = (thread["status"], thread.get("outdated"))
             snapshots[thread["id"]] = digest((state, messages))
@@ -177,7 +195,7 @@ class ThreadJournal:
     def observe_thread(self, item, tid, status, notes, *, outdated=None):
         version = item["version"]
 
-        messages = [note for note in notes if not note.get("system")]
+        messages = substantive(notes)
         current = fingerprint(item, status, messages, outdated)
         key = (self.scope, item["iid"], tid)
         row = self.db.execute(
