@@ -287,9 +287,9 @@ function reviewDetails(row, data) {
     ${pair("Reviewed revisions", row.rounds)}
     ${rounds ? pair("File interruptions", rounds) : ""}
     ${verified ? pair("Threads verified", verified) : ""}
-    ${verified ? Object.entries(r.thread_checks.failures).map(([id, count]) =>
+    ${Object.entries(r.thread_checks?.failures ?? {}).map(([id, count]) =>
       pair(esc(id), esc(count) + " interruptions" +
-        (r.thread_checks.exhausted.includes(id) ? " · no standalone retry" : ""))).join("") : ""}
+        (r.thread_checks.exhausted.includes(id) ? " · no standalone retry" : ""))).join("")}
     ${r.last_error ? pair("Last interruption", `<span class="warn">${label(r.last_error)}</span>`) : ""}
     ${r.error_detail ? `<p>${esc(r.error_detail)}</p>` : ""}
     ${roles.map(name => {

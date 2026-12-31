@@ -570,25 +570,27 @@ def details(out, result):
                 if review["started_at"]:
                     out.print(text(f"Started  {timestamp(review['started_at'])} · "
                                    f"{age(review['started_at'], now)}"))
-                if review["roles"]:
-                    reconciling = review["waiting_for"] == "dispatcher"
-                    if reconciling:
-                        out.print(text("Retry counts await dispatcher reconciliation", "muted"))
-                    elif (rounds := file_interruptions(review)).plain != "—":
-                        out.print(text("File interruptions  "), rounds, sep="")
-                    checks = review.get("thread_checks")
-                    if checks and checks["total"]:
+                reconciling = review["waiting_for"] == "dispatcher"
+                if reconciling:
+                    out.print(text("Retry counts await dispatcher reconciliation", "muted"))
+                elif (rounds := file_interruptions(review)).plain != "—":
+                    out.print(text("File interruptions  "), rounds, sep="")
+                if checks := review.get("thread_checks"):
+                    if checks["total"]:
                         out.print(text(f"Threads verified  {checks['verified']}/{checks['total']}"))
-                        for tid, count in sorted(checks["failures"].items()):
-                            suffix = " · no standalone retry" if tid in checks["exhausted"] else ""
-                            out.print(text(f"  {tid} · interruptions {count}{suffix}"))
+                    for tid, count in sorted(checks["failures"].items()):
+                        suffix = " · no standalone retry" if tid in checks["exhausted"] else ""
+                        out.print(text(f"  {tid} · interruptions {count}{suffix}"))
+                if review["roles"]:
                     roles = []
                     for r in review["roles"]:
                         issued, done = r["issued_at"], r["recorded_at"]
-                        state = "Done" if r["complete"] else ("Issued" if issued else "Pending")
+                        state = "Issued" if issued else "Pending"
                         duration = age(issued, done or now) if done or not r["complete"] else "—"
                         if r.get("partial"):
                             state = text("Partial", "partial")
+                        elif r["complete"]:
+                            state = "Done"
                         elif r["running"]:
                             state = text("Running", "running")
                         elif r["waived"]:

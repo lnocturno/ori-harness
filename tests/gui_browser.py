@@ -489,6 +489,16 @@ class BrowserTest(unittest.TestCase):
         expect(self.find(".ticket .signals")).not_to_contain_text("2/5")
         expect(self.find(".ticket .signals")).not_to_contain_text("Failed")
 
+    def test_review_details_show_failures_before_planning_a_new_revision(self):
+        review = self.reviews["projects"][0]["merge_requests"][0]["review"]
+        review.update(roles=[], file_interruptions=6,
+                      thread_checks=dict(state=None, verified=0, total=0,
+                                         failures={"a": 3}, exhausted=[]))
+        self.page.goto(URL + "#reviews")
+        expect(self.find("#details")).to_contain_text("6/6")
+        expect(self.find("#details")).to_contain_text("3 interruptions")
+        expect(self.find("#details")).not_to_contain_text("Threads verified")
+
     def test_review_queue_shows_one_thread_mark_and_keeps_replica_details(self):
         review = self.reviews["projects"][0]["merge_requests"][0]["review"]
         review.update(state="partial", file_interruptions=6, interruptions={"threads2": 3},

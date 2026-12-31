@@ -770,7 +770,9 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "recheck: outdated"):
             self.monitor.complete(1, 21, token, snap["threads_at"])
         self.assertEqual(self.monitor.state.checkpoint(1)["version"]["id"], 20)
+        self.assertEqual(queue_view(self.monitor)["thread_checks"]["verified"], 1)
         self.monitor.release(1, token)
+        self.assertEqual(queue_view(self.monitor)["thread_checks"]["verified"], 1)
         token = self.monitor.claim(1, 21)["token"]
         snap = self.monitor.show(1, token)
         self.assertEqual(snap["review_plan"]["passes"]["thread_ids"], ["outdated", "same"])
